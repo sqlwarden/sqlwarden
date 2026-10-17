@@ -176,3 +176,33 @@ func TestSchemaRejectsSQLiteOutsideSingleReplicaAllMode(t *testing.T) {
 		t.Fatalf("mode enum = %v, want [all split]", mode["enum"])
 	}
 }
+
+func TestServingReplicasAreCappedAtOne(t *testing.T) {
+	props, _ := chartSchema(t)["properties"].(map[string]any)
+	for kind, wantCapped := range map[string]bool{"all": true, "api": true, "jobs": false} {
+		section, _ := props[kind].(map[string]any)
+		sectionProps, _ := section["properties"].(map[string]any)
+		replicas, ok := sectionProps["replicaCount"].(map[string]any)
+		if !ok {
+			t.Fatalf("values.schema.json has no %s.replicaCount", kind)
+		}
+		maximum, capped := replicas["maximum"]
+		switch {
+		case wantCapped && maximum != float64(1):
+			t.Errorf("%s.replicaCount maximum = %v, want 1", kind, maximum)
+		case !wantCapped && capped:
+			t.Errorf("%s.replicaCount has maximum %v, want none", kind, maximum)
+		}
+	}
+
+	helpers := readChartFile(t, filepath.Join("templates", "_helpers.tpl"))
+	for _, want := range []string{
+		`{{- range $kind := list "all" "api" -}}`,
+		`{{- if gt (int (index $.Values $kind).replicaCount) 1 -}}`,
+		`%s.replicaCount must be 1`,
+	} {
+		if !strings.Contains(helpers, want) {
+			t.Errorf("_helpers.tpl validateTopology is missing %q", want)
+		}
+	}
+}

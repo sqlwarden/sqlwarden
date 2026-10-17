@@ -73,3 +73,31 @@ func TestDesktopValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopDefaultsDeriveDSNFromAppDirAfterLoad(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	appDir := t.TempDir()
+	loaded, err := config.Load([]string{"--desktop-app-dir", appDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loaded.Config
+	New().Defaults(&cfg)
+	if want := filepath.Join(appDir, "sqlwarden.db"); cfg.DB.DSN != want {
+		t.Fatalf("DSN = %q, want %q", cfg.DB.DSN, want)
+	}
+}
+
+func TestDesktopDefaultsKeepExplicitDSNAfterLoad(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	explicit := filepath.Join(t.TempDir(), "app.db")
+	loaded, err := config.Load([]string{"--desktop-app-dir", t.TempDir(), "--db-dsn", explicit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := loaded.Config
+	New().Defaults(&cfg)
+	if cfg.DB.DSN != explicit {
+		t.Fatalf("DSN = %q, want %q", cfg.DB.DSN, explicit)
+	}
+}

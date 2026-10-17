@@ -1131,7 +1131,7 @@ make frontend/dev
 
 ### Helm Chart
 
-`deploy/experimental/helm` contains an experimental Helm chart. It is not published and has no CI; its Go test only checks the config keys it sets against `internal/config` statically, and no Helm engine has rendered or schema-validated it. `mode` is `all` (one Deployment running every process kind) or `split` (separate `api` and `jobs` Deployments). Split mode requires PostgreSQL and a shared (ReadWriteMany) `storage.existingClaim`; SQLite requires `all` with one replica. Secrets reach pods only through a Secret. The `session_revoke` limit under Process Kinds And Runtime applies to split mode.
+`deploy/experimental/helm` contains an experimental Helm chart. It is not published and has no CI; its Go test only checks the config keys it sets against `internal/config` statically, and no Helm engine has rendered or schema-validated it. `mode` is `all` (one Deployment running every process kind) or `split` (separate `api` and `jobs` Deployments). Split mode requires PostgreSQL and a shared (ReadWriteMany) `storage.existingClaim`; SQLite requires `all`. The `all` and `api` Deployments are capped at one replica because the invalidation bus is in-process only; the schema and the templates both reject more. Secrets reach pods only through a Secret. The `session_revoke` limit under Process Kinds And Runtime applies to split mode.
 
 When upgrading Go:
 

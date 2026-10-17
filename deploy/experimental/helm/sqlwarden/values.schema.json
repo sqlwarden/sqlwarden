@@ -74,7 +74,12 @@
       "type": "object",
       "required": ["replicaCount", "httpPort"],
       "properties": {
-        "replicaCount": { "type": "integer", "minimum": 1 },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1,
+          "description": "Cache invalidation is in-process only, so a second serving replica would keep stale authorization and schema caches."
+        },
         "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "service": { "$ref": "#/definitions/service" },
         "resources": { "$ref": "#/definitions/resources" },
@@ -86,7 +91,12 @@
       "type": "object",
       "required": ["replicaCount", "httpPort"],
       "properties": {
-        "replicaCount": { "type": "integer", "minimum": 1 },
+        "replicaCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1,
+          "description": "Cache invalidation is in-process only, so a second serving replica would keep stale authorization and schema caches."
+        },
         "httpPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "service": { "$ref": "#/definitions/service" },
         "resources": { "$ref": "#/definitions/resources" },
