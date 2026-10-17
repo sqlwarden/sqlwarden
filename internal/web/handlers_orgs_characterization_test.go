@@ -173,8 +173,8 @@ func runAccessCharacterization(t *testing.T, setup func(*testing.T) *accessChara
 				cases = append(cases,
 					accessCase{name: "empty bearer token", who: "", want: expectInvalidToken},
 					accessCase{name: "no authorization header", who: "anonymous", want: accessExpect{http.StatusUnauthorized, apiErrorAuthenticationRequired}},
-					accessCase{name: "non-member of org", who: "nonMember", want: expectNotPermitted},
-					accessCase{name: "member of another org", who: "otherOwner", want: expectNotPermitted},
+					accessCase{name: "non-member of org", who: "nonMember", want: expectNotFound},
+					accessCase{name: "member of another org", who: "otherOwner", want: expectNotFound},
 				)
 				if route.member != nil {
 					cases = append(cases, accessCase{name: "org member without grants", who: "member", want: *route.member})

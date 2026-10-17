@@ -170,7 +170,7 @@ type UpdateOrgInput struct {
 // Update changes organization settings. Turning schema snapshots off purges
 // the stored schema cache of every connection in the organization.
 func (s *Service) Update(ctx context.Context, p access.Principal, orgID int64, in UpdateOrgInput) (Org, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Org{}, err
 	}
 
@@ -212,7 +212,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, orgID int64, i
 
 // Delete deletes the organization and everything it owns.
 func (s *Service) Delete(ctx context.Context, p access.Principal, orgID int64) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgDelete); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgDelete); err != nil {
 		return err
 	}
 	if err := s.store.DeleteOrg(ctx, orgID); err != nil {
@@ -257,17 +257,6 @@ func (s *Service) purgeSchemaCaches(ctx context.Context, orgID int64) error {
 // flagged as instance admins.
 func requireInstanceAdmin(p access.Principal) error {
 	if p.Subject.Kind != access.SubjectAccount || !p.InstanceAdmin {
-		return ErrForbidden
-	}
-	return nil
-}
-
-// requireOrg admits org members who hold permission on the organization.
-func (s *Service) requireOrg(ctx context.Context, p access.Principal, orgID int64, permission string) error {
-	if _, err := s.requirer.Org(ctx, p, orgID); err != nil {
-		return err
-	}
-	if !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
 		return ErrForbidden
 	}
 	return nil

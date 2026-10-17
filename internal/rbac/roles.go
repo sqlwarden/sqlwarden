@@ -31,7 +31,7 @@ type ListRolesInput struct {
 
 // ListRoles returns a page of the organization's roles.
 func (s *Service) ListRoles(ctx context.Context, p access.Principal, orgID int64, in ListRolesInput) (response.Paginated[Role], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return response.Paginated[Role]{}, err
 	}
 	builtin, err := parseBuiltin(in.Builtin)
@@ -71,7 +71,7 @@ type CreateRoleInput struct {
 // CreateRole creates a custom organization role. The scope and every
 // permission are validated before anything is written.
 func (s *Service) CreateRole(ctx context.Context, p access.Principal, orgID int64, in CreateRoleInput) (Role, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyModify); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
 	fields := map[string]string{}
@@ -113,7 +113,7 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, orgID int6
 
 // GetRole returns one of the organization's roles.
 func (s *Service) GetRole(ctx context.Context, p access.Principal, orgID, roleID int64) (Role, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return Role{}, err
 	}
 	return s.loadRole(ctx, orgID, roleID)
@@ -129,7 +129,7 @@ type UpdateRoleInput struct {
 // Builtin roles are immutable and report ErrBuiltinRole. Adding or removing
 // an owner-level permission requires the caller to hold it.
 func (s *Service) UpdateRole(ctx context.Context, p access.Principal, orgID, roleID int64, in UpdateRoleInput) (Role, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyModify); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
 	if in.Name == "" {
@@ -183,7 +183,7 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 // roles that policy bindings still reference report an
 // access.RoleInUseError, so deleting a role never silently revokes access.
 func (s *Service) DeleteRole(ctx context.Context, p access.Principal, orgID, roleID int64) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyModify); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return err
 	}
 	err := s.store.DeleteRole(ctx, roleID, orgID)

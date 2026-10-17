@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"slices"
+	"strings"
 )
 
 // Org is the organization resource fact the Requirer needs.
@@ -52,34 +53,115 @@ type ConnRef struct {
 }
 
 // Requirer resolves a resource from a routed reference and authorizes the
-// principal against it. Org membership is always the first gate, and a
-// resource outside the routed hierarchy is reported as ErrNotFound so its
-// existence is not disclosed through a different error.
+// principal against it. Org membership is always the first gate. A principal
+// outside the organization and a resource outside the routed hierarchy are
+// both reported as ErrNotFound, so neither the organization nor the resource
+// is disclosed through a different error. A member without the permission is
+// ErrForbidden.
+//
+// The effective permission is RBAC intersected with the principal's Ceiling
+// and OrgBinding, so a credential never exceeds its subject. Every denial is
+// reported to the DenialRecorder.
 type Requirer struct {
-	dir    Directory
-	policy PolicyEvaluator
+	dir     Directory
+	policy  PolicyEvaluator
+	denials DenialRecorder
 }
 
-func NewRequirer(dir Directory, policy PolicyEvaluator) *Requirer {
-	return &Requirer{dir: dir, policy: policy}
+// RequirerOption configures a Requirer built by NewRequirer.
+type RequirerOption func(*Requirer)
+
+// WithDenialRecorder reports every denial the Requirer decides to rec.
+func WithDenialRecorder(rec DenialRecorder) RequirerOption {
+	return func(r *Requirer) { r.denials = rec }
+}
+
+func NewRequirer(dir Directory, policy PolicyEvaluator, opts ...RequirerOption) *Requirer {
+	r := &Requirer{dir: dir, policy: policy}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
+}
+
+func (r *Requirer) deny(ctx context.Context, err error, d Denial) error {
+	if r.denials != nil {
+		r.denials.RecordDenial(ctx, d)
+	}
+	return err
 }
 
 func (r *Requirer) member(ctx context.Context, p Principal, orgID int64) error {
+	denial := Denial{Principal: p, OrgID: orgID, ResourceType: "org", ResourceID: orgID}
 	if p.Subject.Kind != SubjectAccount {
-		return ErrForbidden
+		denial.Reason = DenyReasonSubjectKind
+		return r.deny(ctx, ErrNotFound, denial)
+	}
+	if p.OrgBinding != nil && *p.OrgBinding != orgID {
+		denial.Reason = DenyReasonOrgBinding
+		return r.deny(ctx, ErrNotFound, denial)
 	}
 	ok, err := r.dir.IsOrgMember(ctx, orgID, p.Subject.ID)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return ErrForbidden
+		denial.Reason = DenyReasonNotOrgMember
+		return r.deny(ctx, ErrNotFound, denial)
 	}
 	return nil
 }
 
+// decide reports whether the principal holds permission and, when it does
+// not, the reason code for the denial.
+func (r *Requirer) decide(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) (bool, string) {
+	if p.OrgBinding != nil && *p.OrgBinding != orgID {
+		return false, DenyReasonOrgBinding
+	}
+	if !p.Ceiling.Allows(permission) {
+		return false, DenyReasonCeiling
+	}
+	if r.policy == nil || !r.policy.Can(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID, permission) {
+		return false, DenyReasonMissingPermission
+	}
+	return true, ""
+}
+
 func (r *Requirer) can(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
-	return r.policy != nil && r.policy.Can(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID, permission)
+	ok, _ := r.decide(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+	return ok
+}
+
+// authorize is can that reports a denial and returns ErrForbidden for it.
+func (r *Requirer) authorize(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) error {
+	ok, reason := r.decide(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+	if ok {
+		return nil
+	}
+	return r.deny(ctx, ErrForbidden, Denial{
+		Principal:    p,
+		OrgID:        orgID,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Permission:   permission,
+		Reason:       reason,
+	})
+}
+
+// OrgPermission returns the organization when the principal is a member of
+// it and holds permission on the organization itself. An empty permission
+// requires only org membership.
+func (r *Requirer) OrgPermission(ctx context.Context, p Principal, orgID int64, permission string) (Org, error) {
+	org, err := r.Org(ctx, p, orgID)
+	if err != nil {
+		return Org{}, err
+	}
+	if permission != "" {
+		if err := r.authorize(ctx, p, orgID, "org", "org", orgID, permission); err != nil {
+			return Org{}, err
+		}
+	}
+	return org, nil
 }
 
 // Org returns the organization when the principal is a member of it.
@@ -119,8 +201,10 @@ func (r *Requirer) Workspace(ctx context.Context, p Principal, orgID, workspaceI
 	if err != nil {
 		return Workspace{}, err
 	}
-	if permission != "" && !r.can(ctx, p, orgID, ws.OwnerType, "workspace", ws.ID, permission) {
-		return Workspace{}, ErrForbidden
+	if permission != "" {
+		if err := r.authorize(ctx, p, orgID, ws.OwnerType, "workspace", ws.ID, permission); err != nil {
+			return Workspace{}, err
+		}
 	}
 	return ws, nil
 }
@@ -132,14 +216,27 @@ func (r *Requirer) WorkspaceMember(ctx context.Context, p Principal, orgID, work
 	if err != nil {
 		return Workspace{}, err
 	}
-	ok, err := r.dir.IsEffectiveWorkspaceMember(ctx, orgID, ws.ID, p.Subject.ID)
-	if err != nil {
+	if err := r.workspaceMember(ctx, p, orgID, ws.ID); err != nil {
 		return Workspace{}, err
 	}
-	if !ok {
-		return Workspace{}, ErrForbidden
-	}
 	return ws, nil
+}
+
+func (r *Requirer) workspaceMember(ctx context.Context, p Principal, orgID, workspaceID int64) error {
+	ok, err := r.dir.IsEffectiveWorkspaceMember(ctx, orgID, workspaceID, p.Subject.ID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return r.deny(ctx, ErrForbidden, Denial{
+			Principal:    p,
+			OrgID:        orgID,
+			ResourceType: "workspace",
+			ResourceID:   workspaceID,
+			Reason:       DenyReasonNotWorkspaceMember,
+		})
+	}
+	return nil
 }
 
 func (r *Requirer) resolveConnection(ctx context.Context, p Principal, ref ConnRef) (Connection, Workspace, error) {
@@ -166,11 +263,36 @@ func (r *Requirer) ResolveConnection(ctx context.Context, p Principal, ref ConnR
 	return r.resolveConnection(ctx, p, ref)
 }
 
-// Can reports whether the principal holds permission on a resource. It does
-// not resolve the resource or check org membership, so callers must already
-// have obtained the resource through another Requirer method.
+// Can reports whether the principal holds permission on a resource, for
+// callers that branch on the answer rather than refuse the operation; it
+// records no denial. It does not resolve the resource or check org
+// membership, so callers must already have obtained the resource through
+// another Requirer method.
 func (r *Requirer) Can(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
 	return r.can(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+}
+
+// Authorize returns ErrForbidden, and records the denial, unless the
+// principal holds permission on a resource. Like Can it does not resolve the
+// resource or check org membership.
+func (r *Requirer) Authorize(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) error {
+	return r.authorize(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+}
+
+// EffectivePermissions returns the permissions the principal holds on a
+// resource: RBAC narrowed by the principal's Ceiling and OrgBinding. Like Can
+// it does not resolve the resource or check org membership.
+func (r *Requirer) EffectivePermissions(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64) ([]string, error) {
+	if r.policy == nil || (p.OrgBinding != nil && *p.OrgBinding != orgID) {
+		return []string{}, nil
+	}
+	permissions, err := r.policy.EffectivePermissions(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(permissions, func(permission string) bool {
+		return !p.Ceiling.Allows(permission)
+	}), nil
 }
 
 // ConnectionMember returns the connection and its workspace when the principal
@@ -182,12 +304,8 @@ func (r *Requirer) ConnectionMember(ctx context.Context, p Principal, ref ConnRe
 	if err != nil {
 		return Connection{}, Workspace{}, err
 	}
-	ok, err := r.dir.IsEffectiveWorkspaceMember(ctx, ref.OrgID, ws.ID, p.Subject.ID)
-	if err != nil {
+	if err := r.workspaceMember(ctx, p, ref.OrgID, ws.ID); err != nil {
 		return Connection{}, Workspace{}, err
-	}
-	if !ok {
-		return Connection{}, Workspace{}, ErrForbidden
 	}
 	return conn, ws, nil
 }
@@ -199,10 +317,31 @@ func (r *Requirer) Connection(ctx context.Context, p Principal, ref ConnRef, any
 	if err != nil {
 		return Connection{}, Workspace{}, err
 	}
-	if !slices.ContainsFunc(anyOf, func(permission string) bool {
-		return r.can(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
-	}) {
-		return Connection{}, Workspace{}, ErrForbidden
+	if len(anyOf) == 0 {
+		return Connection{}, Workspace{}, r.deny(ctx, ErrForbidden, Denial{
+			Principal:    p,
+			OrgID:        ref.OrgID,
+			ResourceType: "connection",
+			ResourceID:   conn.ID,
+			Reason:       DenyReasonMissingPermission,
+		})
 	}
-	return conn, ws, nil
+	var reason string
+	for i, permission := range anyOf {
+		ok, why := r.decide(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
+		if ok {
+			return conn, ws, nil
+		}
+		if i == 0 {
+			reason = why
+		}
+	}
+	return Connection{}, Workspace{}, r.deny(ctx, ErrForbidden, Denial{
+		Principal:    p,
+		OrgID:        ref.OrgID,
+		ResourceType: "connection",
+		ResourceID:   conn.ID,
+		Permission:   strings.Join(anyOf, ","),
+		Reason:       reason,
+	})
 }

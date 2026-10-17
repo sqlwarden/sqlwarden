@@ -42,9 +42,9 @@ type OrgAccessRejection struct {
 func (e *OrgAccessRejection) Error() string { return ErrForbidden.Error() }
 func (e *OrgAccessRejection) Unwrap() error { return ErrForbidden }
 
-// EnterOrg resolves an organization slug for a member. An unknown slug is
-// ErrNotFound and a non-member is ErrForbidden, in that order, so the slug
-// lookup itself reveals nothing a non-member could not learn from the 403.
+// EnterOrg resolves an organization slug for a member. An unknown slug and a
+// non-member are both ErrNotFound, so a non-member cannot tell whether the
+// organization exists.
 // With revocation on, it ensures the organization access session for the
 // auth session and rejects one that is revoked or expired.
 func (s *Service) EnterOrg(ctx context.Context, p access.Principal, in EnterOrgInput) (OrgEntry, error) {
@@ -58,14 +58,10 @@ func (s *Service) EnterOrg(ctx context.Context, p access.Principal, in EnterOrgI
 	if !found {
 		return OrgEntry{}, ErrNotFound
 	}
-	accountID := p.Subject.ID
-	member, err := s.store.IsOrgMember(ctx, org.ID, accountID)
-	if err != nil {
+	if _, err := s.requirer.Org(ctx, p, org.ID); err != nil {
 		return OrgEntry{}, err
 	}
-	if !member {
-		return OrgEntry{}, ErrForbidden
-	}
+	accountID := p.Subject.ID
 	entry := OrgEntry{ID: org.ID, Slug: org.Slug}
 	if !in.RevocationEnabled {
 		return entry, nil

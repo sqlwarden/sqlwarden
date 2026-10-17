@@ -78,7 +78,7 @@ func (app *application) requireAccount(next http.Handler) http.Handler {
 
 // orgScope enters the organization named by the URL slug and records its id
 // in the path ids. Entry is the organization membership gate: an unknown slug
-// is 404 and a non-member is 403. Requires requireAccount to have run first.
+// and a non-member are both 404. Requires requireAccount to have run first.
 func (app *application) orgScope(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := app.requestPrincipal(w, r)

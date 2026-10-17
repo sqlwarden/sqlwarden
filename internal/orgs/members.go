@@ -35,7 +35,7 @@ func ValidMemberRole(role string) bool {
 // ListMembers returns a page of the organization's members. params.OrgID is
 // set from orgID.
 func (s *Service) ListMembers(ctx context.Context, p access.Principal, orgID int64, params ListMembersParams) (response.Paginated[Member], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return response.Paginated[Member]{}, err
 	}
 	if params.Role != "" && !ValidMemberRole(params.Role) {
@@ -48,7 +48,7 @@ func (s *Service) ListMembers(ctx context.Context, p access.Principal, orgID int
 // GetMember returns one member. An account outside the organization is
 // reported as ErrNotFound.
 func (s *Service) GetMember(ctx context.Context, p access.Principal, orgID, accountID int64) (Member, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return Member{}, err
 	}
 	member, found, err := s.store.GetOrgMember(ctx, orgID, accountID)
@@ -64,7 +64,7 @@ func (s *Service) GetMember(ctx context.Context, p access.Principal, orgID, acco
 // ListMemberTeams returns a page of the organization teams the member
 // belongs to. params.OrgID is set from orgID.
 func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, orgID, accountID int64, params ListTeamsParams) (response.Paginated[Team], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return response.Paginated[Team]{}, err
 	}
 	if err := s.requireMember(ctx, orgID, accountID); err != nil {
@@ -78,7 +78,7 @@ func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, orgID
 // it held there, and closes its live sessions. Removing an account that is not
 // a member succeeds without effect. The last owner cannot be removed.
 func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, accountID int64) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
 	lastOwner, err := s.isLastOwner(ctx, orgID, accountID)
@@ -105,7 +105,7 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, a
 // owner-level permissions requires the caller to hold each of them. The last
 // owner cannot be demoted.
 func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, orgID, accountID int64, role string) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
 		return err
 	}
 	fields := map[string]string{}
@@ -148,8 +148,8 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, orgI
 		return ErrNotFound
 	}
 	for _, permission := range rbac.PrivilegedPermissions(target) {
-		if !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
-			return ErrForbidden
+		if err := s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission); err != nil {
+			return err
 		}
 	}
 	if err := s.requireMember(ctx, orgID, accountID); err != nil {

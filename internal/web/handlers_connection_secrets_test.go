@@ -99,7 +99,7 @@ func TestRevealConnectionSecretStatuses(t *testing.T) {
 	nonMember, nonMemberTok := seedAccountWithToken(t, app, "conn-reveal-nonmember@example.com", "Non Member")
 	_ = nonMember
 	outsider := send(t, newAuthRequest(t, http.MethodPost, base+"/secrets/password/reveal", nil, nonMemberTok), app.routes())
-	assert.Equal(t, outsider.StatusCode, http.StatusForbidden)
+	assert.Equal(t, outsider.StatusCode, http.StatusNotFound)
 	assert.Equal(t, outsider.Header.Get("Cache-Control"), "no-store")
 }
 

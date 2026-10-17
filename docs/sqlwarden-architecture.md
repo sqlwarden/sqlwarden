@@ -223,8 +223,8 @@ Common HTTP semantics:
 
 - `400`: malformed JSON or primitive parse errors.
 - `401`: unauthenticated or invalid authentication token.
-- `403`: authenticated but not permitted.
-- `404`: missing resource or resource outside requested scope.
+- `403`: authenticated but not permitted. On organization routes only members get 403.
+- `404`: missing resource, resource outside requested scope, or an organization the caller is not a member of.
 - `409`: state conflict.
 - `422`: validation failure.
 - `500`: unexpected server error.
@@ -507,7 +507,7 @@ Can(ctx, account_id, org_id, owner_type, resource_type, resource_id, permission)
 
 Evaluation flow:
 
-- If `owner_type = "space"`, allow through the owner short-circuit. No API route reaches space-owned resources. Existing space rows remain in the database and are unreachable.
+- If `owner_type` is not `org`, grant nothing. No API route reaches space- or account-owned resources. Existing space rows remain in the database and are unreachable.
 - Resolve principals for the account: direct account principal, org teams, `org_members` when applicable, and `workspace_members` when applicable.
 - Resolve ancestry for the target resource from `resource_hierarchy`: target resource, parent resources, and the owning org.
 - Load org policy from the process-local cache.
@@ -519,7 +519,14 @@ Services call the composed `access.PolicyEvaluator`, not the enforcer directly. 
 
 Inheritance is additive. Parent bindings can grant access to children. There are no deny rules, so revocation means removing the granting binding or membership source.
 
-`access.Requirer` is the shared authorization boundary used by services that operate on org-owned resources. Its `Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, and `ResolveConnection` methods resolve hierarchy facts, enforce organization and workspace membership, and apply permissions where required (`Connection` takes any-of permissions; `ResolveConnection` checks no permission and is for operations whose authorization the execution runtime owns). `Can` only reports whether a principal holds a permission on an already-resolved resource; it does not resolve the resource or check membership. These methods return the shared `access.ErrForbidden` and `access.ErrNotFound` sentinels so services and HTTP error mapping use one denial contract. Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
+`access.Requirer` is the shared authorization boundary used by services that operate on org-owned resources. Its `Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, and `ResolveConnection` methods resolve hierarchy facts, enforce organization and workspace membership, and apply permissions where required (`Connection` takes any-of permissions; `ResolveConnection` checks no permission and is for operations whose authorization the execution runtime owns). `OrgPermission` checks membership and a permission on the organization itself. `Authorize`, `Can`, and `EffectivePermissions` operate on an already-resolved resource and do not resolve it or check membership: `Authorize` refuses with `ErrForbidden`, `Can` only reports the answer for callers that branch on it, and `EffectivePermissions` lists the held permissions. These methods return the shared `access.ErrForbidden` and `access.ErrNotFound` sentinels so services and HTTP error mapping use one denial contract:
+
+- A principal outside the organization, a non-account subject, and a credential bound (`OrgBinding`) to another organization get `ErrNotFound` (404), so the organization's existence is not disclosed.
+- An organization member without the permission, or outside the workspace, gets `ErrForbidden` (403).
+- The effective permission is the RBAC grant intersected with the principal's `Ceiling` and `OrgBinding`. A nil ceiling imposes no limit and an empty one admits nothing, so a credential never exceeds its subject. The `PolicyEvaluator` signature stays RBAC-only, and edition decorators still only deny.
+- Every denial the Requirer decides, except through `Can`, is reported to its `access.DenialRecorder`. `services.Build` wires `audit.DenialRecorder`, which writes an `access.denied` audit event with outcome `denied`, the stable reason code (`not_org_member`, `subject_kind_not_allowed`, `org_binding_mismatch`, `not_workspace_member`, `credential_ceiling`, `missing_permission`), and the permission in metadata. Recording is best-effort; a write failure is logged and never changes the decision.
+
+Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
 
 `rbac.Service` in `internal/rbac` owns organization roles, organization policy bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, updating a custom role (organization or workspace) to add or remove either permission requires the actor to hold that permission (permissions the role keeps are not re-checked; refusal is the same 403 as the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
 

@@ -308,8 +308,8 @@ func TestWorkspaceServiceDenyMatrix(t *testing.T) {
 		t.Run(label+"/non member", func(t *testing.T) {
 			f := workspaceFixture()
 			f.principal.Subject.ID = 99
-			if err := call(f.service, f.principal); !errors.Is(err, ErrForbidden) {
-				t.Fatalf("error = %v, want ErrForbidden", err)
+			if err := call(f.service, f.principal); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("error = %v, want ErrNotFound", err)
 			}
 		})
 	}
@@ -328,8 +328,8 @@ func TestWorkspaceServiceDenyMatrix(t *testing.T) {
 		t.Run(label+"/non member", func(t *testing.T) {
 			f := workspaceFixture()
 			f.principal.Subject.ID = 99
-			if err := call(f.service, f.principal); !errors.Is(err, ErrForbidden) {
-				t.Fatalf("error = %v, want ErrForbidden", err)
+			if err := call(f.service, f.principal); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("error = %v, want ErrNotFound", err)
 			}
 		})
 	}

@@ -286,8 +286,8 @@ func TestOrgScope_NonMember(t *testing.T) {
 	}
 
 	rec, _ := serveOrgScope(t, app, account, org.Slug)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec.Code)
 	}
 	if count := countOrgAccessSessions(t, app, org.ID, account.ID); count != 0 {
 		t.Fatalf("expected no org access session rows for a non-member, got %d", count)

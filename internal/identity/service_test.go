@@ -725,7 +725,7 @@ func TestOrgMemberAccessSessionsDenyMatrix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			seed(h)
-			if err := c(h, account(outsider), testOrg); !errors.Is(err, identity.ErrForbidden) {
+			if err := c(h, account(outsider), testOrg); !errors.Is(err, identity.ErrNotFound) {
 				t.Errorf("non-member err = %v", err)
 			}
 			if err := c(h, account(alice), missingOrg); !errors.Is(err, identity.ErrNotFound) {

@@ -49,7 +49,7 @@ func TestJobRoutesCharacterization(t *testing.T) {
 				wantCode   string
 			}{
 				{name: "unauthenticated", path: path, wantStatus: http.StatusUnauthorized, wantCode: apiErrorInvalidAuthenticationToken},
-				{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
+				{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
 				{name: "org member without workspace access", token: fixture.memberToken, path: path, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
 			}
 			if route.item {

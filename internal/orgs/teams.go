@@ -25,7 +25,7 @@ type ListTeamMembersParams = database.ListTeamMembersParams
 // ListTeams returns a page of the organization's teams. params.OrgID is set
 // from orgID.
 func (s *Service) ListTeams(ctx context.Context, p access.Principal, orgID int64, params ListTeamsParams) (response.Paginated[Team], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return response.Paginated[Team]{}, err
 	}
 	params.OrgID = orgID
@@ -40,7 +40,7 @@ type CreateTeamInput struct {
 // CreateTeam creates a team in the organization. Slugs are unique within an
 // organization.
 func (s *Service) CreateTeam(ctx context.Context, p access.Principal, orgID int64, in CreateTeamInput) (Team, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
 	fields := map[string]string{}
@@ -69,7 +69,7 @@ func (s *Service) CreateTeam(ctx context.Context, p access.Principal, orgID int6
 // GetTeam returns the organization's team with slug. A team of another
 // organization is reported as ErrNotFound.
 func (s *Service) GetTeam(ctx context.Context, p access.Principal, orgID int64, slug string) (Team, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return Team{}, err
 	}
 	return s.loadTeam(ctx, orgID, slug)
@@ -85,7 +85,7 @@ type UpdateTeamInput struct {
 
 // UpdateTeam renames the team.
 func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, orgID int64, slug string, in UpdateTeamInput) (Team, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
 	fields := map[string]string{}
@@ -115,7 +115,7 @@ func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, orgID int6
 
 // DeleteTeam deletes the team together with the role bindings granted to it.
 func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, orgID int64, slug string) (Team, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)
@@ -132,7 +132,7 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, orgID int6
 // ListTeamMembers returns a page of the team's members. params.TeamID is set
 // from the resolved team.
 func (s *Service) ListTeamMembers(ctx context.Context, p access.Principal, orgID int64, slug string, params ListTeamMembersParams) (response.Paginated[TeamMember], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return response.Paginated[TeamMember]{}, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)
@@ -147,7 +147,7 @@ func (s *Service) ListTeamMembers(ctx context.Context, p access.Principal, orgID
 // organization are reported as ErrNotFound; adding an existing member
 // succeeds without effect.
 func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
 	if accountID <= 0 {
@@ -178,7 +178,7 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, orgID i
 // sessions in every workspace the team grants access to. It returns the team
 // and the number of those workspaces.
 func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, int, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, 0, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)

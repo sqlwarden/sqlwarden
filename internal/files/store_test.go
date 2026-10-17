@@ -25,7 +25,6 @@ func TestServiceUsesInjectedStore(t *testing.T) {
 	service := NewService(Deps{
 		DB:       recorder,
 		Stores:   singleStoreResolver{store: f.store},
-		Enforcer: f.enforcer,
 		Requirer: f.requirer,
 	}, Config{StorageMode: StorageModeObject}, nil)
 

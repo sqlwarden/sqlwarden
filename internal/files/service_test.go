@@ -120,7 +120,7 @@ func newServiceFixture(t *testing.T, config Config) serviceFixture {
 
 	enforcer := &fakeEnforcer{allowed: map[string]bool{}}
 	requirer := access.NewRequirer(dbDirectory{db}, policyEvaluator{enforcer})
-	service := New(db, store, enforcer, requirer, config, &sync.Map{})
+	service := New(db, store, requirer, config, &sync.Map{})
 	return serviceFixture{ctx: ctx, db: db, store: store, enforcer: enforcer, requirer: requirer, service: service, org: org, ws: ws, owner: owner, member: member, other: other}
 }
 
@@ -359,7 +359,7 @@ func TestDuplicateReadsRecordedBackendWritesActiveBackendAndCleansUpFailure(t *t
 		t.Fatal(err)
 	}
 	resolver := &mutableStoreResolver{active: "local", stores: map[string]filestore.Store{"local": f.store, "archive": archiveRoot}}
-	f.service = NewService(Deps{DB: f.db, Stores: resolver, Enforcer: f.enforcer, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
+	f.service = NewService(Deps{DB: f.db, Stores: resolver, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
 	principal, scope := f.as(f.member), f.privateTree()
 	source, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "source.sql"})
 	if err != nil {
@@ -690,7 +690,7 @@ func TestContentReadsUseSavedBackendAndWritesUseActiveBackend(t *testing.T) {
 			"archive": archive,
 		},
 	}
-	f.service = NewService(Deps{DB: f.db, Stores: resolver, Enforcer: f.enforcer, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyVersioned, RevisionKeepLatest: 10}, &sync.Map{})
+	f.service = NewService(Deps{DB: f.db, Stores: resolver, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyVersioned, RevisionKeepLatest: 10}, &sync.Map{})
 	principal, scope := f.as(f.member), f.privateTree()
 
 	file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "scratch.sql"})
@@ -739,7 +739,7 @@ func TestContentReadsUseSavedBackendAndWritesUseActiveBackend(t *testing.T) {
 func TestReadContentFailsWhenSavedBackendIsUnavailable(t *testing.T) {
 	f := newServiceFixture(t, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled})
 	resolver := &mutableStoreResolver{active: "local", stores: map[string]filestore.Store{"local": f.store}}
-	f.service = NewService(Deps{DB: f.db, Stores: resolver, Enforcer: f.enforcer, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
+	f.service = NewService(Deps{DB: f.db, Stores: resolver, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
 	principal, scope := f.as(f.member), f.privateTree()
 
 	file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "scratch.sql"})
@@ -760,7 +760,7 @@ func TestReadContentFailsWhenSavedBackendIsUnavailable(t *testing.T) {
 func TestDeleteFailsBeforeTombstoneWhenSavedBackendIsUnavailable(t *testing.T) {
 	f := newServiceFixture(t, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled})
 	resolver := &mutableStoreResolver{active: "local", stores: map[string]filestore.Store{"local": f.store}}
-	f.service = NewService(Deps{DB: f.db, Stores: resolver, Enforcer: f.enforcer, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
+	f.service = NewService(Deps{DB: f.db, Stores: resolver, Requirer: f.requirer}, Config{StorageMode: StorageModeObject, ActiveStorageBackendID: "local", RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
 	principal, scope := f.as(f.member), f.privateTree()
 
 	file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "scratch.sql"})

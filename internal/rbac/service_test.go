@@ -302,7 +302,6 @@ func newHarness(t *testing.T) *harness {
 	h.svc = rbac.New(rbac.Deps{
 		Store:    h.store,
 		Requirer: access.NewRequirer(fakeDirectory{store: h.store}, h.policy),
-		Policy:   h.policy,
 		Audit: audit.WriterFunc(func(_ context.Context, e audit.Event) error {
 			if h.auditErr != nil {
 				return h.auditErr
@@ -382,9 +381,9 @@ func TestDenyMatrix(t *testing.T) {
 	for _, tc := range methodCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			accesstest.AssertForbidden(t, tc.call(h, account(nonMemberID), testOrg), "non-member")
+			accesstest.AssertNotFound(t, tc.call(h, account(nonMemberID), testOrg), "non-member")
 			accesstest.AssertNotFound(t, tc.call(h, account(actorID), missingOrg), "missing org")
-			accesstest.AssertForbidden(t, tc.call(h, account(actorID), otherOrg), "foreign org")
+			accesstest.AssertNotFound(t, tc.call(h, account(actorID), otherOrg), "foreign org")
 
 			if tc.permission != "" {
 				h.policy.set(readerID, allBut(tc.permission)...)

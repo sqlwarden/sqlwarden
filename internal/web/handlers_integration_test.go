@@ -155,12 +155,12 @@ func TestRBACIsolation(t *testing.T) {
 	// Owner1 cannot access org2's resources.
 	getOrg2Res := send(t, newAuthRequest(t, http.MethodGet,
 		"/api/v1/orgs/"+slug2, nil, tok1), app.routes())
-	assert.Equal(t, getOrg2Res.StatusCode, http.StatusForbidden)
+	assert.Equal(t, getOrg2Res.StatusCode, http.StatusNotFound)
 
 	// Owner2 cannot access org1's resources.
 	getOrg1Res := send(t, newAuthRequest(t, http.MethodGet,
 		"/api/v1/orgs/"+slug1, nil, tok2), app.routes())
-	assert.Equal(t, getOrg1Res.StatusCode, http.StatusForbidden)
+	assert.Equal(t, getOrg1Res.StatusCode, http.StatusNotFound)
 }
 
 // TestRefreshTokenRotation verifies the full refresh token rotation cycle.

@@ -100,9 +100,9 @@ func TestRequireOrg(t *testing.T) {
 		want      error
 	}{
 		{"member", accountPrincipal(reqAccount), reqOrg, nil},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqOrg, ErrForbidden},
-		{"team subject", Principal{Subject: SubjectRef{Kind: SubjectTeam, ID: reqAccount}}, reqOrg, ErrForbidden},
-		{"non-member", accountPrincipal(99), reqOrg, ErrForbidden},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqOrg, ErrNotFound},
+		{"team subject", Principal{Subject: SubjectRef{Kind: SubjectTeam, ID: reqAccount}}, reqOrg, ErrNotFound},
+		{"non-member", accountPrincipal(99), reqOrg, ErrNotFound},
 		{"missing org", accountPrincipal(reqAccount), 5, ErrForbidden},
 	}
 	for _, tt := range tests {
@@ -134,8 +134,8 @@ func TestRequireWorkspace(t *testing.T) {
 	}{
 		{"permitted", accountPrincipal(reqAccount), reqWorkspace, PermWsRead, false, nil},
 		{"empty permission skips policy", accountPrincipal(reqAccount), reqWorkspace, "", true, nil},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqWorkspace, PermWsRead, false, ErrForbidden},
-		{"non-member", accountPrincipal(99), reqWorkspace, PermWsRead, false, ErrForbidden},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqWorkspace, PermWsRead, false, ErrNotFound},
+		{"non-member", accountPrincipal(99), reqWorkspace, PermWsRead, false, ErrNotFound},
 		{"missing workspace", accountPrincipal(reqAccount), 404, PermWsRead, false, ErrNotFound},
 		{"other org workspace", accountPrincipal(reqAccount), 12, PermWsRead, false, ErrNotFound},
 		{"workspace without org id", accountPrincipal(reqAccount), 13, PermWsRead, false, ErrNotFound},
@@ -176,8 +176,8 @@ func TestRequireWorkspaceMember(t *testing.T) {
 	}{
 		{"member", accountPrincipal(reqAccount), reqWorkspace, nil},
 		{"not a workspace member", accountPrincipal(reqAccount), 11, ErrForbidden},
-		{"non-org-member", accountPrincipal(99), reqWorkspace, ErrForbidden},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqWorkspace, ErrForbidden},
+		{"non-org-member", accountPrincipal(99), reqWorkspace, ErrNotFound},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, reqWorkspace, ErrNotFound},
 		{"missing workspace", accountPrincipal(reqAccount), 404, ErrNotFound},
 		{"other org workspace", accountPrincipal(reqAccount), 12, ErrNotFound},
 	}
@@ -219,8 +219,8 @@ func TestRequireConnection(t *testing.T) {
 		{"multiple anyOf second held", accountPrincipal(reqAccount), base, []string{PermConnDelete, PermConnUpdate}, false, nil},
 		{"multiple anyOf none held", accountPrincipal(reqAccount), base, []string{PermConnDelete, PermConnRevealSecret}, false, ErrForbidden},
 		{"no permissions listed", accountPrincipal(reqAccount), base, nil, false, ErrForbidden},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, []string{PermConnRead}, false, ErrForbidden},
-		{"non-member", accountPrincipal(99), base, []string{PermConnRead}, false, ErrForbidden},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, []string{PermConnRead}, false, ErrNotFound},
+		{"non-member", accountPrincipal(99), base, []string{PermConnRead}, false, ErrNotFound},
 		{"missing workspace", accountPrincipal(reqAccount), with(func(r *ConnRef) { r.WorkspaceID = 404 }), []string{PermConnRead}, false, ErrNotFound},
 		{"other org workspace", accountPrincipal(reqAccount), with(func(r *ConnRef) { r.WorkspaceID = 12 }), []string{PermConnRead}, false, ErrNotFound},
 		{"non-org-owned workspace", accountPrincipal(reqAccount), with(func(r *ConnRef) { r.WorkspaceID = 14 }), []string{PermConnRead}, false, ErrNotFound},
@@ -266,8 +266,8 @@ func TestRequireConnectionMember(t *testing.T) {
 	}{
 		{"workspace member needs no connection permission", accountPrincipal(reqAccount), base, nil},
 		{"org member without workspace access", accountPrincipal(8), base, ErrForbidden},
-		{"non-org-member", accountPrincipal(99), base, ErrForbidden},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, ErrForbidden},
+		{"non-org-member", accountPrincipal(99), base, ErrNotFound},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, ErrNotFound},
 		{"missing connection", accountPrincipal(reqAccount), ConnRef{OrgID: reqOrg, WorkspaceID: reqWorkspace, ConnectionID: 404}, ErrNotFound},
 		{"connection in other workspace", accountPrincipal(reqAccount), ConnRef{OrgID: reqOrg, WorkspaceID: 11, ConnectionID: reqConn}, ErrNotFound},
 	}
@@ -301,8 +301,8 @@ func TestRequireResolveConnection(t *testing.T) {
 		want      error
 	}{
 		{"org member needs no permission or workspace membership", accountPrincipal(8), base, nil},
-		{"non-org-member", accountPrincipal(99), base, ErrForbidden},
-		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, ErrForbidden},
+		{"non-org-member", accountPrincipal(99), base, ErrNotFound},
+		{"non-account subject", Principal{Subject: SubjectRef{Kind: SubjectServiceAccount, ID: reqAccount}}, base, ErrNotFound},
 		{"missing connection", accountPrincipal(8), ConnRef{OrgID: reqOrg, WorkspaceID: reqWorkspace, ConnectionID: 404}, ErrNotFound},
 		{"connection in other workspace", accountPrincipal(8), ConnRef{OrgID: reqOrg, WorkspaceID: 11, ConnectionID: reqConn}, ErrNotFound},
 		{"other org workspace", accountPrincipal(8), ConnRef{OrgID: reqOrg, WorkspaceID: 12, ConnectionID: reqConn}, ErrNotFound},

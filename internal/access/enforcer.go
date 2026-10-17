@@ -13,6 +13,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+const ownerTypeOrg = "org"
+
 // Enforcer evaluates permissions using domain tables (no Casbin).
 type Enforcer struct {
 	db    *bun.DB
@@ -61,15 +63,16 @@ func New(db *bun.DB, opts ...Option) (*Enforcer, error) {
 	return &Enforcer{db: db, cache: cache, now: time.Now}, nil
 }
 
-// Can returns true if accountID holds permission on the given resource within orgID.
-// ownerType="space" short-circuits to true — users own their space entirely.
+// Can returns true if accountID holds permission on the given resource within
+// orgID. Only org-owned resources carry role bindings, so a resource with any
+// other owner type grants nothing.
 func (e *Enforcer) Can(ctx context.Context,
 	accountID, orgID int64,
 	ownerType, resourceType string, resourceID int64,
 	permission string,
 ) bool {
-	if ownerType == "space" {
-		return true
+	if ownerType != ownerTypeOrg {
+		return false
 	}
 
 	principals, err := e.principalsFor(ctx, orgID, accountID)
@@ -97,10 +100,8 @@ func (e *Enforcer) EffectivePermissions(ctx context.Context,
 	accountID, orgID int64,
 	ownerType, resourceType string, resourceID int64,
 ) ([]string, error) {
-	if ownerType == "space" {
-		permissions := append([]string(nil), ResourcePermissions[resourceType]...)
-		sort.Strings(permissions)
-		return permissions, nil
+	if ownerType != ownerTypeOrg {
+		return []string{}, nil
 	}
 
 	principals, err := e.principalsFor(ctx, orgID, accountID)
@@ -230,9 +231,8 @@ FROM ancestors`,
 		ancestry[i] = AncestorLevel{ResourceType: r.ParentType, ResourceID: r.ParentID}
 	}
 
-	// Always include the org itself at the end of the ancestry chain.
-	// The "space" short-circuit in Can() means ownerType=="space" never reaches here,
-	// so it is always safe to append the org level for permission inheritance.
+	// Always include the org itself at the end of the ancestry chain. Callers
+	// admit only org-owned resources, so the org level always applies.
 	hasOrg := false
 	for _, a := range ancestry {
 		if a.ResourceType == "org" {

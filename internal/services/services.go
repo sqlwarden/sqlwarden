@@ -180,7 +180,8 @@ func Build(deps Deps) (*Services, *Infra, error) {
 
 	mailer := settings.NewLiveMailer()
 	jobStore := jobs.NewStore(deps.DB)
-	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy)
+	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
+		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)))
 	s := &Services{
 		Mailer:         mailer,
 		Authentication: identity.NewAuthentication(deps.DB),
@@ -294,7 +295,6 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	s.RBAC = rbac.New(rbac.Deps{
 		Store:    rbacStore{DB: deps.DB, enforcer: deps.Enforcer},
 		Requirer: requirer,
-		Policy:   deps.Policy,
 		Audit:    deps.Audit,
 		Logger:   deps.Logger,
 	})
@@ -393,7 +393,6 @@ func (s *Services) newFiles(revisionsEnabled bool, keepLatest int) *files.Servic
 	return files.NewService(files.Deps{
 		DB:       s.deps.DB,
 		Stores:   s.deps.FileStores,
-		Enforcer: s.deps.Policy,
 		Requirer: s.requirer,
 		Audit:    s.deps.Audit,
 		Logger:   s.deps.Logger,

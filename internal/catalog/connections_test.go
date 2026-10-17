@@ -524,15 +524,15 @@ func TestMutationsDenyMissingPermissionAndNonMembers(t *testing.T) {
 		t.Run(label+"/non member", func(t *testing.T) {
 			service, _, _, principal := catalogFixture()
 			principal.Subject.ID = 99
-			if err := call(service, principal); !errors.Is(err, ErrForbidden) {
-				t.Fatalf("error = %v, want ErrForbidden", err)
+			if err := call(service, principal); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("error = %v, want ErrNotFound", err)
 			}
 		})
 		t.Run(label+"/non account subject", func(t *testing.T) {
 			service, _, _, principal := catalogFixture()
 			principal.Subject.Kind = access.SubjectKind("service")
-			if err := call(service, principal); !errors.Is(err, ErrForbidden) {
-				t.Fatalf("error = %v, want ErrForbidden", err)
+			if err := call(service, principal); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("error = %v, want ErrNotFound", err)
 			}
 		})
 	}
@@ -700,8 +700,8 @@ func TestUpdateKeepsReferenceSecretWhenAbsent(t *testing.T) {
 func TestGetRejectsNonAccountSubject(t *testing.T) {
 	service, _, _, principal := catalogFixture()
 	principal.Subject.Kind = access.SubjectKind("service")
-	if _, err := service.Get(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("Get error = %v, want ErrForbidden", err)
+	if _, err := service.Get(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get error = %v, want ErrNotFound", err)
 	}
 }
 

@@ -94,7 +94,7 @@ type CreateWorkspaceInput struct {
 // CreateWorkspace creates an organization workspace and makes the calling
 // account its administrator.
 func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, orgID int64, in CreateWorkspaceInput) (Workspace, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermWsCreate); err != nil {
+	if _, err := s.requirer().OrgPermission(ctx, p, orgID, access.PermWsCreate); err != nil {
 		return Workspace{}, err
 	}
 	if in.Name == "" {
@@ -193,18 +193,6 @@ func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, orgID
 		s.deps.Ancestry.InvalidateAncestry("workspace", workspaceID)
 	}
 	s.emitWorkspaceEvent(ctx, p, orgID, ActionWorkspaceDeleted, workspaceID)
-	return nil
-}
-
-// requireOrg admits org members who hold permission on the organization.
-func (s *Service) requireOrg(ctx context.Context, p access.Principal, orgID int64, permission string) error {
-	requirer := s.requirer()
-	if _, err := requirer.Org(ctx, p, orgID); err != nil {
-		return err
-	}
-	if !requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
-		return ErrForbidden
-	}
 	return nil
 }
 

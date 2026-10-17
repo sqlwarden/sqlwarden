@@ -43,6 +43,11 @@ func (s *Service) authorizeJob(ctx context.Context, p access.Principal, input Jo
 			return err
 		}
 	}
+	// The Requirer reports an owner who left the organization as ErrNotFound;
+	// for the owner's own job that is lost access, not a missing connection.
+	if _, err := s.deps.Requirer.Org(ctx, p, input.OrgID); err != nil {
+		return access.Connection{}, access.Workspace{}, translate(err, notPermitted)
+	}
 	conn, ws, err := s.deps.Requirer.Connection(ctx, p, access.ConnRef{
 		OrgID: input.OrgID, WorkspaceID: input.WorkspaceID, ConnectionID: input.ConnectionID,
 	}, exportPermissions...)

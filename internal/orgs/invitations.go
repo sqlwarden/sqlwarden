@@ -340,7 +340,8 @@ func (s *Service) requireInvitations(ctx context.Context, p access.Principal, or
 	if !s.invitationsEnabled() {
 		return ErrNotFound
 	}
-	return s.requireOrg(ctx, p, orgID, access.PermOrgInvite)
+	_, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgInvite)
+	return err
 }
 
 func (s *Service) invitationsEnabled() bool {

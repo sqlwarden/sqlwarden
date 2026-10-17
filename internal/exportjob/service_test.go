@@ -338,8 +338,8 @@ func TestRequestAndDownloadDenials(t *testing.T) {
 		want error
 	}{
 		{name: "no permission", p: principal(testAccount), ref: ref(testWorkspace, testConn), prep: func(f *fixture) { f.policy.revokeAll() }, want: access.ErrForbidden},
-		{name: "non member", p: principal(99), ref: ref(testWorkspace, testConn), want: access.ErrForbidden},
-		{name: "non account subject", p: access.Principal{Subject: access.SubjectRef{Kind: access.SubjectTeam, ID: testAccount}}, ref: ref(testWorkspace, testConn), want: access.ErrForbidden},
+		{name: "non member", p: principal(99), ref: ref(testWorkspace, testConn), want: access.ErrNotFound},
+		{name: "non account subject", p: access.Principal{Subject: access.SubjectRef{Kind: access.SubjectTeam, ID: testAccount}}, ref: ref(testWorkspace, testConn), want: access.ErrNotFound},
 		{name: "connection in another workspace", p: principal(testAccount), ref: ref(testWorkspace, foreignConn), want: access.ErrNotFound},
 		{name: "workspace does not own connection", p: principal(testAccount), ref: ref(foreignWs, testConn), want: access.ErrNotFound},
 		{name: "unknown connection", p: principal(testAccount), ref: ref(testWorkspace, 999), want: access.ErrNotFound},
