@@ -70,12 +70,13 @@ storage:
   # Workspace file content is stored under mountPath/files, and a sqlite
   # database may live under mountPath. With no existingClaim the chart mounts an
   # emptyDir, which does not survive a restart and is single-pod only. Split
-  # mode and more than one api replica require a ReadWriteMany claim.
+  # mode requires a ReadWriteMany claim.
   existingClaim: ""
   mountPath: /var/lib/sqlwarden
 
 # all configures the single Deployment used when mode is "all".
 all:
+  # Must be 1: cache invalidation is in-process only.
   replicaCount: 1
   httpPort: 6020
   service:
@@ -110,6 +111,7 @@ all:
 
 # api configures the Deployment used when mode is "split".
 api:
+  # Must be 1: cache invalidation is in-process only.
   replicaCount: 1
   httpPort: 6020
   service:

@@ -166,23 +166,18 @@ reason the application would report at startup.
 {{- if and (eq .Values.mode "split") (ne .Values.database.driver "postgres") -}}
 {{- fail "database.driver must be postgres when mode is split: SQLite cannot be shared by separate Deployments and the migration Job." -}}
 {{- end -}}
-{{- if eq .Values.database.driver "sqlite" -}}
-{{- if gt (int .Values.all.replicaCount) 1 -}}
-{{- fail "all.replicaCount must be 1 when database.driver is sqlite: the database file is owned by one process." -}}
+{{- range $kind := list "all" "api" -}}
+{{- if gt (int (index $.Values $kind).replicaCount) 1 -}}
+{{- fail (printf "%s.replicaCount must be 1: cache invalidation is in-process only, so a second serving replica would keep stale authorization and schema caches." $kind) -}}
 {{- end -}}
+{{- end -}}
+{{- if eq .Values.database.driver "sqlite" -}}
 {{- if .Values.migration.enabled -}}
 {{- fail "migration.enabled must be false when database.driver is sqlite: the migration Job cannot share the database file with the serving pod." -}}
 {{- end -}}
 {{- end -}}
-{{- if eq .Values.mode "split" -}}
-{{- if not .Values.storage.existingClaim -}}
+{{- if and (eq .Values.mode "split") (not .Values.storage.existingClaim) -}}
 {{- fail "storage.existingClaim (ReadWriteMany) is required when mode is split: the api and jobs pods must see the same workspace file volume." -}}
-{{- end -}}
-{{- else if and (gt (int .Values.all.replicaCount) 1) (not .Values.storage.existingClaim) -}}
-{{- fail "storage.existingClaim is required when all.replicaCount is above 1: workspace file content lives on a filesystem every replica must share." -}}
-{{- end -}}
-{{- if and (eq .Values.mode "split") (gt (int .Values.api.replicaCount) 1) (not .Values.storage.existingClaim) -}}
-{{- fail "storage.existingClaim is required when api.replicaCount is above 1." -}}
 {{- end -}}
 {{- if and .Values.secrets.create (not .Values.secrets.existingSecret) -}}
 {{- range $key := list "cookieSecretKey" "jwtSecretKey" "encryptionKey" -}}

@@ -15,13 +15,18 @@ Every Deployment runs the same image and binary and differs only in
 `PROCESS_KINDS`. Replica counts are separate values: `all.replicaCount`,
 `api.replicaCount`, and `jobs.replicaCount`.
 
+`all.replicaCount` and `api.replicaCount` must be 1. Cache invalidation is
+in-process only, so a second serving replica would keep stale authorization and
+schema caches; `values.schema.json` and the templates both reject higher
+values. Several serving replicas become possible once a shared invalidation
+transport exists. `jobs.replicaCount` may be raised.
+
 A `jobs` pod serves only `/livez` and `/readyz`; it has no API routes. In split
 mode, session-revoke retry jobs run in the `jobs` pods, which hold no live
 target-database sessions. They cannot close sessions held by an `api` pod until
 remote execution lands (SQLW-164).
 
-SQLite is accepted only in `mode: all` with `all.replicaCount: 1` and
-`migration.enabled: false`; `values.schema.json` rejects other combinations and
+SQLite is accepted only in `mode: all` with `migration.enabled: false`; `values.schema.json` rejects other combinations and
 the templates fail rendering with the same reason. The process then migrates
 itself on start. Point `database.dsn` at a file on the storage volume.
 
@@ -70,9 +75,8 @@ readiness is `GET /readyz`. A startup probe also uses `/readyz`.
 
 Workspace file content lives under `storage.mountPath/files`. With no
 `storage.existingClaim` the chart mounts an emptyDir, which does not survive a
-restart and is single-pod only. Split mode and any mode with more than one
-serving replica require a ReadWriteMany claim; the chart refuses to render
-otherwise.
+restart and is single-pod only. Split mode requires a ReadWriteMany claim; the
+chart refuses to render otherwise.
 
 ## Shutdown
 

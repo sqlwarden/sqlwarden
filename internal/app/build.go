@@ -75,8 +75,8 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Profile defaults compare against the unexpanded config defaults, so
-	// they must run before Normalize expands home-relative paths.
+	// Profile defaults may introduce home-relative paths, so Normalize runs
+	// again after them.
 	prof.Defaults(&cfg)
 	if err := config.Normalize(&cfg); err != nil {
 		return nil, err
