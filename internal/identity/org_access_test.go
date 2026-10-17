@@ -53,7 +53,7 @@ func TestEnterOrgDenials(t *testing.T) {
 	h := newOrgHarness(t)
 	ctx := context.Background()
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "missing"})), "unknown slug")
-	accesstest.AssertForbidden(t, accesstest.Err(h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "other"})), "non-member")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "other"})), "non-member")
 	accesstest.AssertForbidden(t, accesstest.Err(h.svc.EnterOrg(ctx, account(0), identity.EnterOrgInput{Slug: "acme"})), "anonymous")
 	if _, err := h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "acme", RevocationEnabled: true}); !errors.Is(err, identity.ErrAuthSessionRequired) {
 		t.Fatalf("missing auth session err = %v", err)

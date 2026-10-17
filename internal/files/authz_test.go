@@ -189,11 +189,11 @@ func TestServiceAuthorizesBeforeTouchingStore(t *testing.T) {
 		scope     Scope
 		want      error
 	}{
-		{"wrong org id", requirer, accountPrincipal(5), Scope{OrgID: 2, WorkspaceID: 10, Visibility: valid.Visibility}, ErrForbidden},
+		{"wrong org id", requirer, accountPrincipal(5), Scope{OrgID: 2, WorkspaceID: 10, Visibility: valid.Visibility}, ErrNotFound},
 		{"workspace in another org", requirer, accountPrincipal(5), Scope{OrgID: 1, WorkspaceID: 20, Visibility: valid.Visibility}, ErrNotFound},
 		{"unknown workspace", requirer, accountPrincipal(5), Scope{OrgID: 1, WorkspaceID: 99, Visibility: valid.Visibility}, ErrNotFound},
-		{"non-member account", requirer, accountPrincipal(6), valid, ErrForbidden},
-		{"non-account subject", requirer, access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: 5}}, valid, ErrForbidden},
+		{"non-member account", requirer, accountPrincipal(6), valid, ErrNotFound},
+		{"non-account subject", requirer, access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: 5}}, valid, ErrNotFound},
 		{"nil requirer", nil, accountPrincipal(5), valid, ErrForbidden},
 	}
 

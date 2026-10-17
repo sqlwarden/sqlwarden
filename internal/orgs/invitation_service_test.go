@@ -211,8 +211,8 @@ func TestInvitationManagementRequiresInvitePermission(t *testing.T) {
 	calls := invitationCalls(h)
 	for name, call := range calls {
 		accesstest.AssertForbidden(t, call(account(writerID), testOrg), name+" by writer")
-		accesstest.AssertForbidden(t, call(account(nonMemberID), testOrg), name+" by non-member")
-		accesstest.AssertForbidden(t, call(access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: ownerID}}, testOrg), name+" by service account")
+		accesstest.AssertNotFound(t, call(account(nonMemberID), testOrg), name+" by non-member")
+		accesstest.AssertNotFound(t, call(access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: ownerID}}, testOrg), name+" by service account")
 		accesstest.AssertNotFound(t, call(account(ownerID), missingOrg), name+" on missing org")
 	}
 	if h.invites.writes() != 0 || len(h.mailer.sent) != 0 || len(h.events) != 0 {

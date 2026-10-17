@@ -239,14 +239,3 @@ func requireInstanceAdmin(p access.Principal) error {
 	}
 	return nil
 }
-
-// requireOrg admits org members who hold permission on the organization.
-func (s *Service) requireOrg(ctx context.Context, p access.Principal, orgID int64, permission string) error {
-	if _, err := s.requirer.Org(ctx, p, orgID); err != nil {
-		return err
-	}
-	if !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
-		return access.ErrForbidden
-	}
-	return nil
-}

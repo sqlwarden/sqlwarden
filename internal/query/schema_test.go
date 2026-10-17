@@ -231,7 +231,7 @@ func TestSchemaOperationsDenyBeforeRuntime(t *testing.T) {
 		ref  access.ConnRef
 		want error
 	}{
-		{name: "non-member", p: principal(outsider), ref: connRef(), want: ErrForbidden},
+		{name: "non-member", p: principal(outsider), ref: connRef(), want: ErrNotFound},
 		{name: "org member without connection permission", p: principal(orgOnlyUser), ref: connRef(), want: ErrForbidden},
 		{name: "unknown connection", p: principal(userA), ref: access.ConnRef{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: 404}, want: ErrNotFound},
 		{name: "connection in another workspace", p: principal(userA), ref: access.ConnRef{OrgID: testOrg, WorkspaceID: otherWorkspace, ConnectionID: testConn}, want: ErrNotFound},

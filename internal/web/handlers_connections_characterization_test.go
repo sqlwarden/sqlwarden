@@ -174,7 +174,7 @@ func TestConnectionRoutesCharacterization(t *testing.T) {
 				wantCode   string
 			}{
 				{name: "unauthenticated", path: path, wantStatus: http.StatusUnauthorized, wantCode: apiErrorInvalidAuthenticationToken},
-				{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
+				{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
 				{name: "member without connection permissions", token: fixture.memberToken, path: path, wantStatus: route.wantMemberStatus, wantCode: route.wantMemberErrorCode},
 				{name: "foreign workspace", token: fixture.ownerToken, path: route.path(fixture, fixture.foreignOrg.Slug), wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
 				{name: "allowed", token: fixture.ownerToken, path: path, wantStatus: route.wantAllowedStatus},

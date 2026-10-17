@@ -299,15 +299,22 @@ func TestCanWsMemberLacksAdminPermissions(t *testing.T) {
 	}
 }
 
-// TestCanSpaceOwnerShortCircuits verifies ownerType=="space" always grants permission.
-func TestCanSpaceOwnerShortCircuits(t *testing.T) {
+func TestNonOrgOwnerTypeGrantsNothing(t *testing.T) {
 	e, db := newTestEnforcer(t)
 	orgID, ownerID := seedOrg(t, db, e, "space-sc")
 	ctx := context.Background()
 
-	// Even a made-up permission is granted for ownerType=="space".
-	if !e.Can(ctx, ownerID, orgID, "space", "workspace", 999, "org:transfer_ownership") {
-		t.Error("ownerType=space should short-circuit to true")
+	for _, ownerType := range []string{"space", "account", ""} {
+		if e.Can(ctx, ownerID, orgID, ownerType, "workspace", 999, access.PermWsRead) {
+			t.Errorf("Can with owner type %q granted ws:read", ownerType)
+		}
+		permissions, err := e.EffectivePermissions(ctx, ownerID, orgID, ownerType, "workspace", 999)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(permissions) != 0 {
+			t.Errorf("EffectivePermissions with owner type %q = %v, want none", ownerType, permissions)
+		}
 	}
 }
 

@@ -144,8 +144,8 @@ func (s *Service) requireEnvironment(ctx context.Context, p access.Principal, or
 	if err != nil {
 		return Environment{}, err
 	}
-	if !requirer.Can(ctx, p, orgID, ws.OwnerType, "environment", env.ID, permission) {
-		return Environment{}, ErrForbidden
+	if err := requirer.Authorize(ctx, p, orgID, ws.OwnerType, "environment", env.ID, permission); err != nil {
+		return Environment{}, err
 	}
 	return env, nil
 }

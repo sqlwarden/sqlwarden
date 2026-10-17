@@ -93,7 +93,7 @@ func TestEffectivePermissionsValidation(t *testing.T) {
 func TestEffectivePermissionsRequiresMembershipBeforeResolving(t *testing.T) {
 	h := newWorkspaceHarness(t)
 	ctx := context.Background()
-	accesstest.AssertForbidden(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(nonMemberID), testOrg, rbac.ResourceRef{Type: "team"})), "non-member")
-	accesstest.AssertForbidden(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), otherOrg, rbac.ResourceRef{Type: "workspace", ID: "12"})), "foreign org")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(nonMemberID), testOrg, rbac.ResourceRef{Type: "team"})), "non-member")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), otherOrg, rbac.ResourceRef{Type: "workspace", ID: "12"})), "foreign org")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), missingOrg, rbac.ResourceRef{})), "missing org")
 }

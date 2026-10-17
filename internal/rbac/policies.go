@@ -61,7 +61,7 @@ func ValidSubjectType(subjectType string) bool {
 // ListPolicies returns a page of the organization-level policy bindings.
 // params.OrgID is set from orgID.
 func (s *Service) ListPolicies(ctx context.Context, p access.Principal, orgID int64, params ListPoliciesParams) (response.Paginated[PolicyItem], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return response.Paginated[PolicyItem]{}, err
 	}
 	params.OrgID = orgID
@@ -71,7 +71,7 @@ func (s *Service) ListPolicies(ctx context.Context, p access.Principal, orgID in
 // GetPolicy returns one organization-level binding. Bindings on workspaces and
 // the resources inside them are reported as ErrNotFound.
 func (s *Service) GetPolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (PolicyItem, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return PolicyItem{}, err
 	}
 	binding, err := s.loadOrgBinding(ctx, orgID, bindingID)
@@ -92,7 +92,7 @@ type GrantPolicyInput struct {
 // owner-level permissions requires the caller to hold each of them. Granting
 // an existing binding again succeeds without effect.
 func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, orgID int64, in GrantPolicyInput) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyModify); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return err
 	}
 	fields := map[string]string{}
@@ -142,7 +142,7 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, orgID int
 // a role with owner-level permissions requires the caller to hold each of
 // them, and the organization's last owner binding cannot be revoked.
 func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (Binding, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermPolicyModify); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Binding{}, err
 	}
 	binding, err := s.loadOrgBinding(ctx, orgID, bindingID)
@@ -216,7 +216,7 @@ func (s *Service) holdsPrivilegedChange(ctx context.Context, p access.Principal,
 
 func (s *Service) holdsOrgPermissions(ctx context.Context, p access.Principal, orgID int64, permissions []string) bool {
 	for _, permission := range permissions {
-		if !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
+		if s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission) != nil {
 			return false
 		}
 	}

@@ -211,7 +211,7 @@ func TestFilesForPrincipalDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
 	}
 
 	_, err = svc.FilesForPrincipal(ctx, accountPrincipal(outsider.ID), org.ID, ws.ID)
-	assert.ErrorIs(t, err, access.ErrForbidden)
+	assert.ErrorIs(t, err, access.ErrNotFound)
 
 	_, err = svc.FilesForPrincipal(ctx, accountPrincipal(owner.ID), org.ID, foreign.ID)
 	assert.ErrorIs(t, err, access.ErrNotFound)

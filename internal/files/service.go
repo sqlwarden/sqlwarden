@@ -64,12 +64,6 @@ func IsMoveCycle(err error) bool {
 	return errors.Is(err, ErrMoveCycle) || errors.Is(err, database.ErrWorkspaceFileMoveCycle)
 }
 
-// Enforcer is the permission check used for shared workspace-file operations.
-// access.PolicyEvaluator satisfies it so edition deny decorators apply.
-type Enforcer interface {
-	Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool
-}
-
 // Config controls logical workspace-file storage behavior. The byte backend is
 // still selected by the injected filestore.Store.
 type Config struct {
@@ -119,6 +113,7 @@ type Scope struct {
 // treeScope is a Scope after the organization and workspace were resolved and
 // authorized for the acting account.
 type treeScope struct {
+	Principal  access.Principal
 	AccountID  int64
 	OrgID      int64
 	OrgSlug    string
@@ -173,7 +168,6 @@ type BrowserResult struct {
 type Deps struct {
 	DB       Store
 	Stores   StoreResolver
-	Enforcer Enforcer
 	Requirer *access.Requirer
 	Audit    audit.Writer
 	Logger   *slog.Logger
@@ -184,7 +178,6 @@ type Deps struct {
 type Service struct {
 	db       Store
 	stores   StoreResolver
-	enforcer Enforcer
 	requirer *access.Requirer
 	audit    audit.Writer
 	logger   *slog.Logger
@@ -192,14 +185,13 @@ type Service struct {
 	locks    *sync.Map
 }
 
-// New creates a workspace-file service over a database, byte store, and RBAC
-// enforcer. locks may be shared across service instances for process-local
+// New creates a workspace-file service over a database, byte store, and
+// Requirer. locks may be shared across service instances for process-local
 // serialization.
-func New(db Store, store filestore.Store, enforcer Enforcer, requirer *access.Requirer, config Config, locks *sync.Map) *Service {
+func New(db Store, store filestore.Store, requirer *access.Requirer, config Config, locks *sync.Map) *Service {
 	return NewService(Deps{
 		DB:       db,
 		Stores:   singleStoreResolver{backendID: config.ActiveStorageBackendID, store: store},
-		Enforcer: enforcer,
 		Requirer: requirer,
 	}, config, locks)
 }
@@ -216,7 +208,6 @@ func NewService(deps Deps, config Config, locks *sync.Map) *Service {
 	return &Service{
 		db:       deps.DB,
 		stores:   deps.Stores,
-		enforcer: deps.Enforcer,
 		requirer: deps.Requirer,
 		audit:    deps.Audit,
 		logger:   deps.Logger,
@@ -237,6 +228,7 @@ func (s *Service) resolve(ctx context.Context, p access.Principal, scope Scope) 
 		return treeScope{}, err
 	}
 	tree := treeScope{
+		Principal: p,
 		AccountID: p.Subject.ID,
 		OrgID:     scope.OrgID,
 		Workspace: database.Workspace{
@@ -858,8 +850,8 @@ func (s *Service) authorizeTree(ctx context.Context, scope treeScope, permission
 		ownerID := scope.AccountID
 		return &ownerID, nil
 	case database.FileVisibilityShared:
-		if s.enforcer == nil || !s.enforcer.Can(ctx, scope.AccountID, scope.OrgID, scope.Workspace.OwnerType, "workspace", scope.Workspace.ID, permission) {
-			return nil, ErrForbidden
+		if err := s.requirer.Authorize(ctx, scope.Principal, scope.OrgID, scope.Workspace.OwnerType, "workspace", scope.Workspace.ID, permission); err != nil {
+			return nil, err
 		}
 		return nil, nil
 	default:

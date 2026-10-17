@@ -2,7 +2,6 @@ package rbac
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 
@@ -42,7 +41,7 @@ func (e *ResourceRejectedError) Unwrap() error { return ErrNotFound }
 // their own permissions; a resource outside the organization is reported as a
 // ResourceRejectedError.
 func (s *Service) EffectivePermissions(ctx context.Context, p access.Principal, orgID int64, ref ResourceRef) (EffectivePermissions, error) {
-	if err := s.requireOrg(ctx, p, orgID, ""); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, ""); err != nil {
 		return EffectivePermissions{}, err
 	}
 	resourceType := strings.TrimSpace(ref.Type)
@@ -53,10 +52,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, p access.Principal, 
 	if err != nil {
 		return EffectivePermissions{}, err
 	}
-	if s.policy == nil {
-		return EffectivePermissions{}, errors.New("rbac: policy evaluator is required for effective permissions")
-	}
-	permissions, err := s.policy.EffectivePermissions(ctx, p.Subject.ID, orgID, "org", resourceType, resourceID)
+	permissions, err := s.requirer.EffectivePermissions(ctx, p, orgID, "org", resourceType, resourceID)
 	if err != nil {
 		return EffectivePermissions{}, err
 	}

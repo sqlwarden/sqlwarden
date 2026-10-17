@@ -212,7 +212,7 @@ func TestOrgSettingsMethodsDenyBeforeStore(t *testing.T) {
 		want    error
 		allowed map[string]bool
 	}{
-		{name: "non-member", p: account(nonMemberID), orgID: testOrg, want: access.ErrForbidden},
+		{name: "non-member", p: account(nonMemberID), orgID: testOrg, want: access.ErrNotFound},
 		{name: "foreign org", p: account(writerID), orgID: foreignOrg, want: access.ErrNotFound},
 		{name: "reader writes", p: account(readerID), orgID: testOrg, want: access.ErrForbidden, allowed: map[string]bool{"GetOrg": true}},
 	}

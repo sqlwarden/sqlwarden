@@ -26,7 +26,7 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/jobs` also owns the `Supervisor` (job runner lifecycle), `Scheduler` (recurring enqueues such as the file reap), and unique per-process worker ids. `internal/settings.Watcher` applies instance setting changes in every serving process.
 - `internal/settings`, `internal/orgs`, `internal/rbac`, `internal/identity`, `internal/keyrotation`, `internal/catalog`, `internal/query`, `internal/files`, `internal/exportjob`, and `internal/jobs` are authorization services. Exported `Service` methods take `context.Context` and `access.Principal`, with reasoned exemptions in `internal/architecture/authz_contract_test.go`. The auth chain sets `Principal.InstanceAdmin` per request. `rotate-keys` authorizes through `keyrotation.OperatorPrincipal()`.
 - `internal/database` stores SQLWarden metadata through Bun against SQLite/PostgreSQL.
-- `internal/access` owns the RBAC enforcer and `Requirer` (`Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, `ResolveConnection`, and the resolve-free `Can`), shared `ErrForbidden`/`ErrNotFound`, and the `CredentialJob` principal kind.
+- `internal/access` owns the RBAC enforcer and `Requirer` (`Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, `ResolveConnection`, `OrgPermission`, and the resolve-free `Authorize`, `Can`, and `EffectivePermissions`), the `DenialRecorder` port, shared `ErrForbidden`/`ErrNotFound`, and the `CredentialJob` principal kind.
 - `internal/execution` owns live target database sessions behind the `Runtime` interfaces; handlers never touch `internal/connection`, which is internal to execution (and `internal/credentials`).
 - `internal/credentials` owns connection secret values behind the `Provider`, `Writer`, `Sealer`, and `RevealPolicy` ports; `EncryptedColumnProvider` is the only built-in provider and `credentialstest` is its contract suite. Nothing else reads secret values; editions wrap the provider through `edition.CredentialDecorator`.
 - `internal/catalog` owns connections (validation against the engine `ConnectionSpec`, secret writes, reveal), workspaces, environments, and workspace members and teams.
@@ -142,6 +142,8 @@ Configuration uses spf13/viper through `internal/config`.
 - Discovery queries must defensively ignore invalid role/resource scope combinations.
 - Role bindings with an `expires_at` at or before the current time grant nothing. Expiry is evaluated at check time, not when the policy is cached.
 - Services authorize through the composed `access.PolicyEvaluator`. Edition policy decorators may deny but never grant.
+- Org outsiders, non-account subjects, and credentials bound to another org get `ErrNotFound` (404); org members without the permission get `ErrForbidden` (403).
+- The `Requirer` intersects RBAC with the principal's `Ceiling` and `OrgBinding` and records every denial (except through `Can`) to its `DenialRecorder`, which writes `access.denied` audit events. Use `Authorize` to refuse an operation; use `Can` only to branch.
 
 ## Editions
 

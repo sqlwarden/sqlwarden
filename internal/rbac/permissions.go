@@ -20,7 +20,7 @@ type PermissionCatalog struct {
 
 // ListPermissions returns the permission catalog to any organization member.
 func (s *Service) ListPermissions(ctx context.Context, p access.Principal, orgID int64) (PermissionCatalog, error) {
-	if err := s.requireOrg(ctx, p, orgID, ""); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, ""); err != nil {
 		return PermissionCatalog{}, err
 	}
 	return PermissionCatalog{

@@ -44,7 +44,7 @@ func TestExportRoutesCharacterization(t *testing.T) {
 				wantCode   string
 			}{
 				{name: "unauthenticated", baseURL: fixture.targetURL, wantStatus: http.StatusUnauthorized, wantCode: apiErrorInvalidAuthenticationToken},
-				{name: "non-member", token: fixture.nonMemberToken, baseURL: fixture.targetURL, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
+				{name: "non-member", token: fixture.nonMemberToken, baseURL: fixture.targetURL, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
 				{name: "org member without workspace access", token: fixture.memberToken, baseURL: fixture.targetURL, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
 				{name: "permission on different connection", token: fixture.differentConnToken, baseURL: fixture.targetURL, sessionID: fixture.differentConnSessionID, wantStatus: http.StatusForbidden, wantCode: apiErrorNotPermitted},
 				{name: "connection from another workspace", token: fixture.ownerToken, baseURL: fixture.foreignConnectionURL, sessionID: fixture.ownerSessionID, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},

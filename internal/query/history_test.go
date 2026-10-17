@@ -204,7 +204,7 @@ func TestHistoryDeniesBeforeStoreAccess(t *testing.T) {
 		ref  access.ConnRef
 		want error
 	}{
-		{"non-member", principal(outsider), connRef(), ErrForbidden},
+		{"non-member", principal(outsider), connRef(), ErrNotFound},
 		{"org member without workspace access", principal(orgOnlyUser), connRef(), ErrForbidden},
 		{"unknown connection", principal(userA), access.ConnRef{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: 404}, ErrNotFound},
 		{"connection in another workspace", principal(userA), access.ConnRef{OrgID: testOrg, WorkspaceID: 11, ConnectionID: testConn}, ErrNotFound},
@@ -235,7 +235,7 @@ func TestListWorkspaceHistoryDenies(t *testing.T) {
 		ws   int64
 		want error
 	}{
-		{"non-member", principal(outsider), testWorkspace, ErrForbidden},
+		{"non-member", principal(outsider), testWorkspace, ErrNotFound},
 		{"org member without workspace access", principal(orgOnlyUser), testWorkspace, ErrForbidden},
 		{"member of a different workspace only", principal(userA), 11, ErrForbidden},
 		{"unknown workspace", principal(userA), 404, ErrNotFound},

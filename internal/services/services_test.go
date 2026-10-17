@@ -206,7 +206,7 @@ func TestBuildWiresRequirerOverDatabaseDirectory(t *testing.T) {
 	assert.Equal(t, got.Slug, "acme")
 
 	_, err = infra.Requirer.Org(ctx, accountPrincipal(outsider.ID), org.ID)
-	assert.ErrorIs(t, err, access.ErrForbidden)
+	assert.ErrorIs(t, err, access.ErrNotFound)
 }
 
 func TestBuildPassesPolicyToRequirer(t *testing.T) {

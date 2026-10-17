@@ -21,9 +21,6 @@ const (
 type Deps struct {
 	Store    Store
 	Requirer *access.Requirer
-	// Policy resolves effective permissions. It must be the evaluator the
-	// Requirer authorizes with, so reported and enforced permissions agree.
-	Policy access.PolicyEvaluator
 	// Audit defaults to audit.Discard and Logger to a discarding logger.
 	Audit  audit.Writer
 	Logger *slog.Logger
@@ -34,7 +31,6 @@ type Deps struct {
 type Service struct {
 	store    Store
 	requirer *access.Requirer
-	policy   access.PolicyEvaluator
 	audit    audit.Writer
 	logger   *slog.Logger
 }
@@ -49,22 +45,9 @@ func New(deps Deps) *Service {
 	return &Service{
 		store:    deps.Store,
 		requirer: deps.Requirer,
-		policy:   deps.Policy,
 		audit:    deps.Audit,
 		logger:   deps.Logger,
 	}
-}
-
-// requireOrg admits org members who hold permission on the organization. An
-// empty permission requires membership only.
-func (s *Service) requireOrg(ctx context.Context, p access.Principal, orgID int64, permission string) error {
-	if _, err := s.requirer.Org(ctx, p, orgID); err != nil {
-		return err
-	}
-	if permission != "" && !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
-		return ErrForbidden
-	}
-	return nil
 }
 
 // requireWorkspace admits org members when the workspace belongs to the

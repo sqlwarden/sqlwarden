@@ -186,8 +186,8 @@ func TestRevealableFalseForMissingPermissionAndReferenceSource(t *testing.T) {
 func TestRevealSecretRejectsNonAccountSubject(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
 	principal.Subject.Kind = access.SubjectKind("service")
-	if _, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("RevealSecret error = %v, want ErrForbidden", err)
+	if _, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("RevealSecret error = %v, want ErrNotFound", err)
 	}
 	if provider.revealCalls != 0 || len(recorder.events) != 0 {
 		t.Fatal("denied reveal had side effects")

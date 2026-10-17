@@ -1,0 +1,33 @@
+package access
+
+import "context"
+
+// Reason codes a Denial carries. They are stable so audit queries can rely on
+// them.
+const (
+	DenyReasonSubjectKind        = "subject_kind_not_allowed"
+	DenyReasonOrgBinding         = "org_binding_mismatch"
+	DenyReasonNotOrgMember       = "not_org_member"
+	DenyReasonNotWorkspaceMember = "not_workspace_member"
+	DenyReasonCeiling            = "credential_ceiling"
+	DenyReasonMissingPermission  = "missing_permission"
+)
+
+// Denial describes one refused authorization decision. Permission is empty
+// for a membership denial and comma-joined when any of several permissions
+// would have been enough.
+type Denial struct {
+	Principal    Principal
+	OrgID        int64
+	ResourceType string
+	ResourceID   int64
+	Permission   string
+	Reason       string
+}
+
+// DenialRecorder receives every denial a Requirer decides. Recording is
+// best-effort: it cannot change the decision, so implementations report their
+// own failures instead of returning them.
+type DenialRecorder interface {
+	RecordDenial(ctx context.Context, d Denial)
+}

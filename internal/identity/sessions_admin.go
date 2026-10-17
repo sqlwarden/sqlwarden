@@ -50,7 +50,7 @@ func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal
 // ListOrgMemberAccessSessions lists a member's access sessions for the
 // organization to a caller holding org:write on it.
 func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Principal, orgID, accountID int64, page Page) (response.Paginated[database.OrgAccessSession], error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return response.Paginated[database.OrgAccessSession]{}, err
 	}
 	member, err := s.store.IsOrgMember(ctx, orgID, accountID)
@@ -67,7 +67,7 @@ func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Prin
 // the organization. It requires org:write; a session of another account or
 // organization is reported as not found.
 func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Principal, orgID, accountID int64, sessionID string) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
 	session, found, err := s.store.GetOrgAccessSessionByID(ctx, strings.TrimSpace(sessionID), orgID, accountID)
@@ -90,17 +90,6 @@ func requireInstanceAdmin(p access.Principal) error {
 		return err
 	}
 	if !p.InstanceAdmin {
-		return ErrForbidden
-	}
-	return nil
-}
-
-// requireOrg admits org members who hold permission on the organization.
-func (s *Service) requireOrg(ctx context.Context, p access.Principal, orgID int64, permission string) error {
-	if _, err := s.requirer.Org(ctx, p, orgID); err != nil {
-		return err
-	}
-	if !s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
 		return ErrForbidden
 	}
 	return nil

@@ -349,7 +349,7 @@ func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (
 // GetOrg returns an organization's runtime settings to a member holding
 // org:read.
 func (s *Service) GetOrg(ctx context.Context, p access.Principal, orgID int64) (OrgView, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgRead); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return OrgView{}, err
 	}
 	overrides, _, err := s.store.GetOrganizationRuntimeSettings(ctx, orgID)
@@ -370,7 +370,7 @@ func (s *Service) GetOrg(ctx context.Context, p access.Principal, orgID int64) (
 // UpdateOrg validates and stores a member's override changes. The member must
 // hold org:write.
 func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, orgID int64, in UpdateOrgInput) (OrgUpdate, error) {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return OrgUpdate{}, err
 	}
 	var v validator.Validator
@@ -439,7 +439,7 @@ func applyPatch[T any](dst **T, patch Patch[T]) {
 // organization, typically after its history mode stopped being backend. The
 // member must hold org:write.
 func (s *Service) PurgeOrgHistory(ctx context.Context, p access.Principal, orgID int64) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
 	return s.store.ClearQueryHistoryForOrg(ctx, orgID)
@@ -448,7 +448,7 @@ func (s *Service) PurgeOrgHistory(ctx context.Context, p access.Principal, orgID
 // PurgeOrgFavorites deletes every backend-stored query favorite of the
 // organization. The member must hold org:write.
 func (s *Service) PurgeOrgFavorites(ctx context.Context, p access.Principal, orgID int64) error {
-	if err := s.requireOrg(ctx, p, orgID, access.PermOrgWrite); err != nil {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
 	return s.store.ClearQueryFavoritesForOrg(ctx, orgID)

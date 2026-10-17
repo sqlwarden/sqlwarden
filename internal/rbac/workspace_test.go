@@ -144,8 +144,8 @@ func TestWorkspaceDenyMatrix(t *testing.T) {
 	for _, tc := range workspaceCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
-			accesstest.AssertForbidden(t, tc.call(h, account(nonMemberID), testOrg, testWS), "non-member")
-			accesstest.AssertForbidden(t, tc.call(h, account(actorID), otherOrg, foreignWS), "foreign org")
+			accesstest.AssertNotFound(t, tc.call(h, account(nonMemberID), testOrg, testWS), "non-member")
+			accesstest.AssertNotFound(t, tc.call(h, account(actorID), otherOrg, foreignWS), "foreign org")
 			accesstest.AssertNotFound(t, tc.call(h, account(actorID), testOrg, missingWS), "missing workspace")
 			accesstest.AssertNotFound(t, tc.call(h, account(actorID), testOrg, foreignWS), "workspace of another org")
 			accesstest.AssertNotFound(t, tc.call(h, account(actorID), testOrg, personalWS), "personal workspace")

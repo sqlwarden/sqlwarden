@@ -329,14 +329,14 @@ func orgCalls(h *harness) map[string]func(access.Principal, int64) error {
 
 func TestOrgMethodsDenyNonMembers(t *testing.T) {
 	for name, call := range orgCalls(newHarness(t)) {
-		accesstest.AssertForbidden(t, call(account(nonMemberID), testOrg), name)
+		accesstest.AssertNotFound(t, call(account(nonMemberID), testOrg), name)
 	}
 }
 
 func TestOrgMethodsDenyNonAccountPrincipals(t *testing.T) {
 	p := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: ownerID}}
 	for name, call := range orgCalls(newHarness(t)) {
-		accesstest.AssertForbidden(t, call(p, testOrg), name)
+		accesstest.AssertNotFound(t, call(p, testOrg), name)
 	}
 }
 

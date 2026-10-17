@@ -947,8 +947,8 @@ func (s *Service) authorizeCreate(ctx context.Context, p access.Principal, orgID
 		}
 		resourceType, resourceID = "environment", *environmentID
 	}
-	if s.deps.Policy == nil || !s.deps.Policy.Can(ctx, p.Subject.ID, orgID, ws.OwnerType, resourceType, resourceID, access.PermConnCreate) {
-		return access.Workspace{}, ErrForbidden
+	if err := s.requirer().Authorize(ctx, p, orgID, ws.OwnerType, resourceType, resourceID, access.PermConnCreate); err != nil {
+		return access.Workspace{}, err
 	}
 	return ws, nil
 }

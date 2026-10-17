@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -85,6 +86,12 @@ type RequestAttributes struct {
 // ScopeSet limits the permissions available to a principal.
 type ScopeSet struct {
 	Permissions []string
+}
+
+// Allows reports whether the scope set admits permission. A nil set imposes
+// no limit; an empty set admits nothing.
+func (s *ScopeSet) Allows(permission string) bool {
+	return s == nil || slices.Contains(s.Permissions, permission)
 }
 
 // Principal is the authenticated identity and its request context.

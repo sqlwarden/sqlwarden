@@ -15,7 +15,7 @@ func TestFavoritesDenyBeforeStoreAccess(t *testing.T) {
 		ws   int64
 		want error
 	}{
-		{"non-member", outsider, testWorkspace, ErrForbidden},
+		{"non-member", outsider, testWorkspace, ErrNotFound},
 		{"org member without workspace access", orgOnlyUser, testWorkspace, ErrForbidden},
 		{"unknown workspace", userA, 404, ErrNotFound},
 	}

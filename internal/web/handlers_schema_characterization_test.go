@@ -130,7 +130,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 				check(t, run("", url, fixture.ownerSessionID, route.body, false), expectInvalidToken)
 			})
 			t.Run("non-member of org", func(t *testing.T) {
-				check(t, run(fixture.nonMemberToken, url, fixture.ownerSessionID, route.body, false), expectNotPermitted)
+				check(t, run(fixture.nonMemberToken, url, fixture.ownerSessionID, route.body, false), expectNotFound)
 			})
 			t.Run("org member without workspace access", func(t *testing.T) {
 				check(t, run(fixture.memberToken, url, fixture.ownerSessionID, route.body, false), expectNotPermitted)

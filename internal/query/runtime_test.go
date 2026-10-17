@@ -313,7 +313,7 @@ func TestRuntimeOperationsDenyBeforeRuntime(t *testing.T) {
 		// connection.
 		gatedOnly bool
 	}{
-		{name: "non-member", p: principal(outsider), ref: connRef(), want: ErrForbidden},
+		{name: "non-member", p: principal(outsider), ref: connRef(), want: ErrNotFound},
 		{name: "unknown connection", p: principal(userA), ref: access.ConnRef{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: 404}, want: ErrNotFound},
 		{name: "connection in another workspace", p: principal(userA), ref: foreignConn, want: ErrNotFound},
 		{name: "org member without connection permission", p: principal(orgOnlyUser), ref: connRef(), want: ErrForbidden, gatedOnly: true},
@@ -640,10 +640,10 @@ func TestListWorkspaceSessions(t *testing.T) {
 		t.Fatalf("sessions = %+v, err = %v, want every session in the workspace", all, err)
 	}
 	h = newRuntimeHarness()
-	for _, account := range []int64{outsider, orgOnlyUser} {
-		_, err := h.svc.ListWorkspaceSessions(ctx, principal(account), testOrg, testWorkspace)
-		accesstest.AssertForbidden(t, err, "list sessions by "+strconv.FormatInt(account, 10))
-	}
+	_, err = h.svc.ListWorkspaceSessions(ctx, principal(outsider), testOrg, testWorkspace)
+	accesstest.AssertNotFound(t, err, "list sessions by "+strconv.FormatInt(outsider, 10))
+	_, err = h.svc.ListWorkspaceSessions(ctx, principal(orgOnlyUser), testOrg, testWorkspace)
+	accesstest.AssertForbidden(t, err, "list sessions by "+strconv.FormatInt(orgOnlyUser, 10))
 	_, err = h.svc.ListWorkspaceSessions(ctx, principal(userA), testOrg, 404)
 	accesstest.AssertNotFound(t, err, "list sessions in unknown workspace")
 	if h.runtime.calls != 0 {
@@ -681,8 +681,8 @@ func TestRevokeSessionOwnership(t *testing.T) {
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.RevokeSession(ctx, principal(outsider), testOrg, testWorkspace, string(ownerSID)); !errors.Is(err, ErrForbidden) || h.runtime.calls != 0 {
-		t.Fatalf("err = %v, runtime calls = %d, want ErrForbidden before the runtime", err, h.runtime.calls)
+	if _, err := h.svc.RevokeSession(ctx, principal(outsider), testOrg, testWorkspace, string(ownerSID)); !errors.Is(err, ErrNotFound) || h.runtime.calls != 0 {
+		t.Fatalf("err = %v, runtime calls = %d, want ErrNotFound before the runtime", err, h.runtime.calls)
 	}
 
 	h = newRuntimeHarness()

@@ -138,7 +138,7 @@ func teamCalls(h *harness, slug string) map[string]func(access.Principal, int64)
 func TestTeamMethodsDenyNonMembers(t *testing.T) {
 	h := newHarness(t)
 	for name, call := range teamCalls(h, "core") {
-		accesstest.AssertForbidden(t, call(account(nonMemberID), testOrg), name)
+		accesstest.AssertNotFound(t, call(account(nonMemberID), testOrg), name)
 	}
 	if h.teams.writes() != 0 {
 		t.Fatal("a denied team call changed the store")
@@ -148,7 +148,7 @@ func TestTeamMethodsDenyNonMembers(t *testing.T) {
 func TestTeamMethodsDenyNonAccountPrincipals(t *testing.T) {
 	p := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectServiceAccount, ID: ownerID}}
 	for name, call := range teamCalls(newHarness(t), "core") {
-		accesstest.AssertForbidden(t, call(p, testOrg), name)
+		accesstest.AssertNotFound(t, call(p, testOrg), name)
 	}
 }
 
