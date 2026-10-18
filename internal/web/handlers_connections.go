@@ -233,7 +233,8 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ref := connectionRef(r)
-	revoked, err := app.catalogService().Update(r.Context(), principal, ref, catalog.UpdateInput{
+	revoked, err := app.catalogService().Update(r.Context(), principal, catalog.UpdateInput{
+		Ref:                  ref,
 		Name:                 input.Name,
 		Params:               input.Params,
 		TLSConfig:            input.TLSConfig,
@@ -341,7 +342,7 @@ func (app *application) revealConnectionSecret(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	value, err := app.catalogService().RevealSecret(r.Context(), principal, connectionRef(r), credentials.SecretName(chi.URLParam(r, "name")))
+	value, err := app.catalogService().RevealSecret(r.Context(), principal, catalog.RevealSecretInput{Ref: connectionRef(r), Name: credentials.SecretName(chi.URLParam(r, "name"))})
 	if errors.Is(err, catalog.ErrForbidden) {
 		app.logWarn(r, "connection secret reveal denied", slog.String("reason", "forbidden"))
 	}
@@ -430,7 +431,7 @@ func (app *application) listActiveSessions(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	sessions, err := app.queryService().ListWorkspaceSessions(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID)
+	sessions, err := app.queryService().ListWorkspaceSessions(r.Context(), principal, queryapp.ListWorkspaceSessionsInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -479,7 +480,7 @@ func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	if err := app.queryService().Disconnect(r.Context(), principal, connectionRef(r), sessionID); err != nil {
+	if err := app.queryService().Disconnect(r.Context(), principal, queryapp.DisconnectInput{Ref: connectionRef(r), ID: sessionID}); err != nil {
 		app.queryError(w, r, err)
 		return
 	}
@@ -500,7 +501,7 @@ func (app *application) cancelDatabaseStatement(w http.ResponseWriter, r *http.R
 		app.badRequest(w, r, errors.New("X-Warden-Session header is required"))
 		return
 	}
-	if err := app.queryService().CancelStatement(r.Context(), principal, connectionRef(r), sessionID); err != nil {
+	if err := app.queryService().CancelStatement(r.Context(), principal, queryapp.CancelStatementInput{Ref: connectionRef(r), ID: sessionID}); err != nil {
 		app.queryError(w, r, err)
 		return
 	}
@@ -519,7 +520,7 @@ func (app *application) revokeWorkspaceDatabaseSession(w http.ResponseWriter, r 
 		app.notFound(w, r)
 		return
 	}
-	session, err := app.queryService().RevokeSession(r.Context(), principal, ids.OrgID, ids.WorkspaceID, sessionID)
+	session, err := app.queryService().RevokeSession(r.Context(), principal, queryapp.RevokeSessionInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, SessionID: sessionID})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -548,7 +549,8 @@ func (app *application) executeQuery(w http.ResponseWriter, r *http.Request) {
 		app.badRequest(w, r, err)
 		return
 	}
-	out, err := app.queryService().Execute(r.Context(), principal, connectionRef(r), queryapp.ExecuteInput{
+	out, err := app.queryService().Execute(r.Context(), principal, queryapp.ExecuteInput{
+		Ref:           connectionRef(r),
 		SessionID:     requestSessionID(r),
 		SQL:           input.SQL,
 		Explain:       input.Explain,

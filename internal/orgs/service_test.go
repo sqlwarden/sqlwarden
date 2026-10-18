@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -116,8 +116,8 @@ func (s *fakeStore) IsOrgMember(_ context.Context, orgID, accountID int64) (bool
 	return orgID == testOrg && s.members[accountID], nil
 }
 
-func (s *fakeStore) ListOrgMembersPage(_ context.Context, params database.ListOrgMembersParams) (response.Paginated[database.OrgMemberListItem], error) {
-	return response.Paginated[database.OrgMemberListItem]{Items: []database.OrgMemberListItem{{OrgID: params.OrgID}}}, nil
+func (s *fakeStore) ListOrgMembersPage(_ context.Context, params database.ListOrgMembersParams) (pagination.Page[database.OrgMemberListItem], error) {
+	return pagination.Page[database.OrgMemberListItem]{Items: []database.OrgMemberListItem{{OrgID: params.OrgID}}}, nil
 }
 
 func (s *fakeStore) GetOrgMember(_ context.Context, orgID, accountID int64) (database.OrgMemberListItem, bool, error) {
@@ -127,8 +127,8 @@ func (s *fakeStore) GetOrgMember(_ context.Context, orgID, accountID int64) (dat
 	return database.OrgMemberListItem{OrgID: orgID, AccountID: accountID}, true, nil
 }
 
-func (s *fakeStore) ListAccountTeamsPage(_ context.Context, params database.ListTeamsParams, _ int64) (response.Paginated[database.Team], error) {
-	return response.Paginated[database.Team]{Items: []database.Team{{OrgID: params.OrgID}}}, nil
+func (s *fakeStore) ListAccountTeamsPage(_ context.Context, params database.ListTeamsParams, _ int64) (pagination.Page[database.Team], error) {
+	return pagination.Page[database.Team]{Items: []database.Team{{OrgID: params.OrgID}}}, nil
 }
 
 func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, revokedBy *int64, _ string) error {
@@ -319,26 +319,31 @@ func ptr[T any](v T) *T { return &v }
 func orgCalls(h *harness) map[string]func(access.Principal, int64) error {
 	ctx := context.Background()
 	return map[string]func(access.Principal, int64) error{
-		"Get": func(p access.Principal, org int64) error { return accesstest.Err(h.svc.Get(ctx, p, org)) },
-		"Update": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.Update(ctx, p, org, orgs.UpdateOrgInput{Name: ptr("New")}))
+		"Get": func(p access.Principal, org int64) error {
+			return accesstest.Err(h.svc.Get(ctx, p, orgs.GetInput{OrgID: org}))
 		},
-		"Delete": func(p access.Principal, org int64) error { _, err := h.svc.Delete(ctx, p, org); return err },
+		"Update": func(p access.Principal, org int64) error {
+			return accesstest.Err(h.svc.Update(ctx, p, orgs.UpdateInput{OrgID: org, UpdateOrgInput: orgs.UpdateOrgInput{Name: ptr("New")}}))
+		},
+		"Delete": func(p access.Principal, org int64) error {
+			_, err := h.svc.Delete(ctx, p, orgs.DeleteInput{OrgID: org})
+			return err
+		},
 		"ListMembers": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ListMembers(ctx, p, org, database.ListOrgMembersParams{}))
+			return accesstest.Err(h.svc.ListMembers(ctx, p, orgs.ListMembersInput{OrgID: org, Params: database.ListOrgMembersParams{}}))
 		},
 		"GetMember": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.GetMember(ctx, p, org, readerID))
+			return accesstest.Err(h.svc.GetMember(ctx, p, orgs.GetMemberInput{OrgID: org, AccountID: readerID}))
 		},
 		"ListMemberTeams": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ListMemberTeams(ctx, p, org, readerID, database.ListTeamsParams{}))
+			return accesstest.Err(h.svc.ListMemberTeams(ctx, p, orgs.ListMemberTeamsInput{OrgID: org, AccountID: readerID, Params: database.ListTeamsParams{}}))
 		},
 		"RemoveMember": func(p access.Principal, org int64) error {
-			_, err := h.svc.RemoveMember(ctx, p, org, readerID)
+			_, err := h.svc.RemoveMember(ctx, p, orgs.RemoveMemberInput{OrgID: org, AccountID: readerID})
 			return err
 		},
 		"UpdateMemberRole": func(p access.Principal, org int64) error {
-			return h.svc.UpdateMemberRole(ctx, p, org, readerID, access.BuiltinOrgAdminRole)
+			return h.svc.UpdateMemberRole(ctx, p, orgs.UpdateMemberRoleInput{OrgID: org, AccountID: readerID, Role: access.BuiltinOrgAdminRole})
 		},
 	}
 }
@@ -488,11 +493,11 @@ func TestUpdateValidation(t *testing.T) {
 	h := newHarness(t)
 	var v *orgs.ValidationError
 
-	_, err := h.svc.Update(ctx, account(writerID), testOrg, orgs.UpdateOrgInput{})
+	_, err := h.svc.Update(ctx, account(writerID), orgs.UpdateInput{OrgID: testOrg, UpdateOrgInput: orgs.UpdateOrgInput{}})
 	if !errors.As(err, &v) || v.Fields["request"] != "At least one setting is required." {
 		t.Fatalf("empty update = %v", err)
 	}
-	_, err = h.svc.Update(ctx, account(writerID), testOrg, orgs.UpdateOrgInput{Name: ptr("  ")})
+	_, err = h.svc.Update(ctx, account(writerID), orgs.UpdateInput{OrgID: testOrg, UpdateOrgInput: orgs.UpdateOrgInput{Name: ptr("  ")}})
 	if !errors.As(err, &v) || v.Fields["name"] != "Name must not be empty." {
 		t.Fatalf("blank name = %v", err)
 	}
@@ -507,7 +512,7 @@ func TestUpdateDisablingSnapshotsPurgesSchemaCaches(t *testing.T) {
 	var observed []int64
 	h.svc.OnSchemaCachePurged(func(id int64) { observed = append(observed, id) })
 
-	if _, err := h.svc.Update(ctx, account(writerID), testOrg, orgs.UpdateOrgInput{SchemaSnapshotsEnabled: ptr(false)}); err != nil {
+	if _, err := h.svc.Update(ctx, account(writerID), orgs.UpdateInput{OrgID: testOrg, UpdateOrgInput: orgs.UpdateOrgInput{SchemaSnapshotsEnabled: ptr(false)}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.purged) != 2 || len(observed) != 2 {
@@ -517,7 +522,7 @@ func TestUpdateDisablingSnapshotsPurgesSchemaCaches(t *testing.T) {
 		t.Fatalf("audit = %v", got)
 	}
 
-	if _, err := h.svc.Update(ctx, account(writerID), testOrg, orgs.UpdateOrgInput{SchemaSnapshotsEnabled: ptr(false)}); err != nil {
+	if _, err := h.svc.Update(ctx, account(writerID), orgs.UpdateInput{OrgID: testOrg, UpdateOrgInput: orgs.UpdateOrgInput{SchemaSnapshotsEnabled: ptr(false)}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.purged) != 2 {
@@ -527,7 +532,7 @@ func TestUpdateDisablingSnapshotsPurgesSchemaCaches(t *testing.T) {
 
 func TestDeleteInvalidatesPolicyAndAudits(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
+	if _, err := h.svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.deleted) != 1 || len(h.cache.orgs) != 1 {
@@ -540,7 +545,7 @@ func TestDeleteInvalidatesPolicyAndAudits(t *testing.T) {
 
 func TestDeleteRevokesSessionsOnEveryOrgConnection(t *testing.T) {
 	h := newHarness(t)
-	status, err := h.svc.Delete(context.Background(), account(ownerID), testOrg)
+	status, err := h.svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +560,7 @@ func TestDeleteRevokesSessionsOnEveryOrgConnection(t *testing.T) {
 func TestDeleteReportsPendingRevocation(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.pending = true
-	status, err := h.svc.Delete(context.Background(), account(ownerID), testOrg)
+	status, err := h.svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +574,7 @@ func TestDeleteReportsPendingRevocation(t *testing.T) {
 
 func TestDeleteDeniedRevokesNothing(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.Delete(context.Background(), account(readerID), testOrg); err == nil {
+	if _, err := h.svc.Delete(context.Background(), account(readerID), orgs.DeleteInput{OrgID: testOrg}); err == nil {
 		t.Fatal("expected a denial")
 	}
 	if len(h.revoker.connectionCalls) != 0 {
@@ -584,7 +589,7 @@ func TestAuditFailureDoesNotFailTheChange(t *testing.T) {
 		Requirer: access.NewRequirer(fakeDirectory{store: store}, fakePolicy{}),
 		Audit:    audit.WriterFunc(func(context.Context, audit.Event) error { return errors.New("audit down") }),
 	})
-	if _, err := svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
+	if _, err := svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg}); err != nil {
 		t.Fatalf("Delete with failing audit: %v", err)
 	}
 }

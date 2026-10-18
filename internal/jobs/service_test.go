@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 const (
@@ -68,10 +68,10 @@ type serviceStore struct {
 	cancelFound bool
 }
 
-func (s *serviceStore) ListUserWorkspaceJobs(_ context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (response.Paginated[Record], error) {
+func (s *serviceStore) ListUserWorkspaceJobs(_ context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (pagination.Page[Record], error) {
 	s.calls++
 	s.listCall = storeCall{orgID: orgID, workspaceID: workspaceID, accountID: accountID, page: page, pageSize: pageSize}
-	return response.Paginated[Record]{Page: page, PageSize: pageSize}, nil
+	return pagination.Page[Record]{Page: page, PageSize: pageSize}, nil
 }
 
 func (s *serviceStore) GetUserWorkspaceJob(_ context.Context, orgID, workspaceID, accountID int64, jobID string) (Record, bool, error) {
@@ -96,7 +96,7 @@ func newServiceTest(store Store) *Service {
 	dir := serviceDirectory{members: map[[3]int64]bool{
 		{serviceOrg, serviceWorkspace, serviceAccount}: true,
 	}}
-	return NewService(store, access.NewRequirer(dir, nil))
+	return New(Deps{Store: store, Requirer: access.NewRequirer(dir, nil)})
 }
 
 func servicePrincipal(accountID int64) access.Principal {
@@ -105,7 +105,7 @@ func servicePrincipal(accountID int64) access.Principal {
 
 func TestServiceRejectsNonMemberBeforeStore(t *testing.T) {
 	store := &serviceStore{}
-	_, err := newServiceTest(store).List(context.Background(), servicePrincipal(8), serviceOrg, serviceWorkspace, "2", "25")
+	_, err := newServiceTest(store).List(context.Background(), servicePrincipal(8), ListInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, RawPage: "2", RawPageSize: "25"})
 	accesstest.AssertForbidden(t, err, "List")
 	if store.calls != 0 {
 		t.Fatalf("store calls = %d, want 0", store.calls)
@@ -117,9 +117,9 @@ func TestServiceAuthorizesBeforeValidatingPaging(t *testing.T) {
 	svc := newServiceTest(store)
 	ctx := context.Background()
 
-	_, err := svc.List(ctx, servicePrincipal(8), serviceOrg, serviceWorkspace, "0", "x")
+	_, err := svc.List(ctx, servicePrincipal(8), ListInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, RawPage: "0", RawPageSize: "x"})
 	accesstest.AssertForbidden(t, err, "List")
-	_, err = svc.Events(ctx, servicePrincipal(8), serviceOrg, serviceWorkspace, "job-1", "", "0")
+	_, err = svc.Events(ctx, servicePrincipal(8), EventsInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, JobID: "job-1", RawPageSize: "0"})
 	accesstest.AssertForbidden(t, err, "Events")
 	if store.calls != 0 {
 		t.Fatalf("store calls = %d, want 0", store.calls)
@@ -139,13 +139,13 @@ func TestServiceRejectsInvalidPagingForMembers(t *testing.T) {
 		{"", "101", "page_size"},
 	}
 	for _, tc := range cases {
-		_, err := svc.List(ctx, p, serviceOrg, serviceWorkspace, tc.page, tc.pageSize)
+		_, err := svc.List(ctx, p, ListInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, RawPage: tc.page, RawPageSize: tc.pageSize})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields[tc.field] == "" {
 			t.Fatalf("List(%q, %q) error = %v, want validation error on %s", tc.page, tc.pageSize, err, tc.field)
 		}
 	}
-	_, err := svc.Events(ctx, p, serviceOrg, serviceWorkspace, "job-1", "", "0")
+	_, err := svc.Events(ctx, p, EventsInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, JobID: "job-1", RawPageSize: "0"})
 	var validation *ValidationError
 	if !errors.As(err, &validation) || validation.Fields["page_size"] == "" {
 		t.Fatalf("Events error = %v, want validation error on page_size", err)
@@ -157,7 +157,7 @@ func TestServiceRejectsInvalidPagingForMembers(t *testing.T) {
 
 func TestServiceGetHidesAnotherAccountsJob(t *testing.T) {
 	store := &serviceStore{getFound: false}
-	_, err := newServiceTest(store).Get(context.Background(), servicePrincipal(serviceAccount), serviceOrg, serviceWorkspace, "other-job")
+	_, err := newServiceTest(store).Get(context.Background(), servicePrincipal(serviceAccount), GetInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, JobID: "other-job"})
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Get error = %v, want %v", err, ErrNotFound)
 	}
@@ -169,7 +169,7 @@ func TestServiceGetHidesAnotherAccountsJob(t *testing.T) {
 
 func TestServiceRejectsForeignWorkspaceBeforeStore(t *testing.T) {
 	store := &serviceStore{}
-	_, err := newServiceTest(store).Get(context.Background(), servicePrincipal(serviceAccount), serviceOrg, 20, "foreign-workspace-job")
+	_, err := newServiceTest(store).Get(context.Background(), servicePrincipal(serviceAccount), GetInput{OrgID: serviceOrg, WorkspaceID: 20, JobID: "foreign-workspace-job"})
 	accesstest.AssertNotFound(t, err, "Get")
 	if store.calls != 0 {
 		t.Fatalf("store calls = %d, want 0", store.calls)
@@ -182,21 +182,21 @@ func TestServicePassesAccountAndPaginationToStore(t *testing.T) {
 	p := servicePrincipal(serviceAccount)
 	ctx := context.Background()
 
-	if _, err := svc.List(ctx, p, serviceOrg, serviceWorkspace, "3", "40"); err != nil {
+	if _, err := svc.List(ctx, p, ListInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, RawPage: "3", RawPageSize: "40"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := (storeCall{orgID: serviceOrg, workspaceID: serviceWorkspace, accountID: serviceAccount, page: 3, pageSize: 40}); store.listCall != want {
 		t.Fatalf("List call = %+v, want %+v", store.listCall, want)
 	}
 
-	if _, err := svc.Events(ctx, p, serviceOrg, serviceWorkspace, "job-1", "event-9", "75"); err != nil {
+	if _, err := svc.Events(ctx, p, EventsInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, JobID: "job-1", AfterID: "event-9", RawPageSize: "75"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := (storeCall{orgID: serviceOrg, workspaceID: serviceWorkspace, accountID: serviceAccount, jobID: "job-1", afterID: "event-9", limit: 75}); store.eventsCall != want {
 		t.Fatalf("Events call = %+v, want %+v", store.eventsCall, want)
 	}
 
-	if _, err := svc.RequestCancel(ctx, p, serviceOrg, serviceWorkspace, "job-1"); err != nil {
+	if _, err := svc.RequestCancel(ctx, p, RequestCancelInput{OrgID: serviceOrg, WorkspaceID: serviceWorkspace, JobID: "job-1"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := (storeCall{orgID: serviceOrg, workspaceID: serviceWorkspace, accountID: serviceAccount, jobID: "job-1"}); store.cancelCall != want {

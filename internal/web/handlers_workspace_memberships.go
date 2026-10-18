@@ -28,13 +28,13 @@ func (app *application) listWorkspaceMembers(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	members, err := app.services.Catalog.ListWorkspaceMembers(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, catalog.ListWorkspaceMembersParams{
+	members, err := app.services.Catalog.ListWorkspaceMembers(r.Context(), principal, catalog.ListWorkspaceMembersInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -55,13 +55,13 @@ func (app *application) listWorkspaceEffectiveMembers(w http.ResponseWriter, r *
 		return
 	}
 
-	members, err := app.services.Catalog.ListWorkspaceEffectiveMembers(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, catalog.ListWorkspaceMembersParams{
+	members, err := app.services.Catalog.ListWorkspaceEffectiveMembers(r.Context(), principal, catalog.ListWorkspaceEffectiveMembersInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -85,7 +85,7 @@ func (app *application) addWorkspaceMember(w http.ResponseWriter, r *http.Reques
 	}
 
 	ids := contextGetPathIDs(r)
-	if err := app.services.Catalog.AddWorkspaceMember(r.Context(), principal, ids.OrgID, ids.WorkspaceID, input.AccountID); err != nil {
+	if err := app.services.Catalog.AddWorkspaceMember(r.Context(), principal, catalog.AddWorkspaceMemberInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, AccountID: input.AccountID}); err != nil {
 		app.catalogError(w, r, err)
 		return
 	}
@@ -106,7 +106,7 @@ func (app *application) removeWorkspaceMember(w http.ResponseWriter, r *http.Req
 	}
 
 	ids := contextGetPathIDs(r)
-	revoked, err := app.services.Catalog.RemoveWorkspaceMember(r.Context(), principal, ids.OrgID, ids.WorkspaceID, accountID)
+	revoked, err := app.services.Catalog.RemoveWorkspaceMember(r.Context(), principal, catalog.RemoveWorkspaceMemberInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, AccountID: accountID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -131,13 +131,13 @@ func (app *application) listWorkspaceTeams(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	teams, err := app.services.Catalog.ListWorkspaceTeams(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, catalog.ListWorkspaceTeamsParams{
+	teams, err := app.services.Catalog.ListWorkspaceTeams(r.Context(), principal, catalog.ListWorkspaceTeamsInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceTeamsParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -161,7 +161,7 @@ func (app *application) addWorkspaceTeam(w http.ResponseWriter, r *http.Request)
 	}
 
 	ids := contextGetPathIDs(r)
-	affected, err := app.services.Catalog.AddWorkspaceTeam(r.Context(), principal, ids.OrgID, ids.WorkspaceID, input.TeamID)
+	affected, err := app.services.Catalog.AddWorkspaceTeam(r.Context(), principal, catalog.AddWorkspaceTeamInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, TeamID: input.TeamID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -183,7 +183,7 @@ func (app *application) removeWorkspaceTeam(w http.ResponseWriter, r *http.Reque
 	}
 
 	ids := contextGetPathIDs(r)
-	affected, revoked, err := app.services.Catalog.RemoveWorkspaceTeam(r.Context(), principal, ids.OrgID, ids.WorkspaceID, teamID)
+	affected, revoked, err := app.services.Catalog.RemoveWorkspaceTeam(r.Context(), principal, catalog.RemoveWorkspaceTeamInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, TeamID: teamID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return

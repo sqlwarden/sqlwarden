@@ -220,11 +220,12 @@ func TestOrgSettingsMethodsDenyBeforeStore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newFakeStore()
 			svc := newService(store)
+			update.OrgID = tc.orgID
 			calls := map[string]error{
-				"GetOrg":            accesstest.Err(svc.GetOrg(ctx, tc.p, tc.orgID)),
-				"UpdateOrg":         accesstest.Err(svc.UpdateOrg(ctx, tc.p, tc.orgID, update)),
-				"PurgeOrgHistory":   svc.PurgeOrgHistory(ctx, tc.p, tc.orgID),
-				"PurgeOrgFavorites": svc.PurgeOrgFavorites(ctx, tc.p, tc.orgID),
+				"GetOrg":            accesstest.Err(svc.GetOrg(ctx, tc.p, settings.GetOrgInput{OrgID: tc.orgID})),
+				"UpdateOrg":         accesstest.Err(svc.UpdateOrg(ctx, tc.p, update)),
+				"PurgeOrgHistory":   svc.PurgeOrgHistory(ctx, tc.p, settings.PurgeOrgHistoryInput{OrgID: tc.orgID}),
+				"PurgeOrgFavorites": svc.PurgeOrgFavorites(ctx, tc.p, settings.PurgeOrgFavoritesInput{OrgID: tc.orgID}),
 			}
 			for name, err := range calls {
 				if tc.allowed[name] {
@@ -521,7 +522,8 @@ func TestUpdateOrgValidatesAgainstInstance(t *testing.T) {
 		"retention above inst": {QueryHistoryRetentionCount: set(store.instance.QueryHistoryRetentionCount + 1)},
 	}
 	for name, in := range cases {
-		_, err := newService(store).UpdateOrg(ctx, account(writerID), testOrg, in)
+		in.OrgID = testOrg
+		_, err := newService(store).UpdateOrg(ctx, account(writerID), in)
 		if !errors.Is(err, settings.ErrValidation) {
 			t.Fatalf("%s: error = %v, want ErrValidation", name, err)
 		}
@@ -539,10 +541,10 @@ func TestUpdateOrgStoresOverridesAndReportsRemainingRows(t *testing.T) {
 	store.orgs[testOrg] = database.OrganizationRuntimeSettings{OrgID: testOrg, QueryMaxResultRows: ptr(50)}
 	svc := newService(store)
 
-	out, err := svc.UpdateOrg(ctx, account(writerID), testOrg, settings.UpdateOrgInput{
+	out, err := svc.UpdateOrg(ctx, account(writerID), updateOrgInputFor(testOrg, settings.UpdateOrgInput{
 		QueryMaxResultRows: settings.Patch[int]{Set: true},
 		QueryHistoryMode:   set(settings.HistoryModeLocal),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,10 +563,10 @@ func TestPurgeOrgClearsOnlyThatOrg(t *testing.T) {
 	ctx := context.Background()
 	store := newFakeStore()
 	svc := newService(store)
-	if err := svc.PurgeOrgHistory(ctx, account(writerID), testOrg); err != nil {
+	if err := svc.PurgeOrgHistory(ctx, account(writerID), settings.PurgeOrgHistoryInput{OrgID: testOrg}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.PurgeOrgFavorites(ctx, account(writerID), testOrg); err != nil {
+	if err := svc.PurgeOrgFavorites(ctx, account(writerID), settings.PurgeOrgFavoritesInput{OrgID: testOrg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.historyCleared) != 1 || store.historyCleared[0] != testOrg || len(store.favoritesCleared) != 1 || store.favoritesCleared[0] != testOrg {

@@ -7,24 +7,34 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // Environment is a workspace environment as the service returns it.
 type Environment = database.Environment
 
+type ListEnvironmentsInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Query       ListQuery
+}
+
 // ListEnvironments returns a page of the workspace's environments the
 // principal can read.
-func (s *Service) ListEnvironments(ctx context.Context, p access.Principal, orgID, workspaceID int64, q ListQuery) (response.Paginated[Environment], error) {
+func (s *Service) ListEnvironments(ctx context.Context, p access.Principal, in ListEnvironmentsInput) (pagination.Page[Environment], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	q := in.Query
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
-		return response.Paginated[Environment]{}, err
+		return pagination.Page[Environment]{}, err
 	}
 	envs, err := s.deps.Workspaces.ListAccessibleEnvironments(ctx, p.Subject.ID, orgID, workspaceID)
 	if err != nil {
-		return response.Paginated[Environment]{}, err
+		return pagination.Page[Environment]{}, err
 	}
 	envs = filterAndSort(envs, q, func(env Environment) (string, time.Time, int64) { return env.Name, env.CreatedAt, env.ID })
-	return response.PaginateItems(envs, q.Page, q.PageSize), nil
+	return pagination.PaginateItems(envs, q.Page, q.PageSize), nil
 }
 
 type EnvironmentInput struct {
@@ -32,8 +42,17 @@ type EnvironmentInput struct {
 	Description string
 }
 
+type CreateEnvironmentInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	EnvironmentInput
+}
+
 // CreateEnvironment creates an environment in the workspace.
-func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, orgID, workspaceID int64, in EnvironmentInput) (Environment, error) {
+func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, in CreateEnvironmentInput) (Environment, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermEnvCreate); err != nil {
 		return Environment{}, err
 	}
@@ -50,10 +69,20 @@ func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, org
 	return env, nil
 }
 
+type GetEnvironmentInput struct {
+	OrgID         int64
+	WorkspaceID   int64
+	EnvironmentID int64
+}
+
 // GetEnvironment returns the workspace's environment when the principal can
 // read it. An environment the principal cannot read is reported as
 // ErrNotFound.
-func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, orgID, workspaceID, environmentID int64) (Environment, error) {
+func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, in GetEnvironmentInput) (Environment, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	environmentID := in.EnvironmentID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Environment{}, err
 	}
@@ -74,13 +103,20 @@ func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, orgID,
 // UpdateEnvironmentInput mirrors the update request. The workspace is
 // immutable; supplying it is a validation failure.
 type UpdateEnvironmentInput struct {
-	Name        string
-	Description string
-	WorkspaceID *int64
+	OrgID            int64
+	ScopeWorkspaceID int64
+	EnvironmentID    int64
+	Name             string
+	Description      string
+	WorkspaceID      *int64
 }
 
 // UpdateEnvironment renames the environment and replaces its description.
-func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, orgID, workspaceID, environmentID int64, in UpdateEnvironmentInput) error {
+func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in UpdateEnvironmentInput) error {
+	orgID := in.OrgID
+	workspaceID := in.ScopeWorkspaceID
+	environmentID := in.EnvironmentID
+
 	if _, err := s.requireEnvironment(ctx, p, orgID, workspaceID, environmentID, access.PermEnvWrite); err != nil {
 		return err
 	}
@@ -103,11 +139,21 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, org
 	return nil
 }
 
+type DeleteEnvironmentInput struct {
+	OrgID         int64
+	WorkspaceID   int64
+	EnvironmentID int64
+}
+
 // DeleteEnvironment deletes an environment that holds no connections and
 // returns the number of connections whose cached ancestry it invalidated.
 // An environment with connections is refused with
 // ErrEnvironmentHasConnections.
-func (s *Service) DeleteEnvironment(ctx context.Context, p access.Principal, orgID, workspaceID, environmentID int64) (int, error) {
+func (s *Service) DeleteEnvironment(ctx context.Context, p access.Principal, in DeleteEnvironmentInput) (int, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	environmentID := in.EnvironmentID
+
 	if _, err := s.requireEnvironment(ctx, p, orgID, workspaceID, environmentID, access.PermEnvDelete); err != nil {
 		return 0, err
 	}

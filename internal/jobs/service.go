@@ -2,15 +2,17 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 
 	"github.com/sqlwarden/internal/access"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 type Store interface {
-	ListUserWorkspaceJobs(ctx context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (response.Paginated[Record], error)
+	ListUserWorkspaceJobs(ctx context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (pagination.Page[Record], error)
 	GetUserWorkspaceJob(ctx context.Context, orgID, workspaceID, accountID int64, jobID string) (Record, bool, error)
 	ListUserWorkspaceJobEvents(ctx context.Context, orgID, workspaceID, accountID int64, jobID, afterID string, limit int) (EventPage, error)
 	RequestCancelUserWorkspaceJob(ctx context.Context, orgID, workspaceID, accountID int64, jobID string) (Record, bool, error)
@@ -21,11 +23,23 @@ var _ Store = (*DatabaseStore)(nil)
 type Service struct {
 	store    Store
 	requirer *access.Requirer
+	logger   *slog.Logger
 }
 
-func NewService(store Store, requirer *access.Requirer) *Service {
-	return &Service{store: store, requirer: requirer}
+type Deps struct {
+	Store    Store
+	Requirer *access.Requirer
+	Logger   *slog.Logger
 }
+
+func New(deps Deps) *Service {
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &Service{store: deps.Store, requirer: deps.Requirer, logger: deps.Logger}
+}
+
+var ErrValidation = errors.New("jobs: validation failed")
 
 const (
 	defaultPage     = 1
@@ -39,6 +53,7 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string { return "jobs: validation failed" }
+func (e *ValidationError) Unwrap() error { return ErrValidation }
 
 // parsePaging parses raw paging parameters after authorization, so a caller
 // without workspace access learns nothing about the shape of valid input.
@@ -68,18 +83,40 @@ func parsePaging(rawPage, rawPageSize string) (int, int, error) {
 	return page, pageSize, nil
 }
 
-func (s *Service) List(ctx context.Context, p access.Principal, orgID, wsID int64, rawPage, rawPageSize string) (response.Paginated[Record], error) {
+type ListInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	RawPage     string
+	RawPageSize string
+}
+
+func (s *Service) List(ctx context.Context, p access.Principal, in ListInput) (pagination.Page[Record], error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	rawPage := in.RawPage
+	rawPageSize := in.RawPageSize
+
 	if _, err := s.requirer.WorkspaceMember(ctx, p, orgID, wsID); err != nil {
-		return response.Paginated[Record]{}, err
+		return pagination.Page[Record]{}, err
 	}
 	page, pageSize, err := parsePaging(rawPage, rawPageSize)
 	if err != nil {
-		return response.Paginated[Record]{}, err
+		return pagination.Page[Record]{}, err
 	}
 	return s.store.ListUserWorkspaceJobs(ctx, orgID, wsID, p.Subject.ID, page, pageSize)
 }
 
-func (s *Service) Get(ctx context.Context, p access.Principal, orgID, wsID int64, jobID string) (Record, error) {
+type GetInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	JobID       string
+}
+
+func (s *Service) Get(ctx context.Context, p access.Principal, in GetInput) (Record, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	jobID := in.JobID
+
 	if _, err := s.requirer.WorkspaceMember(ctx, p, orgID, wsID); err != nil {
 		return Record{}, err
 	}
@@ -93,7 +130,21 @@ func (s *Service) Get(ctx context.Context, p access.Principal, orgID, wsID int64
 	return job, nil
 }
 
-func (s *Service) Events(ctx context.Context, p access.Principal, orgID, wsID int64, jobID, afterID, rawPageSize string) (EventPage, error) {
+type EventsInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	JobID       string
+	AfterID     string
+	RawPageSize string
+}
+
+func (s *Service) Events(ctx context.Context, p access.Principal, in EventsInput) (EventPage, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	jobID := in.JobID
+	afterID := in.AfterID
+	rawPageSize := in.RawPageSize
+
 	if _, err := s.requirer.WorkspaceMember(ctx, p, orgID, wsID); err != nil {
 		return EventPage{}, err
 	}
@@ -104,7 +155,17 @@ func (s *Service) Events(ctx context.Context, p access.Principal, orgID, wsID in
 	return s.store.ListUserWorkspaceJobEvents(ctx, orgID, wsID, p.Subject.ID, jobID, afterID, pageSize)
 }
 
-func (s *Service) RequestCancel(ctx context.Context, p access.Principal, orgID, wsID int64, jobID string) (Record, error) {
+type RequestCancelInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	JobID       string
+}
+
+func (s *Service) RequestCancel(ctx context.Context, p access.Principal, in RequestCancelInput) (Record, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	jobID := in.JobID
+
 	if _, err := s.requirer.WorkspaceMember(ctx, p, orgID, wsID); err != nil {
 		return Record{}, err
 	}

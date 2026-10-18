@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 type WorkspaceMember struct {
@@ -157,7 +157,7 @@ SELECT EXISTS (
 	return exists, err
 }
 
-func (db *DB) ListWorkspaceMembersPage(ctx context.Context, params ListWorkspaceMembersParams) (response.Paginated[WorkspaceMemberListItem], error) {
+func (db *DB) ListWorkspaceMembersPage(ctx context.Context, params ListWorkspaceMembersParams) (pagination.Page[WorkspaceMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -179,12 +179,12 @@ WHERE wm.workspace_id = ?`
 
 	var members []WorkspaceMemberListItem
 	if err := db.NewRaw(query, args...).Scan(ctx, &members); err != nil {
-		return response.Paginated[WorkspaceMemberListItem]{}, err
+		return pagination.Page[WorkspaceMemberListItem]{}, err
 	}
-	return response.PaginateItems(members, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
-func (db *DB) ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params ListWorkspaceMembersParams) (response.Paginated[WorkspaceEffectiveMemberListItem], error) {
+func (db *DB) ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params ListWorkspaceMembersParams) (pagination.Page[WorkspaceEffectiveMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -220,12 +220,12 @@ WHERE wt.workspace_id = ?`
 
 	var directRows []workspaceDirectMemberRow
 	if err := db.NewRaw(directQuery, directArgs...).Scan(ctx, &directRows); err != nil {
-		return response.Paginated[WorkspaceEffectiveMemberListItem]{}, err
+		return pagination.Page[WorkspaceEffectiveMemberListItem]{}, err
 	}
 
 	var teamRows []workspaceTeamMemberRow
 	if err := db.NewRaw(teamQuery, teamArgs...).Scan(ctx, &teamRows); err != nil {
-		return response.Paginated[WorkspaceEffectiveMemberListItem]{}, err
+		return pagination.Page[WorkspaceEffectiveMemberListItem]{}, err
 	}
 
 	members := aggregateWorkspaceEffectiveMembers(params.WorkspaceID, directRows, teamRows)
@@ -237,10 +237,10 @@ WHERE wt.workspace_id = ?`
 		return cmp < 0
 	})
 
-	return response.PaginateItems(members, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
-func (db *DB) ListWorkspaceTeamsPage(ctx context.Context, params ListWorkspaceTeamsParams) (response.Paginated[WorkspaceTeamListItem], error) {
+func (db *DB) ListWorkspaceTeamsPage(ctx context.Context, params ListWorkspaceTeamsParams) (pagination.Page[WorkspaceTeamListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -269,9 +269,9 @@ WHERE wt.workspace_id = ?`
 
 	var teams []WorkspaceTeamListItem
 	if err := db.NewRaw(query, args...).Scan(ctx, &teams); err != nil {
-		return response.Paginated[WorkspaceTeamListItem]{}, err
+		return pagination.Page[WorkspaceTeamListItem]{}, err
 	}
-	return response.PaginateItems(teams, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(teams, params.Page, params.PageSize), nil
 }
 
 type workspaceDirectMemberRow struct {

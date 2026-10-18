@@ -14,7 +14,7 @@ import (
 
 func TestRemoveMemberProtectsLastOwner(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID)
+	_, err := h.svc.RemoveMember(context.Background(), account(ownerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: ownerID})
 	if !errors.Is(err, orgs.ErrLastOwner) {
 		t.Fatalf("RemoveMember(last owner) = %v, want ErrLastOwner", err)
 	}
@@ -24,14 +24,14 @@ func TestRemoveMemberProtectsLastOwner(t *testing.T) {
 
 	h.store.owners[coOwnerID] = true
 	h.store.members[coOwnerID] = true
-	if _, err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID); err != nil {
+	if _, err := h.svc.RemoveMember(context.Background(), account(ownerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: ownerID}); err != nil {
 		t.Fatalf("RemoveMember(owner with co-owner) = %v", err)
 	}
 }
 
 func TestRemoveMemberRevokesSessionsAndAudits(t *testing.T) {
 	h := newHarness(t)
-	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestRemoveMemberRevokesSessionsAndAudits(t *testing.T) {
 func TestRemoveMemberReportsPendingRevocation(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.pending = true
-	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
 	if err != nil {
 		t.Fatalf("RemoveMember with queued revocation = %v", err)
 	}
@@ -70,7 +70,7 @@ func TestRemoveMemberReportsPendingRevocation(t *testing.T) {
 func TestRemoveMemberSucceedsWhenRevocationFails(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.err = errors.New("runtime unavailable")
-	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
 	if err != nil {
 		t.Fatalf("RemoveMember with failing revoker = %v", err)
 	}
@@ -86,7 +86,7 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []string{access.BuiltinOrgAdminRole, access.BuiltinOrgMemberRole} {
 		h := newHarness(t)
-		err := h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, ownerID, role)
+		err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: role})
 		if !errors.Is(err, orgs.ErrLastOwner) {
 			t.Fatalf("demote last owner to %s = %v, want ErrLastOwner", role, err)
 		}
@@ -96,7 +96,7 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, ownerID, access.BuiltinOrgOwnerRole); err != nil {
+	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
 		t.Fatalf("keeping the last owner an owner = %v", err)
 	}
 }
@@ -104,22 +104,22 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 func TestUpdateMemberRoleRequiresPrivilegedPermissionsToGrantOwner(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	accesstest.AssertForbidden(t, h.svc.UpdateMemberRole(ctx, account(transferID), testOrg, readerID, access.BuiltinOrgOwnerRole), "grant owner without org:delete")
+	accesstest.AssertForbidden(t, h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}), "grant owner without org:delete")
 	if len(h.store.replaced) != 0 {
 		t.Fatal("denied grant replaced a role")
 	}
 
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, readerID, access.BuiltinOrgOwnerRole); err != nil {
+	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
 		t.Fatalf("owner grants owner = %v", err)
 	}
-	if err := h.svc.UpdateMemberRole(ctx, account(transferID), testOrg, readerID, access.BuiltinOrgAdminRole); err != nil {
+	if err := h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
 		t.Fatalf("grant admin with org:transfer_ownership = %v", err)
 	}
 }
 
 func TestUpdateMemberRoleReplacesEveryBuiltinRole(t *testing.T) {
 	h := newHarness(t)
-	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), testOrg, readerID, access.BuiltinOrgAdminRole); err != nil {
+	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.replaced) != 1 {
@@ -143,7 +143,7 @@ func TestUpdateMemberRoleReplacesEveryBuiltinRole(t *testing.T) {
 func TestUpdateMemberRoleFailureLeavesNoPartialEffects(t *testing.T) {
 	h := newHarness(t)
 	h.store.replaceErr = errors.New("insert failed")
-	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), testOrg, readerID, access.BuiltinOrgAdminRole); err == nil {
+	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err == nil {
 		t.Fatal("expected replacement failure")
 	}
 	if len(h.cache.orgs)+len(h.cache.principals)+len(h.events) != 0 {
@@ -155,10 +155,10 @@ func TestUpdateMemberRoleValidation(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	var v *orgs.ValidationError
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, readerID, ""); !errors.As(err, &v) || v.Fields["role"] != "Role is required." {
+	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: ""}); !errors.As(err, &v) || v.Fields["role"] != "Role is required." {
 		t.Fatalf("empty role = %v", err)
 	}
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, readerID, "Custom"); !errors.As(err, &v) || v.Fields["role"] != "Role must be Owner, Administrator, or Baseline Access." {
+	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: "Custom"}); !errors.As(err, &v) || v.Fields["role"] != "Role must be Owner, Administrator, or Baseline Access." {
 		t.Fatalf("custom role = %v", err)
 	}
 }
@@ -166,15 +166,15 @@ func TestUpdateMemberRoleValidation(t *testing.T) {
 func TestMemberTargetsOutsideTheOrgAreNotFound(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetMember(ctx, account(readerID), testOrg, nonMemberID)), "GetMember")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.ListMemberTeams(ctx, account(readerID), testOrg, nonMemberID, database.ListTeamsParams{})), "ListMemberTeams")
-	accesstest.AssertNotFound(t, h.svc.UpdateMemberRole(ctx, account(ownerID), testOrg, nonMemberID, access.BuiltinOrgAdminRole), "UpdateMemberRole")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetMember(ctx, account(readerID), orgs.GetMemberInput{OrgID: testOrg, AccountID: nonMemberID})), "GetMember")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.ListMemberTeams(ctx, account(readerID), orgs.ListMemberTeamsInput{OrgID: testOrg, AccountID: nonMemberID, Params: database.ListTeamsParams{}})), "ListMemberTeams")
+	accesstest.AssertNotFound(t, h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: nonMemberID, Role: access.BuiltinOrgAdminRole}), "UpdateMemberRole")
 }
 
 func TestListMembersScopesToOrgAndValidatesRole(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	page, err := h.svc.ListMembers(ctx, account(readerID), testOrg, database.ListOrgMembersParams{OrgID: 99})
+	page, err := h.svc.ListMembers(ctx, account(readerID), orgs.ListMembersInput{OrgID: testOrg, Params: database.ListOrgMembersParams{OrgID: 99}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestListMembersScopesToOrgAndValidatesRole(t *testing.T) {
 		t.Fatalf("listed org %d, want %d", page.Items[0].OrgID, testOrg)
 	}
 	var v *orgs.ValidationError
-	_, err = h.svc.ListMembers(ctx, account(readerID), testOrg, database.ListOrgMembersParams{Role: "Custom"})
+	_, err = h.svc.ListMembers(ctx, account(readerID), orgs.ListMembersInput{OrgID: testOrg, Params: database.ListOrgMembersParams{Role: "Custom"}})
 	if !errors.As(err, &v) {
 		t.Fatalf("invalid role filter = %v", err)
 	}

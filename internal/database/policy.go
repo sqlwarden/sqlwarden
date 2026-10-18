@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // CountRoleBinding returns the number of accounts bound to roleID at the given resource.
@@ -145,17 +145,17 @@ func (db *DB) listWorkspacePolicies(ctx context.Context, orgID, wsID int64) ([]R
 	return rbs, nil
 }
 
-func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspacePoliciesParams) (response.Paginated[WorkspacePolicyListItem], error) {
+func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspacePoliciesParams) (pagination.Page[WorkspacePolicyListItem], error) {
 	params = normalizeWorkspacePolicyParams(params)
 
 	roleBindings, err := db.listWorkspacePolicies(ctx, params.OrgID, params.WorkspaceID)
 	if err != nil {
-		return response.Paginated[WorkspacePolicyListItem]{}, err
+		return pagination.Page[WorkspacePolicyListItem]{}, err
 	}
 
 	rows, err := db.policyListItems(ctx, params.OrgID, roleBindings)
 	if err != nil {
-		return response.Paginated[WorkspacePolicyListItem]{}, err
+		return pagination.Page[WorkspacePolicyListItem]{}, err
 	}
 
 	filtered := make([]workspacePolicyListRow, 0, len(rows))
@@ -223,7 +223,7 @@ func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspac
 		items = append(items, row.item)
 	}
 
-	return response.Paginated[WorkspacePolicyListItem]{
+	return pagination.Page[WorkspacePolicyListItem]{
 		Items:    items,
 		Page:     params.Page,
 		PageSize: params.PageSize,
@@ -231,17 +231,17 @@ func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspac
 	}, nil
 }
 
-func (db *DB) ListOrgPoliciesPage(ctx context.Context, params ListOrgPoliciesParams) (response.Paginated[WorkspacePolicyListItem], error) {
+func (db *DB) ListOrgPoliciesPage(ctx context.Context, params ListOrgPoliciesParams) (pagination.Page[WorkspacePolicyListItem], error) {
 	params = normalizeOrgPolicyParams(params)
 
 	roleBindings, err := db.listOrgPolicies(ctx, params.OrgID)
 	if err != nil {
-		return response.Paginated[WorkspacePolicyListItem]{}, err
+		return pagination.Page[WorkspacePolicyListItem]{}, err
 	}
 
 	rows, err := db.policyListItems(ctx, params.OrgID, roleBindings)
 	if err != nil {
-		return response.Paginated[WorkspacePolicyListItem]{}, err
+		return pagination.Page[WorkspacePolicyListItem]{}, err
 	}
 
 	filtered := make([]workspacePolicyListRow, 0, len(rows))
@@ -303,7 +303,7 @@ func (db *DB) ListOrgPoliciesPage(ctx context.Context, params ListOrgPoliciesPar
 		items = append(items, row.item)
 	}
 
-	return response.Paginated[WorkspacePolicyListItem]{
+	return pagination.Page[WorkspacePolicyListItem]{
 		Items:    items,
 		Page:     params.Page,
 		PageSize: params.PageSize,

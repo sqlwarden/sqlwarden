@@ -4,15 +4,15 @@ import (
 	"context"
 
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // Store is the role and policy metadata the service reads and writes. Role
 // and binding writes go through the enforcer, which drops cached policy for
 // the organization after each change.
 type Store interface {
-	ListRolesPage(ctx context.Context, params database.ListRolesParams) (response.Paginated[database.Role], error)
-	ListWorkspaceRolesPage(ctx context.Context, params database.ListRolesParams) (response.Paginated[database.Role], error)
+	ListRolesPage(ctx context.Context, params database.ListRolesParams) (pagination.Page[database.Role], error)
+	ListWorkspaceRolesPage(ctx context.Context, params database.ListRolesParams) (pagination.Page[database.Role], error)
 	GetRole(ctx context.Context, id, orgID int64) (database.Role, bool, error)
 	// CreateRole inserts a custom role with its permissions. A nil workspaceID
 	// creates an organization role.
@@ -25,10 +25,10 @@ type Store interface {
 	// access.RoleInUseError.
 	DeleteRole(ctx context.Context, roleID, orgID int64) error
 
-	ListOrgPoliciesPage(ctx context.Context, params database.ListOrgPoliciesParams) (response.Paginated[database.WorkspacePolicyListItem], error)
+	ListOrgPoliciesPage(ctx context.Context, params database.ListOrgPoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
 	// ListWorkspacePoliciesPage lists bindings on the workspace and on the
 	// environments and connections inside it.
-	ListWorkspacePoliciesPage(ctx context.Context, params database.ListWorkspacePoliciesParams) (response.Paginated[database.WorkspacePolicyListItem], error)
+	ListWorkspacePoliciesPage(ctx context.Context, params database.ListWorkspacePoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
 	GetRoleBinding(ctx context.Context, id, orgID int64) (database.RoleBinding, bool, error)
 	GetPolicyBindingItem(ctx context.Context, orgID int64, binding database.RoleBinding) (database.WorkspacePolicyListItem, error)
 	CountRoleBindings(ctx context.Context, orgID, roleID int64, resourceType string, resourceID int64) (int, error)

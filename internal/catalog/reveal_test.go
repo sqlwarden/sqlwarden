@@ -47,7 +47,7 @@ func TestRevealSecretDeniesReferenceBeforePolicyAndPermission(t *testing.T) {
 	service.deps.RevealPolicy = fakeRevealPolicy{err: errors.New("policy must not run")}
 	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
 
-	_, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	var revealErr *ErrReveal
 	if !errors.As(err, &revealErr) || revealErr.Code != RevealCodeNotRevealable {
 		t.Fatalf("RevealSecret error = %v, want %s", err, RevealCodeNotRevealable)
@@ -62,7 +62,7 @@ func TestRevealSecretDeniesDisabledPolicyBeforePermission(t *testing.T) {
 	service.deps.RevealPolicy = fakeRevealPolicy{allowed: false}
 	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
 
-	_, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	var revealErr *ErrReveal
 	if !errors.As(err, &revealErr) || revealErr.Code != RevealCodeDisabled {
 		t.Fatalf("RevealSecret error = %v, want %s", err, RevealCodeDisabled)
@@ -76,7 +76,7 @@ func TestRevealSecretDeniesMissingPermission(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
 	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
 
-	_, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("RevealSecret error = %v, want ErrForbidden", err)
 	}
@@ -87,7 +87,7 @@ func TestRevealSecretDeniesMissingPermission(t *testing.T) {
 
 func TestRevealSecretSuccessAuditsAndLogsWithoutValue(t *testing.T) {
 	service, provider, recorder, logs, principal, ref := revealFixture()
-	value, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	value, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || value != provider.values[credentials.SecretPassword] {
 		t.Fatalf("RevealSecret = %q, %v", value, err)
 	}
@@ -106,7 +106,7 @@ func TestRevealSecretSuccessAuditsAndLogsWithoutValue(t *testing.T) {
 
 func TestRevealableMatchesRevealGatesWithoutOpeningValue(t *testing.T) {
 	service, provider, _, _, principal, ref := revealFixture()
-	allowed, err := service.Revealable(context.Background(), principal, ref, credentials.SecretPassword)
+	allowed, err := service.Revealable(context.Background(), principal, RevealableInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || !allowed {
 		t.Fatalf("Revealable = %v, %v", allowed, err)
 	}
@@ -114,7 +114,7 @@ func TestRevealableMatchesRevealGatesWithoutOpeningValue(t *testing.T) {
 		t.Fatalf("Revealable opened the secret %d times", provider.revealCalls)
 	}
 	service.deps.RevealPolicy = fakeRevealPolicy{allowed: false}
-	allowed, err = service.Revealable(context.Background(), principal, ref, credentials.SecretPassword)
+	allowed, err = service.Revealable(context.Background(), principal, RevealableInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || allowed {
 		t.Fatalf("Revealable with disabled policy = %v, %v", allowed, err)
 	}
@@ -127,7 +127,7 @@ func (failingAudit) Write(context.Context, audit.Event) error { return errors.Ne
 func TestRevealSecretRefusesWithoutAuditWriter(t *testing.T) {
 	service, provider, _, _, principal, ref := revealFixture()
 	service.deps.Audit = nil
-	value, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	value, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	if err == nil || value != "" || provider.revealCalls != 0 {
 		t.Fatalf("RevealSecret = %q, %v reveals=%d", value, err, provider.revealCalls)
 	}
@@ -136,7 +136,7 @@ func TestRevealSecretRefusesWithoutAuditWriter(t *testing.T) {
 func TestRevealSecretDoesNotReturnValueWhenAuditFails(t *testing.T) {
 	service, _, _, logs, principal, ref := revealFixture()
 	service.deps.Audit = failingAudit{}
-	value, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword)
+	value, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	if err == nil || value != "" {
 		t.Fatalf("RevealSecret = %q, %v", value, err)
 	}
@@ -151,7 +151,7 @@ func TestRevealSecretForeignOrUnknownConnectionIsNotFound(t *testing.T) {
 		{OrgID: 1, WorkspaceID: 10, ConnectionID: 999},
 		{OrgID: 1, WorkspaceID: 999, ConnectionID: 30},
 	} {
-		if _, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword); !errors.Is(err, ErrNotFound) {
+		if _, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("RevealSecret(%+v) = %v", ref, err)
 		}
 	}
@@ -162,7 +162,7 @@ func TestRevealSecretForeignOrUnknownConnectionIsNotFound(t *testing.T) {
 
 func TestRevealSecretRejectsUnknownSecretName(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
-	_, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretName("bogus"))
+	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretName("bogus")})
 	if !errors.Is(err, ErrValidation) || provider.revealCalls != 0 || len(recorder.events) != 0 {
 		t.Fatalf("RevealSecret error = %v", err)
 	}
@@ -171,13 +171,13 @@ func TestRevealSecretRejectsUnknownSecretName(t *testing.T) {
 func TestRevealableFalseForMissingPermissionAndReferenceSource(t *testing.T) {
 	service, _, _, _, principal, ref := revealFixture()
 	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
-	allowed, err := service.Revealable(context.Background(), principal, ref, credentials.SecretPassword)
+	allowed, err := service.Revealable(context.Background(), principal, RevealableInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || allowed {
 		t.Fatalf("missing permission: Revealable = %v, %v", allowed, err)
 	}
 	service, provider, _, _, principal, ref := revealFixture()
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceReference}
-	allowed, err = service.Revealable(context.Background(), principal, ref, credentials.SecretPassword)
+	allowed, err = service.Revealable(context.Background(), principal, RevealableInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || allowed {
 		t.Fatalf("reference source: Revealable = %v, %v", allowed, err)
 	}
@@ -186,7 +186,7 @@ func TestRevealableFalseForMissingPermissionAndReferenceSource(t *testing.T) {
 func TestRevealSecretRejectsNonAccountSubject(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
 	principal.Subject.Kind = access.SubjectKind("service")
-	if _, err := service.RevealSecret(context.Background(), principal, ref, credentials.SecretPassword); !errors.Is(err, ErrNotFound) {
+	if _, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("RevealSecret error = %v, want ErrNotFound", err)
 	}
 	if provider.revealCalls != 0 || len(recorder.events) != 0 {

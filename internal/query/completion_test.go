@@ -55,8 +55,8 @@ func newCompletionHarness(driver string) (schemaHarness, *fakeCompleter) {
 func completionCalls(svc *Service, p access.Principal, ref access.ConnRef, id execution.SessionID) map[string]error {
 	ctx := context.Background()
 	out := map[string]error{}
-	_, out["complete"] = svc.Complete(ctx, p, ref, id, CompleteInput{SQL: "SELECT ", CursorOffset: 7})
-	_, out["index"] = svc.CompletionIndex(ctx, p, ref, id)
+	_, out["complete"] = svc.Complete(ctx, p, CompleteInput{Ref: ref, ID: id, SQL: "SELECT ", CursorOffset: 7})
+	_, out["index"] = svc.CompletionIndex(ctx, p, CompletionIndexInput{Ref: ref, ID: id})
 	return out
 }
 
@@ -87,7 +87,7 @@ func TestCompletionDeniesBeforeRuntime(t *testing.T) {
 
 func TestCompletionInvalidInputDeniesFirst(t *testing.T) {
 	h, fake := newCompletionHarness(navigatorDriver)
-	_, err := h.svc.Complete(context.Background(), principal(outsider), connRef(), "", CompleteInput{SQL: "SELECT", CursorOffset: -1})
+	_, err := h.svc.Complete(context.Background(), principal(outsider), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT", CursorOffset: -1}))
 	accesstest.AssertNotFound(t, err, "complete")
 	if fake.calls != 0 {
 		t.Fatalf("completer calls = %d, want none", fake.calls)
@@ -124,7 +124,7 @@ func TestCompleteValidatesInput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, fake := newCompletionHarness(navigatorDriver)
-			_, err := h.svc.Complete(ctx, principal(userA), connRef(), "", tt.in)
+			_, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", tt.in))
 			var input *CompletionInputError
 			if !errors.As(err, &input) || err.Error() != tt.want {
 				t.Fatalf("err = %v, want input error %q", err, tt.want)
@@ -137,7 +137,7 @@ func TestCompleteValidatesInput(t *testing.T) {
 
 	h, _ := newCompletionHarness(navigatorDriver)
 	big := strings.Repeat("x", maxCompletionSQLBytes+1)
-	if _, err := h.svc.Complete(ctx, principal(userA), connRef(), "", CompleteInput{SQL: big}); !errors.Is(err, ErrCompletionTooLarge) {
+	if _, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: big})); !errors.Is(err, ErrCompletionTooLarge) {
 		t.Fatalf("oversized SQL err = %v, want ErrCompletionTooLarge", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestCompleteUsesNavigatorWithLiveSession(t *testing.T) {
 	sql := "\U0001F600 SELECT u"
 	fake.result = completer.Result{Suggestions: []completer.Suggestion{{Label: "users", ReplaceStart: len(sql) - 1, ReplaceEnd: len(sql)}}}
 
-	out, err := h.svc.Complete(ctx, principal(userA), connRef(), ownerSID, CompleteInput{SQL: sql, CursorOffset: 11, TriggerKind: "automatic", TriggerChar: "u"})
+	out, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), ownerSID, CompleteInput{SQL: sql, CursorOffset: 11, TriggerKind: "automatic", TriggerChar: "u"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestCompleteWithoutSessionIsNotLive(t *testing.T) {
 	ctx := context.Background()
 	for _, id := range []execution.SessionID{"", "b-session"} {
 		h, fake := newCompletionHarness(navigatorDriver)
-		if _, err := h.svc.Complete(ctx, principal(userA), connRef(), id, CompleteInput{SQL: "SELECT ", CursorOffset: 7}); err != nil {
+		if _, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), id, CompleteInput{SQL: "SELECT ", CursorOffset: 7})); err != nil {
 			t.Fatalf("session %q: %v", id, err)
 		}
 		if fake.live || h.runtime.metaCalls != 0 {
@@ -181,7 +181,7 @@ func TestCompleteWithoutSessionIsNotLive(t *testing.T) {
 
 func TestCompleteWithoutNavigatorTreeUsesStaticView(t *testing.T) {
 	h, fake := newCompletionHarness(bareDriver)
-	if _, err := h.svc.Complete(context.Background(), principal(userA), connRef(), ownerSID, CompleteInput{SQL: "SELECT ", CursorOffset: 7}); err != nil {
+	if _, err := h.svc.Complete(context.Background(), principal(userA), completeInputFor(connRef(), ownerSID, CompleteInput{SQL: "SELECT ", CursorOffset: 7})); err != nil {
 		t.Fatal(err)
 	}
 	if fake.live || fake.view == nil || fake.view.DefaultScope() != mainScope {
@@ -192,7 +192,7 @@ func TestCompleteWithoutNavigatorTreeUsesStaticView(t *testing.T) {
 func TestCompleteTruncatesSuggestions(t *testing.T) {
 	h, fake := newCompletionHarness(navigatorDriver)
 	fake.result.Suggestions = make([]completer.Suggestion, maxCompletionSuggestions+5)
-	out, err := h.svc.Complete(context.Background(), principal(userA), connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7})
+	out, err := h.svc.Complete(context.Background(), principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,13 +205,13 @@ func TestCompleteMapsCompleterFailures(t *testing.T) {
 	ctx := context.Background()
 	h, fake := newCompletionHarness(navigatorDriver)
 	fake.err = completion.ErrUnsupported
-	if _, err := h.svc.Complete(ctx, principal(userA), connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7}); !errors.Is(err, ErrCompletionUnsupported) {
+	if _, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7})); !errors.Is(err, ErrCompletionUnsupported) {
 		t.Fatalf("err = %v, want ErrCompletionUnsupported", err)
 	}
 
 	h, fake = newCompletionHarness(navigatorDriver)
 	fake.outcome = completion.Outcome{Status: completion.MetadataDegraded, Available: true}
-	out, err := h.svc.Complete(ctx, principal(userA), connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7})
+	out, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestCompleteMapsCompleterFailures(t *testing.T) {
 func TestCompletionIndexServesNavigatorAndStaticViews(t *testing.T) {
 	ctx := context.Background()
 	h, _ := newCompletionHarness(navigatorDriver)
-	out, err := h.svc.CompletionIndex(ctx, principal(userA), connRef(), "")
+	out, err := h.svc.CompletionIndex(ctx, principal(userA), CompletionIndexInput{Ref: connRef(), ID: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestCompletionIndexServesNavigatorAndStaticViews(t *testing.T) {
 	}
 
 	h, _ = newCompletionHarness(bareDriver)
-	out, err = h.svc.CompletionIndex(ctx, principal(userA), connRef(), ownerSID)
+	out, err = h.svc.CompletionIndex(ctx, principal(userA), CompletionIndexInput{Ref: connRef(), ID: ownerSID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,18 +246,18 @@ func TestCompletionVocabulary(t *testing.T) {
 	h, fake := newCompletionHarness(navigatorDriver)
 	fake.vocab = completer.Vocabulary{Dialect: "fake"}
 
-	if _, err := h.svc.CompletionVocabulary(ctx, access.Principal{}, navigatorDriver); !errors.Is(err, ErrForbidden) {
+	if _, err := h.svc.CompletionVocabulary(ctx, access.Principal{}, CompletionVocabularyInput{EngineID: navigatorDriver}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("anonymous err = %v, want ErrForbidden", err)
 	}
-	got, err := h.svc.CompletionVocabulary(ctx, principal(outsider), navigatorDriver)
+	got, err := h.svc.CompletionVocabulary(ctx, principal(outsider), CompletionVocabularyInput{EngineID: navigatorDriver})
 	if err != nil || got.Dialect != "fake" {
 		t.Fatalf("vocabulary = %+v err = %v, want any account to read it", got, err)
 	}
-	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), "unknown"); !errors.Is(err, ErrUnknownEngine) {
+	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), CompletionVocabularyInput{EngineID: "unknown"}); !errors.Is(err, ErrUnknownEngine) {
 		t.Fatalf("unknown engine err = %v, want ErrUnknownEngine", err)
 	}
 	fake.vocabErr = completion.ErrUnsupported
-	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), navigatorDriver); !errors.Is(err, ErrVocabularyUnsupported) {
+	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), CompletionVocabularyInput{EngineID: navigatorDriver}); !errors.Is(err, ErrVocabularyUnsupported) {
 		t.Fatalf("unsupported err = %v, want ErrVocabularyUnsupported", err)
 	}
 }

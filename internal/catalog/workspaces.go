@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // Workspace is an organization workspace as the service returns it.
@@ -46,11 +46,11 @@ type WorkspaceStore interface {
 	// with database.ErrEnvironmentHasConnections.
 	DeleteEnvironment(ctx context.Context, id int64) error
 
-	ListWorkspaceMembersPage(ctx context.Context, params database.ListWorkspaceMembersParams) (response.Paginated[database.WorkspaceMemberListItem], error)
-	ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params database.ListWorkspaceMembersParams) (response.Paginated[database.WorkspaceEffectiveMemberListItem], error)
+	ListWorkspaceMembersPage(ctx context.Context, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceMemberListItem], error)
+	ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error)
 	AddWorkspaceMember(ctx context.Context, workspaceID, accountID int64, createdBy *int64) error
 	RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) error
-	ListWorkspaceTeamsPage(ctx context.Context, params database.ListWorkspaceTeamsParams) (response.Paginated[database.WorkspaceTeamListItem], error)
+	ListWorkspaceTeamsPage(ctx context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error)
 	GetTeamByID(ctx context.Context, id int64) (database.Team, bool, error)
 	AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) error
 	RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) error
@@ -68,32 +68,43 @@ type ListQuery struct {
 	PageSize int
 }
 
+type ListWorkspacesInput struct {
+	OrgID int64
+	Query ListQuery
+}
+
 // ListWorkspaces returns a page of the organization's workspaces the
 // principal can read, with their environment and connection counts.
-func (s *Service) ListWorkspaces(ctx context.Context, p access.Principal, orgID int64, q ListQuery) (response.Paginated[Workspace], error) {
+func (s *Service) ListWorkspaces(ctx context.Context, p access.Principal, in ListWorkspacesInput) (pagination.Page[Workspace], error) {
+	orgID := in.OrgID
+	q := in.Query
+
 	if _, err := s.requirer().Org(ctx, p, orgID); err != nil {
-		return response.Paginated[Workspace]{}, err
+		return pagination.Page[Workspace]{}, err
 	}
 	workspaces, err := s.deps.Workspaces.ListAccessibleWorkspaces(ctx, p.Subject.ID, orgID)
 	if err != nil {
-		return response.Paginated[Workspace]{}, err
+		return pagination.Page[Workspace]{}, err
 	}
 	workspaces = filterAndSort(workspaces, q, func(ws Workspace) (string, time.Time, int64) { return ws.Name, ws.CreatedAt, ws.ID })
-	page := response.PaginateItems(workspaces, q.Page, q.PageSize)
+	page := pagination.PaginateItems(workspaces, q.Page, q.PageSize)
 	if err := s.deps.Workspaces.PopulateWorkspaceCounts(ctx, page.Items); err != nil {
-		return response.Paginated[Workspace]{}, err
+		return pagination.Page[Workspace]{}, err
 	}
 	return page, nil
 }
 
 type CreateWorkspaceInput struct {
+	OrgID       int64
 	Name        string
 	Description string
 }
 
 // CreateWorkspace creates an organization workspace and makes the calling
 // account its administrator.
-func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, orgID int64, in CreateWorkspaceInput) (Workspace, error) {
+func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, in CreateWorkspaceInput) (Workspace, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer().OrgPermission(ctx, p, orgID, access.PermWsCreate); err != nil {
 		return Workspace{}, err
 	}
@@ -120,9 +131,17 @@ func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, orgID
 	return workspaces[0], nil
 }
 
+type GetWorkspaceInput struct {
+	OrgID       int64
+	WorkspaceID int64
+}
+
 // GetWorkspace returns the workspace when the principal can read it. A
 // workspace the principal cannot read is reported as ErrNotFound.
-func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, orgID, workspaceID int64) (Workspace, error) {
+func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, in GetWorkspaceInput) (Workspace, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Workspace{}, err
 	}
@@ -150,6 +169,8 @@ func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, orgID, w
 // UpdateWorkspaceInput mirrors the update request. The organization and
 // owner are immutable; supplying any of them is a validation failure.
 type UpdateWorkspaceInput struct {
+	ScopeOrgID  int64
+	WorkspaceID int64
 	Name        string
 	Description string
 	OrgID       *int64
@@ -158,7 +179,10 @@ type UpdateWorkspaceInput struct {
 }
 
 // UpdateWorkspace renames the workspace and replaces its description.
-func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, orgID, workspaceID int64, in UpdateWorkspaceInput) error {
+func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in UpdateWorkspaceInput) error {
+	orgID := in.ScopeOrgID
+	workspaceID := in.WorkspaceID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermWsWrite); err != nil {
 		return err
 	}
@@ -181,8 +205,16 @@ func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, orgID
 	return s.deps.Workspaces.UpdateWorkspace(ctx, workspaceID, in.Name, in.Description)
 }
 
+type DeleteWorkspaceInput struct {
+	OrgID       int64
+	WorkspaceID int64
+}
+
 // DeleteWorkspace deletes the workspace and everything it owns.
-func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, orgID, workspaceID int64) error {
+func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, in DeleteWorkspaceInput) error {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermWsDelete); err != nil {
 		return err
 	}

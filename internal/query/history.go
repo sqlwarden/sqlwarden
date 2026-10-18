@@ -5,7 +5,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 type HistoryInput struct {
@@ -25,9 +25,16 @@ func supportedHistoryStatus(status string) bool {
 	}
 }
 
+type RecordHistoryInput struct {
+	Ref access.ConnRef
+	HistoryInput
+}
+
 // RecordHistory stores an entry for the principal on a connection of a
 // workspace they belong to, trimmed to the configured retention.
-func (s *Service) RecordHistory(ctx context.Context, p access.Principal, ref access.ConnRef, in HistoryInput) (database.QueryHistoryEntry, error) {
+func (s *Service) RecordHistory(ctx context.Context, p access.Principal, in RecordHistoryInput) (database.QueryHistoryEntry, error) {
+	ref := in.Ref
+
 	conn, ws, err := s.deps.Requirer.ConnectionMember(ctx, p, ref)
 	if err != nil {
 		return database.QueryHistoryEntry{}, err
@@ -63,25 +70,53 @@ func (s *Service) RecordHistory(ctx context.Context, p access.Principal, ref acc
 	}, policy.HistoryRetention)
 }
 
-func (s *Service) ListHistory(ctx context.Context, p access.Principal, ref access.ConnRef, q ListQuery) (response.Paginated[database.QueryHistoryEntry], error) {
+type ListHistoryInput struct {
+	Ref   access.ConnRef
+	Query ListQuery
+}
+
+func (s *Service) ListHistory(ctx context.Context, p access.Principal, in ListHistoryInput) (pagination.Page[database.QueryHistoryEntry], error) {
+	ref := in.Ref
+	q := in.Query
+
 	conn, _, err := s.deps.Requirer.ConnectionMember(ctx, p, ref)
 	if err != nil {
-		return response.Paginated[database.QueryHistoryEntry]{}, err
+		return pagination.Page[database.QueryHistoryEntry]{}, err
 	}
 	return s.deps.Store.ListQueryHistory(ctx, conn.ID, s.accountID(p), q.Search, q.Page, q.PageSize)
 }
 
-func (s *Service) ListWorkspaceHistory(ctx context.Context, p access.Principal, orgID, wsID int64, connectionID *int64, q ListQuery) (response.Paginated[database.QueryHistoryEntry], error) {
+type ListWorkspaceHistoryInput struct {
+	OrgID        int64
+	WorkspaceID  int64
+	ConnectionID *int64
+	Query        ListQuery
+}
+
+func (s *Service) ListWorkspaceHistory(ctx context.Context, p access.Principal, in ListWorkspaceHistoryInput) (pagination.Page[database.QueryHistoryEntry], error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	connectionID := in.ConnectionID
+	q := in.Query
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
-		return response.Paginated[database.QueryHistoryEntry]{}, err
+		return pagination.Page[database.QueryHistoryEntry]{}, err
 	}
 	return s.deps.Store.ListQueryHistoryForWorkspace(ctx, ws.ID, s.accountID(p), connectionID, q.Search, q.Page, q.PageSize)
 }
 
+type DeleteHistoryEntryInput struct {
+	Ref access.ConnRef
+	ID  int64
+}
+
 // DeleteHistoryEntry removes one of the principal's own entries. Another
 // user's entry is reported as ErrNotFound.
-func (s *Service) DeleteHistoryEntry(ctx context.Context, p access.Principal, ref access.ConnRef, id int64) error {
+func (s *Service) DeleteHistoryEntry(ctx context.Context, p access.Principal, in DeleteHistoryEntryInput) error {
+	ref := in.Ref
+	id := in.ID
+
 	conn, _, err := s.deps.Requirer.ConnectionMember(ctx, p, ref)
 	if err != nil {
 		return err

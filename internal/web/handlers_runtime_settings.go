@@ -40,7 +40,7 @@ func (app *application) getOrganizationRuntimeSettings(w http.ResponseWriter, r 
 	if !ok {
 		return
 	}
-	view, err := app.services.Settings.GetOrg(r.Context(), principal, contextGetPathIDs(r).OrgID)
+	view, err := app.services.Settings.GetOrg(r.Context(), principal, settings.GetOrgInput{OrgID: contextGetPathIDs(r).OrgID})
 	if err != nil {
 		app.settingsError(w, r, err)
 		return
@@ -111,7 +111,14 @@ func (app *application) updateOrganizationRuntimeSettings(w http.ResponseWriter,
 		app.badRequest(w, r, err)
 		return
 	}
-	updated, err := app.services.Settings.UpdateOrg(r.Context(), principal, contextGetPathIDs(r).OrgID, settings.UpdateOrgInput(input))
+	updated, err := app.services.Settings.UpdateOrg(r.Context(), principal, settings.UpdateOrgInput{
+		OrgID:              contextGetPathIDs(r).OrgID,
+		QueryMaxResultRows: input.QueryMaxResultRows, QueryMaxResultBytes: input.QueryMaxResultBytes,
+		ExportsSyncMaxBytes: input.ExportsSyncMaxBytes, ExportsBackgroundMaxBytes: input.ExportsBackgroundMaxBytes,
+		FileRevisionsEnabled: input.FileRevisionsEnabled, FileRevisionsKeepLatest: input.FileRevisionsKeepLatest,
+		QueryHistoryMode: input.QueryHistoryMode, QueryHistoryRetentionCount: input.QueryHistoryRetentionCount,
+		QueryFavoritesMode: input.QueryFavoritesMode,
+	})
 	if err != nil {
 		app.settingsError(w, r, err)
 		return
@@ -136,7 +143,7 @@ func (app *application) purgeOrganizationQueryHistory(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	if err := app.services.Settings.PurgeOrgHistory(r.Context(), principal, contextGetPathIDs(r).OrgID); err != nil {
+	if err := app.services.Settings.PurgeOrgHistory(r.Context(), principal, settings.PurgeOrgHistoryInput{OrgID: contextGetPathIDs(r).OrgID}); err != nil {
 		app.settingsError(w, r, err)
 		return
 	}
@@ -150,7 +157,7 @@ func (app *application) purgeOrganizationQueryFavorites(w http.ResponseWriter, r
 	if !ok {
 		return
 	}
-	if err := app.services.Settings.PurgeOrgFavorites(r.Context(), principal, contextGetPathIDs(r).OrgID); err != nil {
+	if err := app.services.Settings.PurgeOrgFavorites(r.Context(), principal, settings.PurgeOrgFavoritesInput{OrgID: contextGetPathIDs(r).OrgID}); err != nil {
 		app.settingsError(w, r, err)
 		return
 	}

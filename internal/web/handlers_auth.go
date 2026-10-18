@@ -214,7 +214,7 @@ func (app *application) revokeAccountSession(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	sessionID := strings.TrimSpace(chi.URLParam(r, "session_id"))
-	if err := app.services.Identity.RevokeOwnSession(r.Context(), principal, sessionID); err != nil {
+	if err := app.services.Identity.RevokeOwnSession(r.Context(), principal, identity.RevokeOwnSessionInput{SessionID: sessionID}); err != nil {
 		app.identityError(w, r, err)
 		return
 	}
@@ -249,7 +249,7 @@ func (app *application) listInstanceAccountSessions(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	sessions, err := app.services.Identity.ListInstanceSessions(r.Context(), principal, accountID, page)
+	sessions, err := app.services.Identity.ListInstanceSessions(r.Context(), principal, identity.ListInstanceSessionsInput{AccountID: accountID, Page: page})
 	if err != nil {
 		app.identityError(w, r, err)
 		return
@@ -270,7 +270,7 @@ func (app *application) revokeInstanceAccountSession(w http.ResponseWriter, r *h
 		return
 	}
 	sessionID := strings.TrimSpace(chi.URLParam(r, "session_id"))
-	if err := app.services.Identity.RevokeInstanceSession(r.Context(), principal, accountID, sessionID); err != nil {
+	if err := app.services.Identity.RevokeInstanceSession(r.Context(), principal, identity.RevokeInstanceSessionInput{AccountID: accountID, SessionID: sessionID}); err != nil {
 		app.identityError(w, r, err)
 		return
 	}
@@ -288,7 +288,7 @@ func (app *application) revokeInstanceAccountSessions(w http.ResponseWriter, r *
 		app.notFound(w, r)
 		return
 	}
-	if err := app.services.Identity.RevokeInstanceSessions(r.Context(), principal, accountID); err != nil {
+	if err := app.services.Identity.RevokeInstanceSessions(r.Context(), principal, identity.RevokeInstanceSessionsInput{AccountID: accountID}); err != nil {
 		app.identityError(w, r, err)
 		return
 	}
@@ -310,7 +310,7 @@ func (app *application) listOrgMemberAccessSessions(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	sessions, err := app.services.Identity.ListOrgMemberAccessSessions(r.Context(), principal, contextGetPathIDs(r).OrgID, accountID, page)
+	sessions, err := app.services.Identity.ListOrgMemberAccessSessions(r.Context(), principal, identity.ListOrgMemberAccessSessionsInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID, Page: page})
 	if err != nil {
 		app.identityError(w, r, err)
 		return
@@ -331,7 +331,7 @@ func (app *application) revokeOrgMemberAccessSession(w http.ResponseWriter, r *h
 		return
 	}
 	sessionID := strings.TrimSpace(chi.URLParam(r, "session_id"))
-	if err := app.services.Identity.RevokeOrgMemberAccessSession(r.Context(), principal, contextGetPathIDs(r).OrgID, accountID, sessionID); err != nil {
+	if err := app.services.Identity.RevokeOrgMemberAccessSession(r.Context(), principal, identity.RevokeOrgMemberAccessSessionInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID, SessionID: sessionID}); err != nil {
 		app.identityError(w, r, err)
 		return
 	}

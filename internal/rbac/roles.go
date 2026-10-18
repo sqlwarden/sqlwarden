@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // Role is a builtin or custom role with its permissions.
@@ -19,6 +19,7 @@ const invalidPermissionsMessage = "Permissions include a permission that is not 
 // value: empty, "true", or "false". Scope is empty, "all", "org", or
 // "workspace".
 type ListRolesInput struct {
+	OrgID    int64
 	Scope    string
 	Builtin  string
 	Name     string
@@ -30,13 +31,15 @@ type ListRolesInput struct {
 }
 
 // ListRoles returns a page of the organization's roles.
-func (s *Service) ListRoles(ctx context.Context, p access.Principal, orgID int64, in ListRolesInput) (response.Paginated[Role], error) {
+func (s *Service) ListRoles(ctx context.Context, p access.Principal, in ListRolesInput) (pagination.Page[Role], error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
-		return response.Paginated[Role]{}, err
+		return pagination.Page[Role]{}, err
 	}
 	builtin, err := parseBuiltin(in.Builtin)
 	if err != nil {
-		return response.Paginated[Role]{}, err
+		return pagination.Page[Role]{}, err
 	}
 	scope := strings.TrimSpace(in.Scope)
 	switch scope {
@@ -44,7 +47,7 @@ func (s *Service) ListRoles(ctx context.Context, p access.Principal, orgID int64
 		scope = "all"
 	case "all", "org", "workspace":
 	default:
-		return response.Paginated[Role]{}, &ValidationError{Fields: map[string]string{"scope": "Scope must be all, org, or workspace."}}
+		return pagination.Page[Role]{}, &ValidationError{Fields: map[string]string{"scope": "Scope must be all, org, or workspace."}}
 	}
 	return s.store.ListRolesPage(ctx, database.ListRolesParams{
 		OrgID:     orgID,
@@ -60,6 +63,7 @@ func (s *Service) ListRoles(ctx context.Context, p access.Principal, orgID int64
 }
 
 type CreateRoleInput struct {
+	OrgID       int64
 	Name        string
 	Description string
 	// ScopeType defaults to "org"; organization roles accept no other scope.
@@ -70,7 +74,9 @@ type CreateRoleInput struct {
 
 // CreateRole creates a custom organization role. The scope and every
 // permission are validated before anything is written.
-func (s *Service) CreateRole(ctx context.Context, p access.Principal, orgID int64, in CreateRoleInput) (Role, error) {
+func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateRoleInput) (Role, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
@@ -111,8 +117,16 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, orgID int6
 	return role, nil
 }
 
+type GetRoleInput struct {
+	OrgID  int64
+	RoleID int64
+}
+
 // GetRole returns one of the organization's roles.
-func (s *Service) GetRole(ctx context.Context, p access.Principal, orgID, roleID int64) (Role, error) {
+func (s *Service) GetRole(ctx context.Context, p access.Principal, in GetRoleInput) (Role, error) {
+	orgID := in.OrgID
+	roleID := in.RoleID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return Role{}, err
 	}
@@ -120,6 +134,8 @@ func (s *Service) GetRole(ctx context.Context, p access.Principal, orgID, roleID
 }
 
 type UpdateRoleInput struct {
+	OrgID       int64
+	RoleID      int64
 	Name        string
 	Description string
 	Permissions []string
@@ -128,7 +144,10 @@ type UpdateRoleInput struct {
 // UpdateRole replaces a custom role's name, description, and permissions.
 // Builtin roles are immutable and report ErrBuiltinRole. Adding or removing
 // an owner-level permission requires the caller to hold it.
-func (s *Service) UpdateRole(ctx context.Context, p access.Principal, orgID, roleID int64, in UpdateRoleInput) (Role, error) {
+func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateRoleInput) (Role, error) {
+	orgID := in.OrgID
+	roleID := in.RoleID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
@@ -179,10 +198,18 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 	return nil
 }
 
+type DeleteRoleInput struct {
+	OrgID  int64
+	RoleID int64
+}
+
 // DeleteRole deletes a custom role. Builtin roles report ErrBuiltinRole and
 // roles that policy bindings still reference report an
 // access.RoleInUseError, so deleting a role never silently revokes access.
-func (s *Service) DeleteRole(ctx context.Context, p access.Principal, orgID, roleID int64) error {
+func (s *Service) DeleteRole(ctx context.Context, p access.Principal, in DeleteRoleInput) error {
+	orgID := in.OrgID
+	roleID := in.RoleID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return err
 	}

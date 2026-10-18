@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/token"
 )
 
@@ -102,14 +102,14 @@ func (s *fakeInvitationStore) writes() int {
 	return len(s.inserted) + len(s.rotated) + len(s.revoked) + len(s.deliveries) + len(s.accepted)
 }
 
-func (s *fakeInvitationStore) ListOrganizationInvitationsPage(_ context.Context, params database.ListOrganizationInvitationsParams) (response.Paginated[database.OrganizationInvitationListItem], error) {
+func (s *fakeInvitationStore) ListOrganizationInvitationsPage(_ context.Context, params database.ListOrganizationInvitationsParams) (pagination.Page[database.OrganizationInvitationListItem], error) {
 	var out []database.OrganizationInvitationListItem
 	for _, inv := range s.invitations {
 		if inv.OrgID == params.OrgID {
 			out = append(out, database.OrganizationInvitationListItem{OrganizationInvitation: inv})
 		}
 	}
-	return response.Paginated[database.OrganizationInvitationListItem]{Items: out}, nil
+	return pagination.Page[database.OrganizationInvitationListItem]{Items: out}, nil
 }
 
 func (s *fakeInvitationStore) InsertOrganizationInvitation(_ context.Context, orgID int64, email, tokenHash string, invitedBy int64, expiresAt time.Time) (database.OrganizationInvitation, error) {
@@ -192,16 +192,16 @@ func invitationCalls(h *harness) map[string]func(access.Principal, int64) error 
 	ctx := context.Background()
 	return map[string]func(access.Principal, int64) error{
 		"ListInvitations": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ListInvitations(ctx, p, org, database.ListOrganizationInvitationsParams{}))
+			return accesstest.Err(h.svc.ListInvitations(ctx, p, orgs.ListInvitationsInput{OrgID: org, Params: database.ListOrganizationInvitationsParams{}}))
 		},
 		"CreateInvitation": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.CreateInvitation(ctx, p, org, "fresh@example.com"))
+			return accesstest.Err(h.svc.CreateInvitation(ctx, p, orgs.CreateInvitationInput{OrgID: org, Email: "fresh@example.com"}))
 		},
 		"ResendInvitation": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ResendInvitation(ctx, p, org, pendingNew))
+			return accesstest.Err(h.svc.ResendInvitation(ctx, p, orgs.ResendInvitationInput{OrgID: org, InvitationID: pendingNew}))
 		},
 		"RevokeInvitation": func(p access.Principal, org int64) error {
-			return h.svc.RevokeInvitation(ctx, p, org, pendingNew)
+			return h.svc.RevokeInvitation(ctx, p, orgs.RevokeInvitationInput{OrgID: org, InvitationID: pendingNew})
 		},
 	}
 }
@@ -254,7 +254,7 @@ func TestCreateInvitationValidation(t *testing.T) {
 	for _, tc := range cases {
 		h := newHarness(t)
 		h.invites.insertErr = tc.insertErr
-		_, err := h.svc.CreateInvitation(context.Background(), account(ownerID), testOrg, tc.email)
+		_, err := h.svc.CreateInvitation(context.Background(), account(ownerID), orgs.CreateInvitationInput{OrgID: testOrg, Email: tc.email})
 		var v *orgs.ValidationError
 		if !errors.As(err, &v) || v.Fields["email"] != tc.want {
 			t.Fatalf("CreateInvitation(%q) = %v, want %q", tc.email, err, tc.want)
@@ -267,7 +267,7 @@ func TestCreateInvitationValidation(t *testing.T) {
 
 func TestCreateInvitationDeliversLinkAndAudits(t *testing.T) {
 	h := newHarness(t)
-	issued, err := h.svc.CreateInvitation(context.Background(), account(ownerID), testOrg, " fresh@example.com ")
+	issued, err := h.svc.CreateInvitation(context.Background(), account(ownerID), orgs.CreateInvitationInput{OrgID: testOrg, Email: " fresh@example.com "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestInvitationDeliveryStatus(t *testing.T) {
 	for name, tc := range cases {
 		h := newHarness(t)
 		h.mailer.err = tc.err
-		issued, err := h.svc.CreateInvitation(context.Background(), account(ownerID), testOrg, "fresh@example.com")
+		issued, err := h.svc.CreateInvitation(context.Background(), account(ownerID), orgs.CreateInvitationInput{OrgID: testOrg, Email: "fresh@example.com"})
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -331,7 +331,7 @@ func TestInvitationDeliveryStatus(t *testing.T) {
 func TestResendInvitationRotatesToken(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	issued, err := h.svc.ResendInvitation(ctx, account(ownerID), testOrg, pendingNew)
+	issued, err := h.svc.ResendInvitation(ctx, account(ownerID), orgs.ResendInvitationInput{OrgID: testOrg, InvitationID: pendingNew})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,19 +342,19 @@ func TestResendInvitationRotatesToken(t *testing.T) {
 	if len(h.mailer.sent) != 1 || h.invites.deliveries[pendingNew] != database.InvitationDeliverySent {
 		t.Fatal("resend did not deliver")
 	}
-	_, err = h.svc.ResendInvitation(ctx, account(ownerID), testOrg, acceptedInvite)
+	_, err = h.svc.ResendInvitation(ctx, account(ownerID), orgs.ResendInvitationInput{OrgID: testOrg, InvitationID: acceptedInvite})
 	accesstest.AssertNotFound(t, err, "resend accepted invitation")
-	_, err = h.svc.ResendInvitation(ctx, account(ownerID), testOrg, "unknown")
+	_, err = h.svc.ResendInvitation(ctx, account(ownerID), orgs.ResendInvitationInput{OrgID: testOrg, InvitationID: "unknown"})
 	accesstest.AssertNotFound(t, err, "resend unknown invitation")
 }
 
 func TestRevokeInvitation(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	if err := h.svc.RevokeInvitation(ctx, account(ownerID), testOrg, pendingNew); err != nil {
+	if err := h.svc.RevokeInvitation(ctx, account(ownerID), orgs.RevokeInvitationInput{OrgID: testOrg, InvitationID: pendingNew}); err != nil {
 		t.Fatal(err)
 	}
-	accesstest.AssertNotFound(t, h.svc.RevokeInvitation(ctx, account(ownerID), testOrg, "unknown"), "revoke unknown invitation")
+	accesstest.AssertNotFound(t, h.svc.RevokeInvitation(ctx, account(ownerID), orgs.RevokeInvitationInput{OrgID: testOrg, InvitationID: "unknown"}), "revoke unknown invitation")
 }
 
 func TestGetInvitation(t *testing.T) {

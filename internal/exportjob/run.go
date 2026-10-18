@@ -140,7 +140,7 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 		}
 		streamErr <- err
 	}()
-	_, writeErr := fileService.WriteContent(ctx, principal, fileScope, file.ID, "", reader)
+	_, writeErr := fileService.WriteContent(ctx, principal, files.WriteContentInput{Scope: fileScope, FileID: file.ID, Content: reader})
 	if writeErr != nil {
 		_ = reader.Close()
 		// The stream fails with a closed-pipe error only because the write
@@ -177,7 +177,8 @@ func (s *Service) createFile(ctx context.Context, service FileWriter, principal 
 	}
 	name := safeFilename(requested, s.deps.Now())
 	for attempt := 0; attempt < 100; attempt++ {
-		file, err := service.Create(ctx, principal, scope, files.CreateInput{
+		file, err := service.Create(ctx, principal, files.CreateInput{
+			Scope:     scope,
 			Name:      uniqueName(name, attempt),
 			ParentID:  &folder.ID,
 			MediaType: "text/csv; charset=utf-8",
@@ -203,19 +204,19 @@ func findExportsFolder(children []database.WorkspaceFile) (database.WorkspaceFil
 }
 
 func ensureExportsFolder(ctx context.Context, principal access.Principal, service FileWriter, scope files.Scope) (database.WorkspaceFile, error) {
-	children, err := service.List(ctx, principal, scope, nil)
+	children, err := service.List(ctx, principal, files.ListInput{Scope: scope})
 	if err != nil {
 		return database.WorkspaceFile{}, err
 	}
 	if folder, ok := findExportsFolder(children); ok {
 		return folder, nil
 	}
-	folder, err := service.Create(ctx, principal, scope, files.CreateInput{Name: "Exports", ObjectType: database.FileObjectTypeFolder})
+	folder, err := service.Create(ctx, principal, files.CreateInput{Scope: scope, Name: "Exports", ObjectType: database.FileObjectTypeFolder})
 	if err == nil {
 		return folder, nil
 	}
 	if isUniqueViolation(err) {
-		children, listErr := service.List(ctx, principal, scope, nil)
+		children, listErr := service.List(ctx, principal, files.ListInput{Scope: scope})
 		if listErr != nil {
 			return database.WorkspaceFile{}, listErr
 		}

@@ -126,6 +126,7 @@ type treeScope struct {
 
 // CreateInput is the validated domain input for creating files or folders.
 type CreateInput struct {
+	Scope      Scope
 	Name       string
 	ObjectType string
 	ParentID   *int64
@@ -135,6 +136,8 @@ type CreateInput struct {
 
 // UpdateInput is the domain input for renaming or moving a file/folder.
 type UpdateInput struct {
+	Scope       Scope
+	FileID      int64
 	Name        *string
 	ParentID    *int64
 	ParentIDSet bool
@@ -142,7 +145,9 @@ type UpdateInput struct {
 
 // DuplicateInput is the domain input for copying a file beside its source.
 type DuplicateInput struct {
-	Name string
+	Scope  Scope
+	FileID int64
+	Name   string
 }
 
 // ReadContentResult contains an opened content reader and its current metadata.
@@ -188,6 +193,8 @@ type Deps struct {
 	Revisions RevisionSource
 	Audit     audit.Writer
 	Logger    *slog.Logger
+	Config    Config
+	Locks     *sync.Map
 }
 
 // Service owns workspace-file authorization, metadata mutations, storage-key
@@ -203,25 +210,17 @@ type Service struct {
 	locks     *sync.Map
 }
 
-// New creates a workspace-file service over a database, byte store, and
-// Requirer. locks may be shared across service instances for process-local
-// serialization.
-func New(db Store, store filestore.Store, requirer *access.Requirer, config Config, locks *sync.Map) *Service {
-	return NewService(Deps{
-		DB:       db,
-		Stores:   singleStoreResolver{backendID: config.ActiveStorageBackendID, store: store},
-		Requirer: requirer,
-	}, config, locks)
-}
-
-// NewService creates a workspace-file service that can read content from any
+// New creates a workspace-file service that can read content from any
 // configured backend and write new content to the active backend.
-func NewService(deps Deps, config Config, locks *sync.Map) *Service {
-	if locks == nil {
-		locks = &sync.Map{}
+func New(deps Deps) *Service {
+	if deps.Logger == nil {
+		deps.Logger = slog.New(slog.DiscardHandler)
 	}
-	if config.ActiveStorageBackendID == "" {
-		config.ActiveStorageBackendID = database.DefaultFileStorageBackendID
+	if deps.Locks == nil {
+		deps.Locks = &sync.Map{}
+	}
+	if deps.Config.ActiveStorageBackendID == "" {
+		deps.Config.ActiveStorageBackendID = database.DefaultFileStorageBackendID
 	}
 	return &Service{
 		db:        deps.DB,
@@ -230,8 +229,8 @@ func NewService(deps Deps, config Config, locks *sync.Map) *Service {
 		revisions: deps.Revisions,
 		audit:     deps.Audit,
 		logger:    deps.Logger,
-		config:    config,
-		locks:     locks,
+		config:    deps.Config,
+		locks:     deps.Locks,
 	}
 }
 
@@ -269,8 +268,16 @@ func (s *Service) resolve(ctx context.Context, p access.Principal, scope Scope) 
 	return tree, nil
 }
 
+type ListInput struct {
+	Scope    Scope
+	ParentID *int64
+}
+
 // List returns direct children from the requested private or shared file tree.
-func (s *Service) List(ctx context.Context, p access.Principal, req Scope, parentID *int64) ([]database.WorkspaceFile, error) {
+func (s *Service) List(ctx context.Context, p access.Principal, in ListInput) ([]database.WorkspaceFile, error) {
+	req := in.Scope
+	parentID := in.ParentID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return nil, err
@@ -294,18 +301,26 @@ func (s *Service) List(ctx context.Context, p access.Principal, req Scope, paren
 	return files, nil
 }
 
+type BrowserInput struct {
+	Scope  Scope
+	FileID *int64
+}
+
 // Browser returns the current node, breadcrumb path, and direct children for an
 // Editor file browser location. A nil fileID represents the file-tree root.
-func (s *Service) Browser(ctx context.Context, p access.Principal, scope Scope, fileID *int64) (BrowserResult, error) {
+func (s *Service) Browser(ctx context.Context, p access.Principal, in BrowserInput) (BrowserResult, error) {
+	scope := in.Scope
+	fileID := in.FileID
+
 	if fileID == nil {
-		children, err := s.List(ctx, p, scope, nil)
+		children, err := s.List(ctx, p, ListInput{Scope: scope})
 		if err != nil {
 			return BrowserResult{}, err
 		}
 		return BrowserResult{Path: []PathSegment{}, Children: children}, nil
 	}
 
-	file, err := s.Get(ctx, p, scope, *fileID)
+	file, err := s.Get(ctx, p, GetInput{Scope: scope, FileID: *fileID})
 	if err != nil {
 		return BrowserResult{}, err
 	}
@@ -315,7 +330,7 @@ func (s *Service) Browser(ctx context.Context, p access.Principal, scope Scope, 
 	}
 	children := []database.WorkspaceFile{}
 	if file.ObjectType == database.FileObjectTypeFolder {
-		children, err = s.List(ctx, p, scope, &file.ID)
+		children, err = s.List(ctx, p, ListInput{Scope: scope, ParentID: &file.ID})
 		if err != nil {
 			return BrowserResult{}, err
 		}
@@ -323,9 +338,17 @@ func (s *Service) Browser(ctx context.Context, p access.Principal, scope Scope, 
 	return BrowserResult{File: &file, Path: path, Children: children}, nil
 }
 
+type RecentInput struct {
+	Scope Scope
+	Limit int
+}
+
 // Recent returns recently updated files from the authorized private or shared
 // file tree. It excludes folders because editor recent entries must be openable.
-func (s *Service) Recent(ctx context.Context, p access.Principal, req Scope, limit int) ([]database.WorkspaceFile, error) {
+func (s *Service) Recent(ctx context.Context, p access.Principal, in RecentInput) ([]database.WorkspaceFile, error) {
+	req := in.Scope
+	limit := in.Limit
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return nil, err
@@ -345,7 +368,10 @@ func (s *Service) Recent(ctx context.Context, p access.Principal, req Scope, lim
 }
 
 // Create inserts a file or folder in the requested private or shared file tree.
-func (s *Service) Create(ctx context.Context, p access.Principal, req Scope, input CreateInput) (database.WorkspaceFile, error) {
+func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput) (database.WorkspaceFile, error) {
+	input := in
+	req := in.Scope
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return database.WorkspaceFile{}, err
@@ -392,9 +418,17 @@ func (s *Service) Create(ctx context.Context, p access.Principal, req Scope, inp
 	return file, nil
 }
 
+type GetInput struct {
+	Scope  Scope
+	FileID int64
+}
+
 // Get returns metadata for one authorized file/folder and enriches it with
 // current content metadata when the node is a file with content.
-func (s *Service) Get(ctx context.Context, p access.Principal, req Scope, fileID int64) (database.WorkspaceFile, error) {
+func (s *Service) Get(ctx context.Context, p access.Principal, in GetInput) (database.WorkspaceFile, error) {
+	req := in.Scope
+	fileID := in.FileID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return database.WorkspaceFile{}, err
@@ -411,7 +445,11 @@ func (s *Service) Get(ctx context.Context, p access.Principal, req Scope, fileID
 
 // Update renames and/or moves an authorized file/folder and keeps file-mode
 // storage paths in sync when that mode is active.
-func (s *Service) Update(ctx context.Context, p access.Principal, req Scope, fileID int64, input UpdateInput) (database.WorkspaceFile, error) {
+func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (database.WorkspaceFile, error) {
+	input := in
+	req := in.Scope
+	fileID := in.FileID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return database.WorkspaceFile{}, err
@@ -492,7 +530,11 @@ func (s *Service) Update(ctx context.Context, p access.Principal, req Scope, fil
 
 // Duplicate copies a file's current content into an independent file beside
 // the source. Revision history is intentionally not copied.
-func (s *Service) Duplicate(ctx context.Context, p access.Principal, req Scope, fileID int64, input DuplicateInput) (database.WorkspaceFile, error) {
+func (s *Service) Duplicate(ctx context.Context, p access.Principal, in DuplicateInput) (database.WorkspaceFile, error) {
+	input := in
+	req := in.Scope
+	fileID := in.FileID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return database.WorkspaceFile{}, err
@@ -511,7 +553,8 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, req Scope, 
 
 	// Creating the destination performs the independent create authorization,
 	// parent validation, name validation, and uniqueness enforcement.
-	duplicate, err := s.Create(ctx, p, req, CreateInput{
+	duplicate, err := s.Create(ctx, p, CreateInput{
+		Scope:      req,
 		Name:       input.Name,
 		ObjectType: database.FileObjectTypeFile,
 		ParentID:   source.ParentID,
@@ -600,9 +643,17 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, req Scope, 
 	return duplicate, nil
 }
 
+type DeleteInput struct {
+	Scope  Scope
+	FileID int64
+}
+
 // Delete tombstones an authorized file/folder subtree and removes all tracked
 // stored content for that subtree.
-func (s *Service) Delete(ctx context.Context, p access.Principal, req Scope, fileID int64) error {
+func (s *Service) Delete(ctx context.Context, p access.Principal, in DeleteInput) error {
+	req := in.Scope
+	fileID := in.FileID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return err
@@ -662,8 +713,16 @@ func (s *Service) auditDeleted(ctx context.Context, p access.Principal, scope tr
 	}
 }
 
+type ReadContentInput struct {
+	Scope  Scope
+	FileID int64
+}
+
 // ReadContent opens the current stored bytes for an authorized file.
-func (s *Service) ReadContent(ctx context.Context, p access.Principal, req Scope, fileID int64) (ReadContentResult, error) {
+func (s *Service) ReadContent(ctx context.Context, p access.Principal, in ReadContentInput) (ReadContentResult, error) {
+	req := in.Scope
+	fileID := in.FileID
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return ReadContentResult{}, err
@@ -693,9 +752,21 @@ func (s *Service) ReadContent(ctx context.Context, p access.Principal, req Scope
 	return ReadContentResult{File: file, Object: object, Reader: reader}, nil
 }
 
+type WriteContentInput struct {
+	Scope        Scope
+	FileID       int64
+	ExpectedHash string
+	Content      io.Reader
+}
+
 // WriteContent stores new bytes for an authorized file, enforcing If-Match for
 // existing content and applying the configured revision strategy.
-func (s *Service) WriteContent(ctx context.Context, p access.Principal, req Scope, fileID int64, expectedHash string, content io.Reader) (database.WorkspaceFileContent, error) {
+func (s *Service) WriteContent(ctx context.Context, p access.Principal, in WriteContentInput) (database.WorkspaceFileContent, error) {
+	req := in.Scope
+	fileID := in.FileID
+	expectedHash := in.ExpectedHash
+	content := in.Content
+
 	scope, err := s.resolve(ctx, p, req)
 	if err != nil {
 		return database.WorkspaceFileContent{}, err

@@ -181,13 +181,13 @@ func (f *fakeFiles) ForWorkspace(context.Context, access.Workspace) (FileWriter,
 	return f, nil
 }
 
-func (f *fakeFiles) List(context.Context, access.Principal, files.Scope, *int64) ([]database.WorkspaceFile, error) {
+func (f *fakeFiles) List(context.Context, access.Principal, files.ListInput) ([]database.WorkspaceFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]database.WorkspaceFile(nil), f.entries...), nil
 }
 
-func (f *fakeFiles) Create(_ context.Context, _ access.Principal, _ files.Scope, in files.CreateInput) (database.WorkspaceFile, error) {
+func (f *fakeFiles) Create(_ context.Context, _ access.Principal, in files.CreateInput) (database.WorkspaceFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, entry := range f.entries {
@@ -204,7 +204,9 @@ func (f *fakeFiles) Create(_ context.Context, _ access.Principal, _ files.Scope,
 	return file, nil
 }
 
-func (f *fakeFiles) WriteContent(_ context.Context, _ access.Principal, _ files.Scope, id int64, _ string, content io.Reader) (database.WorkspaceFileContent, error) {
+func (f *fakeFiles) WriteContent(_ context.Context, _ access.Principal, in files.WriteContentInput) (database.WorkspaceFileContent, error) {
+	id := in.FileID
+	content := in.Content
 	if f.writeF != nil {
 		return database.WorkspaceFileContent{}, f.writeF(content)
 	}
@@ -281,7 +283,9 @@ func TestRequestEnqueuesUserJobAndAudits(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 
-	job, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, testConn), readInput("  SELECT 1  "))
+	requestInput := readInput("  SELECT 1  ")
+	requestInput.Ref = ref(testWorkspace, testConn)
+	job, err := f.svc.Request(context.Background(), principal(testAccount), requestInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +316,7 @@ func TestRequestAuditFailureDoesNotFailExport(t *testing.T) {
 	f := newFixture(t)
 	f.audit.err = errors.New("audit down")
 
-	if _, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, testConn), readInput("SELECT 1")); err != nil {
+	if _, err := f.svc.Request(context.Background(), principal(testAccount), requestInputFor(ref(testWorkspace, testConn), readInput("SELECT 1"))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -323,7 +327,7 @@ func TestRequestAllowsExecutePermission(t *testing.T) {
 	f.policy.revokeAll()
 	f.policy.grant(testConn, access.PermConnExecute)
 
-	if _, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, testConn), readInput("SELECT 1")); err != nil {
+	if _, err := f.svc.Request(context.Background(), principal(testAccount), requestInputFor(ref(testWorkspace, testConn), readInput("SELECT 1"))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -353,9 +357,9 @@ func TestRequestAndDownloadDenials(t *testing.T) {
 			started := false
 			var out bytes.Buffer
 
-			_, err := f.svc.Request(context.Background(), tt.p, tt.ref, readInput("SELECT 1"))
+			_, err := f.svc.Request(context.Background(), tt.p, requestInputFor(tt.ref, readInput("SELECT 1")))
 			accesstest.AssertDenies(t, err, tt.want, "Request")
-			_, err = f.svc.Download(context.Background(), tt.p, tt.ref, "session", readInput("SELECT 1"), &out, func(string) { started = true })
+			_, err = f.svc.Download(context.Background(), tt.p, DownloadInput{Ref: tt.ref, ID: "session", RequestInput: readInput("SELECT 1"), W: &out, OnStart: func(string) { started = true }})
 			accesstest.AssertDenies(t, err, tt.want, "Download")
 			if started || out.Len() != 0 {
 				t.Fatal("download started for a denied caller")
@@ -383,11 +387,11 @@ func TestRequestRejectsInvalidSQL(t *testing.T) {
 			f := newFixture(t)
 			var validation *ValidationError
 
-			_, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, testConn), readInput(tt.sql))
+			_, err := f.svc.Request(context.Background(), principal(testAccount), requestInputFor(ref(testWorkspace, testConn), readInput(tt.sql)))
 			if !errors.As(err, &validation) || validation.Fields["sql"] != tt.want {
 				t.Fatalf("err = %v, want sql validation %q", err, tt.want)
 			}
-			_, err = f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "session", readInput(tt.sql), io.Discard, nil)
+			_, err = f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput(tt.sql), W: io.Discard, OnStart: nil})
 			if !errors.As(err, &validation) || validation.Fields["sql"] != tt.want {
 				t.Fatalf("download err = %v, want sql validation %q", err, tt.want)
 			}
@@ -403,7 +407,7 @@ func TestRequestValidatesFormatAndFilename(t *testing.T) {
 	f := newFixture(t)
 	var validation *ValidationError
 
-	_, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, testConn), RequestInput{SQL: "SELECT 1", Format: "xlsx"})
+	_, err := f.svc.Request(context.Background(), principal(testAccount), requestInputFor(ref(testWorkspace, testConn), RequestInput{SQL: "SELECT 1", Format: "xlsx"}))
 	if !errors.As(err, &validation) || validation.Fields["format"] != "Format must be csv." {
 		t.Fatalf("err = %v", err)
 	}
@@ -414,7 +418,7 @@ func TestRequestWithoutRegisteredClassifier(t *testing.T) {
 	f := newFixture(t)
 	f.policy.grant(32, access.PermConnDQL)
 
-	_, err := f.svc.Request(context.Background(), principal(testAccount), ref(testWorkspace, 32), readInput("SELECT 1"))
+	_, err := f.svc.Request(context.Background(), principal(testAccount), requestInputFor(ref(testWorkspace, 32), readInput("SELECT 1")))
 	if !errors.Is(err, ErrClassifierUnavailable) {
 		t.Fatalf("err = %v, want ErrClassifierUnavailable", err)
 	}
@@ -432,7 +436,7 @@ func TestDownloadStreamsAfterStart(t *testing.T) {
 		return exports.StreamResult{Rows: 1, Bytes: int64(n)}, err
 	}
 
-	result, err := f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "session", readInput("SELECT 1"), &out, func(name string) { filename = name })
+	result, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT 1"), W: &out, OnStart: func(name string) { filename = name }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,13 +460,13 @@ func TestDownloadSessionFailuresStartNothing(t *testing.T) {
 	started := false
 	onStart := func(string) { started = true }
 
-	_, err := f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "", readInput("SELECT 1"), io.Discard, onStart)
+	_, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "", RequestInput: readInput("SELECT 1"), W: io.Discard, OnStart: onStart})
 	if !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
 	foreign := &execution.Failure{Code: execution.FailureSessionNotFound}
 	f.runtime.getErr = foreign
-	_, err = f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "other-users-session", readInput("SELECT 1"), io.Discard, onStart)
+	_, err = f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "other-users-session", RequestInput: readInput("SELECT 1"), W: io.Discard, OnStart: onStart})
 	if !errors.Is(err, foreign) {
 		t.Fatalf("err = %v, want the runtime failure", err)
 	}
@@ -479,7 +483,7 @@ func TestDownloadByteLimitIsReturnedAfterStart(t *testing.T) {
 	}
 	started := false
 
-	_, err := f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "session", readInput("SELECT 1"), io.Discard, func(string) { started = true })
+	_, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT 1"), W: io.Discard, OnStart: func(string) { started = true }})
 	if !errors.Is(err, exports.ErrByteLimitExceeded) || !started {
 		t.Fatalf("err = %v, started = %v", err, started)
 	}
@@ -742,7 +746,7 @@ func TestDownloadByteLimitAbortIsLogged(t *testing.T) {
 		return exports.StreamResult{Rows: 3, Bytes: 100}, exports.ErrByteLimitExceeded
 	}
 
-	_, err := f.svc.Download(context.Background(), principal(testAccount), ref(testWorkspace, testConn), "session", readInput("SELECT secret_column FROM t"), io.Discard, nil)
+	_, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT secret_column FROM t"), W: io.Discard, OnStart: nil})
 	if !errors.Is(err, exports.ErrByteLimitExceeded) {
 		t.Fatalf("err = %v", err)
 	}

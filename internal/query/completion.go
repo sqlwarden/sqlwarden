@@ -58,6 +58,8 @@ type Completer interface {
 // units, as editors report them; suggestion ranges are returned in the same
 // units.
 type CompleteInput struct {
+	Ref          access.ConnRef
+	ID           execution.SessionID
 	SQL          string
 	CursorOffset int
 	TriggerKind  string
@@ -116,7 +118,10 @@ func schemaMode(persistent bool) string {
 // Complete suggests completions at the cursor. Cached metadata is always
 // used; a live session in the caller's scope also lets it load the metadata
 // the completer demands. A missing or foreign session is not an error.
-func (s *Service) Complete(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, in CompleteInput) (Completion, error) {
+func (s *Service) Complete(ctx context.Context, p access.Principal, in CompleteInput) (Completion, error) {
+	ref := in.Ref
+	id := in.ID
+
 	started := time.Now()
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
@@ -217,10 +222,18 @@ func completerRequest(ref access.ConnRef, in CompleteInput) (completer.Request, 
 	}, nil
 }
 
+type CompletionIndexInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // CompletionIndex returns the cached completion metadata of the connection.
 // A live session in the caller's scope lets the navigator fill the default
 // scope first.
-func (s *Service) CompletionIndex(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (CompletionIndexView, error) {
+func (s *Service) CompletionIndex(ctx context.Context, p access.Principal, in CompletionIndexInput) (CompletionIndexView, error) {
+	ref := in.Ref
+	id := in.ID
+
 	started := time.Now()
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
@@ -257,9 +270,15 @@ func (s *Service) CompletionIndex(ctx context.Context, p access.Principal, ref a
 	return out, nil
 }
 
+type CompletionVocabularyInput struct {
+	EngineID string
+}
+
 // CompletionVocabulary returns the static keyword and function vocabulary of
 // an engine. Any signed-in account may read it.
-func (s *Service) CompletionVocabulary(ctx context.Context, p access.Principal, engineID string) (completer.Vocabulary, error) {
+func (s *Service) CompletionVocabulary(ctx context.Context, p access.Principal, in CompletionVocabularyInput) (completer.Vocabulary, error) {
+	engineID := in.EngineID
+
 	if p.Subject.Kind != access.SubjectAccount || p.Subject.ID == 0 {
 		return completer.Vocabulary{}, ErrForbidden
 	}

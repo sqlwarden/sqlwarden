@@ -26,7 +26,9 @@ func (app *application) completeConnectionSQL(w http.ResponseWriter, r *http.Req
 		app.badRequest(w, r, err)
 		return
 	}
-	out, err := app.queryService().Complete(r.Context(), p, connectionRef(r), requestSessionID(r), queryapp.CompleteInput{
+	out, err := app.queryService().Complete(r.Context(), p, queryapp.CompleteInput{
+		Ref:          connectionRef(r),
+		ID:           requestSessionID(r),
 		SQL:          input.SQL,
 		CursorOffset: input.CursorOffset,
 		TriggerKind:  input.TriggerKind,

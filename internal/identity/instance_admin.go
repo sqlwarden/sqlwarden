@@ -10,8 +10,8 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/validator"
 )
 
@@ -43,20 +43,28 @@ func (s *Service) RequireInstanceAdmin(_ context.Context, p access.Principal) er
 }
 
 // ListInstanceAdmins lists the instance admins to an instance admin.
-func (s *Service) ListInstanceAdmins(ctx context.Context, p access.Principal, q ListQuery) (response.Paginated[database.InstanceAdmin], error) {
+func (s *Service) ListInstanceAdmins(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.InstanceAdmin], error) {
 	if err := requireInstanceAdmin(p); err != nil {
-		return response.Paginated[database.InstanceAdmin]{}, err
+		return pagination.Page[database.InstanceAdmin]{}, err
 	}
 	return s.store.ListInstanceAdminsPage(ctx, database.ListInstanceAdminsParams{
 		Search: q.Search, Sort: q.Sort, Order: q.Order, Page: q.Page, PageSize: q.PageSize,
 	})
 }
 
+type ListOrganizationsInput struct {
+	Query ListQuery
+	Slug  string
+}
+
 // ListOrganizations lists every organization on the instance to an instance
 // admin. A non-empty slug restricts the list to that slug.
-func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, q ListQuery, slug string) (response.Paginated[database.OrganizationListItem], error) {
+func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, in ListOrganizationsInput) (pagination.Page[database.OrganizationListItem], error) {
+	q := in.Query
+	slug := in.Slug
+
 	if err := requireInstanceAdmin(p); err != nil {
-		return response.Paginated[database.OrganizationListItem]{}, err
+		return pagination.Page[database.OrganizationListItem]{}, err
 	}
 	return s.store.ListOrganizationsPage(ctx, database.ListOrganizationsParams{
 		Search: q.Search, Slug: slug, Sort: q.Sort, Order: q.Order, Page: q.Page, PageSize: q.PageSize,
@@ -65,9 +73,9 @@ func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, q L
 
 // ListInstanceAccounts lists every account on the instance to an instance
 // admin.
-func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, q ListQuery) (response.Paginated[database.Account], error) {
+func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.Account], error) {
 	if err := requireInstanceAdmin(p); err != nil {
-		return response.Paginated[database.Account]{}, err
+		return pagination.Page[database.Account]{}, err
 	}
 	return s.store.ListAccountsPage(ctx, database.ListAccountsParams{
 		Search: q.Search, Sort: q.Sort, Order: q.Order, Page: q.Page, PageSize: q.PageSize,
@@ -120,9 +128,15 @@ func (s *Service) CreateInstanceAccount(ctx context.Context, p access.Principal,
 	return account, nil
 }
 
+type AddInstanceAdminInput struct {
+	Email string
+}
+
 // AddInstanceAdmin makes the account with email an instance admin. Adding an
 // existing admin again succeeds without change.
-func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, email string) (database.Account, error) {
+func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in AddInstanceAdminInput) (database.Account, error) {
+	email := in.Email
+
 	if err := requireInstanceAdmin(p); err != nil {
 		return database.Account{}, err
 	}
@@ -143,9 +157,15 @@ func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, emai
 	return account, nil
 }
 
+type RemoveInstanceAdminInput struct {
+	AccountID int64
+}
+
 // RemoveInstanceAdmin revokes instance admin status from an account. The last
 // remaining admin cannot be removed.
-func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, accountID int64) error {
+func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, in RemoveInstanceAdminInput) error {
+	accountID := in.AccountID
+
 	if err := requireInstanceAdmin(p); err != nil {
 		return err
 	}

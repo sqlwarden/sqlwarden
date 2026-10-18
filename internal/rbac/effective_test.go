@@ -28,7 +28,7 @@ func TestEffectivePermissionsPerResourceKind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
 			h.policy.set(readerID)
-			got, err := h.svc.EffectivePermissions(context.Background(), account(readerID), testOrg, tc.ref)
+			got, err := h.svc.EffectivePermissions(context.Background(), account(readerID), rbac.EffectivePermissionsInput{OrgID: testOrg, Ref: tc.ref})
 			if err != nil {
 				t.Fatalf("EffectivePermissions: %v", err)
 			}
@@ -57,7 +57,7 @@ func TestEffectivePermissionsRejectsForeignResources(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
-			_, err := h.svc.EffectivePermissions(context.Background(), account(actorID), testOrg, tc.ref)
+			_, err := h.svc.EffectivePermissions(context.Background(), account(actorID), rbac.EffectivePermissionsInput{OrgID: testOrg, Ref: tc.ref})
 			accesstest.AssertNotFound(t, err, name)
 			var rejected *rbac.ResourceRejectedError
 			if !errors.As(err, &rejected) || rejected.Reason != tc.reason {
@@ -81,7 +81,7 @@ func TestEffectivePermissionsValidation(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
-			_, err := h.svc.EffectivePermissions(context.Background(), account(actorID), testOrg, tc.ref)
+			_, err := h.svc.EffectivePermissions(context.Background(), account(actorID), rbac.EffectivePermissionsInput{OrgID: testOrg, Ref: tc.ref})
 			var validation *rbac.ValidationError
 			if !errors.As(err, &validation) || validation.Fields[tc.field] != tc.msg {
 				t.Fatalf("error = %v, want %s=%q", err, tc.field, tc.msg)
@@ -93,7 +93,7 @@ func TestEffectivePermissionsValidation(t *testing.T) {
 func TestEffectivePermissionsRequiresMembershipBeforeResolving(t *testing.T) {
 	h := newWorkspaceHarness(t)
 	ctx := context.Background()
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(nonMemberID), testOrg, rbac.ResourceRef{Type: "team"})), "non-member")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), otherOrg, rbac.ResourceRef{Type: "workspace", ID: "12"})), "foreign org")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), missingOrg, rbac.ResourceRef{})), "missing org")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(nonMemberID), rbac.EffectivePermissionsInput{OrgID: testOrg, Ref: rbac.ResourceRef{Type: "team"}})), "non-member")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), rbac.EffectivePermissionsInput{OrgID: otherOrg, Ref: rbac.ResourceRef{Type: "workspace", ID: "12"}})), "foreign org")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EffectivePermissions(ctx, account(actorID), rbac.EffectivePermissionsInput{OrgID: missingOrg, Ref: rbac.ResourceRef{}})), "missing org")
 }

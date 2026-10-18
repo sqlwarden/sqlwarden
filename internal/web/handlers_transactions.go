@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/sqlwarden/internal/execution"
+	queryapp "github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/request"
 	"github.com/sqlwarden/internal/response"
 )
@@ -54,7 +55,7 @@ func (app *application) setTransactionMode(w http.ResponseWriter, r *http.Reques
 	}
 	mode, _ := input.Mode.(string)
 	sessionID := requestSessionID(r)
-	status, err := app.queryService().SetTransactionMode(r.Context(), principal, connectionRef(r), sessionID, mode)
+	status, err := app.queryService().SetTransactionMode(r.Context(), principal, queryapp.SetTransactionModeInput{Ref: connectionRef(r), ID: sessionID, Mode: mode})
 	if err != nil {
 		var failure *execution.Failure
 		switch {
@@ -77,7 +78,7 @@ func (app *application) commitTransaction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sessionID := requestSessionID(r)
-	status, err := app.queryService().Commit(r.Context(), principal, connectionRef(r), sessionID)
+	status, err := app.queryService().Commit(r.Context(), principal, queryapp.CommitInput{Ref: connectionRef(r), ID: sessionID})
 	if err != nil {
 		if errors.Is(err, execution.ErrNoOpenTransaction) {
 			app.errorMessage(w, r, http.StatusConflict, "No open transaction to commit.", nil)
@@ -96,7 +97,7 @@ func (app *application) rollbackTransaction(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	sessionID := requestSessionID(r)
-	status, err := app.queryService().Rollback(r.Context(), principal, connectionRef(r), sessionID)
+	status, err := app.queryService().Rollback(r.Context(), principal, queryapp.RollbackInput{Ref: connectionRef(r), ID: sessionID})
 	if err != nil {
 		if errors.Is(err, execution.ErrNoOpenTransaction) {
 			app.errorMessage(w, r, http.StatusConflict, "No open transaction to roll back.", nil)
@@ -114,7 +115,7 @@ func (app *application) getTransactionStatus(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	status, err := app.queryService().TransactionStatus(r.Context(), principal, connectionRef(r), requestSessionID(r))
+	status, err := app.queryService().TransactionStatus(r.Context(), principal, queryapp.TransactionStatusInput{Ref: connectionRef(r), ID: requestSessionID(r)})
 	if err != nil {
 		app.queryRuntimeError(w, r, err)
 		return

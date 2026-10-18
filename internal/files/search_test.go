@@ -60,41 +60,41 @@ func TestSearchMatchesTextFilesAndRanksByCount(t *testing.T) {
 	f := newServiceFixture(t, Config{StorageMode: StorageModeObject, RevisionPolicy: RevisionPolicyDisabled})
 	principal, scope := f.as(f.member), f.privateTree()
 
-	if _, err := f.service.Search(f.ctx, principal, scope, SearchInput{Query: "o"}); !errors.Is(err, ErrInvalidSearchQuery) {
+	if _, err := f.service.Search(f.ctx, principal, scopedSearchInput(scope, SearchInput{Query: "o"})); !errors.Is(err, ErrInvalidSearchQuery) {
 		t.Fatalf("short query error = %v, want %v", err, ErrInvalidSearchQuery)
 	}
 
-	folder, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "reports", ObjectType: database.FileObjectTypeFolder})
+	folder, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "reports", ObjectType: database.FileObjectTypeFolder}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	orders, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "orders.sql", ParentID: &folder.ID})
+	orders, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "orders.sql", ParentID: &folder.ID}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, orders.ID, "", strings.NewReader(
-		"select * from orders\nwhere orders.id = 1\n-- orders report\nselect orders_alias")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: orders.ID, ExpectedHash: "", Content: strings.NewReader(
+		"select * from orders\nwhere orders.id = 1\n-- orders report\nselect orders_alias")}); err != nil {
 		t.Fatal(err)
 	}
-	customers, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "customers.sql"})
+	customers, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "customers.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, customers.ID, "", strings.NewReader("select * from customers")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: customers.ID, ExpectedHash: "", Content: strings.NewReader("select * from customers")}); err != nil {
 		t.Fatal(err)
 	}
-	binary, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "orders.bin"})
+	binary, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "orders.bin"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, binary.ID, "", strings.NewReader("orders binary payload")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: binary.ID, ExpectedHash: "", Content: strings.NewReader("orders binary payload")}); err != nil {
 		t.Fatal(err)
 	}
 
 	sharedPrincipal, sharedScope := f.as(f.member), f.sharedTree()
-	accesstest.AssertForbidden(t, accesstest.Err(f.service.Search(f.ctx, sharedPrincipal, sharedScope, SearchInput{Query: "orders"})), "shared search without permission")
+	accesstest.AssertForbidden(t, accesstest.Err(f.service.Search(f.ctx, sharedPrincipal, scopedSearchInput(sharedScope, SearchInput{Query: "orders"}))), "shared search without permission")
 
-	result, err := f.service.Search(f.ctx, principal, scope, SearchInput{Query: "ORDERS"})
+	result, err := f.service.Search(f.ctx, principal, scopedSearchInput(scope, SearchInput{Query: "ORDERS"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,23 +131,23 @@ func TestSearchDoesNotLeakPrivateFilesAcrossAccounts(t *testing.T) {
 	ownerPrincipal, ownerScope := f.as(f.owner), f.privateTree()
 	memberPrincipal, memberScope := f.as(f.member), f.privateTree()
 
-	ownerFile, err := f.service.Create(f.ctx, ownerPrincipal, ownerScope, CreateInput{Name: "owner-orders.sql"})
+	ownerFile, err := f.service.Create(f.ctx, ownerPrincipal, scopedCreateInput(ownerScope, CreateInput{Name: "owner-orders.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, ownerPrincipal, ownerScope, ownerFile.ID, "", strings.NewReader("select * from orders")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, ownerPrincipal, WriteContentInput{Scope: ownerScope, FileID: ownerFile.ID, ExpectedHash: "", Content: strings.NewReader("select * from orders")}); err != nil {
 		t.Fatal(err)
 	}
 
-	memberFile, err := f.service.Create(f.ctx, memberPrincipal, memberScope, CreateInput{Name: "member-orders.sql"})
+	memberFile, err := f.service.Create(f.ctx, memberPrincipal, scopedCreateInput(memberScope, CreateInput{Name: "member-orders.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, memberPrincipal, memberScope, memberFile.ID, "", strings.NewReader("select * from orders")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, memberPrincipal, WriteContentInput{Scope: memberScope, FileID: memberFile.ID, ExpectedHash: "", Content: strings.NewReader("select * from orders")}); err != nil {
 		t.Fatal(err)
 	}
 
-	memberResult, err := f.service.Search(f.ctx, memberPrincipal, memberScope, SearchInput{Query: "orders"})
+	memberResult, err := f.service.Search(f.ctx, memberPrincipal, scopedSearchInput(memberScope, SearchInput{Query: "orders"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestSearchDoesNotLeakPrivateFilesAcrossAccounts(t *testing.T) {
 		t.Fatalf("member search results = %+v, want only member-orders.sql (owner's private file must not leak)", memberResult.Results)
 	}
 
-	ownerResult, err := f.service.Search(f.ctx, ownerPrincipal, ownerScope, SearchInput{Query: "orders"})
+	ownerResult, err := f.service.Search(f.ctx, ownerPrincipal, scopedSearchInput(ownerScope, SearchInput{Query: "orders"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,23 +179,23 @@ func TestSearchDoesNotLeakFilesAcrossWorkspaces(t *testing.T) {
 	otherScope := scope
 	otherScope.WorkspaceID = otherWs.ID
 
-	file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "orders.sql"})
+	file, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "orders.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, file.ID, "", strings.NewReader("select * from orders")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: file.ID, ExpectedHash: "", Content: strings.NewReader("select * from orders")}); err != nil {
 		t.Fatal(err)
 	}
 
-	otherFile, err := f.service.Create(f.ctx, principal, otherScope, CreateInput{Name: "other-orders.sql"})
+	otherFile, err := f.service.Create(f.ctx, principal, scopedCreateInput(otherScope, CreateInput{Name: "other-orders.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, otherScope, otherFile.ID, "", strings.NewReader("select * from orders")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: otherScope, FileID: otherFile.ID, ExpectedHash: "", Content: strings.NewReader("select * from orders")}); err != nil {
 		t.Fatal(err)
 	}
 
-	result, err := f.service.Search(f.ctx, principal, scope, SearchInput{Query: "orders"})
+	result, err := f.service.Search(f.ctx, principal, scopedSearchInput(scope, SearchInput{Query: "orders"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,22 +212,22 @@ func TestSearchTruncatesAtMaxFilesScanned(t *testing.T) {
 	maxSearchFilesScanned = 1
 	t.Cleanup(func() { maxSearchFilesScanned = originalMax })
 
-	first, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "a.sql"})
+	first, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "a.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, first.ID, "", strings.NewReader("select 1")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: first.ID, ExpectedHash: "", Content: strings.NewReader("select 1")}); err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "b.sql"})
+	second, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "b.sql"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.WriteContent(f.ctx, principal, scope, second.ID, "", strings.NewReader("select 1")); err != nil {
+	if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: second.ID, ExpectedHash: "", Content: strings.NewReader("select 1")}); err != nil {
 		t.Fatal(err)
 	}
 
-	result, err := f.service.Search(f.ctx, principal, scope, SearchInput{Query: "select"})
+	result, err := f.service.Search(f.ctx, principal, scopedSearchInput(scope, SearchInput{Query: "select"}))
 	if err != nil {
 		t.Fatal(err)
 	}

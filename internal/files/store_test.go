@@ -22,13 +22,14 @@ func (s *recordingStore) InsertWorkspaceFile(ctx context.Context, file *database
 func TestServiceUsesInjectedStore(t *testing.T) {
 	f := newServiceFixture(t, Config{StorageMode: StorageModeObject})
 	recorder := &recordingStore{Store: f.db}
-	service := NewService(Deps{
+	service := New(Deps{
 		DB:       recorder,
 		Stores:   singleStoreResolver{store: f.store},
 		Requirer: f.requirer,
-	}, Config{StorageMode: StorageModeObject}, nil)
+		Config:   Config{StorageMode: StorageModeObject},
+	})
 
-	if _, err := service.Create(f.ctx, f.as(f.member), f.privateTree(), CreateInput{Name: "scratch.sql"}); err != nil {
+	if _, err := service.Create(f.ctx, f.as(f.member), scopedCreateInput(f.privateTree(), CreateInput{Name: "scratch.sql"})); err != nil {
 		t.Fatal(err)
 	}
 	if len(recorder.inserted) != 1 || recorder.inserted[0] != "scratch.sql" {

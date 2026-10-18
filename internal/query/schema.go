@@ -177,8 +177,20 @@ func (s *Service) SchemaTree(ctx context.Context, p access.Principal, ref access
 	return SchemaTreeSpec{Tree: *set.Tree, Editor: set.DDL, Statements: set.Statements}, nil
 }
 
+type SchemaNodeInput struct {
+	Ref    access.ConnRef
+	ID     execution.SessionID
+	Parent metadata.ScopePath
+	Folder string
+}
+
 // SchemaNode lists one folder under parent, from the cache or the session.
-func (s *Service) SchemaNode(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, parent metadata.ScopePath, folder string) (Listing, error) {
+func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaNodeInput) (Listing, error) {
+	ref := in.Ref
+	id := in.ID
+	parent := in.Parent
+	folder := in.Folder
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return Listing{}, err
@@ -204,8 +216,18 @@ func (s *Service) SchemaNode(ctx context.Context, p access.Principal, ref access
 	return listing, nil
 }
 
+type RefreshSchemaInput struct {
+	Ref  access.ConnRef
+	ID   execution.SessionID
+	Root metadata.ScopePath
+}
+
 // RefreshSchema reloads every cached listing under root from the session.
-func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, root metadata.ScopePath) ([]Listing, error) {
+func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, in RefreshSchemaInput) ([]Listing, error) {
+	ref := in.Ref
+	id := in.ID
+	root := in.Root
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err
@@ -232,9 +254,19 @@ func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, ref acc
 	return listings, nil
 }
 
+type SchemaObjectsInput struct {
+	Ref  access.ConnRef
+	ID   execution.SessionID
+	Refs []metadata.ObjectRef
+}
+
 // SchemaObjects describes the referenced objects, from the cache or the
 // session.
-func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, in SchemaObjectsInput) ([]metadata.Object, error) {
+	ref := in.Ref
+	id := in.ID
+	refs := in.Refs
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err
@@ -260,9 +292,19 @@ func (s *Service) schemaObjects(ctx context.Context, req *schemaRequest, refs []
 	return objects, nil
 }
 
+type ObjectDefinitionInput struct {
+	Ref    access.ConnRef
+	ID     execution.SessionID
+	Object metadata.ObjectRef
+}
+
 // ObjectDefinition loads an object's definition from the session. It needs a
 // live session because definitions are never cached.
-func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, object metadata.ObjectRef) (*metadata.Descriptor, error) {
+func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in ObjectDefinitionInput) (*metadata.Descriptor, error) {
+	ref := in.Ref
+	id := in.ID
+	object := in.Object
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err
@@ -283,9 +325,19 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, ref 
 	return descriptor, nil
 }
 
+type SchemaRelationshipsInput struct {
+	Ref  access.ConnRef
+	ID   execution.SessionID
+	Path metadata.ScopePath
+}
+
 // SchemaRelationships returns the relationship graph of one scope, from the
 // cache or the session.
-func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, path metadata.ScopePath) (*metadata.RelationshipGraph, error) {
+func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, in SchemaRelationshipsInput) (*metadata.RelationshipGraph, error) {
+	ref := in.Ref
+	id := in.ID
+	path := in.Path
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err

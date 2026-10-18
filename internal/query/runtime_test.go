@@ -291,7 +291,7 @@ func TestExecuteClassificationPermissionTable(t *testing.T) {
 			t.Run(strconv.FormatInt(account, 10)+"/"+string(kind), func(t *testing.T) {
 				h := newRuntimeHarness()
 				sid := h.addSession(account)
-				_, err := h.svc.Execute(context.Background(), principal(account), connRef(), ExecuteInput{SessionID: sid, SQL: sql})
+				_, err := h.svc.Execute(context.Background(), principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
 				ran := h.runtime.query != nil || h.runtime.execute != nil
 				if kinds[kind] {
 					if err != nil || !ran {
@@ -333,13 +333,13 @@ func TestRuntimeOperationsDenyBeforeRuntime(t *testing.T) {
 			ctx := context.Background()
 			gated := map[string]error{}
 			_, gated["connect"] = h.svc.Connect(ctx, tt.p, tt.ref)
-			_, gated["execute"] = h.svc.Execute(ctx, tt.p, tt.ref, ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"})
-			_, gated["start cursor"] = h.svc.StartCursor(ctx, tt.p, tt.ref, CursorInput{SessionID: ownerSID, SQL: "SELECT 1"})
-			_, gated["fetch cursor"] = h.svc.FetchCursor(ctx, tt.p, tt.ref, FetchInput{SessionID: ownerSID, CursorID: "c1"})
-			_, gated["status"] = h.svc.TransactionStatus(ctx, tt.p, tt.ref, ownerSID)
-			_, gated["mode"] = h.svc.SetTransactionMode(ctx, tt.p, tt.ref, ownerSID, "manual")
-			_, gated["commit"] = h.svc.Commit(ctx, tt.p, tt.ref, ownerSID)
-			_, gated["rollback"] = h.svc.Rollback(ctx, tt.p, tt.ref, ownerSID)
+			_, gated["execute"] = h.svc.Execute(ctx, tt.p, executeInputFor(tt.ref, ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"}))
+			_, gated["start cursor"] = h.svc.StartCursor(ctx, tt.p, StartCursorInput{Ref: tt.ref, CursorInput: CursorInput{SessionID: ownerSID, SQL: "SELECT 1"}})
+			_, gated["fetch cursor"] = h.svc.FetchCursor(ctx, tt.p, FetchCursorInput{Ref: tt.ref, FetchInput: FetchInput{SessionID: ownerSID, CursorID: "c1"}})
+			_, gated["status"] = h.svc.TransactionStatus(ctx, tt.p, TransactionStatusInput{Ref: tt.ref, ID: ownerSID})
+			_, gated["mode"] = h.svc.SetTransactionMode(ctx, tt.p, SetTransactionModeInput{Ref: tt.ref, ID: ownerSID, Mode: "manual"})
+			_, gated["commit"] = h.svc.Commit(ctx, tt.p, CommitInput{Ref: tt.ref, ID: ownerSID})
+			_, gated["rollback"] = h.svc.Rollback(ctx, tt.p, RollbackInput{Ref: tt.ref, ID: ownerSID})
 			for op, err := range gated {
 				accesstest.AssertDenies(t, err, tt.want, op)
 			}
@@ -349,9 +349,9 @@ func TestRuntimeOperationsDenyBeforeRuntime(t *testing.T) {
 			}
 
 			resolved := map[string]error{}
-			resolved["disconnect"] = h.svc.Disconnect(ctx, tt.p, tt.ref, ownerSID)
-			resolved["close cursor"] = h.svc.CloseCursor(ctx, tt.p, tt.ref, ownerSID, "c1")
-			resolved["cancel statement"] = h.svc.CancelStatement(ctx, tt.p, tt.ref, ownerSID)
+			resolved["disconnect"] = h.svc.Disconnect(ctx, tt.p, DisconnectInput{Ref: tt.ref, ID: ownerSID})
+			resolved["close cursor"] = h.svc.CloseCursor(ctx, tt.p, CloseCursorInput{Ref: tt.ref, SessionID: ownerSID, CursorID: "c1"})
+			resolved["cancel statement"] = h.svc.CancelStatement(ctx, tt.p, CancelStatementInput{Ref: tt.ref, ID: ownerSID})
 			for op, err := range resolved {
 				if tt.gatedOnly {
 					if err != nil {
@@ -375,18 +375,18 @@ func TestExecuteValidationAndSession(t *testing.T) {
 	h := newRuntimeHarness()
 	ctx := context.Background()
 	zero := 0
-	_, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, Explain: "verbose", PageSize: &zero})
+	_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, Explain: "verbose", PageSize: &zero}))
 	var validation *ValidationError
 	if !errors.As(err, &validation) || len(validation.Fields) != 3 {
 		t.Fatalf("err = %v, want sql, explain and page_size field errors", err)
 	}
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SQL: "SELECT 1"}); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SQL: "SELECT 1"})); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
 	if h.runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want none before a valid request", h.runtime.calls)
 	}
-	_, err = h.svc.Execute(ctx, principal(dqlUser), connRef(), ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"})
+	_, err = h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"}))
 	var failure *execution.Failure
 	if !errors.As(err, &failure) || failure.Code != execution.FailureSessionNotFound {
 		t.Fatalf("err = %v, want the runtime's session_not_found for another account's session", err)
@@ -414,7 +414,7 @@ func TestExecuteExplainGating(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newRuntimeHarness()
 			h.analyzers.explainer = tt.explainer
-			_, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: tt.sql, Explain: tt.mode})
+			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: tt.sql, Explain: tt.mode}))
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
 			}
@@ -427,7 +427,7 @@ func TestExecuteExplainGating(t *testing.T) {
 	t.Run("plan runs as an execution and still needs the class permission", func(t *testing.T) {
 		h := newRuntimeHarness()
 		sid := h.addSession(dqlUser)
-		out, err := h.svc.Execute(ctx, principal(dqlUser), connRef(), ExecuteInput{SessionID: sid, SQL: "SELECT 1", Explain: "analyze"})
+		out, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: "SELECT 1", Explain: "analyze"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,7 +437,7 @@ func TestExecuteExplainGating(t *testing.T) {
 		if out.Result.RowsAffected != nil {
 			t.Fatal("rows affected must be cleared for non-DML")
 		}
-		_, err = h.svc.Execute(ctx, principal(dqlUser), connRef(), ExecuteInput{SessionID: sid, SQL: "UPDATE t SET a = 1", Explain: "plain"})
+		_, err = h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: "UPDATE t SET a = 1", Explain: "plain"}))
 		if !errors.Is(err, ErrForbidden) {
 			t.Fatalf("err = %v, want planning DML without conn:dml to be forbidden", err)
 		}
@@ -449,7 +449,7 @@ func TestExecuteUnsafeConfirmationGate(t *testing.T) {
 	const unsafeSQL = "DELETE FROM t ALL ROWS"
 
 	h := newRuntimeHarness()
-	_, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL})
+	_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL}))
 	var unsafe *UnsafeError
 	if !errors.As(err, &unsafe) || len(unsafe.Statements) != 1 || !errors.Is(err, ErrUnsafeConfirmation) {
 		t.Fatalf("err = %v, want UnsafeError with the offending statement", err)
@@ -459,7 +459,7 @@ func TestExecuteUnsafeConfirmationGate(t *testing.T) {
 	}
 
 	h = newRuntimeHarness()
-	out, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, ConfirmUnsafe: true})
+	out, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, ConfirmUnsafe: true}))
 	if err != nil || h.runtime.execute == nil || h.analyzers.safetyCalls != 0 {
 		t.Fatalf("err = %v, execute = %v, safety calls = %d, want a confirmed statement to run unchecked", err, h.runtime.execute, h.analyzers.safetyCalls)
 	}
@@ -468,7 +468,7 @@ func TestExecuteUnsafeConfirmationGate(t *testing.T) {
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, Explain: "plain"}); err != nil {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, Explain: "plain"})); err != nil {
 		t.Fatalf("plain EXPLAIN err = %v, want the gate skipped", err)
 	}
 	if h.analyzers.safetyCalls != 0 {
@@ -476,12 +476,12 @@ func TestExecuteUnsafeConfirmationGate(t *testing.T) {
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, Explain: "analyze"}); !errors.As(err, &unsafe) {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: unsafeSQL, Explain: "analyze"})); !errors.As(err, &unsafe) {
 		t.Fatalf("EXPLAIN ANALYZE err = %v, want the gate applied", err)
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: "CREATE TABLE ALL ROWS"}); err != nil || h.analyzers.safetyCalls != 0 {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "CREATE TABLE ALL ROWS"})); err != nil || h.analyzers.safetyCalls != 0 {
 		t.Fatalf("err = %v, safety calls = %d, want DDL ungated", err, h.analyzers.safetyCalls)
 	}
 }
@@ -509,15 +509,15 @@ func TestCursorPageSizeClamp(t *testing.T) {
 
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	page, err := h.svc.StartCursor(ctx, principal(userA), connRef(), CursorInput{SessionID: ownerSID, SQL: "SELECT 1", PageSize: ptr(500)})
+	page, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: "SELECT 1", PageSize: ptr(500)}})
 	if err != nil || page.PageSize != 100 || h.runtime.query.PageSize != 100 || !h.runtime.query.RequireCursor {
 		t.Fatalf("err = %v, page = %+v, query = %+v, want a required cursor clamped to 100", err, page, h.runtime.query)
 	}
-	page, err = h.svc.FetchCursor(ctx, principal(userA), connRef(), FetchInput{CursorID: "c9", PageSize: ptr(500)})
+	page, err = h.svc.FetchCursor(ctx, principal(userA), FetchCursorInput{Ref: connRef(), FetchInput: FetchInput{CursorID: "c9", PageSize: ptr(500)}})
 	if err != nil || page.PageSize != 100 || h.runtime.fetch.PageSize != 100 || page.Result.CursorID != "c9" {
 		t.Fatalf("err = %v, page = %+v, want the fetch clamped to 100 and the cursor id echoed", err, page)
 	}
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"}); err != nil {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"})); err != nil {
 		t.Fatal(err)
 	}
 	if !h.runtime.query.UseCursor || h.runtime.query.PageSize != 50 {
@@ -528,7 +528,7 @@ func TestCursorPageSizeClamp(t *testing.T) {
 func TestStartCursorPermission(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	if _, err := h.svc.StartCursor(ctx, principal(userA), connRef(), CursorInput{SessionID: ownerSID, SQL: "VACUUM"}); err != nil {
+	if _, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: "VACUUM"}}); err != nil {
 		t.Fatal(err)
 	}
 	if h.analyzers.classifyCalls != 0 {
@@ -543,17 +543,17 @@ func TestStartCursorPermission(t *testing.T) {
 		{dmlUser, "SELECT 1"},
 	} {
 		h := newRuntimeHarness()
-		if _, err := h.svc.StartCursor(ctx, principal(tt.account), connRef(), CursorInput{SessionID: "any", SQL: tt.sql}); !errors.Is(err, ErrForbidden) || h.runtime.calls != 0 {
+		if _, err := h.svc.StartCursor(ctx, principal(tt.account), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: "any", SQL: tt.sql}}); !errors.Is(err, ErrForbidden) || h.runtime.calls != 0 {
 			t.Errorf("account %d %q: err = %v, runtime calls = %d, want ErrForbidden before the runtime", tt.account, tt.sql, err, h.runtime.calls)
 		}
 	}
 	h = newRuntimeHarness()
-	if _, err := h.svc.StartCursor(ctx, principal(dqlUser), connRef(), CursorInput{SQL: "SELECT 1"}); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.svc.StartCursor(ctx, principal(dqlUser), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SQL: "SELECT 1"}}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
 	h = newRuntimeHarness()
 	h.runtime.queryErr = ErrCursorsUnsupported
-	page, err := h.svc.StartCursor(ctx, principal(userA), connRef(), CursorInput{SessionID: ownerSID, SQL: "SELECT 1"})
+	page, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: "SELECT 1"}})
 	if !errors.Is(err, execution.ErrCursorsUnsupported) || page.PageSize != 50 {
 		t.Fatalf("err = %v, page = %+v, want the runtime error with the effective page size", err, page)
 	}
@@ -568,22 +568,22 @@ func TestStartCursorPermission(t *testing.T) {
 func TestRevokedPrincipalCanOnlyRollBack(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	if _, err := h.svc.Rollback(ctx, principal(userB), connRef(), ownerSID); err != nil {
+	if _, err := h.svc.Rollback(ctx, principal(userB), RollbackInput{Ref: connRef(), ID: ownerSID}); err != nil {
 		t.Fatalf("rollback err = %v, want nil", err)
 	}
 	if h.runtime.calls != 1 {
 		t.Fatalf("runtime calls = %d, want the rollback to reach the runtime", h.runtime.calls)
 	}
-	if _, err := h.svc.Rollback(ctx, principal(userB), connRef(), ""); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.svc.Rollback(ctx, principal(userB), RollbackInput{Ref: connRef(), ID: ""}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
-	_, err := h.svc.Rollback(ctx, principal(orgOnlyUser), connRef(), ownerSID)
+	_, err := h.svc.Rollback(ctx, principal(orgOnlyUser), RollbackInput{Ref: connRef(), ID: ownerSID})
 	accesstest.AssertForbidden(t, err, "rollback by non-member")
 
 	h = newRuntimeHarness()
-	_, err = h.svc.Commit(ctx, principal(userB), connRef(), ownerSID)
+	_, err = h.svc.Commit(ctx, principal(userB), CommitInput{Ref: connRef(), ID: ownerSID})
 	accesstest.AssertForbidden(t, err, "commit")
-	_, err = h.svc.FetchCursor(ctx, principal(userB), connRef(), FetchInput{SessionID: ownerSID, CursorID: "c1"})
+	_, err = h.svc.FetchCursor(ctx, principal(userB), FetchCursorInput{Ref: connRef(), FetchInput: FetchInput{SessionID: ownerSID, CursorID: "c1"}})
 	accesstest.AssertForbidden(t, err, "fetch")
 	if h.runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want none", h.runtime.calls)
@@ -593,7 +593,7 @@ func TestRevokedPrincipalCanOnlyRollBack(t *testing.T) {
 func TestSetTransactionModeValidation(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	_, err := h.svc.SetTransactionMode(ctx, principal(userA), connRef(), ownerSID, "sometimes")
+	_, err := h.svc.SetTransactionMode(ctx, principal(userA), SetTransactionModeInput{Ref: connRef(), ID: ownerSID, Mode: "sometimes"})
 	var validation *ValidationError
 	if !errors.As(err, &validation) || validation.Fields["mode"] != "Mode must be auto or manual." {
 		t.Fatalf("err = %v, want a mode field error", err)
@@ -602,17 +602,17 @@ func TestSetTransactionModeValidation(t *testing.T) {
 		t.Fatal("an invalid mode must not reach the runtime")
 	}
 
-	_, err = h.svc.SetTransactionMode(ctx, principal(dqlUser), connRef(), ownerSID, "sometimes")
+	_, err = h.svc.SetTransactionMode(ctx, principal(dqlUser), SetTransactionModeInput{Ref: connRef(), ID: ownerSID, Mode: "sometimes"})
 	var failure *execution.Failure
 	if !errors.As(err, &failure) {
 		t.Fatalf("err = %v, want the session to be confirmed before the mode is validated", err)
 	}
 
-	status, err := h.svc.SetTransactionMode(ctx, principal(userA), connRef(), ownerSID, "manual")
+	status, err := h.svc.SetTransactionMode(ctx, principal(userA), SetTransactionModeInput{Ref: connRef(), ID: ownerSID, Mode: "manual"})
 	if err != nil || status.Mode != execution.TxModeManual {
 		t.Fatalf("status = %+v, err = %v, want manual", status, err)
 	}
-	if _, err := h.svc.Commit(ctx, principal(userA), connRef(), ""); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.svc.Commit(ctx, principal(userA), CommitInput{Ref: connRef(), ID: ""}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
 }
@@ -624,16 +624,16 @@ func TestConnectAndDisconnect(t *testing.T) {
 	if err != nil || info.Scope != scope(principal(dqlUser), connRef()) {
 		t.Fatalf("info = %+v, err = %v, want a session in the caller's scope", info, err)
 	}
-	if err := h.svc.Disconnect(ctx, principal(dqlUser), connRef(), ""); !errors.Is(err, ErrSessionRequired) {
+	if err := h.svc.Disconnect(ctx, principal(dqlUser), DisconnectInput{Ref: connRef(), ID: ""}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
-	if err := h.svc.Disconnect(ctx, principal(orgOnlyUser), connRef(), ownerSID); err != nil {
+	if err := h.svc.Disconnect(ctx, principal(orgOnlyUser), DisconnectInput{Ref: connRef(), ID: ownerSID}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.runtime.closed) != 0 {
 		t.Fatal("disconnecting another account's session must leave it alive")
 	}
-	if err := h.svc.Disconnect(ctx, principal(userA), connRef(), ownerSID); err != nil || len(h.runtime.closed) != 1 {
+	if err := h.svc.Disconnect(ctx, principal(userA), DisconnectInput{Ref: connRef(), ID: ownerSID}); err != nil || len(h.runtime.closed) != 1 {
 		t.Fatalf("err = %v, closed = %v, want the owner's session closed", err, h.runtime.closed)
 	}
 }
@@ -641,22 +641,22 @@ func TestConnectAndDisconnect(t *testing.T) {
 func TestCancelStatementIsOwnerOnly(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	if err := h.svc.CancelStatement(ctx, principal(userA), connRef(), ""); !errors.Is(err, ErrSessionRequired) {
+	if err := h.svc.CancelStatement(ctx, principal(userA), CancelStatementInput{Ref: connRef(), ID: ""}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("err = %v, want ErrSessionRequired", err)
 	}
-	if err := h.svc.CancelStatement(ctx, principal(userB), connRef(), ownerSID); err != nil {
+	if err := h.svc.CancelStatement(ctx, principal(userB), CancelStatementInput{Ref: connRef(), ID: ownerSID}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.runtime.canceled) != 0 {
 		t.Fatal("cancelling another account's session must leave its statement running")
 	}
-	if err := h.svc.CancelStatement(ctx, principal(orgOnlyUser), connRef(), ownerSID); err != nil {
+	if err := h.svc.CancelStatement(ctx, principal(orgOnlyUser), CancelStatementInput{Ref: connRef(), ID: ownerSID}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.runtime.canceled) != 0 {
 		t.Fatal("cancelling another account's session must leave its statement running")
 	}
-	if err := h.svc.CancelStatement(ctx, principal(userA), connRef(), ownerSID); err != nil || len(h.runtime.canceled) != 1 {
+	if err := h.svc.CancelStatement(ctx, principal(userA), CancelStatementInput{Ref: connRef(), ID: ownerSID}); err != nil || len(h.runtime.canceled) != 1 {
 		t.Fatalf("err = %v, canceled = %v, want the owner's statement cancelled", err, h.runtime.canceled)
 	}
 	if len(h.runtime.closed) != 0 {
@@ -667,20 +667,20 @@ func TestCancelStatementIsOwnerOnly(t *testing.T) {
 func TestListWorkspaceSessions(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	own, err := h.svc.ListWorkspaceSessions(ctx, principal(userA), testOrg, testWorkspace)
+	own, err := h.svc.ListWorkspaceSessions(ctx, principal(userA), ListWorkspaceSessionsInput{OrgID: testOrg, WorkspaceID: testWorkspace})
 	if err != nil || len(own) != 1 || own[0].ID != ownerSID {
 		t.Fatalf("sessions = %+v, err = %v, want only the caller's session", own, err)
 	}
-	all, err := h.svc.ListWorkspaceSessions(ctx, principal(userB), testOrg, testWorkspace)
+	all, err := h.svc.ListWorkspaceSessions(ctx, principal(userB), ListWorkspaceSessionsInput{OrgID: testOrg, WorkspaceID: testWorkspace})
 	if err != nil || len(all) != 2 {
 		t.Fatalf("sessions = %+v, err = %v, want every session in the workspace", all, err)
 	}
 	h = newRuntimeHarness()
-	_, err = h.svc.ListWorkspaceSessions(ctx, principal(outsider), testOrg, testWorkspace)
+	_, err = h.svc.ListWorkspaceSessions(ctx, principal(outsider), ListWorkspaceSessionsInput{OrgID: testOrg, WorkspaceID: testWorkspace})
 	accesstest.AssertNotFound(t, err, "list sessions by "+strconv.FormatInt(outsider, 10))
-	_, err = h.svc.ListWorkspaceSessions(ctx, principal(orgOnlyUser), testOrg, testWorkspace)
+	_, err = h.svc.ListWorkspaceSessions(ctx, principal(orgOnlyUser), ListWorkspaceSessionsInput{OrgID: testOrg, WorkspaceID: testWorkspace})
 	accesstest.AssertForbidden(t, err, "list sessions by "+strconv.FormatInt(orgOnlyUser, 10))
-	_, err = h.svc.ListWorkspaceSessions(ctx, principal(userA), testOrg, 404)
+	_, err = h.svc.ListWorkspaceSessions(ctx, principal(userA), ListWorkspaceSessionsInput{OrgID: testOrg, WorkspaceID: 404})
 	accesstest.AssertNotFound(t, err, "list sessions in unknown workspace")
 	if h.runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want none on denial", h.runtime.calls)
@@ -691,38 +691,38 @@ func TestRevokeSessionOwnership(t *testing.T) {
 	ctx := context.Background()
 
 	h := newRuntimeHarness()
-	if _, err := h.svc.RevokeSession(ctx, principal(userA), testOrg, testWorkspace, "b-session"); !errors.Is(err, ErrForbidden) {
+	if _, err := h.svc.RevokeSession(ctx, principal(userA), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: "b-session"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("err = %v, want ErrForbidden revoking another account's session", err)
 	}
 	if len(h.runtime.closed) != 0 {
 		t.Fatal("a refused revoke must not close the session")
 	}
 
-	revoked, err := h.svc.RevokeSession(ctx, principal(userA), testOrg, testWorkspace, string(ownerSID))
+	revoked, err := h.svc.RevokeSession(ctx, principal(userA), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: string(ownerSID)})
 	if err != nil || revoked == nil || revoked.ID != ownerSID || len(h.runtime.closed) != 1 {
 		t.Fatalf("revoked = %+v, err = %v, want the owner to revoke their own session", revoked, err)
 	}
 
 	h = newRuntimeHarness()
-	if revoked, err := h.svc.RevokeSession(ctx, principal(userB), testOrg, testWorkspace, string(ownerSID)); err != nil || revoked == nil {
+	if revoked, err := h.svc.RevokeSession(ctx, principal(userB), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: string(ownerSID)}); err != nil || revoked == nil {
 		t.Fatalf("revoked = %+v, err = %v, want policy:modify to revoke another account's session", revoked, err)
 	}
 
 	h = newRuntimeHarness()
 	for _, id := range []string{"unknown", "elsewhere"} {
-		revoked, err := h.svc.RevokeSession(ctx, principal(userA), testOrg, testWorkspace, id)
+		revoked, err := h.svc.RevokeSession(ctx, principal(userA), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: id})
 		if err != nil || revoked != nil {
 			t.Errorf("%s: revoked = %+v, err = %v, want no session and no error", id, revoked, err)
 		}
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.RevokeSession(ctx, principal(outsider), testOrg, testWorkspace, string(ownerSID)); !errors.Is(err, ErrNotFound) || h.runtime.calls != 0 {
+	if _, err := h.svc.RevokeSession(ctx, principal(outsider), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: string(ownerSID)}); !errors.Is(err, ErrNotFound) || h.runtime.calls != 0 {
 		t.Fatalf("err = %v, runtime calls = %d, want ErrNotFound before the runtime", err, h.runtime.calls)
 	}
 
 	h = newRuntimeHarness()
-	if _, err := h.svc.RevokeSession(ctx, principal(orgOnlyUser), testOrg, testWorkspace, "unknown"); !errors.Is(err, ErrForbidden) || h.runtime.calls != 0 {
+	if _, err := h.svc.RevokeSession(ctx, principal(orgOnlyUser), RevokeSessionInput{OrgID: testOrg, WorkspaceID: testWorkspace, SessionID: "unknown"}); !errors.Is(err, ErrForbidden) || h.runtime.calls != 0 {
 		t.Fatalf("err = %v, runtime calls = %d, want a non-member refused before the runtime lists sessions", err, h.runtime.calls)
 	}
 }
@@ -745,7 +745,7 @@ func TestExecuteAuditsNonReadStatements(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newRuntimeHarness()
-			if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: tt.sql, Explain: tt.explain}); err != nil {
+			if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: tt.sql, Explain: tt.explain})); err != nil {
 				t.Fatal(err)
 			}
 			if !tt.want {
@@ -775,7 +775,7 @@ func TestExecuteAuditsNonReadStatements(t *testing.T) {
 
 	h := newRuntimeHarness()
 	h.audit.err = errors.New("audit store down")
-	if _, err := h.svc.Execute(ctx, principal(userA), connRef(), ExecuteInput{SessionID: ownerSID, SQL: "UPDATE t SET a = 1 WHERE id = 1"}); err != nil {
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "UPDATE t SET a = 1 WHERE id = 1"})); err != nil {
 		t.Fatalf("err = %v, want the audit failure not to fail a statement that already ran", err)
 	}
 }

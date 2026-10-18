@@ -6,8 +6,8 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/rbac"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -31,22 +31,38 @@ func ValidMemberRole(role string) bool {
 	}
 }
 
+type ListMembersInput struct {
+	OrgID  int64
+	Params ListMembersParams
+}
+
 // ListMembers returns a page of the organization's members. params.OrgID is
 // set from orgID.
-func (s *Service) ListMembers(ctx context.Context, p access.Principal, orgID int64, params ListMembersParams) (response.Paginated[Member], error) {
+func (s *Service) ListMembers(ctx context.Context, p access.Principal, in ListMembersInput) (pagination.Page[Member], error) {
+	orgID := in.OrgID
+	params := in.Params
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
-		return response.Paginated[Member]{}, err
+		return pagination.Page[Member]{}, err
 	}
 	if params.Role != "" && !ValidMemberRole(params.Role) {
-		return response.Paginated[Member]{}, &ValidationError{Fields: map[string]string{"role": "Role must be Owner, Administrator, or Baseline Access."}}
+		return pagination.Page[Member]{}, &ValidationError{Fields: map[string]string{"role": "Role must be Owner, Administrator, or Baseline Access."}}
 	}
 	params.OrgID = orgID
 	return s.store.ListOrgMembersPage(ctx, params)
 }
 
+type GetMemberInput struct {
+	OrgID     int64
+	AccountID int64
+}
+
 // GetMember returns one member. An account outside the organization is
 // reported as ErrNotFound.
-func (s *Service) GetMember(ctx context.Context, p access.Principal, orgID, accountID int64) (Member, error) {
+func (s *Service) GetMember(ctx context.Context, p access.Principal, in GetMemberInput) (Member, error) {
+	orgID := in.OrgID
+	accountID := in.AccountID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return Member{}, err
 	}
@@ -60,23 +76,41 @@ func (s *Service) GetMember(ctx context.Context, p access.Principal, orgID, acco
 	return member, nil
 }
 
+type ListMemberTeamsInput struct {
+	OrgID     int64
+	AccountID int64
+	Params    ListTeamsParams
+}
+
 // ListMemberTeams returns a page of the organization teams the member
 // belongs to. params.OrgID is set from orgID.
-func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, orgID, accountID int64, params ListTeamsParams) (response.Paginated[Team], error) {
+func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, in ListMemberTeamsInput) (pagination.Page[Team], error) {
+	orgID := in.OrgID
+	accountID := in.AccountID
+	params := in.Params
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
-		return response.Paginated[Team]{}, err
+		return pagination.Page[Team]{}, err
 	}
 	if err := s.requireMember(ctx, orgID, accountID); err != nil {
-		return response.Paginated[Team]{}, err
+		return pagination.Page[Team]{}, err
 	}
 	params.OrgID = orgID
 	return s.store.ListAccountTeamsPage(ctx, params, accountID)
 }
 
+type RemoveMemberInput struct {
+	OrgID     int64
+	AccountID int64
+}
+
 // RemoveMember removes the account from the organization, revokes the access
 // it held there, and closes its live sessions. Removing an account that is not
 // a member succeeds without effect. The last owner cannot be removed.
-func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, accountID int64) (revocation.Status, error) {
+func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in RemoveMemberInput) (revocation.Status, error) {
+	orgID := in.OrgID
+	accountID := in.AccountID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return revocation.Status{}, err
 	}
@@ -98,11 +132,21 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, a
 	return status, nil
 }
 
+type UpdateMemberRoleInput struct {
+	OrgID     int64
+	AccountID int64
+	Role      string
+}
+
 // UpdateMemberRole replaces the member's builtin organization role with role.
 // The caller must be able to transfer ownership, and granting a role with
 // owner-level permissions requires the caller to hold each of them. The last
 // owner cannot be demoted.
-func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, orgID, accountID int64, role string) error {
+func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) error {
+	orgID := in.OrgID
+	accountID := in.AccountID
+	role := in.Role
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
 		return err
 	}

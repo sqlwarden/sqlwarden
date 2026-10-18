@@ -7,7 +7,7 @@ import (
 
 	"github.com/uptrace/bun"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 type QueryHistoryEntry struct {
@@ -58,7 +58,7 @@ func (db *DB) InsertQueryHistoryEntry(ctx context.Context, entry QueryHistoryEnt
 	return entry, nil
 }
 
-func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (response.Paginated[QueryHistoryEntry], error) {
+func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (pagination.Page[QueryHistoryEntry], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -72,7 +72,7 @@ func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int6
 
 	total, err := q.Count(ctx)
 	if err != nil {
-		return response.Paginated[QueryHistoryEntry]{}, err
+		return pagination.Page[QueryHistoryEntry]{}, err
 	}
 
 	err = q.OrderExpr("executed_at DESC, id DESC").
@@ -80,13 +80,13 @@ func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int6
 		Offset((page - 1) * pageSize).
 		Scan(ctx)
 	if err != nil {
-		return response.Paginated[QueryHistoryEntry]{}, err
+		return pagination.Page[QueryHistoryEntry]{}, err
 	}
 	if entries == nil {
 		entries = []QueryHistoryEntry{}
 	}
 
-	return response.Paginated[QueryHistoryEntry]{
+	return pagination.Page[QueryHistoryEntry]{
 		Items:    entries,
 		Page:     page,
 		PageSize: pageSize,
@@ -97,7 +97,7 @@ func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int6
 // ListQueryHistoryForWorkspace lists query history across every connection in a
 // workspace, optionally narrowed to a single connection. Results are always
 // scoped to accountID, matching ListQueryHistory's per-account visibility.
-func (db *DB) ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, accountID int64, connectionID *int64, search string, page, pageSize int) (response.Paginated[QueryHistoryEntry], error) {
+func (db *DB) ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, accountID int64, connectionID *int64, search string, page, pageSize int) (pagination.Page[QueryHistoryEntry], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -115,7 +115,7 @@ func (db *DB) ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, acc
 
 	total, err := q.Count(ctx)
 	if err != nil {
-		return response.Paginated[QueryHistoryEntry]{}, err
+		return pagination.Page[QueryHistoryEntry]{}, err
 	}
 
 	err = q.OrderExpr("executed_at DESC, id DESC").
@@ -123,13 +123,13 @@ func (db *DB) ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, acc
 		Offset((page - 1) * pageSize).
 		Scan(ctx)
 	if err != nil {
-		return response.Paginated[QueryHistoryEntry]{}, err
+		return pagination.Page[QueryHistoryEntry]{}, err
 	}
 	if entries == nil {
 		entries = []QueryHistoryEntry{}
 	}
 
-	return response.Paginated[QueryHistoryEntry]{
+	return pagination.Page[QueryHistoryEntry]{
 		Items:    entries,
 		Page:     page,
 		PageSize: pageSize,

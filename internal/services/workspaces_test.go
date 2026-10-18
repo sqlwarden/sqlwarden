@@ -65,7 +65,11 @@ func TestCatalogCreateWorkspaceWritesHierarchyAndSeedsRoles(t *testing.T) {
 	ctx := context.Background()
 	org, owner := seedOwnedOrg(t, svc, deps, "create-workspace")
 
-	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Engineering"})
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Engineering"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,13 +82,13 @@ func TestCatalogCreateWorkspaceWritesHierarchyAndSeedsRoles(t *testing.T) {
 		t.Fatal("creator was not bound as workspace administrator")
 	}
 
-	env, err := svc.Catalog.CreateEnvironment(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, catalog.EnvironmentInput{Name: "Staging"})
+	env, err := svc.Catalog.CreateEnvironment(ctx, accountPrincipal(owner.ID), catalog.CreateEnvironmentInput{OrgID: org.ID, WorkspaceID: ws.ID, EnvironmentInput: catalog.EnvironmentInput{Name: "Staging"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assert.Equal(t, hierarchyRows(t, deps, "environment", env.ID, "workspace", ws.ID), 1)
 
-	if err := svc.Catalog.DeleteWorkspace(ctx, accountPrincipal(owner.ID), org.ID, ws.ID); err != nil {
+	if err := svc.Catalog.DeleteWorkspace(ctx, accountPrincipal(owner.ID), catalog.DeleteWorkspaceInput{OrgID: org.ID, WorkspaceID: ws.ID}); err != nil {
 		t.Fatal(err)
 	}
 	assert.Equal(t, hierarchyRows(t, deps, "workspace", ws.ID, "org", org.ID), 0)
@@ -127,25 +131,33 @@ func TestCatalogListWorkspacesExcludesUnreadableWorkspaces(t *testing.T) {
 	if err := deps.DB.AddOrgMember(ctx, org.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	visible, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Visible"})
+	visible, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Visible"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Hidden"}); err != nil {
+	if _, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Hidden"}
+		in.OrgID = org.ID
+		return in
+	}()); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, visible.ID, member.ID); err != nil {
+	if err := svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), catalog.AddWorkspaceMemberInput{OrgID: org.ID, WorkspaceID: visible.ID, AccountID: member.ID}); err != nil {
 		t.Fatal(err)
 	}
 
-	page, err := svc.Catalog.ListWorkspaces(ctx, accountPrincipal(member.ID), org.ID, catalog.ListQuery{Page: 1, PageSize: 25})
+	page, err := svc.Catalog.ListWorkspaces(ctx, accountPrincipal(member.ID), catalog.ListWorkspacesInput{OrgID: org.ID, Query: catalog.ListQuery{Page: 1, PageSize: 25}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assert.Equal(t, page.Total, 1)
 	assert.Equal(t, page.Items[0].ID, visible.ID)
 
-	ownerPage, err := svc.Catalog.ListWorkspaces(ctx, accountPrincipal(owner.ID), org.ID, catalog.ListQuery{Page: 1, PageSize: 25})
+	ownerPage, err := svc.Catalog.ListWorkspaces(ctx, accountPrincipal(owner.ID), catalog.ListWorkspacesInput{OrgID: org.ID, Query: catalog.ListQuery{Page: 1, PageSize: 25}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +174,11 @@ func TestCatalogWorkspaceMembershipRequiresOrgMemberAndRevokesOnRemoval(t *testi
 	}
 	ctx := context.Background()
 	org, owner := seedOwnedOrg(t, svc, deps, "workspace-members")
-	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Engineering"})
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Engineering"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +186,7 @@ func TestCatalogWorkspaceMembershipRequiresOrgMemberAndRevokesOnRemoval(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, outsider.ID)
+	err = svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), catalog.AddWorkspaceMemberInput{OrgID: org.ID, WorkspaceID: ws.ID, AccountID: outsider.ID})
 	assert.ErrorIs(t, err, catalog.ErrNotFound)
 
 	member, err := deps.DB.InsertAccount(ctx, "ws-member@example.com", "Member", nil)
@@ -180,8 +196,8 @@ func TestCatalogWorkspaceMembershipRequiresOrgMemberAndRevokesOnRemoval(t *testi
 	if err := deps.DB.AddOrgMember(ctx, org.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	assert.Nil(t, svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, member.ID))
-	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, member.ID)
+	assert.Nil(t, svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), catalog.AddWorkspaceMemberInput{OrgID: org.ID, WorkspaceID: ws.ID, AccountID: member.ID}))
+	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), catalog.RemoveWorkspaceMemberInput{OrgID: org.ID, WorkspaceID: ws.ID, AccountID: member.ID})
 	assert.Nil(t, err)
 	assert.Equal(t, status.Pending, false)
 
@@ -205,7 +221,11 @@ func TestFilesDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Engineering"})
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Engineering"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,11 +235,11 @@ func TestFilesDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
 	}
 
 	scope := files.Scope{OrgID: org.ID, WorkspaceID: ws.ID, Visibility: files.VisibilityShared}
-	_, err = svc.Files.List(ctx, accountPrincipal(outsider.ID), scope, nil)
+	_, err = svc.Files.List(ctx, accountPrincipal(outsider.ID), files.ListInput{Scope: scope})
 	assert.ErrorIs(t, err, access.ErrNotFound)
 
 	scope.WorkspaceID = foreign.ID
-	_, err = svc.Files.List(ctx, accountPrincipal(owner.ID), scope, nil)
+	_, err = svc.Files.List(ctx, accountPrincipal(owner.ID), files.ListInput{Scope: scope})
 	assert.ErrorIs(t, err, access.ErrNotFound)
 }
 
@@ -234,7 +254,11 @@ func TestFileRevisionsFollowWorkspaceEffectiveSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	org, owner := seedOwnedOrg(t, svc, deps, "files-revisions")
-	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Revisions"})
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Revisions"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +273,8 @@ func TestFileRevisionsFollowWorkspaceEffectiveSettings(t *testing.T) {
 	assert.Equal(t, got.KeepLatest, database.DefaultFileRevisionsKeepLatest)
 
 	disabled := false
-	if _, err := svc.Settings.UpdateOrg(ctx, accountPrincipal(owner.ID), org.ID, settings.UpdateOrgInput{
+	if _, err := svc.Settings.UpdateOrg(ctx, accountPrincipal(owner.ID), settings.UpdateOrgInput{
+		OrgID:                org.ID,
 		FileRevisionsEnabled: settings.Patch[bool]{Set: true, Value: &disabled},
 	}); err != nil {
 		t.Fatal(err)
@@ -270,12 +295,16 @@ func TestCatalogWorkspaceMemberRemovalQueuesRetryWhenRevocationFails(t *testing.
 	}
 	ctx := context.Background()
 	org, owner := seedOwnedOrg(t, svc, deps, "workspace-revoke-retry")
-	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Engineering"})
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), func() catalog.CreateWorkspaceInput {
+		in := catalog.CreateWorkspaceInput{Name: "Engineering"}
+		in.OrgID = org.ID
+		return in
+	}())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, owner.ID)
+	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), catalog.RemoveWorkspaceMemberInput{OrgID: org.ID, WorkspaceID: ws.ID, AccountID: owner.ID})
 	assert.Nil(t, err)
 	assert.Equal(t, status.Pending, true)
 	assert.Equal(t, sessionRevokeJobs(t, deps), 1)

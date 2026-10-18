@@ -9,7 +9,7 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 const (
@@ -48,14 +48,14 @@ func (s *fakeTeamStore) writes() int {
 	return len(s.inserted) + len(s.updated) + len(s.deleted) + len(s.added) + len(s.removed)
 }
 
-func (s *fakeTeamStore) ListTeamsPage(_ context.Context, params database.ListTeamsParams) (response.Paginated[database.Team], error) {
+func (s *fakeTeamStore) ListTeamsPage(_ context.Context, params database.ListTeamsParams) (pagination.Page[database.Team], error) {
 	var out []database.Team
 	for _, team := range s.teams {
 		if team.OrgID == params.OrgID {
 			out = append(out, team)
 		}
 	}
-	return response.Paginated[database.Team]{Items: out}, nil
+	return pagination.Page[database.Team]{Items: out}, nil
 }
 
 func (s *fakeTeamStore) InsertTeam(_ context.Context, orgID int64, slug, name string) (database.Team, error) {
@@ -85,9 +85,9 @@ func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64) error {
 	return nil
 }
 
-func (s *fakeTeamStore) ListTeamMembersPage(_ context.Context, params database.ListTeamMembersParams) (response.Paginated[database.TeamMemberListItem], error) {
+func (s *fakeTeamStore) ListTeamMembersPage(_ context.Context, params database.ListTeamMembersParams) (pagination.Page[database.TeamMemberListItem], error) {
 	s.listed = append(s.listed, params)
-	return response.Paginated[database.TeamMemberListItem]{}, nil
+	return pagination.Page[database.TeamMemberListItem]{}, nil
 }
 
 func (s *fakeTeamStore) AddTeamMember(_ context.Context, teamID, accountID int64) error {
@@ -112,24 +112,28 @@ func teamCalls(h *harness, slug string) map[string]func(access.Principal, int64)
 	ctx := context.Background()
 	return map[string]func(access.Principal, int64) error{
 		"ListTeams": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ListTeams(ctx, p, org, database.ListTeamsParams{}))
+			return accesstest.Err(h.svc.ListTeams(ctx, p, orgs.ListTeamsInput{OrgID: org, Params: database.ListTeamsParams{}}))
 		},
 		"CreateTeam": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.CreateTeam(ctx, p, org, orgs.CreateTeamInput{Slug: "new-team", Name: "New"}))
+			return accesstest.Err(h.svc.CreateTeam(ctx, p, createTeamInputFor(org, orgs.CreateTeamInput{Slug: "new-team", Name: "New"})))
 		},
-		"GetTeam": func(p access.Principal, org int64) error { return accesstest.Err(h.svc.GetTeam(ctx, p, org, slug)) },
+		"GetTeam": func(p access.Principal, org int64) error {
+			return accesstest.Err(h.svc.GetTeam(ctx, p, orgs.GetTeamInput{OrgID: org, Slug: slug}))
+		},
 		"UpdateTeam": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.UpdateTeam(ctx, p, org, slug, orgs.UpdateTeamInput{Name: "Renamed"}))
+			return accesstest.Err(h.svc.UpdateTeam(ctx, p, updateTeamInputFor(org, slug, orgs.UpdateTeamInput{Name: "Renamed"})))
 		},
-		"DeleteTeam": func(p access.Principal, org int64) error { return accesstest.Err(h.svc.DeleteTeam(ctx, p, org, slug)) },
+		"DeleteTeam": func(p access.Principal, org int64) error {
+			return accesstest.Err(h.svc.DeleteTeam(ctx, p, orgs.DeleteTeamInput{OrgID: org, Slug: slug}))
+		},
 		"ListTeamMembers": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.ListTeamMembers(ctx, p, org, slug, database.ListTeamMembersParams{}))
+			return accesstest.Err(h.svc.ListTeamMembers(ctx, p, orgs.ListTeamMembersInput{OrgID: org, Slug: slug, Params: database.ListTeamMembersParams{}}))
 		},
 		"AddTeamMember": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.AddTeamMember(ctx, p, org, slug, writerID))
+			return accesstest.Err(h.svc.AddTeamMember(ctx, p, orgs.AddTeamMemberInput{OrgID: org, Slug: slug, AccountID: writerID}))
 		},
 		"RemoveTeamMember": func(p access.Principal, org int64) error {
-			_, _, _, err := h.svc.RemoveTeamMember(ctx, p, org, slug, readerID)
+			_, _, _, err := h.svc.RemoveTeamMember(ctx, p, orgs.RemoveTeamMemberInput{OrgID: org, Slug: slug, AccountID: readerID})
 			return err
 		},
 	}
@@ -200,7 +204,7 @@ func TestTeamOfAnotherOrgIsNotFound(t *testing.T) {
 
 func TestListTeamsForcesOrgScope(t *testing.T) {
 	h := newHarness(t)
-	page, err := h.svc.ListTeams(context.Background(), account(readerID), testOrg, database.ListTeamsParams{OrgID: foreignOrg})
+	page, err := h.svc.ListTeams(context.Background(), account(readerID), orgs.ListTeamsInput{OrgID: testOrg, Params: database.ListTeamsParams{OrgID: foreignOrg}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +215,7 @@ func TestListTeamsForcesOrgScope(t *testing.T) {
 
 func TestListTeamMembersScopesToResolvedTeam(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.ListTeamMembers(context.Background(), account(readerID), testOrg, "core", database.ListTeamMembersParams{TeamID: foreignTeamID}); err != nil {
+	if _, err := h.svc.ListTeamMembers(context.Background(), account(readerID), orgs.ListTeamMembersInput{OrgID: testOrg, Slug: "core", Params: database.ListTeamMembersParams{TeamID: foreignTeamID}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.teams.listed) != 1 || h.teams.listed[0].TeamID != coreTeamID {
@@ -232,7 +236,7 @@ func TestCreateTeamValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		h := newHarness(t)
-		_, err := h.svc.CreateTeam(ctx, account(writerID), testOrg, tc.in)
+		_, err := h.svc.CreateTeam(ctx, account(writerID), createTeamInputFor(testOrg, tc.in))
 		var v *orgs.ValidationError
 		if !errors.As(err, &v) || v.Fields[tc.field] != tc.want {
 			t.Fatalf("CreateTeam(%+v) = %v, want %s: %s", tc.in, err, tc.field, tc.want)
@@ -246,7 +250,7 @@ func TestCreateTeamValidation(t *testing.T) {
 func TestCreateTeamDuplicateSlug(t *testing.T) {
 	h := newHarness(t)
 	h.teams.insertErr = errors.New("UNIQUE constraint failed: teams.org_id, teams.slug")
-	_, err := h.svc.CreateTeam(context.Background(), account(writerID), testOrg, orgs.CreateTeamInput{Slug: "core", Name: "Core"})
+	_, err := h.svc.CreateTeam(context.Background(), account(writerID), createTeamInputFor(testOrg, orgs.CreateTeamInput{Slug: "core", Name: "Core"}))
 	var v *orgs.ValidationError
 	if !errors.As(err, &v) || v.Fields["slug"] != "A team with this slug already exists in this organization." {
 		t.Fatalf("err = %v", err)
@@ -255,7 +259,7 @@ func TestCreateTeamDuplicateSlug(t *testing.T) {
 
 func TestUpdateTeamRejectsImmutableFields(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.svc.UpdateTeam(context.Background(), account(writerID), testOrg, "core", orgs.UpdateTeamInput{Name: "X", Slug: ptr("x"), OrgID: ptr(foreignOrg)})
+	_, err := h.svc.UpdateTeam(context.Background(), account(writerID), updateTeamInputFor(testOrg, "core", orgs.UpdateTeamInput{Name: "X", Slug: ptr("x"), OrgID: ptr(foreignOrg)}))
 	var v *orgs.ValidationError
 	if !errors.As(err, &v) || v.Fields["slug"] != "Slug is immutable." || v.Fields["org_id"] != "Organization is immutable." {
 		t.Fatalf("err = %v", err)
@@ -267,7 +271,7 @@ func TestUpdateTeamRejectsImmutableFields(t *testing.T) {
 
 func TestDeleteTeamInvalidatesOrgPolicy(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.DeleteTeam(context.Background(), account(writerID), testOrg, "core"); err != nil {
+	if _, err := h.svc.DeleteTeam(context.Background(), account(writerID), orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.teams.deleted) != 1 || h.teams.deleted[0] != coreTeamID {
@@ -280,13 +284,13 @@ func TestDeleteTeamInvalidatesOrgPolicy(t *testing.T) {
 
 func TestAddTeamMemberRequiresOrgMembership(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), testOrg, "core", nonMemberID)
+	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: nonMemberID})
 	accesstest.AssertNotFound(t, err, "AddTeamMember of a non-member")
 	if h.teams.writes() != 0 {
 		t.Fatal("non-member added to team")
 	}
 
-	_, err = h.svc.AddTeamMember(context.Background(), account(writerID), testOrg, "core", 0)
+	_, err = h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: 0})
 	var v *orgs.ValidationError
 	if !errors.As(err, &v) || v.Fields["account_id"] != "Account is required." {
 		t.Fatalf("err = %v", err)
@@ -295,7 +299,7 @@ func TestAddTeamMemberRequiresOrgMembership(t *testing.T) {
 
 func TestAddTeamMemberInvalidatesPrincipal(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.AddTeamMember(context.Background(), account(writerID), testOrg, "core", readerID); err != nil {
+	if _, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.cache.principals) != 1 || h.cache.principals[0] != [2]int64{testOrg, readerID} {
@@ -306,18 +310,18 @@ func TestAddTeamMemberInvalidatesPrincipal(t *testing.T) {
 func TestAddTeamMemberStoreViolations(t *testing.T) {
 	h := newHarness(t)
 	h.teams.addErr = errors.New("UNIQUE constraint failed: team_members.team_id, team_members.account_id")
-	if _, err := h.svc.AddTeamMember(context.Background(), account(writerID), testOrg, "core", readerID); err != nil {
+	if _, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
 		t.Fatalf("existing member: %v", err)
 	}
 	h.teams.addErr = errors.New("FOREIGN KEY constraint failed")
-	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	accesstest.AssertNotFound(t, err, "foreign key violation")
 }
 
 func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.err = errors.New("runtime down")
-	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +343,7 @@ func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 func TestRemoveTeamMemberReportsPendingRevocation(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.pending = true
-	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +354,7 @@ func TestRemoveTeamMemberReportsPendingRevocation(t *testing.T) {
 
 func TestRemoveTeamMemberReportsRevokedSessions(t *testing.T) {
 	h := newHarness(t)
-	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	if err != nil {
 		t.Fatal(err)
 	}

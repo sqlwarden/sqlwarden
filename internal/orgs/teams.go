@@ -5,7 +5,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -21,24 +21,35 @@ type ListTeamsParams = database.ListTeamsParams
 // ListTeamMembersParams filters and pages a team member list.
 type ListTeamMembersParams = database.ListTeamMembersParams
 
+type ListTeamsInput struct {
+	OrgID  int64
+	Params ListTeamsParams
+}
+
 // ListTeams returns a page of the organization's teams. params.OrgID is set
 // from orgID.
-func (s *Service) ListTeams(ctx context.Context, p access.Principal, orgID int64, params ListTeamsParams) (response.Paginated[Team], error) {
+func (s *Service) ListTeams(ctx context.Context, p access.Principal, in ListTeamsInput) (pagination.Page[Team], error) {
+	orgID := in.OrgID
+	params := in.Params
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
-		return response.Paginated[Team]{}, err
+		return pagination.Page[Team]{}, err
 	}
 	params.OrgID = orgID
 	return s.teams.ListTeamsPage(ctx, params)
 }
 
 type CreateTeamInput struct {
-	Slug string
-	Name string
+	OrgID int64
+	Slug  string
+	Name  string
 }
 
 // CreateTeam creates a team in the organization. Slugs are unique within an
 // organization.
-func (s *Service) CreateTeam(ctx context.Context, p access.Principal, orgID int64, in CreateTeamInput) (Team, error) {
+func (s *Service) CreateTeam(ctx context.Context, p access.Principal, in CreateTeamInput) (Team, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
@@ -65,9 +76,17 @@ func (s *Service) CreateTeam(ctx context.Context, p access.Principal, orgID int6
 	return team, nil
 }
 
+type GetTeamInput struct {
+	OrgID int64
+	Slug  string
+}
+
 // GetTeam returns the organization's team with slug. A team of another
 // organization is reported as ErrNotFound.
-func (s *Service) GetTeam(ctx context.Context, p access.Principal, orgID int64, slug string) (Team, error) {
+func (s *Service) GetTeam(ctx context.Context, p access.Principal, in GetTeamInput) (Team, error) {
+	orgID := in.OrgID
+	slug := in.Slug
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return Team{}, err
 	}
@@ -77,13 +96,18 @@ func (s *Service) GetTeam(ctx context.Context, p access.Principal, orgID int64, 
 // UpdateTeamInput mirrors the update request. Slug and OrgID are immutable;
 // supplying either is a validation failure.
 type UpdateTeamInput struct {
-	Name  string
-	Slug  *string
-	OrgID *int64
+	OrganizationID int64
+	TeamSlug       string
+	Name           string
+	Slug           *string
+	OrgID          *int64
 }
 
 // UpdateTeam renames the team.
-func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, orgID int64, slug string, in UpdateTeamInput) (Team, error) {
+func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, in UpdateTeamInput) (Team, error) {
+	orgID := in.OrganizationID
+	slug := in.TeamSlug
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
@@ -112,8 +136,16 @@ func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, orgID int6
 	return team, nil
 }
 
+type DeleteTeamInput struct {
+	OrgID int64
+	Slug  string
+}
+
 // DeleteTeam deletes the team together with the role bindings granted to it.
-func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, orgID int64, slug string) (Team, error) {
+func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteTeamInput) (Team, error) {
+	orgID := in.OrgID
+	slug := in.Slug
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
@@ -128,24 +160,44 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, orgID int6
 	return team, nil
 }
 
+type ListTeamMembersInput struct {
+	OrgID  int64
+	Slug   string
+	Params ListTeamMembersParams
+}
+
 // ListTeamMembers returns a page of the team's members. params.TeamID is set
 // from the resolved team.
-func (s *Service) ListTeamMembers(ctx context.Context, p access.Principal, orgID int64, slug string, params ListTeamMembersParams) (response.Paginated[TeamMember], error) {
+func (s *Service) ListTeamMembers(ctx context.Context, p access.Principal, in ListTeamMembersInput) (pagination.Page[TeamMember], error) {
+	orgID := in.OrgID
+	slug := in.Slug
+	params := in.Params
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
-		return response.Paginated[TeamMember]{}, err
+		return pagination.Page[TeamMember]{}, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)
 	if err != nil {
-		return response.Paginated[TeamMember]{}, err
+		return pagination.Page[TeamMember]{}, err
 	}
 	params.TeamID = team.ID
 	return s.teams.ListTeamMembersPage(ctx, params)
 }
 
+type AddTeamMemberInput struct {
+	OrgID     int64
+	Slug      string
+	AccountID int64
+}
+
 // AddTeamMember adds an organization member to the team. Accounts outside the
 // organization are reported as ErrNotFound; adding an existing member
 // succeeds without effect.
-func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, error) {
+func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddTeamMemberInput) (Team, error) {
+	orgID := in.OrgID
+	slug := in.Slug
+	accountID := in.AccountID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, err
 	}
@@ -173,10 +225,20 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, orgID i
 	return team, nil
 }
 
+type RemoveTeamMemberInput struct {
+	OrgID     int64
+	Slug      string
+	AccountID int64
+}
+
 // RemoveTeamMember removes the account from the team and closes its live
 // sessions in every workspace the team grants access to. It returns the team
 // the number of those workspaces, and the outcome of the session revocation.
-func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, int, revocation.Status, error) {
+func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in RemoveTeamMemberInput) (Team, int, revocation.Status, error) {
+	orgID := in.OrgID
+	slug := in.Slug
+	accountID := in.AccountID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}

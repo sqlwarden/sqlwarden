@@ -35,9 +35,19 @@ type DDLResult struct {
 	RefreshFailed bool
 }
 
+type ObjectDDLInput struct {
+	Ref   access.ConnRef
+	ID    execution.SessionID
+	Input ddl.Request
+}
+
 // ObjectDDL applies a structured DDL request on the principal's session and
 // reloads the navigator listings under the edited scope.
-func (s *Service) ObjectDDL(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, input ddl.Request) (DDLResult, error) {
+func (s *Service) ObjectDDL(ctx context.Context, p access.Principal, in ObjectDDLInput) (DDLResult, error) {
+	ref := in.Ref
+	id := in.ID
+	input := in.Input
+
 	conn, _, err := s.deps.Requirer.Connection(ctx, p, ref, access.PermConnExecute, access.PermConnDDL)
 	if err != nil {
 		return DDLResult{}, err

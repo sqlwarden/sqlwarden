@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -59,19 +59,35 @@ func ValidSubjectType(subjectType string) bool {
 	}
 }
 
+type ListPoliciesInput struct {
+	OrgID  int64
+	Params ListPoliciesParams
+}
+
 // ListPolicies returns a page of the organization-level policy bindings.
 // params.OrgID is set from orgID.
-func (s *Service) ListPolicies(ctx context.Context, p access.Principal, orgID int64, params ListPoliciesParams) (response.Paginated[PolicyItem], error) {
+func (s *Service) ListPolicies(ctx context.Context, p access.Principal, in ListPoliciesInput) (pagination.Page[PolicyItem], error) {
+	orgID := in.OrgID
+	params := in.Params
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
-		return response.Paginated[PolicyItem]{}, err
+		return pagination.Page[PolicyItem]{}, err
 	}
 	params.OrgID = orgID
 	return s.store.ListOrgPoliciesPage(ctx, params)
 }
 
+type GetPolicyInput struct {
+	OrgID     int64
+	BindingID int64
+}
+
 // GetPolicy returns one organization-level binding. Bindings on workspaces and
 // the resources inside them are reported as ErrNotFound.
-func (s *Service) GetPolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (PolicyItem, error) {
+func (s *Service) GetPolicy(ctx context.Context, p access.Principal, in GetPolicyInput) (PolicyItem, error) {
+	orgID := in.OrgID
+	bindingID := in.BindingID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyRead); err != nil {
 		return PolicyItem{}, err
 	}
@@ -83,6 +99,7 @@ func (s *Service) GetPolicy(ctx context.Context, p access.Principal, orgID, bind
 }
 
 type GrantPolicyInput struct {
+	OrgID       int64
 	RoleID      int64
 	SubjectType string
 	SubjectID   int64
@@ -92,7 +109,9 @@ type GrantPolicyInput struct {
 // The subject must belong to the organization, and granting a role with
 // owner-level permissions requires the caller to hold each of them. Granting
 // an existing binding again succeeds without effect.
-func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, orgID int64, in GrantPolicyInput) error {
+func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantPolicyInput) error {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return err
 	}
@@ -139,11 +158,19 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, orgID int
 	return nil
 }
 
+type RevokePolicyInput struct {
+	OrgID     int64
+	BindingID int64
+}
+
 // RevokePolicy removes an organization-level binding and returns it. Revoking
 // a role with owner-level permissions requires the caller to hold each of
 // them, and the organization's last owner binding cannot be revoked. The
 // live sessions the binding may have allowed are closed.
-func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (Binding, revocation.Status, error) {
+func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in RevokePolicyInput) (Binding, revocation.Status, error) {
+	orgID := in.OrgID
+	bindingID := in.BindingID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
 		return Binding{}, revocation.Status{}, err
 	}

@@ -35,12 +35,20 @@ type ResourceRejectedError struct {
 func (e *ResourceRejectedError) Error() string { return ErrNotFound.Error() }
 func (e *ResourceRejectedError) Unwrap() error { return ErrNotFound }
 
+type EffectivePermissionsInput struct {
+	OrgID int64
+	Ref   ResourceRef
+}
+
 // EffectivePermissions returns the permissions the caller holds on an
 // organization, workspace, environment, or connection, including those
 // inherited from enclosing resources. Any organization member may ask about
 // their own permissions; a resource outside the organization is reported as a
 // ResourceRejectedError.
-func (s *Service) EffectivePermissions(ctx context.Context, p access.Principal, orgID int64, ref ResourceRef) (EffectivePermissions, error) {
+func (s *Service) EffectivePermissions(ctx context.Context, p access.Principal, in EffectivePermissionsInput) (EffectivePermissions, error) {
+	orgID := in.OrgID
+	ref := in.Ref
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, ""); err != nil {
 		return EffectivePermissions{}, err
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/platform/invalidate"
 )
@@ -75,7 +76,9 @@ type Deps struct {
 	// change so settings watchers in every process apply it without waiting
 	// for their poll.
 	Invalidator invalidate.Invalidator
-	Logger      *slog.Logger
+	// Audit, when set, records settings changes on a best-effort basis.
+	Audit  audit.Writer
+	Logger *slog.Logger
 }
 
 // Service reads and updates instance and organization runtime settings.
@@ -85,6 +88,7 @@ type Service struct {
 	sealer          Sealer
 	fileStorageMode string
 	inval           invalidate.Invalidator
+	audit           audit.Writer
 	logger          *slog.Logger
 }
 
@@ -99,6 +103,7 @@ func New(deps Deps) *Service {
 		sealer:          deps.Sealer,
 		fileStorageMode: deps.FileStorageMode,
 		inval:           deps.Invalidator,
+		audit:           deps.Audit,
 		logger:          logger,
 	}
 }

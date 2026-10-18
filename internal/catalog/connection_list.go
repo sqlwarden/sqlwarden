@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 // ListConnectionsInput filters, sorts and pages the connections of a
@@ -32,24 +32,24 @@ type ListConnectionsInput struct {
 // ListConnections returns a page of the workspace's connections the
 // principal can access. A routed environment outside the workspace is
 // ErrNotFound.
-func (s *Service) ListConnections(ctx context.Context, p access.Principal, in ListConnectionsInput) (response.Paginated[database.Connection], error) {
+func (s *Service) ListConnections(ctx context.Context, p access.Principal, in ListConnectionsInput) (pagination.Page[database.Connection], error) {
 	if _, err := s.requirer().Workspace(ctx, p, in.OrgID, in.WorkspaceID, ""); err != nil {
-		return response.Paginated[database.Connection]{}, err
+		return pagination.Page[database.Connection]{}, err
 	}
 	if in.RouteEnvironmentID != nil {
 		if err := s.requireEnvironmentOwnership(ctx, in.WorkspaceID, *in.RouteEnvironmentID); err != nil {
-			return response.Paginated[database.Connection]{}, err
+			return pagination.Page[database.Connection]{}, err
 		}
 		in.EnvironmentID = in.RouteEnvironmentID
 	}
 	conns, err := s.deps.Workspaces.ListAccessibleConnections(ctx, p.Subject.ID, in.OrgID, in.WorkspaceID)
 	if err != nil {
-		return response.Paginated[database.Connection]{}, err
+		return pagination.Page[database.Connection]{}, err
 	}
 	return filterConnections(conns, in), nil
 }
 
-func filterConnections(conns []database.Connection, in ListConnectionsInput) response.Paginated[database.Connection] {
+func filterConnections(conns []database.Connection, in ListConnectionsInput) pagination.Page[database.Connection] {
 	filtered := make([]database.Connection, 0, len(conns))
 	search := strings.ToLower(strings.TrimSpace(in.Search))
 	for _, conn := range conns {
@@ -74,7 +74,7 @@ func filterConnections(conns []database.Connection, in ListConnectionsInput) res
 		}
 		return cmp > 0
 	})
-	return response.PaginateItems(filtered, in.Page, in.PageSize)
+	return pagination.PaginateItems(filtered, in.Page, in.PageSize)
 }
 
 func compareConnection(left, right database.Connection, sortBy string) int {

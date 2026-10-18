@@ -4,10 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/credentials"
 )
+
+// ActionKeysRotated is the audit action recorded once per rotation run.
+const ActionKeysRotated = "encryption_keys.rotated"
 
 // Report summarizes a rotation pass. It carries counts only, never values.
 type Report struct {
@@ -45,6 +50,7 @@ type Deps struct {
 	Connections ConnectionRotator
 	SMTP        SMTPRotator
 	Files       FileRotator
+	Audit       audit.Writer
 	Logger      *slog.Logger
 }
 
@@ -53,6 +59,7 @@ type Service struct {
 	connections ConnectionRotator
 	smtp        SMTPRotator
 	files       FileRotator
+	audit       audit.Writer
 	logger      *slog.Logger
 }
 
@@ -61,7 +68,7 @@ func New(deps Deps) *Service {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{connections: deps.Connections, smtp: deps.SMTP, files: deps.Files, logger: logger}
+	return &Service{connections: deps.Connections, smtp: deps.SMTP, files: deps.Files, audit: deps.Audit, logger: logger}
 }
 
 // OperatorPrincipal is the principal of the rotate-keys command. Anyone who
@@ -87,11 +94,44 @@ func isOperator(p access.Principal) bool {
 // Rotation is idempotent. Each connection, file, and settings row commits on
 // its own, so a failure leaves earlier items rotated. A failing stage stops the
 // run; the returned report holds the counts reached so far.
-func (s *Service) Rotate(ctx context.Context, p access.Principal, _ Options) (Report, error) {
+func (s *Service) Rotate(ctx context.Context, p access.Principal, opts Options) (Report, error) {
 	if !isInstanceAdmin(p) && !isOperator(p) {
 		s.logger.WarnContext(ctx, "encryption key rotation denied")
 		return Report{}, access.ErrForbidden
 	}
+	report, err := s.rotate(ctx, opts)
+	s.emitRotation(ctx, p, report, err)
+	return report, err
+}
+
+// emitRotation records the run on a best-effort basis. Each stage commits
+// per item, so a failed run that rotated rows is recorded too.
+func (s *Service) emitRotation(ctx context.Context, p access.Principal, report Report, runErr error) {
+	event := audit.Event{
+		Actor:    audit.ActorFromPrincipal(p),
+		Action:   ActionKeysRotated,
+		Resource: "encryption_keys",
+		Outcome:  audit.OutcomeSuccess,
+		Metadata: map[string]string{
+			"connections_split":          strconv.Itoa(report.ConnectionsSplit),
+			"connection_secrets_rotated": strconv.Itoa(report.ConnectionSecretsRotated),
+			"connection_secrets_skipped": strconv.Itoa(report.ConnectionSecretsSkipped),
+			"file_contents_scanned":      strconv.Itoa(report.FileContentsScanned),
+			"file_contents_rotated":      strconv.Itoa(report.FileContentsRotated),
+			"smtp_passwords_scanned":     strconv.Itoa(report.SMTPPasswordsScanned),
+			"smtp_passwords_rotated":     strconv.Itoa(report.SMTPPasswordsRotated),
+		},
+	}
+	if runErr != nil {
+		event.Outcome = audit.OutcomeFailure
+		event.DecisionReason = "stage_failed"
+	}
+	if err := audit.Emit(ctx, s.audit, event); err != nil {
+		s.logger.WarnContext(ctx, "encryption key rotation audit failed", slog.Any("error", err))
+	}
+}
+
+func (s *Service) rotate(ctx context.Context, _ Options) (Report, error) {
 
 	var report Report
 	s.logger.InfoContext(ctx, "encryption key rotation started")

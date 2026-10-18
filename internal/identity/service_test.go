@@ -14,8 +14,8 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/token"
 )
 
@@ -138,8 +138,8 @@ func (s *fakeStore) GetAccountOrgs(context.Context, int64) ([]database.Organizat
 	return nil, nil
 }
 
-func (s *fakeStore) ListAccountOrgsPage(_ context.Context, params database.ListAccountOrgsParams) (response.Paginated[database.AccountOrganizationListItem], error) {
-	return response.Paginated[database.AccountOrganizationListItem]{Page: params.Page, PageSize: params.PageSize}, nil
+func (s *fakeStore) ListAccountOrgsPage(_ context.Context, params database.ListAccountOrgsParams) (pagination.Page[database.AccountOrganizationListItem], error) {
+	return pagination.Page[database.AccountOrganizationListItem]{Page: params.Page, PageSize: params.PageSize}, nil
 }
 
 func (s *fakeStore) CreateAuthSessionWithRefreshToken(_ context.Context, accountID int64, expiresAt time.Time, ua, ip, hash, family string, auth database.SessionAuth) (database.AuthSession, database.RefreshToken, error) {
@@ -181,14 +181,14 @@ func (s *fakeStore) RevokeAuthSessionsForAccount(ctx context.Context, accountID 
 	return nil
 }
 
-func (s *fakeStore) ListAuthSessionsPage(_ context.Context, params database.ListAuthSessionsParams) (response.Paginated[database.AuthSession], error) {
+func (s *fakeStore) ListAuthSessionsPage(_ context.Context, params database.ListAuthSessionsParams) (pagination.Page[database.AuthSession], error) {
 	var items []database.AuthSession
 	for _, sess := range s.sessions {
 		if sess.AccountID == params.AccountID {
 			items = append(items, sess)
 		}
 	}
-	return response.Paginated[database.AuthSession]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
+	return pagination.Page[database.AuthSession]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
 }
 
 func (s *fakeStore) GetRefreshTokenByHash(_ context.Context, hash string) (database.RefreshToken, bool, error) {
@@ -230,14 +230,14 @@ func (s *fakeStore) IsOrgMember(_ context.Context, orgID, accountID int64) (bool
 	return s.members[orgID][accountID], nil
 }
 
-func (s *fakeStore) ListOrgAccessSessionsPage(_ context.Context, orgID, accountID int64, page, pageSize int) (response.Paginated[database.OrgAccessSession], error) {
+func (s *fakeStore) ListOrgAccessSessionsPage(_ context.Context, orgID, accountID int64, page, pageSize int) (pagination.Page[database.OrgAccessSession], error) {
 	var items []database.OrgAccessSession
 	for _, sess := range s.orgSessions {
 		if sess.OrgID == orgID && sess.AccountID == accountID {
 			items = append(items, sess)
 		}
 	}
-	return response.Paginated[database.OrgAccessSession]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
+	return pagination.Page[database.OrgAccessSession]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
 }
 
 func (s *fakeStore) GetOrgAccessSessionByID(_ context.Context, id string, orgID, accountID int64) (database.OrgAccessSession, bool, error) {
@@ -594,7 +594,7 @@ func TestOwnSessionsCannotTouchAnotherAccount(t *testing.T) {
 	mine := h.login(t, "alice@example.com", alicePass)
 	theirs := h.login(t, "bob@example.com", bobPass)
 
-	if err := h.svc.RevokeOwnSession(ctx, account(alice), theirs.AuthSessionID); !errors.Is(err, identity.ErrNotFound) {
+	if err := h.svc.RevokeOwnSession(ctx, account(alice), identity.RevokeOwnSessionInput{SessionID: theirs.AuthSessionID}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	if h.store.sessions[theirs.AuthSessionID].RevokedAt != nil {
@@ -610,7 +610,7 @@ func TestOwnSessionsCannotTouchAnotherAccount(t *testing.T) {
 	if h.store.sessions[mine.AuthSessionID].RevocationReason != "user_revoked_all" || h.store.sessions[theirs.AuthSessionID].RevokedAt != nil {
 		t.Fatal("revoke all crossed accounts")
 	}
-	if err := h.svc.RevokeOwnSession(ctx, account(alice), "  "); !errors.Is(err, identity.ErrNotFound) {
+	if err := h.svc.RevokeOwnSession(ctx, account(alice), identity.RevokeOwnSessionInput{SessionID: "  "}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("blank id err = %v", err)
 	}
 }
@@ -626,11 +626,11 @@ func TestPrincipalMethodsRequireAccountSubject(t *testing.T) {
 	_, calls["Orgs"] = h.svc.Orgs(ctx, team, identity.ListOrgsInput{})
 	_, calls["CurrentSession"] = h.svc.CurrentSession(ctx, team)
 	_, calls["ListOwnSessions"] = h.svc.ListOwnSessions(ctx, team, identity.Page{})
-	calls["RevokeOwnSession"] = h.svc.RevokeOwnSession(ctx, team, "x")
+	calls["RevokeOwnSession"] = h.svc.RevokeOwnSession(ctx, team, identity.RevokeOwnSessionInput{SessionID: "x"})
 	calls["RevokeOwnSessions"] = h.svc.RevokeOwnSessions(ctx, team)
-	_, calls["ListInstanceSessions"] = h.svc.ListInstanceSessions(ctx, team, alice, identity.Page{})
-	calls["RevokeInstanceSession"] = h.svc.RevokeInstanceSession(ctx, team, alice, "x")
-	calls["RevokeInstanceSessions"] = h.svc.RevokeInstanceSessions(ctx, team, alice)
+	_, calls["ListInstanceSessions"] = h.svc.ListInstanceSessions(ctx, team, identity.ListInstanceSessionsInput{AccountID: alice, Page: identity.Page{}})
+	calls["RevokeInstanceSession"] = h.svc.RevokeInstanceSession(ctx, team, identity.RevokeInstanceSessionInput{AccountID: alice, SessionID: "x"})
+	calls["RevokeInstanceSessions"] = h.svc.RevokeInstanceSessions(ctx, team, identity.RevokeInstanceSessionsInput{AccountID: alice})
 	for name, err := range calls {
 		if !errors.Is(err, identity.ErrForbidden) {
 			t.Errorf("%s err = %v", name, err)
@@ -657,9 +657,9 @@ func TestInstanceSessionsRequireInstanceAdmin(t *testing.T) {
 
 	deny := func(p access.Principal) map[string]error {
 		out := map[string]error{}
-		_, out["list"] = h.svc.ListInstanceSessions(ctx, p, bob, identity.Page{})
-		out["revoke"] = h.svc.RevokeInstanceSession(ctx, p, bob, target.AuthSessionID)
-		out["revoke_all"] = h.svc.RevokeInstanceSessions(ctx, p, bob)
+		_, out["list"] = h.svc.ListInstanceSessions(ctx, p, identity.ListInstanceSessionsInput{AccountID: bob, Page: identity.Page{}})
+		out["revoke"] = h.svc.RevokeInstanceSession(ctx, p, identity.RevokeInstanceSessionInput{AccountID: bob, SessionID: target.AuthSessionID})
+		out["revoke_all"] = h.svc.RevokeInstanceSessions(ctx, p, identity.RevokeInstanceSessionsInput{AccountID: bob})
 		return out
 	}
 	for name, err := range deny(account(alice)) {
@@ -671,27 +671,27 @@ func TestInstanceSessionsRequireInstanceAdmin(t *testing.T) {
 		t.Fatal("denied call revoked a session")
 	}
 
-	if _, err := h.svc.ListInstanceSessions(ctx, admin(alice), 999, identity.Page{}); !errors.Is(err, identity.ErrNotFound) {
+	if _, err := h.svc.ListInstanceSessions(ctx, admin(alice), identity.ListInstanceSessionsInput{AccountID: 999, Page: identity.Page{}}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("unknown account list err = %v", err)
 	}
-	if err := h.svc.RevokeInstanceSessions(ctx, admin(alice), 999); !errors.Is(err, identity.ErrNotFound) {
+	if err := h.svc.RevokeInstanceSessions(ctx, admin(alice), identity.RevokeInstanceSessionsInput{AccountID: 999}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("unknown account revoke err = %v", err)
 	}
-	if err := h.svc.RevokeInstanceSession(ctx, admin(alice), alice, target.AuthSessionID); !errors.Is(err, identity.ErrNotFound) {
+	if err := h.svc.RevokeInstanceSession(ctx, admin(alice), identity.RevokeInstanceSessionInput{AccountID: alice, SessionID: target.AuthSessionID}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("mismatched account err = %v", err)
 	}
-	page, err := h.svc.ListInstanceSessions(ctx, admin(alice), bob, identity.Page{Page: 1, PageSize: 25})
+	page, err := h.svc.ListInstanceSessions(ctx, admin(alice), identity.ListInstanceSessionsInput{AccountID: bob, Page: identity.Page{Page: 1, PageSize: 25}})
 	if err != nil || page.Total != 1 {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
-	if err := h.svc.RevokeInstanceSession(ctx, admin(alice), bob, target.AuthSessionID); err != nil {
+	if err := h.svc.RevokeInstanceSession(ctx, admin(alice), identity.RevokeInstanceSessionInput{AccountID: bob, SessionID: target.AuthSessionID}); err != nil {
 		t.Fatal(err)
 	}
 	s := h.store.sessions[target.AuthSessionID]
 	if s.RevocationReason != "instance_admin_revoked" || s.RevokedByAccountID == nil || *s.RevokedByAccountID != alice {
 		t.Fatalf("session = %+v", s)
 	}
-	if err := h.svc.RevokeInstanceSessions(ctx, admin(alice), bob); err != nil {
+	if err := h.svc.RevokeInstanceSessions(ctx, admin(alice), identity.RevokeInstanceSessionsInput{AccountID: bob}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -701,11 +701,11 @@ func TestOrgMemberAccessSessionsDenyMatrix(t *testing.T) {
 	type call func(h *harness, p access.Principal, orgID int64) error
 	calls := map[string]call{
 		"list": func(h *harness, p access.Principal, orgID int64) error {
-			_, err := h.svc.ListOrgMemberAccessSessions(context.Background(), p, orgID, bob, identity.Page{})
+			_, err := h.svc.ListOrgMemberAccessSessions(context.Background(), p, identity.ListOrgMemberAccessSessionsInput{OrgID: orgID, AccountID: bob, Page: identity.Page{}})
 			return err
 		},
 		"revoke": func(h *harness, p access.Principal, orgID int64) error {
-			return h.svc.RevokeOrgMemberAccessSession(context.Background(), p, orgID, bob, "org-session")
+			return h.svc.RevokeOrgMemberAccessSession(context.Background(), p, identity.RevokeOrgMemberAccessSessionInput{OrgID: orgID, AccountID: bob, SessionID: "org-session"})
 		},
 	}
 	seed := func(h *harness) {
@@ -747,13 +747,13 @@ func TestOrgMemberAccessSessionsDenyMatrix(t *testing.T) {
 
 	h := newHarness(t)
 	seed(h)
-	if _, err := h.svc.ListOrgMemberAccessSessions(context.Background(), account(alice), testOrg, outsider, identity.Page{}); !errors.Is(err, identity.ErrNotFound) {
+	if _, err := h.svc.ListOrgMemberAccessSessions(context.Background(), account(alice), identity.ListOrgMemberAccessSessionsInput{OrgID: testOrg, AccountID: outsider, Page: identity.Page{}}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("non-member target err = %v", err)
 	}
-	if err := h.svc.RevokeOrgMemberAccessSession(context.Background(), account(alice), testOrg, alice, "org-session"); !errors.Is(err, identity.ErrNotFound) {
+	if err := h.svc.RevokeOrgMemberAccessSession(context.Background(), account(alice), identity.RevokeOrgMemberAccessSessionInput{OrgID: testOrg, AccountID: alice, SessionID: "org-session"}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("other account session err = %v", err)
 	}
-	if err := h.svc.RevokeOrgMemberAccessSession(context.Background(), account(alice), testOrg, bob, "org-session"); err != nil {
+	if err := h.svc.RevokeOrgMemberAccessSession(context.Background(), account(alice), identity.RevokeOrgMemberAccessSessionInput{OrgID: testOrg, AccountID: bob, SessionID: "org-session"}); err != nil {
 		t.Fatal(err)
 	}
 	s := h.store.orgSessions["org-session"]

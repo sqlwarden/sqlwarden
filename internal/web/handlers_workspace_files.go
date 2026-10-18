@@ -46,7 +46,7 @@ func (app *application) browseWorkspaceFiles(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	result, err := app.workspaceFileService().Browser(r.Context(), principal, scope, fileID)
+	result, err := app.workspaceFileService().Browser(r.Context(), principal, files.BrowserInput{Scope: scope, FileID: fileID})
 	if err != nil {
 		app.workspaceFileError(w, r, err)
 		return
@@ -74,7 +74,7 @@ func (app *application) listRecentWorkspaceFiles(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	files, err := app.workspaceFileService().Recent(r.Context(), principal, scope, limit)
+	files, err := app.workspaceFileService().Recent(r.Context(), principal, files.RecentInput{Scope: scope, Limit: limit})
 	if err != nil {
 		app.workspaceFileError(w, r, err)
 		return
@@ -99,7 +99,7 @@ func (app *application) searchWorkspaceFiles(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	query := r.URL.Query().Get("q")
-	result, err := app.workspaceFileService().Search(r.Context(), principal, scope, files.SearchInput{Query: query})
+	result, err := app.workspaceFileService().Search(r.Context(), principal, files.SearchInput{Scope: scope, Query: query})
 	if err != nil {
 		app.workspaceFileError(w, r, err)
 		return
@@ -119,7 +119,7 @@ func (app *application) listWorkspaceFiles(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	files, err := app.workspaceFileService().List(r.Context(), principal, scope, parentID)
+	files, err := app.workspaceFileService().List(r.Context(), principal, files.ListInput{Scope: scope, ParentID: parentID})
 	if err != nil {
 		app.workspaceFileError(w, r, err)
 		return
@@ -155,7 +155,8 @@ func (app *application) createWorkspaceFile(w http.ResponseWriter, r *http.Reque
 		app.badRequest(w, r, err)
 		return
 	}
-	file, err := app.workspaceFileService().Create(r.Context(), principal, scope, files.CreateInput{
+	file, err := app.workspaceFileService().Create(r.Context(), principal, files.CreateInput{
+		Scope:      scope,
 		Name:       input.Name,
 		ObjectType: input.ObjectType,
 		ParentID:   input.ParentID,
@@ -194,7 +195,7 @@ func (app *application) getWorkspaceFile(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	file, err := app.workspaceFileService().Get(r.Context(), principal, scope, fileID)
+	file, err := app.workspaceFileService().Get(r.Context(), principal, files.GetInput{Scope: scope, FileID: fileID})
 	if err != nil {
 		app.workspaceFileError(w, r, err)
 		return
@@ -228,13 +229,7 @@ func (app *application) duplicatePrivateWorkspaceFile(w http.ResponseWriter, r *
 		app.badRequest(w, r, err)
 		return
 	}
-	file, err := app.workspaceFileService().Duplicate(
-		r.Context(),
-		principal,
-		scope,
-		fileID,
-		files.DuplicateInput{Name: input.Name},
-	)
+	file, err := app.workspaceFileService().Duplicate(r.Context(), principal, files.DuplicateInput{Scope: scope, FileID: fileID, Name: input.Name})
 	if err != nil {
 		if errors.Is(err, files.ErrNameConflict) {
 			app.failedDuplicateField(w, r, "name", "A file or folder with this name already exists here.")
@@ -276,7 +271,9 @@ func (app *application) updateWorkspaceFile(w http.ResponseWriter, r *http.Reque
 		}
 		parsed.ParentID = &parentID
 	}
-	file, err := app.workspaceFileService().Update(r.Context(), principal, scope, fileID, parsed)
+	parsed.Scope = scope
+	parsed.FileID = fileID
+	file, err := app.workspaceFileService().Update(r.Context(), principal, parsed)
 	if err != nil {
 		if errors.Is(err, files.ErrNameConflict) {
 			app.failedDuplicateField(w, r, "name", "A file or folder with this name already exists here.")
@@ -309,7 +306,7 @@ func (app *application) deleteWorkspaceFile(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if err := app.workspaceFileService().Delete(r.Context(), principal, scope, fileID); err != nil {
+	if err := app.workspaceFileService().Delete(r.Context(), principal, files.DeleteInput{Scope: scope, FileID: fileID}); err != nil {
 		app.workspaceFileError(w, r, err)
 		return
 	}
@@ -335,7 +332,7 @@ func (app *application) getWorkspaceFileContent(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	result, err := app.workspaceFileService().ReadContent(r.Context(), principal, scope, fileID)
+	result, err := app.workspaceFileService().ReadContent(r.Context(), principal, files.ReadContentInput{Scope: scope, FileID: fileID})
 	if err != nil {
 		if errors.Is(err, files.ErrFolderContent) {
 			app.notFound(w, r)
@@ -376,14 +373,10 @@ func (app *application) updateWorkspaceFileContent(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	saved, err := app.workspaceFileService().WriteContent(
-		r.Context(),
-		principal,
-		scope,
-		fileID,
-		r.Header.Get("If-Match"),
-		http.MaxBytesReader(w, r.Body, 100<<20),
-	)
+	saved, err := app.workspaceFileService().WriteContent(r.Context(), principal, files.WriteContentInput{
+		Scope: scope, FileID: fileID, ExpectedHash: r.Header.Get("If-Match"),
+		Content: http.MaxBytesReader(w, r.Body, 100<<20),
+	})
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {

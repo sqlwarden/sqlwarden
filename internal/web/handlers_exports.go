@@ -33,7 +33,9 @@ func (app *application) createConnectionExport(w http.ResponseWriter, r *http.Re
 		return
 	}
 	ref := connectionRef(r)
-	job, err := app.exportService().Request(r.Context(), principal, ref, input.input())
+	requestInput := input.input()
+	requestInput.Ref = ref
+	job, err := app.exportService().Request(r.Context(), principal, requestInput)
 	if err != nil {
 		app.exportError(w, r, err)
 		return
@@ -57,12 +59,12 @@ func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.
 	ref := connectionRef(r)
 	sessionID := requestSessionID(r)
 	started := false
-	result, err := app.exportService().Download(r.Context(), principal, ref, sessionID, input.input(), w, func(filename string) {
+	result, err := app.exportService().Download(r.Context(), principal, exportjob.DownloadInput{Ref: ref, ID: sessionID, RequestInput: input.input(), W: w, OnStart: func(filename string) {
 		started = true
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 		w.WriteHeader(http.StatusOK)
-	})
+	}})
 	if err != nil {
 		if !started {
 			app.exportError(w, r, err)

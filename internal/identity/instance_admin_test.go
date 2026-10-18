@@ -9,15 +9,15 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
-func (s *fakeStore) ListInstanceAdminsPage(_ context.Context, params database.ListInstanceAdminsParams) (response.Paginated[database.InstanceAdmin], error) {
+func (s *fakeStore) ListInstanceAdminsPage(_ context.Context, params database.ListInstanceAdminsParams) (pagination.Page[database.InstanceAdmin], error) {
 	var items []database.InstanceAdmin
 	for id := range s.admins {
 		items = append(items, database.InstanceAdmin{AccountID: id})
 	}
-	return response.Paginated[database.InstanceAdmin]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
+	return pagination.Page[database.InstanceAdmin]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
 }
 
 func (s *fakeStore) InsertInstanceAdmin(_ context.Context, accountID int64) error {
@@ -33,7 +33,7 @@ func (s *fakeStore) RemoveInstanceAdmin(_ context.Context, accountID int64) erro
 	return nil
 }
 
-func (s *fakeStore) ListOrganizationsPage(_ context.Context, params database.ListOrganizationsParams) (response.Paginated[database.OrganizationListItem], error) {
+func (s *fakeStore) ListOrganizationsPage(_ context.Context, params database.ListOrganizationsParams) (pagination.Page[database.OrganizationListItem], error) {
 	var items []database.OrganizationListItem
 	for slug, org := range s.orgs {
 		if params.Slug != "" && params.Slug != slug {
@@ -41,7 +41,7 @@ func (s *fakeStore) ListOrganizationsPage(_ context.Context, params database.Lis
 		}
 		items = append(items, database.OrganizationListItem{ID: org.ID, Slug: org.Slug, Name: org.Name})
 	}
-	return response.Paginated[database.OrganizationListItem]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
+	return pagination.Page[database.OrganizationListItem]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
 }
 
 func (s *fakeStore) GetOrgBySlug(_ context.Context, slug string) (database.Organization, bool, error) {
@@ -49,12 +49,12 @@ func (s *fakeStore) GetOrgBySlug(_ context.Context, slug string) (database.Organ
 	return org, ok, nil
 }
 
-func (s *fakeStore) ListAccountsPage(_ context.Context, params database.ListAccountsParams) (response.Paginated[database.Account], error) {
+func (s *fakeStore) ListAccountsPage(_ context.Context, params database.ListAccountsParams) (pagination.Page[database.Account], error) {
 	var items []database.Account
 	for _, a := range s.accounts {
 		items = append(items, a)
 	}
-	return response.Paginated[database.Account]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
+	return pagination.Page[database.Account]{Items: items, Page: params.Page, PageSize: params.PageSize, Total: len(items)}, nil
 }
 
 func TestInstanceAdministrationRequiresInstanceAdmin(t *testing.T) {
@@ -65,11 +65,11 @@ func TestInstanceAdministrationRequiresInstanceAdmin(t *testing.T) {
 		calls := map[string]error{}
 		calls["RequireInstanceAdmin"] = h.svc.RequireInstanceAdmin(ctx, p)
 		_, calls["ListInstanceAdmins"] = h.svc.ListInstanceAdmins(ctx, p, identity.ListQuery{})
-		_, calls["ListOrganizations"] = h.svc.ListOrganizations(ctx, p, identity.ListQuery{}, "")
+		_, calls["ListOrganizations"] = h.svc.ListOrganizations(ctx, p, identity.ListOrganizationsInput{})
 		_, calls["ListInstanceAccounts"] = h.svc.ListInstanceAccounts(ctx, p, identity.ListQuery{})
 		_, calls["CreateInstanceAccount"] = h.svc.CreateInstanceAccount(ctx, p, identity.CreateAccountInput{Name: "N", Email: "new@example.com", Password: "long-enough"})
-		_, calls["AddInstanceAdmin"] = h.svc.AddInstanceAdmin(ctx, p, "bob@example.com")
-		calls["RemoveInstanceAdmin"] = h.svc.RemoveInstanceAdmin(ctx, p, alice)
+		_, calls["AddInstanceAdmin"] = h.svc.AddInstanceAdmin(ctx, p, identity.AddInstanceAdminInput{Email: "bob@example.com"})
+		calls["RemoveInstanceAdmin"] = h.svc.RemoveInstanceAdmin(ctx, p, identity.RemoveInstanceAdminInput{AccountID: alice})
 		for method, err := range calls {
 			if !errors.Is(err, identity.ErrForbidden) {
 				t.Errorf("%s: %s err = %v", name, method, err)
@@ -94,13 +94,13 @@ func TestInstanceAdminAddAndRemove(t *testing.T) {
 	if err := h.svc.RequireInstanceAdmin(ctx, admin(alice)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.AddInstanceAdmin(ctx, admin(alice), ""); !errors.Is(err, identity.ErrValidation) {
+	if _, err := h.svc.AddInstanceAdmin(ctx, admin(alice), identity.AddInstanceAdminInput{Email: ""}); !errors.Is(err, identity.ErrValidation) {
 		t.Fatalf("empty email err = %v", err)
 	}
-	if _, err := h.svc.AddInstanceAdmin(ctx, admin(alice), "nobody@example.com"); !errors.Is(err, identity.ErrNotFound) {
+	if _, err := h.svc.AddInstanceAdmin(ctx, admin(alice), identity.AddInstanceAdminInput{Email: "nobody@example.com"}); !errors.Is(err, identity.ErrNotFound) {
 		t.Fatalf("unknown email err = %v", err)
 	}
-	added, err := h.svc.AddInstanceAdmin(ctx, admin(alice), "bob@example.com")
+	added, err := h.svc.AddInstanceAdmin(ctx, admin(alice), identity.AddInstanceAdminInput{Email: "bob@example.com"})
 	if err != nil || added.ID != bob || !h.store.admins[bob] {
 		t.Fatalf("added = %+v, %v", added, err)
 	}
@@ -109,7 +109,7 @@ func TestInstanceAdminAddAndRemove(t *testing.T) {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 
-	if err := h.svc.RemoveInstanceAdmin(ctx, admin(alice), bob); err != nil {
+	if err := h.svc.RemoveInstanceAdmin(ctx, admin(alice), identity.RemoveInstanceAdminInput{AccountID: bob}); err != nil {
 		t.Fatal(err)
 	}
 	if h.store.admins[bob] {
@@ -123,7 +123,7 @@ func TestInstanceAdminAddAndRemove(t *testing.T) {
 
 func TestLastInstanceAdminCannotBeRemoved(t *testing.T) {
 	h := newHarness(t)
-	err := h.svc.RemoveInstanceAdmin(context.Background(), admin(alice), alice)
+	err := h.svc.RemoveInstanceAdmin(context.Background(), admin(alice), identity.RemoveInstanceAdminInput{AccountID: alice})
 	if !errors.Is(err, identity.ErrLastInstanceAdmin) {
 		t.Fatalf("err = %v", err)
 	}
@@ -173,7 +173,7 @@ func TestInstanceListsForAdmin(t *testing.T) {
 	h.store.orgs["acme"] = database.Organization{ID: 1, Slug: "acme", CreatedAt: time.Now()}
 	h.store.orgs["other"] = database.Organization{ID: 2, Slug: "other", CreatedAt: time.Now()}
 
-	orgs, err := h.svc.ListOrganizations(ctx, admin(alice), identity.ListQuery{Page: 1, PageSize: 25}, "acme")
+	orgs, err := h.svc.ListOrganizations(ctx, admin(alice), identity.ListOrganizationsInput{Query: identity.ListQuery{Page: 1, PageSize: 25}, Slug: "acme"})
 	if err != nil || orgs.Total != 1 {
 		t.Fatalf("orgs = %+v, %v", orgs, err)
 	}

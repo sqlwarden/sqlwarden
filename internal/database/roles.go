@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 type Role struct {
@@ -100,12 +100,12 @@ func (db *DB) listRoles(ctx context.Context, params ListRolesParams) ([]Role, er
 	return roles, err
 }
 
-func (db *DB) ListRolesPage(ctx context.Context, params ListRolesParams) (response.Paginated[Role], error) {
+func (db *DB) ListRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	roles, err := db.listRoles(ctx, params)
 	if err != nil {
-		return response.Paginated[Role]{}, err
+		return pagination.Page[Role]{}, err
 	}
-	return response.PaginateItems(roles, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(roles, params.Page, params.PageSize), nil
 }
 
 // ListRoles returns all roles for an org (org-level and all workspace-level).
@@ -116,7 +116,7 @@ func (db *DB) ListRoles(ctx context.Context, orgID int64) ([]Role, error) {
 	})
 }
 
-func (db *DB) ListOrgRolesPage(ctx context.Context, params ListRolesParams) (response.Paginated[Role], error) {
+func (db *DB) ListOrgRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	params.Scope = "org"
 	params.WorkspaceID = nil
 	return db.ListRolesPage(ctx, params)
@@ -130,7 +130,7 @@ func (db *DB) ListOrgRoles(ctx context.Context, orgID int64) ([]Role, error) {
 	})
 }
 
-func (db *DB) ListWorkspaceRolesPage(ctx context.Context, params ListRolesParams) (response.Paginated[Role], error) {
+func (db *DB) ListWorkspaceRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	params.Scope = "workspace"
 	return db.ListRolesPage(ctx, params)
 }

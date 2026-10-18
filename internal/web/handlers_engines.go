@@ -45,7 +45,7 @@ func (app *application) getEngine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engineID := chi.URLParam(r, "engine_id")
-	view, err := app.catalogService().Engine(r.Context(), p, engineID)
+	view, err := app.catalogService().Engine(r.Context(), p, catalog.EngineInput{EngineID: engineID})
 	if err != nil {
 		if errors.Is(err, catalog.ErrUnknownEngine) {
 			app.logWarn(r, "database engine lookup failed", slog.String("engine_id", engineID))
@@ -68,7 +68,7 @@ func (app *application) getEngineCompletionVocabulary(w http.ResponseWriter, r *
 	if !ok {
 		return
 	}
-	vocabulary, err := app.queryService().CompletionVocabulary(r.Context(), p, chi.URLParam(r, "engine_id"))
+	vocabulary, err := app.queryService().CompletionVocabulary(r.Context(), p, queryapp.CompletionVocabularyInput{EngineID: chi.URLParam(r, "engine_id")})
 	if err != nil {
 		app.engineError(w, r, err)
 		return
@@ -83,7 +83,7 @@ func (app *application) getEngineConnectionFields(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	fields, err := app.catalogService().EngineConnectionFields(r.Context(), p, chi.URLParam(r, "driver"))
+	fields, err := app.catalogService().EngineConnectionFields(r.Context(), p, catalog.EngineConnectionFieldsInput{Driver: chi.URLParam(r, "driver")})
 	if err != nil {
 		app.engineError(w, r, err)
 		return

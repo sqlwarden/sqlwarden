@@ -133,7 +133,7 @@ func (app *application) listOrganizations(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	orgs, err := app.services.Identity.ListOrganizations(r.Context(), principal, toIdentityListQuery(q), slug)
+	orgs, err := app.services.Identity.ListOrganizations(r.Context(), principal, identity.ListOrganizationsInput{Query: toIdentityListQuery(q), Slug: slug})
 	if err != nil {
 		app.identityError(w, r, err)
 		return
@@ -333,7 +333,7 @@ func (app *application) addInstanceAdmin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	account, err := app.services.Identity.AddInstanceAdmin(r.Context(), principal, input.Email)
+	account, err := app.services.Identity.AddInstanceAdmin(r.Context(), principal, identity.AddInstanceAdminInput{Email: input.Email})
 	if err != nil {
 		app.identityError(w, r, err)
 		return
@@ -356,7 +356,7 @@ func (app *application) removeInstanceAdmin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	err = app.services.Identity.RemoveInstanceAdmin(r.Context(), principal, accountID)
+	err = app.services.Identity.RemoveInstanceAdmin(r.Context(), principal, identity.RemoveInstanceAdminInput{AccountID: accountID})
 	if err != nil {
 		app.identityError(w, r, err)
 		return

@@ -19,6 +19,7 @@ var (
 	ErrClassifierUnavailable = errors.New("exportjob: sql classification is unavailable for this driver")
 	// ErrSessionRequired reports a synchronous download without a session id.
 	ErrSessionRequired = errors.New("exportjob: session id is required")
+	ErrValidation      = errors.New("exportjob: validation failed")
 )
 
 var (
@@ -47,6 +48,8 @@ func (e *ValidationError) Error() string {
 	}
 	return "exportjob: invalid input: " + strings.Join(parts, "; ")
 }
+
+func (e *ValidationError) Unwrap() error { return ErrValidation }
 
 func validationError(field, message string) *ValidationError {
 	return &ValidationError{Fields: map[string]string{field: message}}

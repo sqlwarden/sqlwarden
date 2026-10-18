@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -147,7 +147,7 @@ func (s *DatabaseStore) RequestCancelSingleton(ctx context.Context, singletonKey
 	return err
 }
 
-func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (response.Paginated[Record], error) {
+func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (pagination.Page[Record], error) {
 	if page < 1 {
 		page = 1
 	}
@@ -166,7 +166,7 @@ func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, worksp
 		Where("org_id = ? AND workspace_id = ? AND owner_account_id = ?", orgID, workspaceID, accountID).
 		Count(ctx)
 	if err != nil {
-		return response.Paginated[Record]{}, err
+		return pagination.Page[Record]{}, err
 	}
 
 	var jobs []Record
@@ -178,12 +178,12 @@ func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, worksp
 		Offset(offset).
 		Scan(ctx)
 	if err != nil {
-		return response.Paginated[Record]{}, err
+		return pagination.Page[Record]{}, err
 	}
 	for i := range jobs {
 		populateOutput(&jobs[i])
 	}
-	return response.Paginated[Record]{
+	return pagination.Page[Record]{
 		Items:    jobs,
 		Page:     page,
 		PageSize: pageSize,

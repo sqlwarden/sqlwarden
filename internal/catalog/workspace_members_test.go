@@ -14,16 +14,16 @@ func TestAddWorkspaceMemberRequiresOrgMember(t *testing.T) {
 	ctx := context.Background()
 	var validation *ValidationError
 
-	if err := f.service.AddWorkspaceMember(ctx, f.principal, 1, 10, 0); !errors.As(err, &validation) || validation.Fields["account_id"] != "Account is required." {
+	if err := f.service.AddWorkspaceMember(ctx, f.principal, AddWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 0}); !errors.As(err, &validation) || validation.Fields["account_id"] != "Account is required." {
 		t.Fatalf("error = %v, want account validation", err)
 	}
-	accesstest.AssertNotFound(t, f.service.AddWorkspaceMember(ctx, f.principal, 1, 10, 42), "non org member")
+	accesstest.AssertNotFound(t, f.service.AddWorkspaceMember(ctx, f.principal, AddWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42}), "non org member")
 	if len(f.workspaces.members) != 0 {
 		t.Fatal("non org member was added")
 	}
 
 	f.store.members[[2]int64{1, 42}] = true
-	if err := f.service.AddWorkspaceMember(ctx, f.principal, 1, 10, 42); err != nil {
+	if err := f.service.AddWorkspaceMember(ctx, f.principal, AddWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42}); err != nil {
 		t.Fatal(err)
 	}
 	if !f.workspaces.members[[2]int64{10, 42}] || f.workspaces.addMemberCreator == nil || *f.workspaces.addMemberCreator != 7 {
@@ -37,7 +37,7 @@ func TestAddWorkspaceMemberRequiresOrgMember(t *testing.T) {
 func TestRemoveWorkspaceMemberRevokesSessions(t *testing.T) {
 	f := workspaceFixture()
 	f.workspaces.members[[2]int64{10, 42}] = true
-	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestRemoveWorkspaceMemberRevokesSessions(t *testing.T) {
 func TestRemoveWorkspaceMemberRevocationFailureDoesNotFailRemoval(t *testing.T) {
 	f := workspaceFixture()
 	f.revoker.workspaceErr = errors.New("runtime unavailable")
-	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42})
 	if err != nil {
 		t.Fatalf("error = %v", err)
 	}
@@ -70,7 +70,7 @@ func TestRemoveWorkspaceMemberRevocationFailureDoesNotFailRemoval(t *testing.T) 
 func TestRemoveWorkspaceMemberReportsQueuedRevocation(t *testing.T) {
 	f := workspaceFixture()
 	f.revoker.pending = true
-	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,16 +87,16 @@ func TestAddWorkspaceTeamRequiresOrgTeamAndRevokesMembers(t *testing.T) {
 	f.workspaces.teams[6] = database.Team{ID: 6, OrgID: 2}
 	f.workspaces.teamMembers[5] = []int64{42, 43}
 
-	if _, err := f.service.AddWorkspaceTeam(ctx, f.principal, 1, 10, 0); !errors.As(err, &validation) || validation.Fields["team_id"] != "Team is required." {
+	if _, err := f.service.AddWorkspaceTeam(ctx, f.principal, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 0}); !errors.As(err, &validation) || validation.Fields["team_id"] != "Team is required." {
 		t.Fatalf("error = %v, want team validation", err)
 	}
 	for _, teamID := range []int64{6, 99} {
-		if _, err := f.service.AddWorkspaceTeam(ctx, f.principal, 1, 10, teamID); !errors.Is(err, ErrNotFound) {
+		if _, err := f.service.AddWorkspaceTeam(ctx, f.principal, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: teamID}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("team %d error = %v, want ErrNotFound", teamID, err)
 		}
 	}
 
-	affected, err := f.service.AddWorkspaceTeam(ctx, f.principal, 1, 10, 5)
+	affected, err := f.service.AddWorkspaceTeam(ctx, f.principal, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5})
 	if err != nil || affected != 2 {
 		t.Fatalf("AddWorkspaceTeam = %d, %v", affected, err)
 	}
@@ -110,7 +110,7 @@ func TestRemoveWorkspaceTeamRevokesMembersCollectedBeforeRemoval(t *testing.T) {
 	f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
 	f.workspaces.teamMembers[5] = []int64{42, 43}
 
-	affected, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, 1, 10, 5)
+	affected, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, RemoveWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5})
 	if err != nil || affected != 2 || status.Pending {
 		t.Fatalf("RemoveWorkspaceTeam = %d, %+v, %v", affected, status, err)
 	}
@@ -125,7 +125,7 @@ func TestRemoveWorkspaceTeamRevokesMembersCollectedBeforeRemoval(t *testing.T) {
 
 func TestListWorkspaceMembersScopesToWorkspace(t *testing.T) {
 	f := workspaceFixture()
-	_, err := f.service.ListWorkspaceMembers(context.Background(), f.principal, 1, 10, database.ListWorkspaceMembersParams{WorkspaceID: 11, Page: 1, PageSize: 25})
+	_, err := f.service.ListWorkspaceMembers(context.Background(), f.principal, ListWorkspaceMembersInput{OrgID: 1, WorkspaceID: 10, Params: database.ListWorkspaceMembersParams{WorkspaceID: 11, Page: 1, PageSize: 25}})
 	if err != nil || f.workspaces.memberParams.WorkspaceID != 10 {
 		t.Fatalf("ListWorkspaceMembers params = %+v, %v", f.workspaces.memberParams, err)
 	}
@@ -137,7 +137,7 @@ func TestRemoveWorkspaceTeamReportsPendingOnRevocationFailure(t *testing.T) {
 	f.workspaces.teamMembers[5] = []int64{42}
 	f.revoker.workspaceErr = errors.New("runtime unavailable")
 
-	_, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, 1, 10, 5)
+	_, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, RemoveWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5})
 	if err != nil {
 		t.Fatal(err)
 	}

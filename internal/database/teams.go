@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -95,7 +95,7 @@ func (db *DB) GetTeamByID(ctx context.Context, id int64) (Team, bool, error) {
 	return team, true, nil
 }
 
-func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (response.Paginated[Team], error) {
+func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (pagination.Page[Team], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -114,9 +114,9 @@ func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (respon
 	direction := sqlSortDirection(params.Order)
 	err := query.OrderExpr(fmt.Sprintf("%s %s, id %s", teamSortColumn(params.Sort), direction, direction)).Scan(ctx, &teams)
 	if err != nil {
-		return response.Paginated[Team]{}, err
+		return pagination.Page[Team]{}, err
 	}
-	return response.PaginateItems(teams, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(teams, params.Page, params.PageSize), nil
 }
 
 func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
@@ -181,7 +181,7 @@ func (db *DB) ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int
 	return ids, err
 }
 
-func (db *DB) ListTeamMembersPage(ctx context.Context, params ListTeamMembersParams) (response.Paginated[TeamMemberListItem], error) {
+func (db *DB) ListTeamMembersPage(ctx context.Context, params ListTeamMembersParams) (pagination.Page[TeamMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -196,12 +196,12 @@ WHERE tm.team_id = ?
 ORDER BY ` + teamMemberOrderExpr(params)
 	err := db.NewRaw(query, params.TeamID).Scan(ctx, &members)
 	if err != nil {
-		return response.Paginated[TeamMemberListItem]{}, err
+		return pagination.Page[TeamMemberListItem]{}, err
 	}
-	return response.PaginateItems(members, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
-func (db *DB) ListAccountTeamsPage(ctx context.Context, params ListTeamsParams, accountID int64) (response.Paginated[Team], error) {
+func (db *DB) ListAccountTeamsPage(ctx context.Context, params ListTeamsParams, accountID int64) (pagination.Page[Team], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -222,9 +222,9 @@ func (db *DB) ListAccountTeamsPage(ctx context.Context, params ListTeamsParams, 
 	direction := sqlSortDirection(params.Order)
 	err := query.OrderExpr(fmt.Sprintf("team.%s %s, team.id %s", teamSortColumn(params.Sort), direction, direction)).Scan(ctx, &teams)
 	if err != nil {
-		return response.Paginated[Team]{}, err
+		return pagination.Page[Team]{}, err
 	}
-	return response.PaginateItems(teams, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(teams, params.Page, params.PageSize), nil
 }
 
 func (db *DB) GetAccountTeams(ctx context.Context, orgID, accountID int64) ([]Team, error) {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -388,12 +388,12 @@ ORDER BY %s %s, om.account_id %s`, orgMemberSortColumn(params.Sort), direction, 
 	return items, err
 }
 
-func (db *DB) ListOrgMembersPage(ctx context.Context, params ListOrgMembersParams) (response.Paginated[OrgMemberListItem], error) {
+func (db *DB) ListOrgMembersPage(ctx context.Context, params ListOrgMembersParams) (pagination.Page[OrgMemberListItem], error) {
 	items, err := db.listOrgMembers(ctx, params)
 	if err != nil {
-		return response.Paginated[OrgMemberListItem]{}, err
+		return pagination.Page[OrgMemberListItem]{}, err
 	}
-	return response.PaginateItems(items, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(items, params.Page, params.PageSize), nil
 }
 
 func (db *DB) GetOrgMember(ctx context.Context, orgID, accountID int64) (OrgMemberListItem, bool, error) {
@@ -451,7 +451,7 @@ func (db *DB) GetAccountOrgs(ctx context.Context, accountID int64) ([]Organizati
 	return orgs, err
 }
 
-func (db *DB) ListOrganizationsPage(ctx context.Context, params ListOrganizationsParams) (response.Paginated[OrganizationListItem], error) {
+func (db *DB) ListOrganizationsPage(ctx context.Context, params ListOrganizationsParams) (pagination.Page[OrganizationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -486,12 +486,12 @@ ORDER BY %s %s, o.id %s`, organizationSortColumn(params.Sort), direction, direct
 	var orgs []OrganizationListItem
 	err := db.NewRaw(query, args...).Scan(ctx, &orgs)
 	if err != nil {
-		return response.Paginated[OrganizationListItem]{}, err
+		return pagination.Page[OrganizationListItem]{}, err
 	}
-	return response.PaginateItems(orgs, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(orgs, params.Page, params.PageSize), nil
 }
 
-func (db *DB) ListAccountOrgsPage(ctx context.Context, params ListAccountOrgsParams) (response.Paginated[AccountOrganizationListItem], error) {
+func (db *DB) ListAccountOrgsPage(ctx context.Context, params ListAccountOrgsParams) (pagination.Page[AccountOrganizationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -533,9 +533,9 @@ ORDER BY %s %s, o.id %s`, accountOrgSortColumn(params.Sort), direction, directio
 	var orgs []AccountOrganizationListItem
 	err := db.NewRaw(query, args...).Scan(ctx, &orgs)
 	if err != nil {
-		return response.Paginated[AccountOrganizationListItem]{}, err
+		return pagination.Page[AccountOrganizationListItem]{}, err
 	}
-	return response.PaginateItems(orgs, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(orgs, params.Page, params.PageSize), nil
 }
 
 func normalizeOrgMemberParams(params ListOrgMembersParams) ListOrgMembersParams {

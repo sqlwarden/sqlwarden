@@ -32,10 +32,10 @@ func TestEngineCatalogRequiresAccount(t *testing.T) {
 		if _, err := service.Engines(ctx, p); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("%s engines err = %v, want ErrForbidden", name, err)
 		}
-		if _, err := service.Engine(ctx, p, "postgres"); !errors.Is(err, ErrForbidden) {
+		if _, err := service.Engine(ctx, p, EngineInput{EngineID: "postgres"}); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("%s engine err = %v, want ErrForbidden", name, err)
 		}
-		if _, err := service.EngineConnectionFields(ctx, p, "postgres"); !errors.Is(err, ErrForbidden) {
+		if _, err := service.EngineConnectionFields(ctx, p, EngineConnectionFieldsInput{Driver: "postgres"}); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("%s connection fields err = %v, want ErrForbidden", name, err)
 		}
 	}
@@ -60,19 +60,19 @@ func TestEngineCatalog(t *testing.T) {
 		t.Fatalf("engines = %+v, want postgres listed", list.Engines)
 	}
 
-	view, err := service.Engine(ctx, p, "postgres")
+	view, err := service.Engine(ctx, p, EngineInput{EngineID: "postgres"})
 	if err != nil || view.ID != "postgres" || view.Dialect != "postgres" {
 		t.Fatalf("engine = %+v err = %v", view, err)
 	}
-	if _, err := service.Engine(ctx, p, "does-not-exist"); !errors.Is(err, ErrUnknownEngine) {
+	if _, err := service.Engine(ctx, p, EngineInput{EngineID: "does-not-exist"}); !errors.Is(err, ErrUnknownEngine) {
 		t.Fatalf("unknown engine err = %v, want ErrUnknownEngine", err)
 	}
 
-	fields, err := service.EngineConnectionFields(ctx, p, "postgres")
+	fields, err := service.EngineConnectionFields(ctx, p, EngineConnectionFieldsInput{Driver: "postgres"})
 	if err != nil || len(fields.Fields) == 0 {
 		t.Fatalf("fields = %+v err = %v, want postgres connection fields", fields, err)
 	}
-	if _, err := service.EngineConnectionFields(ctx, p, "does-not-exist"); !errors.Is(err, ErrUnknownEngine) {
+	if _, err := service.EngineConnectionFields(ctx, p, EngineConnectionFieldsInput{Driver: "does-not-exist"}); !errors.Is(err, ErrUnknownEngine) {
 		t.Fatalf("unknown driver err = %v, want ErrUnknownEngine", err)
 	}
 }

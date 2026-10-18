@@ -8,7 +8,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
 
 const (
@@ -87,7 +87,7 @@ func (f *fakeStore) InsertQueryHistoryEntry(_ context.Context, e database.QueryH
 	return e, nil
 }
 
-func (f *fakeStore) ListQueryHistory(_ context.Context, connectionID, accountID int64, _ string, page, pageSize int) (response.Paginated[database.QueryHistoryEntry], error) {
+func (f *fakeStore) ListQueryHistory(_ context.Context, connectionID, accountID int64, _ string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error) {
 	f.calls++
 	var items []database.QueryHistoryEntry
 	for _, e := range f.history {
@@ -95,10 +95,10 @@ func (f *fakeStore) ListQueryHistory(_ context.Context, connectionID, accountID 
 			items = append(items, e)
 		}
 	}
-	return response.Paginated[database.QueryHistoryEntry]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
+	return pagination.Page[database.QueryHistoryEntry]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
 }
 
-func (f *fakeStore) ListQueryHistoryForWorkspace(_ context.Context, _, accountID int64, connectionID *int64, _ string, page, pageSize int) (response.Paginated[database.QueryHistoryEntry], error) {
+func (f *fakeStore) ListQueryHistoryForWorkspace(_ context.Context, _, accountID int64, connectionID *int64, _ string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error) {
 	f.calls++
 	f.workspaceHistoryConnection = connectionID
 	var items []database.QueryHistoryEntry
@@ -107,7 +107,7 @@ func (f *fakeStore) ListQueryHistoryForWorkspace(_ context.Context, _, accountID
 			items = append(items, e)
 		}
 	}
-	return response.Paginated[database.QueryHistoryEntry]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
+	return pagination.Page[database.QueryHistoryEntry]{Items: items, Page: page, PageSize: pageSize, Total: len(items)}, nil
 }
 
 func (f *fakeStore) DeleteQueryHistoryEntry(_ context.Context, id, connectionID, accountID int64) (bool, error) {
@@ -214,9 +214,9 @@ func TestHistoryDeniesBeforeStoreAccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, store, settings := newTestService(backendPolicy())
 			ctx := context.Background()
-			_, errRecord := svc.RecordHistory(ctx, tt.p, tt.ref, validEntry())
-			_, errList := svc.ListHistory(ctx, tt.p, tt.ref, ListQuery{Page: 1, PageSize: 25})
-			errDelete := svc.DeleteHistoryEntry(ctx, tt.p, tt.ref, 1)
+			_, errRecord := svc.RecordHistory(ctx, tt.p, RecordHistoryInput{Ref: tt.ref, HistoryInput: validEntry()})
+			_, errList := svc.ListHistory(ctx, tt.p, ListHistoryInput{Ref: tt.ref, Query: ListQuery{Page: 1, PageSize: 25}})
+			errDelete := svc.DeleteHistoryEntry(ctx, tt.p, DeleteHistoryEntryInput{Ref: tt.ref, ID: 1})
 			errClear := svc.ClearHistory(ctx, tt.p, tt.ref)
 			for op, err := range map[string]error{"record": errRecord, "list": errList, "delete": errDelete, "clear": errClear} {
 				accesstest.AssertDenies(t, err, tt.want, op)
@@ -243,7 +243,7 @@ func TestListWorkspaceHistoryDenies(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, store, _ := newTestService(backendPolicy())
-			_, err := svc.ListWorkspaceHistory(context.Background(), tt.p, testOrg, tt.ws, nil, ListQuery{Page: 1, PageSize: 25})
+			_, err := svc.ListWorkspaceHistory(context.Background(), tt.p, ListWorkspaceHistoryInput{OrgID: testOrg, WorkspaceID: tt.ws, ConnectionID: nil, Query: ListQuery{Page: 1, PageSize: 25}})
 			accesstest.AssertDenies(t, err, tt.want, "workspace history")
 			if store.calls != 0 {
 				t.Fatal("store called on denial")
@@ -255,7 +255,7 @@ func TestListWorkspaceHistoryDenies(t *testing.T) {
 func TestListWorkspaceHistoryPassesConnectionFilter(t *testing.T) {
 	svc, store, _ := newTestService(backendPolicy())
 	conn := testConn
-	if _, err := svc.ListWorkspaceHistory(context.Background(), principal(userA), testOrg, testWorkspace, &conn, ListQuery{Page: 1, PageSize: 25}); err != nil {
+	if _, err := svc.ListWorkspaceHistory(context.Background(), principal(userA), ListWorkspaceHistoryInput{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: &conn, Query: ListQuery{Page: 1, PageSize: 25}}); err != nil {
 		t.Fatal(err)
 	}
 	if store.workspaceHistoryConnection == nil || *store.workspaceHistoryConnection != testConn {
@@ -265,7 +265,7 @@ func TestListWorkspaceHistoryPassesConnectionFilter(t *testing.T) {
 
 func TestRecordHistoryValidation(t *testing.T) {
 	svc, store, _ := newTestService(backendPolicy())
-	_, err := svc.RecordHistory(context.Background(), principal(userA), connRef(), HistoryInput{Status: "weird"})
+	_, err := svc.RecordHistory(context.Background(), principal(userA), RecordHistoryInput{Ref: connRef(), HistoryInput: HistoryInput{Status: "weird"}})
 	var verr *ValidationError
 	if !errors.As(err, &verr) {
 		t.Fatalf("error = %v, want ValidationError", err)
@@ -281,7 +281,7 @@ func TestRecordHistoryValidation(t *testing.T) {
 func TestRecordHistoryDisabled(t *testing.T) {
 	for _, mode := range []string{"off", "local", ""} {
 		svc, store, _ := newTestService(Policy{HistoryMode: mode, HistoryRetention: 5})
-		_, err := svc.RecordHistory(context.Background(), principal(userA), connRef(), validEntry())
+		_, err := svc.RecordHistory(context.Background(), principal(userA), RecordHistoryInput{Ref: connRef(), HistoryInput: validEntry()})
 		var disabled *DisabledError
 		if !errors.Is(err, ErrDisabled) || !errors.As(err, &disabled) || disabled.Message != "Query history is not enabled for this connection." {
 			t.Fatalf("mode %q error = %v", mode, err)
@@ -295,7 +295,7 @@ func TestRecordHistoryDisabled(t *testing.T) {
 func TestRecordHistoryPassesRetentionAndOwner(t *testing.T) {
 	svc, store, _ := newTestService(backendPolicy())
 	msg := "boom"
-	saved, err := svc.RecordHistory(context.Background(), principal(userA), connRef(), HistoryInput{SQL: "SELECT 1", Status: "error", ErrorMessage: &msg, DurationMS: 5, RowsAffected: 2})
+	saved, err := svc.RecordHistory(context.Background(), principal(userA), RecordHistoryInput{Ref: connRef(), HistoryInput: HistoryInput{SQL: "SELECT 1", Status: "error", ErrorMessage: &msg, DurationMS: 5, RowsAffected: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,24 +310,24 @@ func TestRecordHistoryPassesRetentionAndOwner(t *testing.T) {
 func TestHistoryIsOwnerScoped(t *testing.T) {
 	svc, _, _ := newTestService(backendPolicy())
 	ctx := context.Background()
-	entry, err := svc.RecordHistory(ctx, principal(userA), connRef(), validEntry())
+	entry, err := svc.RecordHistory(ctx, principal(userA), RecordHistoryInput{Ref: connRef(), HistoryInput: validEntry()})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	accesstest.AssertNotFound(t, svc.DeleteHistoryEntry(ctx, principal(userB), connRef(), entry.ID), "user B delete")
-	listed, err := svc.ListHistory(ctx, principal(userB), connRef(), ListQuery{Page: 1, PageSize: 25})
+	accesstest.AssertNotFound(t, svc.DeleteHistoryEntry(ctx, principal(userB), DeleteHistoryEntryInput{Ref: connRef(), ID: entry.ID}), "user B delete")
+	listed, err := svc.ListHistory(ctx, principal(userB), ListHistoryInput{Ref: connRef(), Query: ListQuery{Page: 1, PageSize: 25}})
 	if err != nil || len(listed.Items) != 0 {
 		t.Fatalf("user B list = %+v, %v", listed, err)
 	}
 	if err := svc.ClearHistory(ctx, principal(userB), connRef()); err != nil {
 		t.Fatal(err)
 	}
-	listed, err = svc.ListWorkspaceHistory(ctx, principal(userA), testOrg, testWorkspace, nil, ListQuery{Page: 1, PageSize: 25})
+	listed, err = svc.ListWorkspaceHistory(ctx, principal(userA), ListWorkspaceHistoryInput{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: nil, Query: ListQuery{Page: 1, PageSize: 25}})
 	if err != nil || len(listed.Items) != 1 {
 		t.Fatalf("user A workspace list = %+v, %v", listed, err)
 	}
-	if err := svc.DeleteHistoryEntry(ctx, principal(userA), connRef(), entry.ID); err != nil {
+	if err := svc.DeleteHistoryEntry(ctx, principal(userA), DeleteHistoryEntryInput{Ref: connRef(), ID: entry.ID}); err != nil {
 		t.Fatalf("owner delete error = %v", err)
 	}
 }

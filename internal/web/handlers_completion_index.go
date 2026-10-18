@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 
+	queryapp "github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/response"
 )
 
@@ -11,7 +12,7 @@ func (app *application) getConnectionCompletionIndex(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
-	out, err := app.queryService().CompletionIndex(r.Context(), p, connectionRef(r), requestSessionID(r))
+	out, err := app.queryService().CompletionIndex(r.Context(), p, queryapp.CompletionIndexInput{Ref: connectionRef(r), ID: requestSessionID(r)})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return

@@ -135,7 +135,7 @@ func (app *application) getConnectionSchemaRelationships(w http.ResponseWriter, 
 		app.badRequest(w, r, err)
 		return
 	}
-	graph, err := app.queryService().SchemaRelationships(r.Context(), p, connectionRef(r), requestSessionID(r), scope)
+	graph, err := app.queryService().SchemaRelationships(r.Context(), p, queryapp.SchemaRelationshipsInput{Ref: connectionRef(r), ID: requestSessionID(r), Path: scope})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return
@@ -160,7 +160,7 @@ func (app *application) generateConnectionStatement(w http.ResponseWriter, r *ht
 		app.badRequest(w, r, err)
 		return
 	}
-	generated, err := app.queryService().GenerateStatement(r.Context(), p, connectionRef(r), requestSessionID(r), input.Operation, input.Ref)
+	generated, err := app.queryService().GenerateStatement(r.Context(), p, queryapp.GenerateStatementInput{Ref: connectionRef(r), ID: requestSessionID(r), Operation: input.Operation, Object: input.Ref})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return
@@ -180,7 +180,7 @@ func (app *application) applyConnectionDDL(w http.ResponseWriter, r *http.Reques
 		app.badRequest(w, r, err)
 		return
 	}
-	result, err := app.queryService().ObjectDDL(r.Context(), p, connectionRef(r), requestSessionID(r), input)
+	result, err := app.queryService().ObjectDDL(r.Context(), p, queryapp.ObjectDDLInput{Ref: connectionRef(r), ID: requestSessionID(r), Input: input})
 	if err != nil {
 		app.schemaRuntimeError(w, r, err)
 		return
@@ -212,7 +212,7 @@ func (app *application) getConnectionSchemaObjects(w http.ResponseWriter, r *htt
 		app.badRequest(w, r, err)
 		return
 	}
-	objects, err := app.queryService().SchemaObjects(r.Context(), p, connectionRef(r), requestSessionID(r), input.Refs)
+	objects, err := app.queryService().SchemaObjects(r.Context(), p, queryapp.SchemaObjectsInput{Ref: connectionRef(r), ID: requestSessionID(r), Refs: input.Refs})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return
@@ -241,7 +241,7 @@ func (app *application) getConnectionSchemaObjectDefinition(w http.ResponseWrite
 		app.badRequest(w, r, err)
 		return
 	}
-	descriptor, err := app.queryService().ObjectDefinition(r.Context(), p, connectionRef(r), requestSessionID(r), ref)
+	descriptor, err := app.queryService().ObjectDefinition(r.Context(), p, queryapp.ObjectDefinitionInput{Ref: connectionRef(r), ID: requestSessionID(r), Object: ref})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return
