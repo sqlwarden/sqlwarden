@@ -69,6 +69,7 @@ type fakeRuntime struct {
 	execute  *execution.ExecuteRequest
 	fetch    *execution.FetchRequest
 	closed   []execution.SessionID
+	canceled []execution.SessionID
 	mode     execution.TxMode
 	queryErr error
 }
@@ -116,6 +117,14 @@ func (f *fakeRuntime) Close(_ context.Context, sc execution.Scope, id execution.
 	f.calls++
 	if _, err := f.lookup(sc, id); err == nil {
 		f.closed = append(f.closed, id)
+	}
+	return nil
+}
+
+func (f *fakeRuntime) Cancel(_ context.Context, sc execution.Scope, id execution.SessionID) error {
+	f.calls++
+	if _, err := f.lookup(sc, id); err == nil {
+		f.canceled = append(f.canceled, id)
 	}
 	return nil
 }
@@ -342,6 +351,7 @@ func TestRuntimeOperationsDenyBeforeRuntime(t *testing.T) {
 			resolved := map[string]error{}
 			resolved["disconnect"] = h.svc.Disconnect(ctx, tt.p, tt.ref, ownerSID)
 			resolved["close cursor"] = h.svc.CloseCursor(ctx, tt.p, tt.ref, ownerSID, "c1")
+			resolved["cancel statement"] = h.svc.CancelStatement(ctx, tt.p, tt.ref, ownerSID)
 			for op, err := range resolved {
 				if tt.gatedOnly {
 					if err != nil {
@@ -625,6 +635,32 @@ func TestConnectAndDisconnect(t *testing.T) {
 	}
 	if err := h.svc.Disconnect(ctx, principal(userA), connRef(), ownerSID); err != nil || len(h.runtime.closed) != 1 {
 		t.Fatalf("err = %v, closed = %v, want the owner's session closed", err, h.runtime.closed)
+	}
+}
+
+func TestCancelStatementIsOwnerOnly(t *testing.T) {
+	ctx := context.Background()
+	h := newRuntimeHarness()
+	if err := h.svc.CancelStatement(ctx, principal(userA), connRef(), ""); !errors.Is(err, ErrSessionRequired) {
+		t.Fatalf("err = %v, want ErrSessionRequired", err)
+	}
+	if err := h.svc.CancelStatement(ctx, principal(userB), connRef(), ownerSID); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.runtime.canceled) != 0 {
+		t.Fatal("cancelling another account's session must leave its statement running")
+	}
+	if err := h.svc.CancelStatement(ctx, principal(orgOnlyUser), connRef(), ownerSID); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.runtime.canceled) != 0 {
+		t.Fatal("cancelling another account's session must leave its statement running")
+	}
+	if err := h.svc.CancelStatement(ctx, principal(userA), connRef(), ownerSID); err != nil || len(h.runtime.canceled) != 1 {
+		t.Fatalf("err = %v, canceled = %v, want the owner's statement cancelled", err, h.runtime.canceled)
+	}
+	if len(h.runtime.closed) != 0 {
+		t.Fatalf("closed %v, want the session kept", h.runtime.closed)
 	}
 }
 

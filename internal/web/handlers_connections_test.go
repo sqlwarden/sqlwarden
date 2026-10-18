@@ -2694,3 +2694,30 @@ func TestTestConnectionUnregisteredDriverReturnsFailureEnvelope(t *testing.T) {
 	_, hasOK := res.BodyFields["ok"]
 	assert.Equal(t, hasOK, false)
 }
+
+func TestCancelDatabaseStatement_KeepsIdleSession(t *testing.T) {
+	t.Parallel()
+	app, org, ws, tok := setupWorkspaceOwner(t)
+	envID := defaultEnvironmentID(t, app, ws.ID)
+
+	createRes := send(t, newAuthRequest(t, http.MethodPost,
+		orgEnvConnectionsURL(org.Slug, ws.ID, envID),
+		map[string]any{"name": "CS1", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
+	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
+	connectionURL := orgConnectionURL(org.Slug, ws.ID, envID, fmt.Sprintf("%v", createRes.BodyFields["id"]))
+
+	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
+	sessionID := connectRes.BodyFields["session_id"].(string)
+
+	missing := newAuthRequest(t, http.MethodPost, connectionURL+"/session/cancel", nil, tok)
+	assert.Equal(t, send(t, missing, app.routes()).StatusCode, http.StatusBadRequest)
+
+	cancelReq := newAuthRequest(t, http.MethodPost, connectionURL+"/session/cancel", nil, tok)
+	cancelReq.Header.Set("X-Warden-Session", sessionID)
+	assert.Equal(t, send(t, cancelReq, app.routes()).StatusCode, http.StatusNoContent)
+
+	queryReq := newAuthRequest(t, http.MethodPost, connectionURL+"/query", map[string]any{"sql": "SELECT 1"}, tok)
+	queryReq.Header.Set("X-Warden-Session", sessionID)
+	assert.Equal(t, send(t, queryReq, app.routes()).StatusCode, http.StatusOK)
+}

@@ -51,9 +51,11 @@ func txStatusOf(sess *connection.Session) TxStatus {
 	}
 }
 
-// failed maps err for op. A statement interrupted by its context may still be
-// running on the target connection, so a cancelled query or execution
-// discards the session instead of returning a connection in an unknown state.
+// failed maps err for op. When the driver cancels only the running statement
+// (cancel.StatementCanceler), an interrupted query or execution leaves the
+// session and its transaction usable. Otherwise the statement may still be
+// running on the target connection, so the session is discarded instead of
+// returning a connection in an unknown state.
 func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op operation, err error) error {
 	if err == nil {
 		return nil
@@ -63,7 +65,14 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 			err = errors.Join(ctx.Err(), err)
 		}
 		if op == opQuery || op == opExecute {
-			r.manager.Remove(sess.ID)
+			kept := sess.CancelsStatements()
+			if !kept {
+				r.manager.Remove(sess.ID)
+			}
+			r.logger.DebugContext(ctx, "statement interrupted",
+				slog.String("session_id", sess.ID),
+				slog.Bool("session_kept", kept),
+				slog.Bool("transaction_open", sess.TransactionStatus().Open))
 		}
 	}
 	return mapError(err, op)
@@ -273,11 +282,33 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 	return ExecuteResult{Result: rs, Transaction: txStatusOf(sess)}, nil
 }
 
-// Cancel discards the session, which interrupts anything running on it and
-// closes its cursors and transaction. It is not wired to the HTTP cancel
-// route, which only cancels the request context.
+// Cancel interrupts the statement running on the session. When the driver
+// cancels only the running statement, the session and any open transaction
+// survive, the interrupted call fails as cancelled, and cancelling an idle
+// session is a no-op. A driver without that capability cannot stop a
+// statement without losing the connection, so its session is discarded
+// whether or not a statement is running. Cancelling an unknown or foreign
+// session is a no-op.
 func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) error {
-	return mapError(r.Close(ctx, scope, id), opCancel)
+	sess, err := r.session(scope, id)
+	if err != nil {
+		if isSessionNotFound(err) {
+			return nil
+		}
+		return mapError(err, opCancel)
+	}
+	if !sess.CancelsStatements() {
+		r.logger.InfoContext(ctx, "statement cancel unsupported by driver, closing session",
+			slog.String("session_id", sess.ID),
+			slog.String("driver", sess.Driver))
+		r.manager.Remove(sess.ID)
+		return nil
+	}
+	running := sess.CancelStatement()
+	r.logger.DebugContext(ctx, "statement cancel requested",
+		slog.String("session_id", sess.ID),
+		slog.Bool("statement_running", running))
+	return nil
 }
 
 // Stream writes the statement's full result to w in req.Format. It reads

@@ -1,13 +1,17 @@
 package executiontest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/exports"
 )
 
 // Factory constructs a fresh runtime. Implementations register cleanup
@@ -23,9 +27,38 @@ type Fixture struct {
 	// AccountID, so every derived connection must resolve to its own empty
 	// database.
 	//
-	// The suite issues SQLite-compatible SQL (INTEGER PRIMARY KEY, TEXT),
-	// so the seeded database must accept it.
+	// The driver must cancel statements through cancel.StatementCanceler:
+	// the suite expects a cancelled statement to leave the session and its
+	// manual transaction usable.
 	Scope execution.Scope
+
+	// WidgetsDDL creates the widgets table the suite writes to. It must have
+	// an auto-assigned integer primary key id and a text column name.
+	// Defaults to the SQLite form.
+	WidgetsDDL string
+
+	// SlowQuery is a read that keeps running for far longer than a test, so
+	// the suite can interrupt it. Defaults to a SQLite recursive CTE.
+	SlowQuery string
+}
+
+const (
+	defaultWidgetsDDL = "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)"
+	defaultSlowQuery  = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT count(*) FROM c"
+)
+
+func (fx Fixture) widgetsDDL() string {
+	if fx.WidgetsDDL != "" {
+		return fx.WidgetsDDL
+	}
+	return defaultWidgetsDDL
+}
+
+func (fx Fixture) slowQuery() string {
+	if fx.SlowQuery != "" {
+		return fx.SlowQuery
+	}
+	return defaultSlowQuery
 }
 
 func (fx Fixture) isolated(suffix string) execution.Scope {
@@ -50,16 +83,24 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 		scope.AccountID += "-open"
 		testOpenReuse(t, rt, scope)
 	})
-	t.Run("manual transactions", func(t *testing.T) { testTransactions(t, rt, fx.isolated("tx")) })
-	t.Run("cursor paging", func(t *testing.T) { testCursorPaging(t, rt, fx.isolated("cursor")) })
+	t.Run("manual transactions", func(t *testing.T) { testTransactions(t, rt, fx, fx.isolated("tx")) })
+	t.Run("cursor paging", func(t *testing.T) { testCursorPaging(t, rt, fx, fx.isolated("cursor")) })
 	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx.isolated("meta")) })
 	t.Run("foreign scope is indistinguishable from unknown id", func(t *testing.T) {
 		owner := fx.isolated("owner")
-		testScopeOpacity(t, rt, owner, intruderOf(owner))
+		testScopeOpacity(t, rt, fx, owner, intruderOf(owner))
 	})
-	t.Run("cancelled commit is outcome unknown", func(t *testing.T) { testCancelledCommit(t, rt, fx.isolated("commit")) })
-	t.Run("cancelled execute is outcome unknown", func(t *testing.T) { testCancelledExecute(t, rt, fx.isolated("exec")) })
-	t.Run("cancel ends the session", func(t *testing.T) { testCancel(t, rt, fx.isolated("cancel")) })
+	t.Run("cancelled commit is outcome unknown", func(t *testing.T) { testCancelledCommit(t, rt, fx, fx.isolated("commit")) })
+	t.Run("cancelled execute is outcome unknown", func(t *testing.T) { testCancelledExecute(t, rt, fx, fx.isolated("exec")) })
+	t.Run("cancel keeps an idle session", func(t *testing.T) { testCancelIdle(t, rt, fx.isolated("cancel")) })
+	t.Run("cancel inside a transaction keeps it usable", func(t *testing.T) {
+		testCancelInTransaction(t, rt, fx, fx.isolated("cancel-tx"))
+	})
+	t.Run("revoker closes the matching sessions", func(t *testing.T) { testRevoker(t, rt, fx.isolated("revoke")) })
+	t.Run("stream writes the full result", func(t *testing.T) { testStream(t, rt, fx, fx.isolated("stream")) })
+	t.Run("stream over the byte limit is limit exceeded", func(t *testing.T) {
+		testStreamLimit(t, rt, fx, fx.isolated("stream-limit"))
+	})
 }
 
 func open(t *testing.T, rt execution.Runtime, scope execution.Scope) execution.SessionInfo {
@@ -148,11 +189,11 @@ func testOpenReuse(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	}
 }
 
-func testTransactions(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testTransactions(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	ctx := context.Background()
 	info := open(t, rt, scope)
 	id := info.ID
-	exec(t, rt, scope, id, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
+	exec(t, rt, scope, id, fx.widgetsDDL())
 
 	closed, err := rt.Status(ctx, scope, id)
 	if err != nil {
@@ -215,10 +256,10 @@ func testTransactions(t *testing.T, rt execution.Runtime, scope execution.Scope)
 	}
 }
 
-func testCursorPaging(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testCursorPaging(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, scope).ID
-	exec(t, rt, scope, id, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
+	exec(t, rt, scope, id, fx.widgetsDDL())
 	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('a')")
 	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('b')")
 
@@ -301,10 +342,10 @@ func testMetadata(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	}
 }
 
-func testScopeOpacity(t *testing.T, rt execution.Runtime, owner, intruder execution.Scope) {
+func testScopeOpacity(t *testing.T, rt execution.Runtime, fx Fixture, owner, intruder execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, owner).ID
-	exec(t, rt, owner, id, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
+	exec(t, rt, owner, id, fx.widgetsDDL())
 	exec(t, rt, owner, id, "INSERT INTO widgets(name) VALUES ('a')")
 	exec(t, rt, owner, id, "INSERT INTO widgets(name) VALUES ('b')")
 
@@ -376,10 +417,10 @@ func testScopeOpacity(t *testing.T, rt execution.Runtime, owner, intruder execut
 	}
 }
 
-func testCancelledCommit(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testCancelledCommit(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, scope).ID
-	exec(t, rt, scope, id, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
+	exec(t, rt, scope, id, fx.widgetsDDL())
 	if _, err := rt.SetMode(ctx, scope, id, execution.TxModeManual); err != nil {
 		t.Fatal(err)
 	}
@@ -405,10 +446,10 @@ func testCancelledCommit(t *testing.T, rt execution.Runtime, scope execution.Sco
 	}
 }
 
-func testCancelledExecute(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testCancelledExecute(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, scope).ID
-	exec(t, rt, scope, id, "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
+	exec(t, rt, scope, id, fx.widgetsDDL())
 
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -419,7 +460,7 @@ func testCancelledExecute(t *testing.T, rt execution.Runtime, scope execution.Sc
 	}
 }
 
-func testCancel(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testCancelIdle(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, scope).ID
 	if _, err := rt.SetMode(ctx, scope, id, execution.TxModeManual); err != nil {
@@ -427,18 +468,189 @@ func testCancel(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	}
 
 	if err := rt.Cancel(ctx, scope, id); err != nil {
+		t.Fatalf("Cancel() of an idle session: %v", err)
+	}
+	if err := rt.Cancel(ctx, intruderOf(scope), id); err != nil {
+		t.Fatalf("foreign Cancel() = %v, want silent no-op", err)
+	}
+	if err := rt.Cancel(ctx, scope, "no-such-session"); err != nil {
+		t.Fatalf("Cancel() of an unknown session = %v, want silent no-op", err)
+	}
+	status, err := rt.Status(ctx, scope, id)
+	if err != nil || status.Mode != execution.TxModeManual {
+		t.Fatalf("Status() after Cancel = %+v, %v, want the session and its mode kept", status, err)
+	}
+	res, err := rt.Query(ctx, scope, execution.QueryRequest{SessionID: id, SQL: "SELECT 1"})
+	if err != nil || res.Result == nil || len(res.Result.Rows) != 1 {
+		t.Fatalf("Query() after Cancel = %+v, %v", res, err)
+	}
+}
+
+func testCancelInTransaction(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
+	ctx := context.Background()
+	id := open(t, rt, scope).ID
+	exec(t, rt, scope, id, fx.widgetsDDL())
+	if _, err := rt.SetMode(ctx, scope, id, execution.TxModeManual); err != nil {
 		t.Fatal(err)
 	}
-	_, err := rt.Query(ctx, scope, execution.QueryRequest{SessionID: id, SQL: "SELECT 1"})
-	requireCode(t, err, execution.FailureSessionNotFound)
-	_, err = rt.Status(ctx, scope, id)
-	requireCode(t, err, execution.FailureSessionNotFound)
-	_, err = rt.Commit(ctx, scope, id)
-	requireCode(t, err, execution.FailureTransactionLost)
-	if !errors.Is(err, execution.ErrTransactionLost) {
-		t.Fatalf("Commit() after Cancel = %v, want ErrTransactionLost", err)
+	kept := "INSERT INTO widgets(name) VALUES ('kept')"
+	exec(t, rt, scope, id, kept)
+
+	requireTransactionKept := func(how string) {
+		t.Helper()
+		status, err := rt.Status(ctx, scope, id)
+		if err != nil {
+			t.Fatalf("Status() after %s: %v, want the session kept", how, err)
+		}
+		if !status.Open || len(status.Statements) == 0 || status.Statements[0] != kept {
+			t.Fatalf("Status() after %s = %+v, want the transaction still open with %q pending", how, status, kept)
+		}
 	}
-	if err := rt.Cancel(ctx, scope, id); err != nil {
-		t.Fatalf("repeated Cancel(): %v", err)
+
+	expiring, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, err := rt.Query(expiring, scope, execution.QueryRequest{SessionID: id, SQL: fx.slowQuery()})
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Query() under an expiring context = %v, want a context error", err)
+	}
+	requireTransactionKept("an expired request context")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := rt.Query(ctx, scope, execution.QueryRequest{SessionID: id, SQL: fx.slowQuery()})
+		done <- err
+	}()
+	err = cancelUntilDone(t, rt, scope, id, done)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Query() interrupted by Cancel = %v, want context.Canceled", err)
+	}
+	requireTransactionKept("Cancel")
+
+	committed, err := rt.Commit(ctx, scope, id)
+	if err != nil || committed.Open {
+		t.Fatalf("Commit() after cancelled statements = %+v, %v", committed, err)
+	}
+	if n := rowCount(t, rt, scope, id); n != 1 {
+		t.Fatalf("rows after commit = %d, want the one insert made before the cancels", n)
+	}
+}
+
+// cancelUntilDone keeps calling Cancel until the statement reporting on done
+// returns, because a Cancel issued before the statement starts is a no-op.
+func cancelUntilDone(t *testing.T, rt execution.Runtime, scope execution.Scope, id execution.SessionID, done <-chan error) error {
+	t.Helper()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.After(30 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-tick.C:
+			if err := rt.Cancel(context.Background(), scope, id); err != nil {
+				t.Fatalf("Cancel(): %v", err)
+			}
+		case <-timeout:
+			t.Fatal("Cancel() did not interrupt the running statement")
+		}
+	}
+}
+
+func testRevoker(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+	ctx := context.Background()
+	withAccount := func(suffix string) execution.Scope {
+		s := scope
+		s.AccountID += "-" + suffix
+		return s
+	}
+	kept := withAccount("kept")
+	wsMember := withAccount("ws")
+	orgMember := withAccount("org")
+	keptID := open(t, rt, kept).ID
+	wsID := open(t, rt, wsMember).ID
+	orgID := open(t, rt, orgMember).ID
+	if _, err := rt.Open(ctx, execution.OpenRequest{Scope: kept, Ephemeral: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 3 {
+		t.Fatalf("CountForConnection() = %d, %v, want 3 shared sessions", n, err)
+	}
+
+	if n, err := rt.RevokeWorkspaceAccount(ctx, wsMember.WorkspaceID, wsMember.AccountID); err != nil || n != 1 {
+		t.Fatalf("RevokeWorkspaceAccount() = %d, %v, want 1", n, err)
+	}
+	_, err := rt.Get(ctx, wsMember, wsID)
+	requireCode(t, err, execution.FailureSessionNotFound)
+
+	if n, err := rt.RevokeOrgAccount(ctx, orgMember.OrgID, orgMember.AccountID); err != nil || n != 1 {
+		t.Fatalf("RevokeOrgAccount() = %d, %v, want 1", n, err)
+	}
+	_, err = rt.Get(ctx, orgMember, orgID)
+	requireCode(t, err, execution.FailureSessionNotFound)
+
+	if _, err := rt.Get(ctx, kept, keptID); err != nil {
+		t.Fatalf("Get() of an unrevoked session: %v", err)
+	}
+	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 1 {
+		t.Fatalf("CountForConnection() after account revocations = %d, %v, want 1", n, err)
+	}
+
+	if n, err := rt.RevokeConnection(ctx, scope.ConnectionID); err != nil || n != 2 {
+		t.Fatalf("RevokeConnection() = %d, %v, want the shared and the ephemeral session", n, err)
+	}
+	_, err = rt.Get(ctx, kept, keptID)
+	requireCode(t, err, execution.FailureSessionNotFound)
+	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 0 {
+		t.Fatalf("CountForConnection() after RevokeConnection = %d, %v, want 0", n, err)
+	}
+	if n, err := rt.RevokeConnection(ctx, scope.ConnectionID); err != nil || n != 0 {
+		t.Fatalf("repeated RevokeConnection() = %d, %v, want 0", n, err)
+	}
+}
+
+func seedWidgets(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) execution.SessionID {
+	t.Helper()
+	id := open(t, rt, scope).ID
+	exec(t, rt, scope, id, fx.widgetsDDL())
+	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('a')")
+	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('b')")
+	return id
+}
+
+func testStream(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
+	id := seedWidgets(t, rt, fx, scope)
+	var buf bytes.Buffer
+	res, err := rt.Stream(context.Background(), scope, id, execution.StreamRequest{
+		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: exports.FormatCSV,
+	}, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 3 || strings.TrimSpace(lines[0]) != "id,name" {
+		t.Fatalf("Stream() wrote:\n%s\nwant a header and two rows", buf.String())
+	}
+	if res.Rows != 2 || res.Bytes != int64(buf.Len()) {
+		t.Fatalf("Stream() = %+v for %d bytes written", res, buf.Len())
+	}
+
+	_, err = rt.Stream(context.Background(), intruderOf(scope), id, execution.StreamRequest{
+		SQL: "SELECT id FROM widgets", Format: exports.FormatCSV,
+	}, &bytes.Buffer{})
+	requireCode(t, err, execution.FailureSessionNotFound)
+}
+
+func testStreamLimit(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
+	id := seedWidgets(t, rt, fx, scope)
+	_, err := rt.Stream(context.Background(), scope, id, execution.StreamRequest{
+		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: exports.FormatCSV, Limits: execution.Limits{MaxBytes: 5},
+	}, &bytes.Buffer{})
+	requireCode(t, err, execution.FailureLimitExceeded)
+	if !errors.Is(err, execution.ErrLimitExceeded) {
+		t.Fatalf("Stream() over the byte limit = %v, want ErrLimitExceeded", err)
+	}
+	if _, err := rt.Get(context.Background(), scope, id); err != nil {
+		t.Fatalf("Get() after a limited stream: %v, want the session kept", err)
 	}
 }
