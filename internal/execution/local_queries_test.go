@@ -198,8 +198,8 @@ func TestQueriesExecuteCancelledContextIsOutcomeUnknown(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrOutcomeUnknown) {
 		t.Fatalf("error must wrap both sentinels: %v", err)
 	}
-	if _, err := r.Get(context.Background(), baseScope, info.ID); err == nil {
-		t.Fatal("cancelled execution must discard the session")
+	if _, err := r.Get(context.Background(), baseScope, info.ID); err != nil {
+		t.Fatalf("a driver that cancels only the statement must keep the session: %v", err)
 	}
 }
 
@@ -246,17 +246,22 @@ func TestQueriesExecuteRejectsStructuredDDL(t *testing.T) {
 	}
 }
 
-func TestQueriesCancelRemovesSession(t *testing.T) {
+func TestQueriesCancelIdleKeepsSession(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newTestRuntime(t, allowAll())
 	info := seededSession(t, r)
 	if err := r.Cancel(ctx, baseScope, info.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, SQL: "select 1"})
-	requireNotFound(t, err)
-	if err := r.Cancel(ctx, baseScope, info.ID); err != nil {
-		t.Fatalf("second cancel: %v", err)
+	res, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, SQL: "select id from t"})
+	if err != nil || len(res.Result.Rows) != 3 {
+		t.Fatalf("Query after Cancel = %+v, %v", res, err)
+	}
+	if err := r.Cancel(ctx, scopeOf("o1", "w1", "a2", "c1"), info.ID); err != nil {
+		t.Fatalf("foreign cancel: %v", err)
+	}
+	if err := r.Cancel(ctx, baseScope, "unknown"); err != nil {
+		t.Fatalf("unknown cancel: %v", err)
 	}
 }
 

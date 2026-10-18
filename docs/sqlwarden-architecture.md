@@ -25,7 +25,7 @@ Implemented today:
 - Effective permissions API and permissions catalog API for frontend capability gating.
 - Workspace direct/team membership model and `workspace_members` policy principal.
 - Live target database sessions through `internal/execution`.
-- Foreground query cancellation through request cancellation.
+- Foreground query cancellation through request cancellation; a cancel stops only the running statement and keeps the session and its transaction.
 - Target database drivers for PostgreSQL, MySQL, SQLite, SQL Server, Oracle, MariaDB, TiDB, CockroachDB, YugabyteDB, Neon, and Supabase.
 - Server-side SQLite target connection gating through database-backed instance settings for local-file and in-memory sources.
 - Workspace file metadata/content APIs for private and shared files.
@@ -791,8 +791,29 @@ Live sessions are implemented by `internal/connection`, which works as follows:
 - Session IDs are passed through `X-Warden-Session`.
 - Queries on a live session are serialized.
 - Idle sessions are reaped.
-- Foreground query cancellation is supported via request context cancellation.
+- Foreground query cancellation is supported via request context cancellation (see Statement Cancellation).
 - Backend session sync lets the editor show connected state across same-browser windows.
+
+#### Statement Cancellation
+
+A cancel stops only the running statement. The live session and any open
+manual transaction survive it.
+
+- Each engine opts in through the `cancel.StatementCanceler` capability in `internal/engine/cancel`. `StatementContext` derives the context one statement runs under, and a done context interrupts only that statement. There is no shared driver switch: an engine without the capability gets the fallback below.
+- PostgreSQL, and the engines that embed its driver, replaces pgx's default context handling (which closes the connection) with a protocol cancel request. The server fails the statement with SQLSTATE 57014 and keeps the backend. Through an SSH tunnel the cancel request is dialed to the configured host and port through the tunnel. If the statement has not stopped 5 seconds after the cancel, the socket deadline closes the connection as before.
+- MySQL, and the engines that embed its driver, runs a statement inside a manual transaction on a context detached from the request. A cancel issues `KILL QUERY` for the transaction's server connection from another pooled connection. If the kill cannot be sent, the statement context is cancelled and the driver closes that connection. Outside a transaction the driver default applies, which discards only the pooled connection the statement borrowed.
+- SQLite relies on the driver's `sqlite3_interrupt`. SQLite rolls back the whole transaction when an `INSERT`, `UPDATE`, or `DELETE` inside it is interrupted; an interrupted read aborts only the statement. The session then reports the transaction as closed.
+- `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
+- `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
+- Cursor-backed queries are not interruptible this way: their rows stay tied to the cursor's own lifetime context, and a fetch only checks cancellation before it reads a page.
+- An interrupted write maps to `execution_outcome_unknown`, which the web layer reports as HTTP 499. An interrupted read passes the context error through.
+- `POST .../connections/{id}/session/cancel` with the `X-Warden-Session` header calls `query.Service.CancelStatement`, which reaches `Runtime.Cancel` in the caller's own scope, so only the session owner can cancel its statement; another account's session id is a no-op. Like disconnect it needs no connection permission. It answers 204 and the interrupted request fails on its own. Aborting the request also cancels its statement through request context cancellation.
+
+The `executiontest` contract suite runs against SQLite and PostgreSQL. It
+checks that a cancel, through the request context or through `Runtime.Cancel`,
+inside a manual transaction keeps the transaction usable and that a commit
+afterwards succeeds. It also covers the `Revoker`, `Stream`, and
+`limit_exceeded` behavior.
 
 Interactive query execution has two server APIs:
 
@@ -809,7 +830,7 @@ The initial response and each fetch page apply `query.max_result_rows` and `quer
 
 The default cursor implementation wraps `database/sql.Rows` and scans only the requested page. Driver integration tests for PostgreSQL and MySQL assert that fetching a small page from a large generated result does not grow Go heap in proportion to the full logical result set. Add the same materialization guard test whenever a new engine advertises cursor support.
 
-Operational logs cover query classification, permission denial, cursor opening, initial page return, fetch, close, cancellation, fallback to buffered query, and unavailable cursor reasons. Logs intentionally omit SQL text, DSNs, bind parameters, and row values.
+Operational logs cover query classification, permission denial, cursor opening, initial page return, fetch, close, cancellation (whether the session was kept and whether the driver supports statement cancel), fallback to buffered query, and unavailable cursor reasons. Logs intentionally omit SQL text, DSNs, bind parameters, and row values.
 
 Future phases:
 

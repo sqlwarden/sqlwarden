@@ -311,6 +311,7 @@ func (app *application) connectionRoutes(r chi.Router) {
 	r.Post("/secrets/{name}/reveal", app.revealConnectionSecret)
 	r.Post("/connect", app.connectToDatabase)
 	r.Delete("/session", app.disconnectFromDatabase)
+	r.Post("/session/cancel", app.cancelDatabaseStatement)
 	r.Post("/query-cursors", app.startQueryCursor)
 	r.Post("/query-cursors/{query_cursor_id}/fetch", app.fetchQueryCursor)
 	r.Delete("/query-cursors/{query_cursor_id}", app.closeQueryCursor)

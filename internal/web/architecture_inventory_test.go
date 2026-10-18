@@ -33,8 +33,8 @@ func TestArchitectureRouteInventory(t *testing.T) {
 	digest := hex.EncodeToString(sum[:])
 
 	const (
-		wantCount  = 199
-		wantDigest = "efbadd9d230c214430e10859360d29afa533f8fe59a6a8306dffb0a92a258992"
+		wantCount  = 201
+		wantDigest = "da4c2d38b23ef25554b3eb02ceebc93f7f5a1c3aee5cb879685da2ce35d80a1b"
 	)
 	if len(routes) != wantCount || digest != wantDigest {
 		t.Fatalf("route inventory count=%d digest=%s, want count=%d digest=%s\n%s",

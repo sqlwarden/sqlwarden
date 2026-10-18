@@ -11,6 +11,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -77,6 +78,10 @@ type Session struct {
 	txMode            TxMode
 	pendingStatements []string
 	savepointSeq      int
+	// runningMu guards running separately from mu, which is held for the
+	// whole statement, so CancelStatement can reach a statement in flight.
+	runningMu sync.Mutex
+	running   context.CancelCauseFunc
 }
 
 type QueryCursorHandle struct {
@@ -91,6 +96,65 @@ type SessionMetadata struct {
 	Driver      string
 }
 
+// ErrStatementCanceled is the cause recorded when CancelStatement interrupts
+// a running statement. It wraps context.Canceled so callers treat it like a
+// cancelled request.
+var ErrStatementCanceled = fmt.Errorf("statement canceled: %w", context.Canceled)
+
+// recoveryTimeout bounds savepoint recovery and rollback after a failed
+// statement. Recovery runs detached from the statement's context because a
+// cancelled statement is the common reason recovery is needed.
+const recoveryTimeout = 10 * time.Second
+
+// CancelsStatements reports whether the session's driver interrupts only the
+// running statement when its context is done (cancel.StatementCanceler).
+// Without it, a cancelled statement leaves the session in an unknown state.
+func (s *Session) CancelsStatements() bool {
+	_, ok := s.Conn.(cancel.StatementCanceler)
+	return ok
+}
+
+// CancelStatement interrupts the statement the session is running, if any,
+// and reports whether one was running. It never waits for the session lock.
+func (s *Session) CancelStatement() bool {
+	s.runningMu.Lock()
+	defer s.runningMu.Unlock()
+	if s.running == nil {
+		return false
+	}
+	s.running(ErrStatementCanceled)
+	return true
+}
+
+// beginStatement derives the context one statement runs under and registers
+// it for CancelStatement. finish must be called once the statement is done;
+// it maps an error caused by CancelStatement to one wrapping
+// ErrStatementCanceled. Must be called with s.mu held, after any transaction
+// the statement runs in has begun.
+func (s *Session) beginStatement(ctx context.Context) (context.Context, func(error) error) {
+	tracked, cancelTracked := context.WithCancelCause(ctx)
+	s.runningMu.Lock()
+	s.running = cancelTracked
+	s.runningMu.Unlock()
+
+	stmtCtx, release := tracked, func() {}
+	if canceler, ok := s.Conn.(cancel.StatementCanceler); ok {
+		stmtCtx, release = canceler.StatementContext(tracked)
+	}
+	return stmtCtx, func(err error) error {
+		release()
+		s.runningMu.Lock()
+		s.running = nil
+		s.runningMu.Unlock()
+		canceledHere := errors.Is(context.Cause(tracked), ErrStatementCanceled)
+		cancelTracked(nil)
+		if err != nil && canceledHere && !errors.Is(err, ErrStatementCanceled) {
+			return fmt.Errorf("%w: %w", ErrStatementCanceled, err)
+		}
+		return err
+	}
+}
+
 // runInTransaction lazily begins a transaction on the first statement after
 // a switch to manual mode (or after the last commit/rollback), wraps the
 // statement in a savepoint when the driver supports one, and records
@@ -100,19 +164,31 @@ type SessionMetadata struct {
 // text itself, or a DDL request's Summary()), shown to the user as the list
 // of statements pending commit/rollback. It is kept in memory only.
 //
+// When interruptible, the statement receives a context derived through
+// beginStatement and can be stopped by CancelStatement. Cursor-backed
+// statements are not interruptible: their rows stay tied to the context they
+// were opened with, which must outlive this call.
+//
 // In manual mode every cursor still open on this session is closed first: an
 // unexhausted cursor pins the transaction's single physical connection, so a
 // following statement on that same transaction would contend with it or fail.
 // Callers must expect an open cursor to die when another statement runs in
 // manual mode, the same way cursors die on commit/rollback.
-func (s *Session) runInTransaction(ctx context.Context, description string, statement func() error) error {
+func (s *Session) runInTransaction(ctx context.Context, description string, interruptible bool, statement func(ctx context.Context) error) error {
+	run := func() error {
+		if !interruptible {
+			return statement(ctx)
+		}
+		stmtCtx, finish := s.beginStatement(ctx)
+		return finish(statement(stmtCtx))
+	}
 	if s.txMode != TxModeManual {
-		return statement()
+		return run()
 	}
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok {
 		// Driver has no transaction support at all; manual mode behaves like auto.
-		return statement()
+		return run()
 	}
 	s.closeCursorsLocked()
 	if !controller.InTransaction() {
@@ -127,12 +203,17 @@ func (s *Session) runInTransaction(ctx context.Context, description string, stat
 			return err
 		}
 	}
+	recoveryCtx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+	}
 	savepointController, hasSavepoints := s.Conn.(transaction.SavepointController)
 	if !hasSavepoints {
-		err := statement()
+		err := run()
 		s.pendingStatements = append(s.pendingStatements, description)
 		if err != nil {
-			_ = controller.Rollback(ctx)
+			rctx, cancelRecovery := recoveryCtx()
+			_ = controller.Rollback(rctx)
+			cancelRecovery()
 			s.pendingStatements = nil
 		}
 		return err
@@ -142,18 +223,19 @@ func (s *Session) runInTransaction(ctx context.Context, description string, stat
 	if err := savepointController.Savepoint(ctx, name); err != nil {
 		return err
 	}
-	err := statement()
+	err := run()
 	s.pendingStatements = append(s.pendingStatements, description)
 	if err != nil {
-		if rbErr := savepointController.RollbackToSavepoint(ctx, name); rbErr != nil {
+		rctx, cancelRecovery := recoveryCtx()
+		defer cancelRecovery()
+		if rbErr := savepointController.RollbackToSavepoint(rctx, name); rbErr != nil {
 			// The savepoint recovery itself failed — typically because the
-			// connection died underneath it — so there is no partial state
-			// left worth preserving. Fully discard the transaction client-side
-			// the same way Commit/Rollback already do on driver error, or the
-			// session would keep reporting Open=true with no working recovery
-			// path: neither another savepoint nor a plain commit/rollback can
-			// succeed against a connection that's already gone.
-			_ = controller.Rollback(ctx)
+			// connection died underneath it, or the engine already rolled the
+			// whole transaction back — so there is no partial state left worth
+			// preserving. Fully discard the transaction client-side the same
+			// way Commit/Rollback already do on driver error, or the session
+			// would keep reporting Open=true with no working recovery path.
+			_ = controller.Rollback(rctx)
 			s.pendingStatements = nil
 		}
 	}
@@ -248,7 +330,7 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 	defer s.mu.Unlock()
 	s.lastUsed = time.Now()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, func() error {
+	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
 		rs, innerErr = s.Conn.Query(ctx, sql, args...)
 		return innerErr
@@ -261,7 +343,7 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 	defer s.mu.Unlock()
 	s.lastUsed = time.Now()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, func() error {
+	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
 		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.QueryWithOptions(ctx, sql, opts, args...)
@@ -320,11 +402,13 @@ func (s *Session) ExecuteExplainPlan(ctx context.Context, plan explain.Plan, opt
 			}
 		}
 		var err error
+		stmtCtx, finish := s.beginStatement(ctx)
 		if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
-			rs, err = driver.QueryWithOptions(ctx, plan.Statement, opts)
+			rs, err = driver.QueryWithOptions(stmtCtx, plan.Statement, opts)
 		} else {
-			rs, err = pinned.Query(ctx, plan.Statement)
+			rs, err = pinned.Query(stmtCtx, plan.Statement)
 		}
+		err = finish(err)
 		for _, stmt := range plan.Teardown {
 			if _, tErr := pinned.Execute(ctx, stmt); err == nil && tErr != nil {
 				err = tErr
@@ -341,7 +425,7 @@ func (s *Session) Execute(ctx context.Context, sql string, args ...any) (*result
 	defer s.mu.Unlock()
 	s.lastUsed = time.Now()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, func() error {
+	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
 		rs, innerErr = s.Conn.Execute(ctx, sql, args...)
 		return innerErr
@@ -354,7 +438,7 @@ func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts curso
 	defer s.mu.Unlock()
 	s.lastUsed = time.Now()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, func() error {
+	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
 		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.ExecuteWithOptions(ctx, sql, opts, args...)
@@ -376,7 +460,7 @@ func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if !ok {
 		return ddl.ErrUnsupported
 	}
-	return s.runInTransaction(ctx, request.Summary(), func() error {
+	return s.runInTransaction(ctx, request.Summary(), true, func(ctx context.Context) error {
 		return executor.ApplyDDL(ctx, request)
 	})
 }
@@ -395,7 +479,7 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, args ...any)
 	}
 
 	var opened cursor.QueryCursor
-	err := s.runInTransaction(ctx, sql, func() error {
+	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
 		var innerErr error
 		opened, innerErr = cursorDriver.StartQuery(ctx, cursor.QueryRequest{SQL: sql, Args: args})
 		return innerErr
@@ -847,6 +931,9 @@ func (m *Manager) notifyConnectionEmpty(connectionID string) {
 }
 
 func (s *Session) close() {
+	// Interrupt the running statement first; otherwise closing waits for it
+	// to finish on its own while holding the caller (and the manager) up.
+	s.CancelStatement()
 	s.mu.Lock()
 	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
 		_ = controller.Rollback(context.Background())

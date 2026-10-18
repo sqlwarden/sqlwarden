@@ -99,6 +99,7 @@ func buildPgxConfig(cfg engine.ConnectionConfig) (*pgx.ConnConfig, error) {
 	if cfg.SSHDialer != nil {
 		config.DialFunc = pgconn.DialFunc(cfg.SSHDialer)
 	}
+	installStatementCancel(&config.Config, cfg.SSHDialer != nil)
 	return config, nil
 }
 

@@ -68,6 +68,20 @@ func (s *Service) Disconnect(ctx context.Context, p access.Principal, ref access
 	return s.deps.Runtime.Close(ctx, scope(p, ref), id)
 }
 
+// CancelStatement interrupts the statement running on the principal's own
+// session. Like Disconnect it needs no connection permission, so a principal
+// whose access was narrowed can still stop a statement they started, and a
+// session that is gone or belongs to another scope is left untouched.
+func (s *Service) CancelStatement(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) error {
+	if _, _, err := s.deps.Requirer.ResolveConnection(ctx, p, ref); err != nil {
+		return err
+	}
+	if id == "" {
+		return ErrSessionRequired
+	}
+	return s.deps.Runtime.Cancel(ctx, scope(p, ref), id)
+}
+
 // ListWorkspaceSessions lists live sessions in a workspace the principal
 // belongs to. Only the principal's own sessions are listed unless they hold
 // policy:read on the workspace.

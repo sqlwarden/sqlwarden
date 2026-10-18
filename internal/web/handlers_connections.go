@@ -487,6 +487,27 @@ func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// cancelDatabaseStatement interrupts the statement running on the caller's
+// own session. The interrupted request fails on its own; this one reports 204
+// whether or not a statement was running.
+func (app *application) cancelDatabaseStatement(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	sessionID := requestSessionID(r)
+	if sessionID == "" {
+		app.badRequest(w, r, errors.New("X-Warden-Session header is required"))
+		return
+	}
+	if err := app.queryService().CancelStatement(r.Context(), principal, connectionRef(r), sessionID); err != nil {
+		app.queryError(w, r, err)
+		return
+	}
+	app.logInfo(r, "database statement cancel requested", slog.Int64("connection_id", contextGetPathIDs(r).ConnectionID), slog.String("session_id", string(sessionID)))
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (app *application) revokeWorkspaceDatabaseSession(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {

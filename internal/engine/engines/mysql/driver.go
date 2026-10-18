@@ -23,6 +23,7 @@ import (
 type Driver struct {
 	db           *sql.DB
 	currentTx    *sql.Tx
+	kill         statementKill
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 	// tlsName is the process-unique key this connection registered with the
