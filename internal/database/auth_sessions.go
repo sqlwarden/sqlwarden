@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -208,7 +208,7 @@ func (db *DB) ChangeAccountPassword(ctx context.Context, accountID int64, hashed
 	})
 }
 
-func (db *DB) ListAuthSessionsPage(ctx context.Context, params ListAuthSessionsParams) (response.Paginated[AuthSession], error) {
+func (db *DB) ListAuthSessionsPage(ctx context.Context, params ListAuthSessionsParams) (pagination.Page[AuthSession], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -226,9 +226,9 @@ func (db *DB) ListAuthSessionsPage(ctx context.Context, params ListAuthSessionsP
 		OrderExpr("created_at DESC, id DESC").
 		Scan(ctx)
 	if err != nil {
-		return response.Paginated[AuthSession]{}, err
+		return pagination.Page[AuthSession]{}, err
 	}
-	return response.PaginateItems(sessions, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(sessions, params.Page, params.PageSize), nil
 }
 
 func (db *DB) EnsureOrgAccessSession(ctx context.Context, authSessionID string, orgID, accountID int64, expiresAt time.Time) error {
@@ -337,7 +337,7 @@ func (db *DB) RevokeOrgAccessSessionsForMember(ctx context.Context, orgID, accou
 	return err
 }
 
-func (db *DB) ListOrgAccessSessionsPage(ctx context.Context, orgID, accountID int64, page, pageSize int) (response.Paginated[OrgAccessSession], error) {
+func (db *DB) ListOrgAccessSessionsPage(ctx context.Context, orgID, accountID int64, page, pageSize int) (pagination.Page[OrgAccessSession], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -355,7 +355,7 @@ func (db *DB) ListOrgAccessSessionsPage(ctx context.Context, orgID, accountID in
 		OrderExpr("created_at DESC, id DESC").
 		Scan(ctx)
 	if err != nil {
-		return response.Paginated[OrgAccessSession]{}, err
+		return pagination.Page[OrgAccessSession]{}, err
 	}
-	return response.PaginateItems(sessions, page, pageSize), nil
+	return pagination.PaginateItems(sessions, page, pageSize), nil
 }

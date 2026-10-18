@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -114,7 +114,7 @@ func (db *DB) GetEnvironment(ctx context.Context, id int64) (Environment, bool, 
 	return env, true, nil
 }
 
-func (db *DB) ListEnvironmentsPage(ctx context.Context, params ListEnvironmentsParams) (response.Paginated[Environment], error) {
+func (db *DB) ListEnvironmentsPage(ctx context.Context, params ListEnvironmentsParams) (pagination.Page[Environment], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -134,9 +134,9 @@ func (db *DB) ListEnvironmentsPage(ctx context.Context, params ListEnvironmentsP
 	err := query.OrderExpr(fmt.Sprintf("%s %s, id %s", environmentSortColumn(params.Sort), sqlSortDirection(params.Order), sqlSortDirection(params.Order))).
 		Scan(ctx, &envs)
 	if err != nil {
-		return response.Paginated[Environment]{}, err
+		return pagination.Page[Environment]{}, err
 	}
-	return response.PaginateItems(envs, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(envs, params.Page, params.PageSize), nil
 }
 
 // ListAccessibleEnvironments returns environments in workspaceID that accountID can discover.

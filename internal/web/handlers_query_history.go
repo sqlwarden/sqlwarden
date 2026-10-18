@@ -29,13 +29,13 @@ func (app *application) createQueryHistoryEntry(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	saved, err := app.queryService().RecordHistory(r.Context(), principal, connectionRef(r), query.HistoryInput{
+	saved, err := app.queryService().RecordHistory(r.Context(), principal, query.RecordHistoryInput{Ref: connectionRef(r), HistoryInput: query.HistoryInput{
 		SQL:          input.SQL,
 		Status:       input.Status,
 		ErrorMessage: input.ErrorMessage,
 		DurationMS:   input.DurationMS,
 		RowsAffected: input.RowsAffected,
-	})
+	}})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -57,7 +57,7 @@ func (app *application) listQueryHistory(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	result, err := app.queryService().ListHistory(r.Context(), principal, connectionRef(r), query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize})
+	result, err := app.queryService().ListHistory(r.Context(), principal, query.ListHistoryInput{Ref: connectionRef(r), Query: query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize}})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -89,7 +89,7 @@ func (app *application) listWorkspaceQueryHistory(w http.ResponseWriter, r *http
 		connectionID = &id
 	}
 
-	result, err := app.queryService().ListWorkspaceHistory(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, connectionID, query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize})
+	result, err := app.queryService().ListWorkspaceHistory(r.Context(), principal, query.ListWorkspaceHistoryInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ConnectionID: connectionID, Query: query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize}})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -111,7 +111,7 @@ func (app *application) deleteQueryHistoryEntry(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if err := app.queryService().DeleteHistoryEntry(r.Context(), principal, connectionRef(r), id); err != nil {
+	if err := app.queryService().DeleteHistoryEntry(r.Context(), principal, query.DeleteHistoryEntryInput{Ref: connectionRef(r), ID: id}); err != nil {
 		app.queryError(w, r, err)
 		return
 	}

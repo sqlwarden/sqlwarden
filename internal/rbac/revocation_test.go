@@ -64,7 +64,7 @@ func TestRevokePolicyRevokesSessionsBySubject(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRevocationHarness(t)
-			_, status, err := h.svc.RevokePolicy(context.Background(), account(actorID), testOrg, tc.bindingID)
+			_, status, err := h.svc.RevokePolicy(context.Background(), account(actorID), rbac.RevokePolicyInput{OrgID: testOrg, BindingID: tc.bindingID})
 			if err != nil {
 				t.Fatalf("RevokePolicy: %v", err)
 			}
@@ -91,7 +91,7 @@ func TestRevokeWorkspacePolicyRevokesSessionsBySubject(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRevocationHarness(t)
-			_, status, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), testOrg, testWS, tc.bindingID)
+			_, status, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), rbac.RevokeWorkspacePolicyInput{OrgID: testOrg, WorkspaceID: testWS, BindingID: tc.bindingID})
 			if err != nil {
 				t.Fatalf("RevokeWorkspacePolicy: %v", err)
 			}
@@ -112,7 +112,7 @@ func TestRevokePolicyReportsPendingRevocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRevocationHarness(t)
 			mutate(h)
-			_, status, err := h.svc.RevokePolicy(context.Background(), account(actorID), testOrg, orgTeamBindingID)
+			_, status, err := h.svc.RevokePolicy(context.Background(), account(actorID), rbac.RevokePolicyInput{OrgID: testOrg, BindingID: orgTeamBindingID})
 			if err != nil {
 				t.Fatalf("RevokePolicy: %v", err)
 			}
@@ -135,7 +135,7 @@ func TestRevokeWorkspacePolicyReportsPendingRevocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newRevocationHarness(t)
 			mutate(h)
-			_, status, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), testOrg, testWS, wsMembersBindingID)
+			_, status, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), rbac.RevokeWorkspacePolicyInput{OrgID: testOrg, WorkspaceID: testWS, BindingID: wsMembersBindingID})
 			if err != nil {
 				t.Fatalf("RevokeWorkspacePolicy: %v", err)
 			}
@@ -154,13 +154,13 @@ func TestRefusedPolicyRevocationRevokesNoSessions(t *testing.T) {
 	h := newRevocationHarness(t)
 	h.policy.set(readerID, access.PermPolicyModify)
 	h.policy.setWorkspace(readerID, access.PermPolicyModify)
-	if _, _, err := h.svc.RevokePolicy(ctx, account(readerID), testOrg, privBindingID); !errors.Is(err, rbac.ErrPrivilegedPolicy) {
+	if _, _, err := h.svc.RevokePolicy(ctx, account(readerID), rbac.RevokePolicyInput{OrgID: testOrg, BindingID: privBindingID}); !errors.Is(err, rbac.ErrPrivilegedPolicy) {
 		t.Fatalf("RevokePolicy error = %v, want privileged refusal", err)
 	}
-	if _, _, err := h.svc.RevokeWorkspacePolicy(ctx, account(readerID), testOrg, testWS, wsPrivBindingID); !errors.Is(err, rbac.ErrPrivilegedPolicy) {
+	if _, _, err := h.svc.RevokeWorkspacePolicy(ctx, account(readerID), rbac.RevokeWorkspacePolicyInput{OrgID: testOrg, WorkspaceID: testWS, BindingID: wsPrivBindingID}); !errors.Is(err, rbac.ErrPrivilegedPolicy) {
 		t.Fatalf("RevokeWorkspacePolicy error = %v, want privileged refusal", err)
 	}
-	if _, _, err := h.svc.RevokePolicy(ctx, account(nonMemberID), testOrg, customBindingID); err == nil {
+	if _, _, err := h.svc.RevokePolicy(ctx, account(nonMemberID), rbac.RevokePolicyInput{OrgID: testOrg, BindingID: customBindingID}); err == nil {
 		t.Fatal("RevokePolicy by non member succeeded")
 	}
 	assertRevoked(t, h.revoker, revokedSessions{})

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -251,7 +251,7 @@ func (db *DB) CountLegacyConnections(ctx context.Context) (int, error) {
 		Count(ctx)
 }
 
-func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsParams) (response.Paginated[Connection], error) {
+func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsParams) (pagination.Page[Connection], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -280,7 +280,7 @@ func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsPar
 
 	total, err := countQuery.Count(ctx)
 	if err != nil {
-		return response.Paginated[Connection]{}, err
+		return pagination.Page[Connection]{}, err
 	}
 
 	var items []Connection
@@ -290,10 +290,10 @@ func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsPar
 		Offset((params.Page-1)*params.PageSize).
 		Scan(ctx, &items)
 	if err != nil {
-		return response.Paginated[Connection]{}, err
+		return pagination.Page[Connection]{}, err
 	}
 
-	return response.Paginated[Connection]{
+	return pagination.Page[Connection]{
 		Items:    items,
 		Page:     params.Page,
 		PageSize: params.PageSize,

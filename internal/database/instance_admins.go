@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -73,7 +73,7 @@ func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) error {
 	})
 }
 
-func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdminsParams) (response.Paginated[InstanceAdmin], error) {
+func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdminsParams) (pagination.Page[InstanceAdmin], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -89,9 +89,9 @@ func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdm
 	}
 	err := query.Scan(ctx)
 	if err != nil {
-		return response.Paginated[InstanceAdmin]{}, err
+		return pagination.Page[InstanceAdmin]{}, err
 	}
-	return response.PaginateItems(admins, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(admins, params.Page, params.PageSize), nil
 }
 
 func (db *DB) CountInstanceAdmins(ctx context.Context) (int, error) {

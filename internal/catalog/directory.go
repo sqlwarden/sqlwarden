@@ -5,32 +5,20 @@ import (
 	"errors"
 
 	"github.com/sqlwarden/internal/access"
-	"github.com/sqlwarden/internal/database"
 )
 
 var errStoreNotConfigured = errors.New("catalog: store is not configured")
 
-// storeDirectory adapts the catalog Store to access.Directory. Org lookup and
-// workspace-team membership are optional store capabilities because the
-// connection paths only need org membership, workspaces and connections.
+// storeDirectory adapts the catalog Store to access.Directory.
 type storeDirectory struct {
 	store Store
 }
 
-type orgReader interface {
-	GetOrg(ctx context.Context, id int64) (database.Organization, bool, error)
-}
-
-type workspaceMemberReader interface {
-	IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error)
-}
-
 func (d storeDirectory) GetOrg(ctx context.Context, id int64) (access.Org, bool, error) {
-	reader, ok := d.store.(orgReader)
-	if !ok {
-		return access.Org{}, false, errors.New("catalog: store cannot read organizations")
+	if d.store == nil {
+		return access.Org{}, false, errStoreNotConfigured
 	}
-	org, found, err := reader.GetOrg(ctx, id)
+	org, found, err := d.store.GetOrg(ctx, id)
 	if err != nil || !found {
 		return access.Org{}, found, err
 	}
@@ -45,11 +33,10 @@ func (d storeDirectory) IsOrgMember(ctx context.Context, orgID, accountID int64)
 }
 
 func (d storeDirectory) IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error) {
-	reader, ok := d.store.(workspaceMemberReader)
-	if !ok {
-		return false, errors.New("catalog: store cannot read workspace membership")
+	if d.store == nil {
+		return false, errStoreNotConfigured
 	}
-	return reader.IsEffectiveWorkspaceMember(ctx, orgID, workspaceID, accountID)
+	return d.store.IsEffectiveWorkspaceMember(ctx, orgID, workspaceID, accountID)
 }
 
 func (d storeDirectory) GetWorkspace(ctx context.Context, id int64) (access.Workspace, bool, error) {

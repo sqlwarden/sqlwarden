@@ -54,11 +54,11 @@ func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	sessionID := requestSessionID(r)
-	page, err := app.queryService().StartCursor(r.Context(), principal, connectionRef(r), queryapp.CursorInput{
+	page, err := app.queryService().StartCursor(r.Context(), principal, queryapp.StartCursorInput{Ref: connectionRef(r), CursorInput: queryapp.CursorInput{
 		SessionID: sessionID,
 		SQL:       input.SQL,
 		PageSize:  input.PageSize,
-	})
+	}})
 	if err != nil {
 		if errors.Is(err, queryapp.ErrCursorsUnsupported) {
 			app.logWarn(r, "query cursor unsupported",
@@ -101,11 +101,11 @@ func (app *application) fetchQueryCursor(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	cursorID := execution.CursorID(strings.TrimSpace(chi.URLParam(r, "query_cursor_id")))
-	page, err := app.queryService().FetchCursor(r.Context(), principal, connectionRef(r), queryapp.FetchInput{
+	page, err := app.queryService().FetchCursor(r.Context(), principal, queryapp.FetchCursorInput{Ref: connectionRef(r), FetchInput: queryapp.FetchInput{
 		SessionID: requestSessionID(r),
 		CursorID:  cursorID,
 		PageSize:  input.PageSize,
-	})
+	}})
 	if err != nil {
 		var runtimeErr *queryapp.RuntimeError
 		var failure *execution.Failure
@@ -135,7 +135,7 @@ func (app *application) closeQueryCursor(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cursorID := execution.CursorID(strings.TrimSpace(chi.URLParam(r, "query_cursor_id")))
-	if err := app.queryService().CloseCursor(r.Context(), principal, connectionRef(r), requestSessionID(r), cursorID); err != nil {
+	if err := app.queryService().CloseCursor(r.Context(), principal, queryapp.CloseCursorInput{Ref: connectionRef(r), SessionID: requestSessionID(r), CursorID: cursorID}); err != nil {
 		app.queryRuntimeError(w, r, err)
 		return
 	}

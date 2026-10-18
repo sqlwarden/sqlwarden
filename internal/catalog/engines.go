@@ -81,8 +81,14 @@ func (s *Service) Engines(ctx context.Context, p access.Principal) (EngineCatalo
 	return EngineCatalog{Engines: views}, nil
 }
 
+type EngineInput struct {
+	EngineID string
+}
+
 // Engine describes one engine.
-func (s *Service) Engine(ctx context.Context, p access.Principal, engineID string) (EngineView, error) {
+func (s *Service) Engine(ctx context.Context, p access.Principal, in EngineInput) (EngineView, error) {
+	engineID := in.EngineID
+
 	if err := requireAccount(p); err != nil {
 		return EngineView{}, err
 	}
@@ -93,8 +99,14 @@ func (s *Service) Engine(ctx context.Context, p access.Principal, engineID strin
 	return engineToView(set), nil
 }
 
+type EngineConnectionFieldsInput struct {
+	Driver string
+}
+
 // EngineConnectionFields returns the connection form fields of a driver.
-func (s *Service) EngineConnectionFields(ctx context.Context, p access.Principal, driver string) (ConnectionFields, error) {
+func (s *Service) EngineConnectionFields(ctx context.Context, p access.Principal, in EngineConnectionFieldsInput) (ConnectionFields, error) {
+	driver := in.Driver
+
 	if err := requireAccount(p); err != nil {
 		return ConnectionFields{}, err
 	}

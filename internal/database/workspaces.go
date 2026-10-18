@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -108,7 +108,7 @@ func (db *DB) GetWorkspace(ctx context.Context, id int64) (Workspace, bool, erro
 	return ws, true, nil
 }
 
-func (db *DB) ListWorkspacesPage(ctx context.Context, params ListWorkspacesParams) (response.Paginated[Workspace], error) {
+func (db *DB) ListWorkspacesPage(ctx context.Context, params ListWorkspacesParams) (pagination.Page[Workspace], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -128,11 +128,11 @@ func (db *DB) ListWorkspacesPage(ctx context.Context, params ListWorkspacesParam
 	direction := sqlSortDirection(params.Order)
 	err := query.OrderExpr(fmt.Sprintf("%s %s, id %s", workspaceSortColumn(params.Sort), direction, direction)).Scan(ctx, &workspaces)
 	if err != nil {
-		return response.Paginated[Workspace]{}, err
+		return pagination.Page[Workspace]{}, err
 	}
-	result := response.PaginateItems(workspaces, params.Page, params.PageSize)
+	result := pagination.PaginateItems(workspaces, params.Page, params.PageSize)
 	if err = db.PopulateWorkspaceCounts(ctx, result.Items); err != nil {
-		return response.Paginated[Workspace]{}, err
+		return pagination.Page[Workspace]{}, err
 	}
 	return result, nil
 }

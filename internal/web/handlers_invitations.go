@@ -57,9 +57,9 @@ func (app *application) listOrganizationInvitations(w http.ResponseWriter, r *ht
 		app.failedValidation(w, r, v)
 		return
 	}
-	page, err := app.services.Orgs.ListInvitations(r.Context(), principal, contextGetPathIDs(r).OrgID, orgs.ListInvitationsParams{
+	page, err := app.services.Orgs.ListInvitations(r.Context(), principal, orgs.ListInvitationsInput{OrgID: contextGetPathIDs(r).OrgID, Params: orgs.ListInvitationsParams{
 		Search: q.Search, Page: q.Page, PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.invitationError(w, r, err)
 		return
@@ -85,7 +85,7 @@ func (app *application) createOrganizationInvitation(w http.ResponseWriter, r *h
 		return
 	}
 	ids := contextGetPathIDs(r)
-	issued, err := app.services.Orgs.CreateInvitation(r.Context(), principal, contextGetPathIDs(r).OrgID, input.Email)
+	issued, err := app.services.Orgs.CreateInvitation(r.Context(), principal, orgs.CreateInvitationInput{OrgID: contextGetPathIDs(r).OrgID, Email: input.Email})
 	if err != nil {
 		app.invitationError(w, r, err)
 		return
@@ -105,7 +105,7 @@ func (app *application) resendOrganizationInvitation(w http.ResponseWriter, r *h
 		return
 	}
 	ids := contextGetPathIDs(r)
-	issued, err := app.services.Orgs.ResendInvitation(r.Context(), principal, contextGetPathIDs(r).OrgID, chi.URLParam(r, "invitation_id"))
+	issued, err := app.services.Orgs.ResendInvitation(r.Context(), principal, orgs.ResendInvitationInput{OrgID: contextGetPathIDs(r).OrgID, InvitationID: chi.URLParam(r, "invitation_id")})
 	if err != nil {
 		app.invitationError(w, r, err)
 		return
@@ -126,7 +126,7 @@ func (app *application) revokeOrganizationInvitation(w http.ResponseWriter, r *h
 	}
 	ids := contextGetPathIDs(r)
 	invitationID := chi.URLParam(r, "invitation_id")
-	if err := app.services.Orgs.RevokeInvitation(r.Context(), principal, contextGetPathIDs(r).OrgID, invitationID); err != nil {
+	if err := app.services.Orgs.RevokeInvitation(r.Context(), principal, orgs.RevokeInvitationInput{OrgID: contextGetPathIDs(r).OrgID, InvitationID: invitationID}); err != nil {
 		app.invitationError(w, r, err)
 		return
 	}

@@ -148,8 +148,14 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateOrgIn
 	return org, nil
 }
 
+type GetInput struct {
+	OrgID int64
+}
+
 // Get returns the organization to any of its members.
-func (s *Service) Get(ctx context.Context, p access.Principal, orgID int64) (Org, error) {
+func (s *Service) Get(ctx context.Context, p access.Principal, in GetInput) (Org, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.Org(ctx, p, orgID); err != nil {
 		return Org{}, err
 	}
@@ -162,9 +168,16 @@ type UpdateOrgInput struct {
 	AllowConnectionSecretReveal *bool
 }
 
+type UpdateInput struct {
+	OrgID int64
+	UpdateOrgInput
+}
+
 // Update changes organization settings. Turning schema snapshots off purges
 // the stored schema cache of every connection in the organization.
-func (s *Service) Update(ctx context.Context, p access.Principal, orgID int64, in UpdateOrgInput) (Org, error) {
+func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (Org, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return Org{}, err
 	}
@@ -205,9 +218,15 @@ func (s *Service) Update(ctx context.Context, p access.Principal, orgID int64, i
 	return updated, nil
 }
 
+type DeleteInput struct {
+	OrgID int64
+}
+
 // Delete deletes the organization and everything it owns, and closes the
 // live sessions on its connections.
-func (s *Service) Delete(ctx context.Context, p access.Principal, orgID int64) (revocation.Status, error) {
+func (s *Service) Delete(ctx context.Context, p access.Principal, in DeleteInput) (revocation.Status, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgDelete); err != nil {
 		return revocation.Status{}, err
 	}

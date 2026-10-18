@@ -10,7 +10,7 @@ import (
 	"github.com/sqlwarden/internal/completion"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/schema"
 )
 
@@ -24,8 +24,8 @@ const (
 // Store is the persistence the query use cases need.
 type Store interface {
 	InsertQueryHistoryEntry(ctx context.Context, entry database.QueryHistoryEntry, retentionCount int) (database.QueryHistoryEntry, error)
-	ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (response.Paginated[database.QueryHistoryEntry], error)
-	ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, accountID int64, connectionID *int64, search string, page, pageSize int) (response.Paginated[database.QueryHistoryEntry], error)
+	ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error)
+	ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, accountID int64, connectionID *int64, search string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error)
 	DeleteQueryHistoryEntry(ctx context.Context, id, connectionID, accountID int64) (bool, error)
 	ClearQueryHistoryForConnection(ctx context.Context, connectionID, accountID int64) error
 

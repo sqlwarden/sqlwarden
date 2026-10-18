@@ -25,14 +25,14 @@ func (app *application) listWorkspaces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	result, err := app.services.Catalog.ListWorkspaces(r.Context(), principal, ids.OrgID, catalog.ListQuery{
+	result, err := app.services.Catalog.ListWorkspaces(r.Context(), principal, catalog.ListWorkspacesInput{OrgID: ids.OrgID, Query: catalog.ListQuery{
 		Search:   q.Search,
 		Name:     strings.TrimSpace(r.URL.Query().Get("name")),
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -57,7 +57,7 @@ func (app *application) createWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ids := contextGetPathIDs(r)
-	ws, err := app.services.Catalog.CreateWorkspace(r.Context(), principal, ids.OrgID, catalog.CreateWorkspaceInput{Name: input.Name, Description: input.Description})
+	ws, err := app.services.Catalog.CreateWorkspace(r.Context(), principal, catalog.CreateWorkspaceInput{OrgID: ids.OrgID, Name: input.Name, Description: input.Description})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -75,7 +75,7 @@ func (app *application) getWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	ws, err := app.services.Catalog.GetWorkspace(r.Context(), principal, ids.OrgID, ids.WorkspaceID)
+	ws, err := app.services.Catalog.GetWorkspace(r.Context(), principal, catalog.GetWorkspaceInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -103,7 +103,9 @@ func (app *application) updateWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ids := contextGetPathIDs(r)
-	err := app.services.Catalog.UpdateWorkspace(r.Context(), principal, ids.OrgID, ids.WorkspaceID, catalog.UpdateWorkspaceInput{
+	err := app.services.Catalog.UpdateWorkspace(r.Context(), principal, catalog.UpdateWorkspaceInput{
+		ScopeOrgID:  ids.OrgID,
+		WorkspaceID: ids.WorkspaceID,
 		Name:        input.Name,
 		Description: input.Description,
 		OrgID:       input.OrgID,
@@ -125,7 +127,7 @@ func (app *application) deleteWorkspace(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ids := contextGetPathIDs(r)
-	if err := app.services.Catalog.DeleteWorkspace(r.Context(), principal, ids.OrgID, ids.WorkspaceID); err != nil {
+	if err := app.services.Catalog.DeleteWorkspace(r.Context(), principal, catalog.DeleteWorkspaceInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID}); err != nil {
 		app.catalogError(w, r, err)
 		return
 	}

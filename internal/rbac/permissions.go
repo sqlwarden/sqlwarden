@@ -18,8 +18,14 @@ type PermissionCatalog struct {
 	ScopeMap          map[string][]string                      `json:"scope_map"`
 }
 
+type ListPermissionsInput struct {
+	OrgID int64
+}
+
 // ListPermissions returns the permission catalog to any organization member.
-func (s *Service) ListPermissions(ctx context.Context, p access.Principal, orgID int64) (PermissionCatalog, error) {
+func (s *Service) ListPermissions(ctx context.Context, p access.Principal, in ListPermissionsInput) (PermissionCatalog, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, ""); err != nil {
 		return PermissionCatalog{}, err
 	}

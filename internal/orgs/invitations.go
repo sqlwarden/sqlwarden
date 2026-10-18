@@ -9,8 +9,8 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/token"
 	"github.com/sqlwarden/internal/validator"
 )
@@ -61,7 +61,7 @@ var (
 
 // InvitationStore is the invitation metadata the service reads and writes.
 type InvitationStore interface {
-	ListOrganizationInvitationsPage(ctx context.Context, params database.ListOrganizationInvitationsParams) (response.Paginated[database.OrganizationInvitationListItem], error)
+	ListOrganizationInvitationsPage(ctx context.Context, params database.ListOrganizationInvitationsParams) (pagination.Page[database.OrganizationInvitationListItem], error)
 	InsertOrganizationInvitation(ctx context.Context, orgID int64, email, tokenHash string, invitedBy int64, expiresAt time.Time) (database.OrganizationInvitation, error)
 	RotateOrganizationInvitation(ctx context.Context, orgID int64, id, tokenHash string, expiresAt time.Time) (database.OrganizationInvitation, bool, error)
 	RevokeOrganizationInvitation(ctx context.Context, orgID int64, id string) (bool, error)
@@ -134,19 +134,35 @@ type AcceptedInvitation struct {
 	Created      bool
 }
 
+type ListInvitationsInput struct {
+	OrgID  int64
+	Params ListInvitationsParams
+}
+
 // ListInvitations returns a page of the organization's pending invitations.
-func (s *Service) ListInvitations(ctx context.Context, p access.Principal, orgID int64, params ListInvitationsParams) (response.Paginated[InvitationListItem], error) {
+func (s *Service) ListInvitations(ctx context.Context, p access.Principal, in ListInvitationsInput) (pagination.Page[InvitationListItem], error) {
+	orgID := in.OrgID
+	params := in.Params
+
 	if err := s.requireInvitations(ctx, p, orgID); err != nil {
-		return response.Paginated[InvitationListItem]{}, err
+		return pagination.Page[InvitationListItem]{}, err
 	}
 	params.OrgID = orgID
 	return s.invitations.ListOrganizationInvitationsPage(ctx, params)
 }
 
+type CreateInvitationInput struct {
+	OrgID int64
+	Email string
+}
+
 // CreateInvitation invites email to the organization and emails the link.
 // Delivery failures do not fail the invitation; the returned link can be
 // shared by hand.
-func (s *Service) CreateInvitation(ctx context.Context, p access.Principal, orgID int64, email string) (IssuedInvitation, error) {
+func (s *Service) CreateInvitation(ctx context.Context, p access.Principal, in CreateInvitationInput) (IssuedInvitation, error) {
+	orgID := in.OrgID
+	email := in.Email
+
 	if err := s.requireInvitations(ctx, p, orgID); err != nil {
 		return IssuedInvitation{}, err
 	}
@@ -198,9 +214,17 @@ func (s *Service) CreateInvitation(ctx context.Context, p access.Principal, orgI
 	return issued, nil
 }
 
+type ResendInvitationInput struct {
+	OrgID        int64
+	InvitationID string
+}
+
 // ResendInvitation issues a new token for a pending invitation, which
 // invalidates the previous link, and emails it.
-func (s *Service) ResendInvitation(ctx context.Context, p access.Principal, orgID int64, invitationID string) (IssuedInvitation, error) {
+func (s *Service) ResendInvitation(ctx context.Context, p access.Principal, in ResendInvitationInput) (IssuedInvitation, error) {
+	orgID := in.OrgID
+	invitationID := in.InvitationID
+
 	if err := s.requireInvitations(ctx, p, orgID); err != nil {
 		return IssuedInvitation{}, err
 	}
@@ -226,8 +250,16 @@ func (s *Service) ResendInvitation(ctx context.Context, p access.Principal, orgI
 	return s.deliverInvitation(ctx, p, invitation, org, inviteURL), nil
 }
 
+type RevokeInvitationInput struct {
+	OrgID        int64
+	InvitationID string
+}
+
 // RevokeInvitation revokes a pending invitation.
-func (s *Service) RevokeInvitation(ctx context.Context, p access.Principal, orgID int64, invitationID string) error {
+func (s *Service) RevokeInvitation(ctx context.Context, p access.Principal, in RevokeInvitationInput) error {
+	orgID := in.OrgID
+	invitationID := in.InvitationID
+
 	if err := s.requireInvitations(ctx, p, orgID); err != nil {
 		return err
 	}

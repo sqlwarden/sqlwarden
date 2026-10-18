@@ -6,33 +6,55 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
+
+type ListInstanceSessionsInput struct {
+	AccountID int64
+	Page      Page
+}
 
 // ListInstanceSessions lists any account's auth sessions to an instance
 // admin.
-func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, accountID int64, page Page) (response.Paginated[database.AuthSession], error) {
+func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, in ListInstanceSessionsInput) (pagination.Page[database.AuthSession], error) {
+	accountID := in.AccountID
+	page := in.Page
+
 	if err := requireInstanceAdmin(p); err != nil {
-		return response.Paginated[database.AuthSession]{}, err
+		return pagination.Page[database.AuthSession]{}, err
 	}
 	if _, err := s.loadAccount(ctx, accountID); err != nil {
-		return response.Paginated[database.AuthSession]{}, err
+		return pagination.Page[database.AuthSession]{}, err
 	}
 	return s.listSessions(ctx, accountID, page)
 }
 
+type RevokeInstanceSessionInput struct {
+	AccountID int64
+	SessionID string
+}
+
 // RevokeInstanceSession lets an instance admin revoke one auth session of an
 // account. A session of another account is reported as not found.
-func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal, accountID int64, sessionID string) error {
+func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal, in RevokeInstanceSessionInput) error {
+	accountID := in.AccountID
+	sessionID := in.SessionID
+
 	if err := requireInstanceAdmin(p); err != nil {
 		return err
 	}
 	return s.revokeSession(ctx, accountID, sessionID, p.Subject.ID, "instance_admin_revoked")
 }
 
+type RevokeInstanceSessionsInput struct {
+	AccountID int64
+}
+
 // RevokeInstanceSessions lets an instance admin revoke every auth session of
 // an account.
-func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal, accountID int64) error {
+func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal, in RevokeInstanceSessionsInput) error {
+	accountID := in.AccountID
+
 	if err := requireInstanceAdmin(p); err != nil {
 		return err
 	}
@@ -46,26 +68,46 @@ func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal
 	return nil
 }
 
+type ListOrgMemberAccessSessionsInput struct {
+	OrgID     int64
+	AccountID int64
+	Page      Page
+}
+
 // ListOrgMemberAccessSessions lists a member's access sessions for the
 // organization to a caller holding org:write on it.
-func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Principal, orgID, accountID int64, page Page) (response.Paginated[database.OrgAccessSession], error) {
+func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Principal, in ListOrgMemberAccessSessionsInput) (pagination.Page[database.OrgAccessSession], error) {
+	orgID := in.OrgID
+	accountID := in.AccountID
+	page := in.Page
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return response.Paginated[database.OrgAccessSession]{}, err
+		return pagination.Page[database.OrgAccessSession]{}, err
 	}
 	member, err := s.store.IsOrgMember(ctx, orgID, accountID)
 	if err != nil {
-		return response.Paginated[database.OrgAccessSession]{}, err
+		return pagination.Page[database.OrgAccessSession]{}, err
 	}
 	if !member {
-		return response.Paginated[database.OrgAccessSession]{}, ErrNotFound
+		return pagination.Page[database.OrgAccessSession]{}, ErrNotFound
 	}
 	return s.store.ListOrgAccessSessionsPage(ctx, orgID, accountID, page.Page, page.PageSize)
+}
+
+type RevokeOrgMemberAccessSessionInput struct {
+	OrgID     int64
+	AccountID int64
+	SessionID string
 }
 
 // RevokeOrgMemberAccessSession revokes one of a member's access sessions for
 // the organization. It requires org:write; a session of another account or
 // organization is reported as not found.
-func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Principal, orgID, accountID int64, sessionID string) error {
+func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Principal, in RevokeOrgMemberAccessSessionInput) error {
+	orgID := in.OrgID
+	accountID := in.AccountID
+	sessionID := in.SessionID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}

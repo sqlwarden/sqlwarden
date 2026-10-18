@@ -16,9 +16,12 @@ func (app *application) getEffectivePermissions(w http.ResponseWriter, r *http.R
 	}
 	ids := contextGetPathIDs(r)
 
-	result, err := app.services.RBAC.EffectivePermissions(r.Context(), principal, ids.OrgID, rbac.ResourceRef{
-		Type: r.URL.Query().Get("resource_type"),
-		ID:   r.URL.Query().Get("resource_id"),
+	result, err := app.services.RBAC.EffectivePermissions(r.Context(), principal, rbac.EffectivePermissionsInput{
+		OrgID: ids.OrgID,
+		Ref: rbac.ResourceRef{
+			Type: r.URL.Query().Get("resource_type"),
+			ID:   r.URL.Query().Get("resource_id"),
+		},
 	})
 	var rejected *rbac.ResourceRejectedError
 	if errors.As(err, &rejected) {

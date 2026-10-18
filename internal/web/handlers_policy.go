@@ -53,7 +53,8 @@ func (app *application) listRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	roles, err := app.services.RBAC.ListRoles(r.Context(), principal, contextGetPathIDs(r).OrgID, rbac.ListRolesInput{
+	roles, err := app.services.RBAC.ListRoles(r.Context(), principal, rbac.ListRolesInput{
+		OrgID:    contextGetPathIDs(r).OrgID,
 		Scope:    r.URL.Query().Get("scope"),
 		Builtin:  r.URL.Query().Get("builtin"),
 		Name:     r.URL.Query().Get("name"),
@@ -89,7 +90,8 @@ func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	role, err := app.services.RBAC.CreateRole(r.Context(), principal, contextGetPathIDs(r).OrgID, rbac.CreateRoleInput{
+	role, err := app.services.RBAC.CreateRole(r.Context(), principal, rbac.CreateRoleInput{
+		OrgID:       contextGetPathIDs(r).OrgID,
 		Name:        input.Name,
 		Description: input.Description,
 		ScopeType:   input.ScopeType,
@@ -116,7 +118,7 @@ func (app *application) getRole(w http.ResponseWriter, r *http.Request) {
 		app.notFound(w, r)
 		return
 	}
-	role, err := app.services.RBAC.GetRole(r.Context(), principal, contextGetPathIDs(r).OrgID, roleID)
+	role, err := app.services.RBAC.GetRole(r.Context(), principal, rbac.GetRoleInput{OrgID: contextGetPathIDs(r).OrgID, RoleID: roleID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -150,7 +152,8 @@ func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	role, err := app.services.RBAC.UpdateRole(r.Context(), principal, contextGetPathIDs(r).OrgID, roleID, rbac.UpdateRoleInput{
+	role, err := app.services.RBAC.UpdateRole(r.Context(), principal, rbac.UpdateRoleInput{
+		OrgID: contextGetPathIDs(r).OrgID, RoleID: roleID,
 		Name:        input.Name,
 		Description: input.Description,
 		Permissions: input.Permissions,
@@ -179,7 +182,7 @@ func (app *application) deleteRole(w http.ResponseWriter, r *http.Request) {
 		app.notFound(w, r)
 		return
 	}
-	if err := app.services.RBAC.DeleteRole(r.Context(), principal, contextGetPathIDs(r).OrgID, roleID); err != nil {
+	if err := app.services.RBAC.DeleteRole(r.Context(), principal, rbac.DeleteRoleInput{OrgID: contextGetPathIDs(r).OrgID, RoleID: roleID}); err != nil {
 		app.rbacError(w, r, err)
 		return
 	}
@@ -226,7 +229,7 @@ func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := app.services.RBAC.ListPolicies(r.Context(), principal, contextGetPathIDs(r).OrgID, rbac.ListPoliciesParams{
+	result, err := app.services.RBAC.ListPolicies(r.Context(), principal, rbac.ListPoliciesInput{OrgID: contextGetPathIDs(r).OrgID, Params: rbac.ListPoliciesParams{
 		Search:      q.Search,
 		SubjectID:   subjectID,
 		SubjectType: strings.TrimSpace(r.URL.Query().Get("subject_type")),
@@ -235,7 +238,7 @@ func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) 
 		Order:       q.Order,
 		Page:        q.Page,
 		PageSize:    q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -255,7 +258,7 @@ func (app *application) getOrgPolicy(w http.ResponseWriter, r *http.Request) {
 		app.notFound(w, r)
 		return
 	}
-	item, err := app.services.RBAC.GetPolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, bindingID)
+	item, err := app.services.RBAC.GetPolicy(r.Context(), principal, rbac.GetPolicyInput{OrgID: contextGetPathIDs(r).OrgID, BindingID: bindingID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -281,7 +284,8 @@ func (app *application) grantOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	ids := contextGetPathIDs(r)
 
-	err := app.services.RBAC.GrantPolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, rbac.GrantPolicyInput{
+	err := app.services.RBAC.GrantPolicy(r.Context(), principal, rbac.GrantPolicyInput{
+		OrgID:       contextGetPathIDs(r).OrgID,
 		RoleID:      input.RoleID,
 		SubjectType: input.SubjectType,
 		SubjectID:   input.SubjectID,
@@ -309,7 +313,7 @@ func (app *application) revokeOrgPolicy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rb, revoked, err := app.services.RBAC.RevokePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, bindingID)
+	rb, revoked, err := app.services.RBAC.RevokePolicy(r.Context(), principal, rbac.RevokePolicyInput{OrgID: contextGetPathIDs(r).OrgID, BindingID: bindingID})
 	var refusal *rbac.RefusalError
 	if errors.As(err, &refusal) {
 		b := refusal.Binding
@@ -332,7 +336,7 @@ func (app *application) listPermissions(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	catalog, err := app.services.RBAC.ListPermissions(r.Context(), principal, contextGetPathIDs(r).OrgID)
+	catalog, err := app.services.RBAC.ListPermissions(r.Context(), principal, rbac.ListPermissionsInput{OrgID: contextGetPathIDs(r).OrgID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return

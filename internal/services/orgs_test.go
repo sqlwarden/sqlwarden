@@ -139,8 +139,8 @@ func TestOrgsUpdateMemberRoleReplacesBuiltinRole(t *testing.T) {
 	}
 	ids := builtinOrgRoleIDs(t, deps, org.ID)
 
-	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), org.ID, member.ID, access.BuiltinOrgAdminRole))
-	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), org.ID, member.ID, access.BuiltinOrgOwnerRole))
+	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgAdminRole}))
+	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgOwnerRole}))
 
 	for name, want := range map[string]bool{
 		access.BuiltinOrgAdminRole: false,
@@ -174,7 +174,7 @@ func TestOrgsRemoveMemberRevokesOrgSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, err := svc.Orgs.RemoveMember(ctx, accountPrincipal(owner.ID), org.ID, member.ID)
+	status, err := svc.Orgs.RemoveMember(ctx, accountPrincipal(owner.ID), orgs.RemoveMemberInput{OrgID: org.ID, AccountID: member.ID})
 	assert.Nil(t, err)
 	assert.Equal(t, status.Pending, false)
 

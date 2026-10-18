@@ -31,10 +31,17 @@ type CursorPage struct {
 	PageSize int
 }
 
+type StartCursorInput struct {
+	Ref access.ConnRef
+	CursorInput
+}
+
 // StartCursor runs a statement through a required cursor and returns its
 // first page. Runtime failures are wrapped in *RuntimeError and the returned
 // page still carries the effective page size.
-func (s *Service) StartCursor(ctx context.Context, p access.Principal, ref access.ConnRef, in CursorInput) (CursorPage, error) {
+func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartCursorInput) (CursorPage, error) {
+	ref := in.Ref
+
 	conn, ws, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
 		return CursorPage{}, err
@@ -84,11 +91,18 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, ref acces
 	return CursorPage{Result: out, PageSize: pageSize}, nil
 }
 
+type FetchCursorInput struct {
+	Ref access.ConnRef
+	FetchInput
+}
+
 // FetchCursor returns the next page of a cursor. The runtime binds a cursor
 // to the session that opened it, so the statement permission is not
 // re-checked: it was authorized when the cursor started. The session-use gate
 // still applies, so a principal whose access was revoked cannot keep paging.
-func (s *Service) FetchCursor(ctx context.Context, p access.Principal, ref access.ConnRef, in FetchInput) (CursorPage, error) {
+func (s *Service) FetchCursor(ctx context.Context, p access.Principal, in FetchCursorInput) (CursorPage, error) {
+	ref := in.Ref
+
 	_, ws, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
 		return CursorPage{}, err
@@ -117,9 +131,19 @@ func (s *Service) FetchCursor(ctx context.Context, p access.Principal, ref acces
 	return CursorPage{Result: out, PageSize: pageSize}, nil
 }
 
+type CloseCursorInput struct {
+	Ref       access.ConnRef
+	SessionID execution.SessionID
+	CursorID  execution.CursorID
+}
+
 // CloseCursor is idempotent: closing an unknown or foreign cursor succeeds
 // exactly like closing one's own.
-func (s *Service) CloseCursor(ctx context.Context, p access.Principal, ref access.ConnRef, sessionID execution.SessionID, cursorID execution.CursorID) error {
+func (s *Service) CloseCursor(ctx context.Context, p access.Principal, in CloseCursorInput) error {
+	ref := in.Ref
+	sessionID := in.SessionID
+	cursorID := in.CursorID
+
 	if _, _, err := s.deps.Requirer.ResolveConnection(ctx, p, ref); err != nil {
 		return err
 	}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -21,23 +21,28 @@ var workspaceResourceTypes = map[string]bool{"workspace": true, "environment": t
 // ListWorkspaceRolesInput filters and pages a workspace role list. Builtin is
 // the raw filter value: empty, "true", or "false".
 type ListWorkspaceRolesInput struct {
-	Builtin  string
-	Name     string
-	Search   string
-	Sort     string
-	Order    string
-	Page     int
-	PageSize int
+	OrgID       int64
+	WorkspaceID int64
+	Builtin     string
+	Name        string
+	Search      string
+	Sort        string
+	Order       string
+	Page        int
+	PageSize    int
 }
 
 // ListWorkspaceRoles returns a page of the roles defined in the workspace.
-func (s *Service) ListWorkspaceRoles(ctx context.Context, p access.Principal, orgID, workspaceID int64, in ListWorkspaceRolesInput) (response.Paginated[Role], error) {
+func (s *Service) ListWorkspaceRoles(ctx context.Context, p access.Principal, in ListWorkspaceRolesInput) (pagination.Page[Role], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
-		return response.Paginated[Role]{}, err
+		return pagination.Page[Role]{}, err
 	}
 	builtin, err := parseBuiltin(in.Builtin)
 	if err != nil {
-		return response.Paginated[Role]{}, err
+		return pagination.Page[Role]{}, err
 	}
 	return s.store.ListWorkspaceRolesPage(ctx, database.ListRolesParams{
 		OrgID:       orgID,
@@ -53,6 +58,8 @@ func (s *Service) ListWorkspaceRoles(ctx context.Context, p access.Principal, or
 }
 
 type CreateWorkspaceRoleInput struct {
+	OrgID       int64
+	WorkspaceID int64
 	Name        string
 	Description string
 	// ScopeType defaults to "workspace"; "environment" and "connection" are
@@ -63,7 +70,10 @@ type CreateWorkspaceRoleInput struct {
 
 // CreateWorkspaceRole creates a custom role owned by the workspace. The scope
 // and every permission are validated before anything is written.
-func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, orgID, workspaceID int64, in CreateWorkspaceRoleInput) (Role, error) {
+func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, in CreateWorkspaceRoleInput) (Role, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
@@ -107,18 +117,39 @@ func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, o
 	return role, nil
 }
 
+type GetWorkspaceRoleInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	RoleID      int64
+}
+
 // GetWorkspaceRole returns a role owned by the workspace. Organization roles
 // and roles of other workspaces are reported as ErrNotFound.
-func (s *Service) GetWorkspaceRole(ctx context.Context, p access.Principal, orgID, workspaceID, roleID int64) (Role, error) {
+func (s *Service) GetWorkspaceRole(ctx context.Context, p access.Principal, in GetWorkspaceRoleInput) (Role, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	roleID := in.RoleID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
 		return Role{}, err
 	}
 	return s.loadWorkspaceRole(ctx, orgID, workspaceID, roleID)
 }
 
+type UpdateWorkspaceRoleInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	RoleID      int64
+	UpdateRoleInput
+}
+
 // UpdateWorkspaceRole replaces the name, description, and permissions of a
 // custom role owned by the workspace. Builtin roles report ErrBuiltinRole.
-func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, orgID, workspaceID, roleID int64, in UpdateRoleInput) (Role, error) {
+func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, in UpdateWorkspaceRoleInput) (Role, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	roleID := in.RoleID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return Role{}, err
 	}
@@ -150,10 +181,20 @@ func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, o
 	return s.loadRole(ctx, orgID, roleID)
 }
 
+type DeleteWorkspaceRoleInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	RoleID      int64
+}
+
 // DeleteWorkspaceRole deletes an unbound custom role owned by the workspace.
 // Builtin roles report ErrBuiltinRole and bound roles an
 // access.RoleInUseError.
-func (s *Service) DeleteWorkspaceRole(ctx context.Context, p access.Principal, orgID, workspaceID, roleID int64) error {
+func (s *Service) DeleteWorkspaceRole(ctx context.Context, p access.Principal, in DeleteWorkspaceRoleInput) error {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	roleID := in.RoleID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return err
 	}
@@ -181,9 +222,17 @@ type WorkspacePermissionCatalog struct {
 	Permissions       []string                      `json:"permissions"`
 }
 
+type ListWorkspacePermissionsInput struct {
+	OrgID       int64
+	WorkspaceID int64
+}
+
 // ListWorkspacePermissions returns the workspace permission catalog to any
 // organization member.
-func (s *Service) ListWorkspacePermissions(ctx context.Context, p access.Principal, orgID, workspaceID int64) (WorkspacePermissionCatalog, error) {
+func (s *Service) ListWorkspacePermissions(ctx context.Context, p access.Principal, in ListWorkspacePermissionsInput) (WorkspacePermissionCatalog, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return WorkspacePermissionCatalog{}, err
 	}
@@ -193,21 +242,41 @@ func (s *Service) ListWorkspacePermissions(ctx context.Context, p access.Princip
 	}, nil
 }
 
+type ListWorkspacePoliciesInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Params      ListWorkspacePoliciesParams
+}
+
 // ListWorkspacePolicies returns a page of the bindings on the workspace and
 // the environments and connections inside it. params.OrgID and
 // params.WorkspaceID are set from the arguments.
-func (s *Service) ListWorkspacePolicies(ctx context.Context, p access.Principal, orgID, workspaceID int64, params ListWorkspacePoliciesParams) (response.Paginated[PolicyItem], error) {
+func (s *Service) ListWorkspacePolicies(ctx context.Context, p access.Principal, in ListWorkspacePoliciesInput) (pagination.Page[PolicyItem], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	params := in.Params
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
-		return response.Paginated[PolicyItem]{}, err
+		return pagination.Page[PolicyItem]{}, err
 	}
 	params.OrgID = orgID
 	params.WorkspaceID = workspaceID
 	return s.store.ListWorkspacePoliciesPage(ctx, params)
 }
 
+type GetWorkspacePolicyInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	BindingID   int64
+}
+
 // GetWorkspacePolicy returns a binding on the workspace or on a resource
 // inside it. Other bindings are reported as ErrNotFound.
-func (s *Service) GetWorkspacePolicy(ctx context.Context, p access.Principal, orgID, workspaceID, bindingID int64) (PolicyItem, error) {
+func (s *Service) GetWorkspacePolicy(ctx context.Context, p access.Principal, in GetWorkspacePolicyInput) (PolicyItem, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	bindingID := in.BindingID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
 		return PolicyItem{}, err
 	}
@@ -219,6 +288,8 @@ func (s *Service) GetWorkspacePolicy(ctx context.Context, p access.Principal, or
 }
 
 type GrantWorkspacePolicyInput struct {
+	OrgID       int64
+	WorkspaceID int64
 	RoleID      int64
 	SubjectType string
 	SubjectID   int64
@@ -233,7 +304,10 @@ type GrantWorkspacePolicyInput struct {
 // subject must belong to the organization (or be the workspace's members), the
 // resource must belong to the workspace, and the role's scope must match the
 // resource type. Granting an existing binding again succeeds without effect.
-func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, orgID, workspaceID int64, in GrantWorkspacePolicyInput) (int64, error) {
+func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, in GrantWorkspacePolicyInput) (int64, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return 0, err
 	}
@@ -304,10 +378,20 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 	return resourceID, nil
 }
 
+type RevokeWorkspacePolicyInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	BindingID   int64
+}
+
 // RevokeWorkspacePolicy removes a binding on the workspace or on a resource
 // inside it and returns it, closing the live sessions it may have allowed.
 // Other bindings are reported as ErrNotFound.
-func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal, orgID, workspaceID, bindingID int64) (Binding, revocation.Status, error) {
+func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal, in RevokeWorkspacePolicyInput) (Binding, revocation.Status, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	bindingID := in.BindingID
+
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return Binding{}, revocation.Status{}, err
 	}

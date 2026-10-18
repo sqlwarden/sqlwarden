@@ -24,9 +24,21 @@ type StatementError struct {
 func (e *StatementError) Error() string { return e.Err.Error() }
 func (e *StatementError) Unwrap() error { return e.Err }
 
+type GenerateStatementInput struct {
+	Ref       access.ConnRef
+	ID        execution.SessionID
+	Operation statement.Operation
+	Object    metadata.ObjectRef
+}
+
 // GenerateStatement renders a statement for one object, described from the
 // cache or the session.
-func (s *Service) GenerateStatement(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, operation statement.Operation, object metadata.ObjectRef) (string, error) {
+func (s *Service) GenerateStatement(ctx context.Context, p access.Principal, in GenerateStatementInput) (string, error) {
+	ref := in.Ref
+	id := in.ID
+	operation := in.Operation
+	object := in.Object
+
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return "", err

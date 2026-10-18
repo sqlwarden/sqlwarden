@@ -215,13 +215,13 @@ func schemaCalls(svc *Service, p access.Principal, ref access.ConnRef, id execut
 	ctx := context.Background()
 	out := map[string]error{}
 	_, out["tree"] = svc.SchemaTree(ctx, p, ref)
-	_, out["node"] = svc.SchemaNode(ctx, p, ref, id, "", "databases")
-	_, out["refresh"] = svc.RefreshSchema(ctx, p, ref, id, "")
-	_, out["objects"] = svc.SchemaObjects(ctx, p, ref, id, []metadata.ObjectRef{usersRef})
-	_, out["definition"] = svc.ObjectDefinition(ctx, p, ref, id, usersRef)
-	_, out["relationships"] = svc.SchemaRelationships(ctx, p, ref, id, mainScope)
-	_, out["statement"] = svc.GenerateStatement(ctx, p, ref, id, statement.OperationSelect, usersRef)
-	_, out["ddl"] = svc.ObjectDDL(ctx, p, ref, id, dropUsers())
+	_, out["node"] = svc.SchemaNode(ctx, p, SchemaNodeInput{Ref: ref, ID: id, Parent: "", Folder: "databases"})
+	_, out["refresh"] = svc.RefreshSchema(ctx, p, RefreshSchemaInput{Ref: ref, ID: id, Root: ""})
+	_, out["objects"] = svc.SchemaObjects(ctx, p, SchemaObjectsInput{Ref: ref, ID: id, Refs: []metadata.ObjectRef{usersRef}})
+	_, out["definition"] = svc.ObjectDefinition(ctx, p, ObjectDefinitionInput{Ref: ref, ID: id, Object: usersRef})
+	_, out["relationships"] = svc.SchemaRelationships(ctx, p, SchemaRelationshipsInput{Ref: ref, ID: id, Path: mainScope})
+	_, out["statement"] = svc.GenerateStatement(ctx, p, GenerateStatementInput{Ref: ref, ID: id, Operation: statement.OperationSelect, Object: usersRef})
+	_, out["ddl"] = svc.ObjectDDL(ctx, p, ObjectDDLInput{Ref: ref, ID: id, Input: dropUsers()})
 	return out
 }
 
@@ -278,26 +278,26 @@ func TestSchemaReadsWithForeignOrMissingSession(t *testing.T) {
 	h := newSchemaHarness(navigatorDriver)
 	foreign := execution.SessionID("b-session")
 
-	if _, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), foreign, "", "databases"); !errors.Is(err, ErrSchemaSessionExpired) {
+	if _, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: foreign, Parent: "", Folder: "databases"}); !errors.Is(err, ErrSchemaSessionExpired) {
 		t.Fatalf("node with foreign session err = %v, want ErrSchemaSessionExpired", err)
 	}
-	if _, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), "", "", "databases"); !errors.Is(err, ErrSchemaSessionRequired) {
+	if _, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: "", Parent: "", Folder: "databases"}); !errors.Is(err, ErrSchemaSessionRequired) {
 		t.Fatalf("node without session err = %v, want ErrSchemaSessionRequired", err)
 	}
-	if _, err := h.svc.RefreshSchema(ctx, principal(userA), connRef(), foreign, ""); !errors.Is(err, ErrSchemaSessionExpired) {
+	if _, err := h.svc.RefreshSchema(ctx, principal(userA), RefreshSchemaInput{Ref: connRef(), ID: foreign, Root: ""}); !errors.Is(err, ErrSchemaSessionExpired) {
 		t.Fatalf("refresh with foreign session err = %v, want ErrSchemaSessionExpired", err)
 	}
-	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), connRef(), foreign, usersRef); !errors.Is(err, ErrSchemaSessionExpired) {
+	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), ObjectDefinitionInput{Ref: connRef(), ID: foreign, Object: usersRef}); !errors.Is(err, ErrSchemaSessionExpired) {
 		t.Fatalf("definition with foreign session err = %v, want ErrSchemaSessionExpired", err)
 	}
-	if _, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), "", []metadata.ObjectRef{usersRef}); !errors.Is(err, ErrSchemaSessionRequired) {
+	if _, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: "", Refs: []metadata.ObjectRef{usersRef}}); !errors.Is(err, ErrSchemaSessionRequired) {
 		t.Fatalf("objects without session err = %v, want ErrSchemaSessionRequired", err)
 	}
 	var failure *execution.Failure
-	if _, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), foreign, dropUsers()); !errors.As(err, &failure) || failure.Code != execution.FailureSessionNotFound {
+	if _, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: foreign, Input: dropUsers()}); !errors.As(err, &failure) || failure.Code != execution.FailureSessionNotFound {
 		t.Fatalf("ddl with foreign session err = %v, want session not found failure", err)
 	}
-	if _, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), "", dropUsers()); !errors.Is(err, ErrSessionRequired) {
+	if _, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: "", Input: dropUsers()}); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("ddl without session err = %v, want ErrSessionRequired", err)
 	}
 	if h.runtime.metaCalls != 0 {
@@ -308,14 +308,14 @@ func TestSchemaReadsWithForeignOrMissingSession(t *testing.T) {
 func TestSchemaNodeServesFromSessionThenCache(t *testing.T) {
 	ctx := context.Background()
 	h := newSchemaHarness(navigatorDriver)
-	listing, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), ownerSID, "", "databases")
+	listing, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: ownerSID, Parent: "", Folder: "databases"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(listing.Items) != 1 || listing.Items[0].Name != "main" {
 		t.Fatalf("items = %+v, want main", listing.Items)
 	}
-	cached, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), "", "", "databases")
+	cached, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: "", Parent: "", Folder: "databases"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,15 +327,15 @@ func TestSchemaNodeServesFromSessionThenCache(t *testing.T) {
 func TestSchemaNodeRejections(t *testing.T) {
 	ctx := context.Background()
 	h := newSchemaHarness(navigatorDriver)
-	if _, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), ownerSID, "", ""); !errors.Is(err, ErrSchemaFolderRequired) {
+	if _, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: ownerSID, Parent: "", Folder: ""}); !errors.Is(err, ErrSchemaFolderRequired) {
 		t.Fatalf("missing folder err = %v", err)
 	}
-	if _, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), ownerSID, "", "nope"); !errors.Is(err, ErrSchemaUnknownFolder) {
+	if _, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: ownerSID, Parent: "", Folder: "nope"}); !errors.Is(err, ErrSchemaUnknownFolder) {
 		t.Fatalf("unknown folder err = %v", err)
 	}
 	h.runtime.loadErr = errors.New("catalog query failed")
 	var read *SchemaReadError
-	if _, err := h.svc.SchemaNode(ctx, principal(userA), connRef(), ownerSID, "", "databases"); !errors.As(err, &read) {
+	if _, err := h.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: ownerSID, Parent: "", Folder: "databases"}); !errors.As(err, &read) {
 		t.Fatalf("load failure err = %v, want SchemaReadError", err)
 	}
 
@@ -343,10 +343,10 @@ func TestSchemaNodeRejections(t *testing.T) {
 	if _, err := bare.svc.SchemaTree(ctx, principal(userA), connRef()); !errors.Is(err, ErrSchemaNavigatorUnsupported) {
 		t.Fatalf("tree err = %v, want ErrSchemaNavigatorUnsupported", err)
 	}
-	if _, err := bare.svc.SchemaNode(ctx, principal(userA), connRef(), ownerSID, "", ""); !errors.Is(err, ErrSchemaNavigatorUnsupported) {
+	if _, err := bare.svc.SchemaNode(ctx, principal(userA), SchemaNodeInput{Ref: connRef(), ID: ownerSID, Parent: "", Folder: ""}); !errors.Is(err, ErrSchemaNavigatorUnsupported) {
 		t.Fatalf("node err = %v, want ErrSchemaNavigatorUnsupported before folder validation", err)
 	}
-	if _, err := bare.svc.RefreshSchema(ctx, principal(userA), connRef(), ownerSID, ""); !errors.Is(err, ErrSchemaNavigatorUnsupported) {
+	if _, err := bare.svc.RefreshSchema(ctx, principal(userA), RefreshSchemaInput{Ref: connRef(), ID: ownerSID, Root: ""}); !errors.Is(err, ErrSchemaNavigatorUnsupported) {
 		t.Fatalf("refresh err = %v, want ErrSchemaNavigatorUnsupported", err)
 	}
 }
@@ -366,19 +366,19 @@ func TestSchemaCapabilityGates(t *testing.T) {
 	ctx := context.Background()
 	h := newSchemaHarness(navigatorDriver)
 	h.runtime.caps = execution.SessionCapabilities{}
-	if _, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), ownerSID, []metadata.ObjectRef{usersRef}); !errors.Is(err, execution.ErrSchemaUnsupported) {
+	if _, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: ownerSID, Refs: []metadata.ObjectRef{usersRef}}); !errors.Is(err, execution.ErrSchemaUnsupported) {
 		t.Fatalf("objects err = %v, want ErrSchemaUnsupported", err)
 	}
-	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), connRef(), ownerSID, usersRef); !errors.Is(err, execution.ErrDefinitionUnsupported) {
+	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), ObjectDefinitionInput{Ref: connRef(), ID: ownerSID, Object: usersRef}); !errors.Is(err, execution.ErrDefinitionUnsupported) {
 		t.Fatalf("definition err = %v, want ErrDefinitionUnsupported", err)
 	}
-	if _, err := h.svc.SchemaRelationships(ctx, principal(userA), connRef(), ownerSID, mainScope); !errors.Is(err, execution.ErrRelationshipsUnsupported) {
+	if _, err := h.svc.SchemaRelationships(ctx, principal(userA), SchemaRelationshipsInput{Ref: connRef(), ID: ownerSID, Path: mainScope}); !errors.Is(err, execution.ErrRelationshipsUnsupported) {
 		t.Fatalf("relationships err = %v, want ErrRelationshipsUnsupported", err)
 	}
-	if _, err := h.svc.GenerateStatement(ctx, principal(userA), connRef(), ownerSID, statement.OperationSelect, usersRef); !errors.Is(err, execution.ErrSchemaUnsupported) {
+	if _, err := h.svc.GenerateStatement(ctx, principal(userA), GenerateStatementInput{Ref: connRef(), ID: ownerSID, Operation: statement.OperationSelect, Object: usersRef}); !errors.Is(err, execution.ErrSchemaUnsupported) {
 		t.Fatalf("statement err = %v, want ErrSchemaUnsupported", err)
 	}
-	if _, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), ownerSID, dropUsers()); !errors.Is(err, execution.ErrDDLUnsupported) {
+	if _, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: ownerSID, Input: dropUsers()}); !errors.Is(err, execution.ErrDDLUnsupported) {
 		t.Fatalf("ddl err = %v, want ErrDDLUnsupported", err)
 	}
 	if h.runtime.metaCalls != 0 {
@@ -389,21 +389,21 @@ func TestSchemaCapabilityGates(t *testing.T) {
 func TestSchemaReadsReturnSessionMetadata(t *testing.T) {
 	ctx := context.Background()
 	h := newSchemaHarness(navigatorDriver)
-	objects, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), ownerSID, []metadata.ObjectRef{usersRef})
+	objects, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: ownerSID, Refs: []metadata.ObjectRef{usersRef}})
 	if err != nil || len(objects) != 1 || objects[0].Ref != usersRef {
 		t.Fatalf("objects = %+v, err = %v", objects, err)
 	}
-	descriptor, err := h.svc.ObjectDefinition(ctx, principal(userA), connRef(), ownerSID, usersRef)
+	descriptor, err := h.svc.ObjectDefinition(ctx, principal(userA), ObjectDefinitionInput{Ref: connRef(), ID: ownerSID, Object: usersRef})
 	if err != nil || descriptor == nil || descriptor.Title != "users" {
 		t.Fatalf("descriptor = %+v, err = %v", descriptor, err)
 	}
-	graph, err := h.svc.SchemaRelationships(ctx, principal(userA), connRef(), ownerSID, mainScope)
+	graph, err := h.svc.SchemaRelationships(ctx, principal(userA), SchemaRelationshipsInput{Ref: connRef(), ID: ownerSID, Path: mainScope})
 	if err != nil || graph == nil || graph.Scope != mainScope {
 		t.Fatalf("graph = %+v, err = %v", graph, err)
 	}
 	h.runtime.loadErr = errors.New("definition query failed")
 	var read *SchemaReadError
-	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), connRef(), ownerSID, usersRef); !errors.As(err, &read) {
+	if _, err := h.svc.ObjectDefinition(ctx, principal(userA), ObjectDefinitionInput{Ref: connRef(), ID: ownerSID, Object: usersRef}); !errors.As(err, &read) {
 		t.Fatalf("definition failure err = %v, want SchemaReadError", err)
 	}
 }
@@ -411,26 +411,26 @@ func TestSchemaReadsReturnSessionMetadata(t *testing.T) {
 func TestGenerateStatement(t *testing.T) {
 	ctx := context.Background()
 	h := newSchemaHarness(navigatorDriver)
-	sql, err := h.svc.GenerateStatement(ctx, principal(dqlUser), connRef(), h.addSession(dqlUser), statement.OperationSelect, usersRef)
+	sql, err := h.svc.GenerateStatement(ctx, principal(dqlUser), GenerateStatementInput{Ref: connRef(), ID: h.addSession(dqlUser), Operation: statement.OperationSelect, Object: usersRef})
 	if err != nil || sql != "SELECT * FROM users" {
 		t.Fatalf("sql = %q, err = %v", sql, err)
 	}
-	if _, err := h.svc.GenerateStatement(ctx, principal(userA), connRef(), ownerSID, statement.OperationDelete, usersRef); !errors.Is(err, ErrStatementUnsupported) {
+	if _, err := h.svc.GenerateStatement(ctx, principal(userA), GenerateStatementInput{Ref: connRef(), ID: ownerSID, Operation: statement.OperationDelete, Object: usersRef}); !errors.Is(err, ErrStatementUnsupported) {
 		t.Fatalf("unsupported operation err = %v", err)
 	}
 	missing := metadata.ObjectRef{Scope: mainScope, Kind: "table", Name: "missing"}
-	if _, err := h.svc.GenerateStatement(ctx, principal(userA), connRef(), ownerSID, statement.OperationSelect, missing); !errors.Is(err, ErrSchemaObjectNotFound) {
+	if _, err := h.svc.GenerateStatement(ctx, principal(userA), GenerateStatementInput{Ref: connRef(), ID: ownerSID, Operation: statement.OperationSelect, Object: missing}); !errors.Is(err, ErrSchemaObjectNotFound) {
 		t.Fatalf("missing object err = %v", err)
 	}
 	broken := metadata.ObjectRef{Scope: mainScope, Kind: "table", Name: "broken"}
 	h.runtime.objects = append(h.runtime.objects, metadata.Object{Ref: broken})
 	var generate *StatementError
-	if _, err := h.svc.GenerateStatement(ctx, principal(userA), connRef(), ownerSID, statement.OperationSelect, broken); !errors.As(err, &generate) {
+	if _, err := h.svc.GenerateStatement(ctx, principal(userA), GenerateStatementInput{Ref: connRef(), ID: ownerSID, Operation: statement.OperationSelect, Object: broken}); !errors.As(err, &generate) {
 		t.Fatalf("generator failure err = %v, want StatementError", err)
 	}
 
 	bare := newSchemaHarness(bareDriver)
-	if _, err := bare.svc.GenerateStatement(ctx, principal(userA), connRef(), ownerSID, statement.OperationSelect, usersRef); !errors.Is(err, ErrStatementsUnsupported) {
+	if _, err := bare.svc.GenerateStatement(ctx, principal(userA), GenerateStatementInput{Ref: connRef(), ID: ownerSID, Operation: statement.OperationSelect, Object: usersRef}); !errors.Is(err, ErrStatementsUnsupported) {
 		t.Fatalf("bare driver err = %v, want ErrStatementsUnsupported", err)
 	}
 }
@@ -440,7 +440,7 @@ func TestObjectDDL(t *testing.T) {
 
 	t.Run("applies and refreshes", func(t *testing.T) {
 		h := newSchemaHarness(navigatorDriver)
-		result, err := h.svc.ObjectDDL(ctx, principal(ddlUser), connRef(), h.addSession(ddlUser), dropUsers())
+		result, err := h.svc.ObjectDDL(ctx, principal(ddlUser), ObjectDDLInput{Ref: connRef(), ID: h.addSession(ddlUser), Input: dropUsers()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -452,21 +452,21 @@ func TestObjectDDL(t *testing.T) {
 	t.Run("refresh without navigator session marks stale", func(t *testing.T) {
 		h := newSchemaHarness(navigatorDriver)
 		refs := []metadata.ObjectRef{usersRef}
-		if _, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), ownerSID, refs); err != nil {
+		if _, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: ownerSID, Refs: refs}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), "", refs); err != nil {
+		if _, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: "", Refs: refs}); err != nil {
 			t.Fatalf("cached object read err = %v, want the object served from cache", err)
 		}
 		h.runtime.caps.Schema = nil
-		result, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), ownerSID, dropUsers())
+		result, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: ownerSID, Input: dropUsers()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !result.RefreshFailed || len(h.runtime.applied) != 1 {
 			t.Fatalf("result = %+v, want applied with a failed refresh", result)
 		}
-		if _, err := h.svc.SchemaObjects(ctx, principal(userA), connRef(), "", refs); !errors.Is(err, ErrSchemaSessionRequired) {
+		if _, err := h.svc.SchemaObjects(ctx, principal(userA), SchemaObjectsInput{Ref: connRef(), ID: "", Refs: refs}); !errors.Is(err, ErrSchemaSessionRequired) {
 			t.Fatalf("object read after failed refresh err = %v, want the cached object invalidated", err)
 		}
 	})
@@ -474,7 +474,7 @@ func TestObjectDDL(t *testing.T) {
 	t.Run("rejected by the spec", func(t *testing.T) {
 		h := newSchemaHarness(navigatorDriver)
 		var edit *SchemaEditError
-		_, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), ownerSID, ddl.Request{Operation: ddl.OperationCreateTable})
+		_, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: ownerSID, Input: ddl.Request{Operation: ddl.OperationCreateTable}})
 		if !errors.As(err, &edit) || edit.Code != SchemaEditInvalid || len(h.runtime.applied) != 0 {
 			t.Fatalf("err = %v, want invalid schema edit before applying", err)
 		}
@@ -492,13 +492,13 @@ func TestObjectDDL(t *testing.T) {
 			h := newSchemaHarness(navigatorDriver)
 			h.runtime.applyErr = c.err
 			var edit *SchemaEditError
-			if _, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), ownerSID, dropUsers()); !errors.As(err, &edit) || edit.Code != c.code {
+			if _, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: ownerSID, Input: dropUsers()}); !errors.As(err, &edit) || edit.Code != c.code {
 				t.Fatalf("err = %v, want schema edit error %s", err, c.code)
 			}
 		}
 		h := newSchemaHarness(navigatorDriver)
 		h.runtime.applyErr = execution.ErrDDLUnsupported
-		if _, err := h.svc.ObjectDDL(ctx, principal(userA), connRef(), ownerSID, dropUsers()); !errors.Is(err, execution.ErrDDLUnsupported) {
+		if _, err := h.svc.ObjectDDL(ctx, principal(userA), ObjectDDLInput{Ref: connRef(), ID: ownerSID, Input: dropUsers()}); !errors.Is(err, execution.ErrDDLUnsupported) {
 			t.Fatalf("err = %v, want ErrDDLUnsupported", err)
 		}
 	})

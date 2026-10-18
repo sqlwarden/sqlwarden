@@ -25,14 +25,14 @@ func (app *application) listEnvironments(w http.ResponseWriter, r *http.Request)
 	}
 
 	ids := contextGetPathIDs(r)
-	result, err := app.services.Catalog.ListEnvironments(r.Context(), principal, ids.OrgID, ids.WorkspaceID, catalog.ListQuery{
+	result, err := app.services.Catalog.ListEnvironments(r.Context(), principal, catalog.ListEnvironmentsInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Query: catalog.ListQuery{
 		Search:   q.Search,
 		Name:     strings.TrimSpace(r.URL.Query().Get("name")),
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -57,7 +57,7 @@ func (app *application) createEnvironment(w http.ResponseWriter, r *http.Request
 	}
 
 	ids := contextGetPathIDs(r)
-	env, err := app.services.Catalog.CreateEnvironment(r.Context(), principal, ids.OrgID, ids.WorkspaceID, catalog.EnvironmentInput{Name: input.Name, Description: input.Description})
+	env, err := app.services.Catalog.CreateEnvironment(r.Context(), principal, catalog.CreateEnvironmentInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, EnvironmentInput: catalog.EnvironmentInput{Name: input.Name, Description: input.Description}})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -75,7 +75,7 @@ func (app *application) getEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	env, err := app.services.Catalog.GetEnvironment(r.Context(), principal, ids.OrgID, ids.WorkspaceID, ids.EnvironmentID)
+	env, err := app.services.Catalog.GetEnvironment(r.Context(), principal, catalog.GetEnvironmentInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, EnvironmentID: ids.EnvironmentID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
@@ -101,10 +101,13 @@ func (app *application) updateEnvironment(w http.ResponseWriter, r *http.Request
 	}
 
 	ids := contextGetPathIDs(r)
-	err := app.services.Catalog.UpdateEnvironment(r.Context(), principal, ids.OrgID, ids.WorkspaceID, ids.EnvironmentID, catalog.UpdateEnvironmentInput{
-		Name:        input.Name,
-		Description: input.Description,
-		WorkspaceID: input.WorkspaceID,
+	err := app.services.Catalog.UpdateEnvironment(r.Context(), principal, catalog.UpdateEnvironmentInput{
+		OrgID:            ids.OrgID,
+		ScopeWorkspaceID: ids.WorkspaceID,
+		EnvironmentID:    ids.EnvironmentID,
+		Name:             input.Name,
+		Description:      input.Description,
+		WorkspaceID:      input.WorkspaceID,
 	})
 	if err != nil {
 		app.catalogError(w, r, err)
@@ -121,7 +124,7 @@ func (app *application) deleteEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ids := contextGetPathIDs(r)
-	affected, err := app.services.Catalog.DeleteEnvironment(r.Context(), principal, ids.OrgID, ids.WorkspaceID, ids.EnvironmentID)
+	affected, err := app.services.Catalog.DeleteEnvironment(r.Context(), principal, catalog.DeleteEnvironmentInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, EnvironmentID: ids.EnvironmentID})
 	if err != nil {
 		app.catalogError(w, r, err)
 		return

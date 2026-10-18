@@ -13,7 +13,15 @@ import (
 
 const actionConnectionSecretRevealed = "connection.secret_revealed"
 
-func (s *Service) RevealSecret(ctx context.Context, p access.Principal, ref ConnRef, name credentials.SecretName) (string, error) {
+type RevealSecretInput struct {
+	Ref  ConnRef
+	Name credentials.SecretName
+}
+
+func (s *Service) RevealSecret(ctx context.Context, p access.Principal, in RevealSecretInput) (string, error) {
+	ref := in.Ref
+	name := in.Name
+
 	if s.deps.Audit == nil {
 		return "", errors.New("catalog: audit writer is not configured")
 	}
@@ -75,8 +83,16 @@ func (s *Service) emitSecretRevealedAudit(ctx context.Context, p access.Principa
 	})
 }
 
+type RevealableInput struct {
+	Ref  ConnRef
+	Name credentials.SecretName
+}
+
 // Revealable evaluates every reveal gate except opening the secret value.
-func (s *Service) Revealable(ctx context.Context, p access.Principal, ref ConnRef, name credentials.SecretName) (bool, error) {
+func (s *Service) Revealable(ctx context.Context, p access.Principal, in RevealableInput) (bool, error) {
+	ref := in.Ref
+	name := in.Name
+
 	_, ws, err := s.loadConnection(ctx, p, ref, access.PermConnRead)
 	if err != nil {
 		return false, err

@@ -26,14 +26,14 @@ func (app *application) listTeams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	teams, err := app.services.Orgs.ListTeams(r.Context(), principal, contextGetPathIDs(r).OrgID, orgs.ListTeamsParams{
+	teams, err := app.services.Orgs.ListTeams(r.Context(), principal, orgs.ListTeamsInput{OrgID: contextGetPathIDs(r).OrgID, Params: orgs.ListTeamsParams{
 		Search:   q.Search,
 		Slug:     strings.TrimSpace(r.URL.Query().Get("slug")),
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -58,7 +58,7 @@ func (app *application) createTeam(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.CreateTeam(r.Context(), principal, contextGetPathIDs(r).OrgID, orgs.CreateTeamInput{Slug: input.Slug, Name: input.Name})
+	team, err := app.services.Orgs.CreateTeam(r.Context(), principal, orgs.CreateTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: input.Slug, Name: input.Name})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -74,7 +74,7 @@ func (app *application) getTeam(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	team, err := app.services.Orgs.GetTeam(r.Context(), principal, contextGetPathIDs(r).OrgID, chi.URLParam(r, "team_slug"))
+	team, err := app.services.Orgs.GetTeam(r.Context(), principal, orgs.GetTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug")})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -100,10 +100,12 @@ func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.UpdateTeam(r.Context(), principal, contextGetPathIDs(r).OrgID, chi.URLParam(r, "team_slug"), orgs.UpdateTeamInput{
-		Name:  input.Name,
-		Slug:  input.Slug,
-		OrgID: input.OrgID,
+	team, err := app.services.Orgs.UpdateTeam(r.Context(), principal, orgs.UpdateTeamInput{
+		OrganizationID: contextGetPathIDs(r).OrgID,
+		TeamSlug:       chi.URLParam(r, "team_slug"),
+		Name:           input.Name,
+		Slug:           input.Slug,
+		OrgID:          input.OrgID,
 	})
 	if err != nil {
 		app.orgError(w, r, err, "")
@@ -119,7 +121,7 @@ func (app *application) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.DeleteTeam(r.Context(), principal, contextGetPathIDs(r).OrgID, chi.URLParam(r, "team_slug"))
+	team, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug")})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -148,7 +150,7 @@ func (app *application) listTeamMembers(w http.ResponseWriter, r *http.Request) 
 	}
 	if len(errs) != 0 {
 		// An unknown team answers 404 before the query is validated.
-		if _, err := app.services.Orgs.GetTeam(r.Context(), principal, orgID, slug); err != nil {
+		if _, err := app.services.Orgs.GetTeam(r.Context(), principal, orgs.GetTeamInput{OrgID: orgID, Slug: slug}); err != nil {
 			app.orgError(w, r, err, "")
 			return
 		}
@@ -156,12 +158,12 @@ func (app *application) listTeamMembers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	members, err := app.services.Orgs.ListTeamMembers(r.Context(), principal, orgID, slug, orgs.ListTeamMembersParams{
+	members, err := app.services.Orgs.ListTeamMembers(r.Context(), principal, orgs.ListTeamMembersInput{OrgID: orgID, Slug: slug, Params: orgs.ListTeamMembersParams{
 		Sort:     q.Sort,
 		Order:    q.Order,
 		Page:     q.Page,
 		PageSize: q.PageSize,
-	})
+	}})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -185,7 +187,7 @@ func (app *application) addTeamMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.AddTeamMember(r.Context(), principal, contextGetPathIDs(r).OrgID, chi.URLParam(r, "team_slug"), input.AccountID)
+	team, err := app.services.Orgs.AddTeamMember(r.Context(), principal, orgs.AddTeamMemberInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug"), AccountID: input.AccountID})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -207,7 +209,7 @@ func (app *application) removeTeamMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, contextGetPathIDs(r).OrgID, slug, accountID)
+	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, orgs.RemoveTeamMemberInput{OrgID: contextGetPathIDs(r).OrgID, Slug: slug, AccountID: accountID})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return

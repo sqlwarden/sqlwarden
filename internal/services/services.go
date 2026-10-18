@@ -208,6 +208,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Sealer:          deps.SecretSealer,
 		FileStorageMode: deps.Config.Files.StorageMode,
 		Invalidator:     deps.Invalidator,
+		Audit:           deps.Audit,
 		Logger:          deps.Logger,
 	})
 	identityDeps := identity.Deps{
@@ -225,19 +226,21 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		identityDeps.Cache = deps.Enforcer
 	}
 	s.Identity = identity.New(identityDeps)
-	s.Jobs = jobs.NewService(jobStore, requirer)
+	s.Jobs = jobs.New(jobs.Deps{Store: jobStore, Requirer: requirer, Logger: deps.Logger})
 
-	s.Files = files.NewService(files.Deps{
+	s.Files = files.New(files.Deps{
 		DB:        deps.DB,
 		Stores:    deps.FileStores,
 		Requirer:  requirer,
 		Revisions: fileRevisions{settings: s.Settings},
 		Audit:     deps.Audit,
 		Logger:    deps.Logger,
-	}, files.Config{
-		StorageMode:            deps.Config.Files.StorageMode,
-		ActiveStorageBackendID: deps.Config.Files.ActiveStorageBackend,
-	}, &sync.Map{})
+		Config: files.Config{
+			StorageMode:            deps.Config.Files.StorageMode,
+			ActiveStorageBackendID: deps.Config.Files.ActiveStorageBackend,
+		},
+		Locks: &sync.Map{},
+	})
 
 	infra.Navigator = schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator))
 	s.Query = query.New(query.Deps{
@@ -314,6 +317,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Connections: credentials.NewRotator(deps.DB, deps.Keyring, engine.ConnectionSpecFor),
 		SMTP:        smtpRotation{settings: s.Settings, keys: deps.Keyring},
 		Files:       files.NewContentRotator(deps.DB, deps.FileStores, deps.Keyring),
+		Audit:       deps.Audit,
 		Logger:      deps.Logger,
 	})
 	return s, infra, nil

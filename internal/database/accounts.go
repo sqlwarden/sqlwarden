@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -86,7 +86,7 @@ func (db *DB) GetAccountByEmail(ctx context.Context, email string) (Account, boo
 	return account, true, nil
 }
 
-func (db *DB) ListAccountsPage(ctx context.Context, params ListAccountsParams) (response.Paginated[Account], error) {
+func (db *DB) ListAccountsPage(ctx context.Context, params ListAccountsParams) (pagination.Page[Account], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
@@ -109,9 +109,9 @@ NOT EXISTS (
 	direction := sqlSortDirection(params.Order)
 	err := query.OrderExpr(fmt.Sprintf("%s %s, id %s", accountSortColumn(params.Sort), direction, direction)).Scan(ctx)
 	if err != nil {
-		return response.Paginated[Account]{}, err
+		return pagination.Page[Account]{}, err
 	}
-	return response.PaginateItems(accounts, params.Page, params.PageSize), nil
+	return pagination.PaginateItems(accounts, params.Page, params.PageSize), nil
 }
 
 func (db *DB) UpdateAccountPassword(ctx context.Context, id int64, hashedPassword string) error {

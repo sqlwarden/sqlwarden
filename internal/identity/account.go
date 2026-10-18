@@ -6,8 +6,8 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/validator"
 )
 
@@ -100,9 +100,9 @@ type ListOrgsInput struct {
 }
 
 // Orgs lists the organizations the calling account belongs to.
-func (s *Service) Orgs(ctx context.Context, p access.Principal, in ListOrgsInput) (response.Paginated[database.AccountOrganizationListItem], error) {
+func (s *Service) Orgs(ctx context.Context, p access.Principal, in ListOrgsInput) (pagination.Page[database.AccountOrganizationListItem], error) {
 	if err := requireAccount(p); err != nil {
-		return response.Paginated[database.AccountOrganizationListItem]{}, err
+		return pagination.Page[database.AccountOrganizationListItem]{}, err
 	}
 	return s.store.ListAccountOrgsPage(ctx, database.ListAccountOrgsParams{
 		AccountID: p.Subject.ID,
@@ -142,16 +142,22 @@ func (s *Service) CurrentSession(ctx context.Context, p access.Principal) (Curre
 }
 
 // ListOwnSessions lists the calling account's auth sessions.
-func (s *Service) ListOwnSessions(ctx context.Context, p access.Principal, page Page) (response.Paginated[database.AuthSession], error) {
+func (s *Service) ListOwnSessions(ctx context.Context, p access.Principal, page Page) (pagination.Page[database.AuthSession], error) {
 	if err := requireAccount(p); err != nil {
-		return response.Paginated[database.AuthSession]{}, err
+		return pagination.Page[database.AuthSession]{}, err
 	}
 	return s.listSessions(ctx, p.Subject.ID, page)
 }
 
+type RevokeOwnSessionInput struct {
+	SessionID string
+}
+
 // RevokeOwnSession revokes one of the calling account's auth sessions. A
 // session of another account is reported as not found.
-func (s *Service) RevokeOwnSession(ctx context.Context, p access.Principal, sessionID string) error {
+func (s *Service) RevokeOwnSession(ctx context.Context, p access.Principal, in RevokeOwnSessionInput) error {
+	sessionID := in.SessionID
+
 	if err := requireAccount(p); err != nil {
 		return err
 	}
@@ -182,7 +188,7 @@ func (s *Service) loadAccount(ctx context.Context, id int64) (database.Account, 
 	return account, nil
 }
 
-func (s *Service) listSessions(ctx context.Context, accountID int64, page Page) (response.Paginated[database.AuthSession], error) {
+func (s *Service) listSessions(ctx context.Context, accountID int64, page Page) (pagination.Page[database.AuthSession], error) {
 	return s.store.ListAuthSessionsPage(ctx, database.ListAuthSessionsParams{
 		AccountID: accountID,
 		Page:      page.Page,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
+	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/credentials"
 )
 
@@ -118,5 +119,73 @@ func TestRotateStopsAtFailingStage(t *testing.T) {
 				t.Fatalf("partial report lost counts: %+v", report)
 			}
 		})
+	}
+}
+
+type recordingAudit struct {
+	events []audit.Event
+	err    error
+}
+
+func (r *recordingAudit) Write(_ context.Context, event audit.Event) error {
+	r.events = append(r.events, event)
+	return r.err
+}
+
+func TestRotateEmitsOneAuditEventWithReportCounts(t *testing.T) {
+	f := &fakeStages{
+		conn:  credentials.RotationReport{Split: 1, Reencrypted: 2, Skipped: 3},
+		files: [2]int{4, 5},
+		smtp:  [2]bool{true, true},
+	}
+	recorder := &recordingAudit{}
+	svc := New(Deps{Connections: f, SMTP: f, Files: f, Audit: recorder})
+	admin := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: 1}, InstanceAdmin: true}
+	if _, err := svc.Rotate(context.Background(), admin, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.events) != 1 {
+		t.Fatalf("audit events = %+v, want 1", recorder.events)
+	}
+	event := recorder.events[0]
+	want := map[string]string{
+		"connections_split": "1", "connection_secrets_rotated": "2", "connection_secrets_skipped": "3",
+		"file_contents_scanned": "4", "file_contents_rotated": "5",
+		"smtp_passwords_scanned": "1", "smtp_passwords_rotated": "1",
+	}
+	if event.Action != ActionKeysRotated || event.Outcome != audit.OutcomeSuccess || event.Actor.SubjectID == nil || *event.Actor.SubjectID != 1 || len(event.Metadata) != len(want) {
+		t.Fatalf("event = %+v", event)
+	}
+	for key, value := range want {
+		if event.Metadata[key] != value {
+			t.Fatalf("metadata[%s] = %q, want %q", key, event.Metadata[key], value)
+		}
+	}
+}
+
+func TestRotateAuditsPartialFailureAndSkipsDenied(t *testing.T) {
+	boom := errors.New("boom")
+	f := &fakeStages{err: map[string]error{"files": boom}, conn: credentials.RotationReport{Reencrypted: 2}}
+	recorder := &recordingAudit{}
+	svc := New(Deps{Connections: f, SMTP: f, Files: f, Audit: recorder})
+	if _, err := svc.Rotate(context.Background(), OperatorPrincipal(), Options{}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(recorder.events) != 1 || recorder.events[0].Outcome != audit.OutcomeFailure || recorder.events[0].Metadata["connection_secrets_rotated"] != "2" {
+		t.Fatalf("events = %+v", recorder.events)
+	}
+	if _, err := svc.Rotate(context.Background(), access.Principal{}, Options{}); !errors.Is(err, access.ErrForbidden) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(recorder.events) != 1 {
+		t.Fatalf("denied run was audited: %+v", recorder.events)
+	}
+}
+
+func TestRotateSucceedsWhenAuditFails(t *testing.T) {
+	f := &fakeStages{}
+	svc := New(Deps{Connections: f, SMTP: f, Files: f, Audit: &recordingAudit{err: errors.New("audit down")}})
+	if _, err := svc.Rotate(context.Background(), OperatorPrincipal(), Options{}); err != nil {
+		t.Fatalf("Rotate: %v", err)
 	}
 }

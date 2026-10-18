@@ -96,47 +96,47 @@ func (memoryDirectory) GetConnection(context.Context, int64) (access.Connection,
 // so a failure can only come from authorization.
 var serviceCalls = map[string]func(context.Context, *Service, access.Principal, Scope) error{
 	"List": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.List(ctx, p, sc, nil)
+		_, err := s.List(ctx, p, ListInput{Scope: sc})
 		return err
 	},
 	"Browser": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Browser(ctx, p, sc, nil)
+		_, err := s.Browser(ctx, p, BrowserInput{Scope: sc})
 		return err
 	},
 	"Recent": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Recent(ctx, p, sc, 5)
+		_, err := s.Recent(ctx, p, RecentInput{Scope: sc, Limit: 5})
 		return err
 	},
 	"Create": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Create(ctx, p, sc, CreateInput{Name: "a.sql"})
+		_, err := s.Create(ctx, p, CreateInput{Scope: sc, Name: "a.sql"})
 		return err
 	},
 	"Get": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Get(ctx, p, sc, 1)
+		_, err := s.Get(ctx, p, GetInput{Scope: sc, FileID: 1})
 		return err
 	},
 	"Update": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
 		name := "b.sql"
-		_, err := s.Update(ctx, p, sc, 1, UpdateInput{Name: &name})
+		_, err := s.Update(ctx, p, UpdateInput{Scope: sc, FileID: 1, Name: &name})
 		return err
 	},
 	"Duplicate": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Duplicate(ctx, p, sc, 1, DuplicateInput{Name: "c.sql"})
+		_, err := s.Duplicate(ctx, p, DuplicateInput{Scope: sc, FileID: 1, Name: "c.sql"})
 		return err
 	},
 	"Delete": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		return s.Delete(ctx, p, sc, 1)
+		return s.Delete(ctx, p, DeleteInput{Scope: sc, FileID: 1})
 	},
 	"ReadContent": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.ReadContent(ctx, p, sc, 1)
+		_, err := s.ReadContent(ctx, p, ReadContentInput{Scope: sc, FileID: 1})
 		return err
 	},
 	"WriteContent": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.WriteContent(ctx, p, sc, 1, "", strings.NewReader("x"))
+		_, err := s.WriteContent(ctx, p, WriteContentInput{Scope: sc, FileID: 1, Content: strings.NewReader("x")})
 		return err
 	},
 	"Search": func(ctx context.Context, s *Service, p access.Principal, sc Scope) error {
-		_, err := s.Search(ctx, p, sc, SearchInput{Query: "select"})
+		_, err := s.Search(ctx, p, SearchInput{Scope: sc, Query: "select"})
 		return err
 	},
 }
@@ -203,7 +203,7 @@ func TestServiceAuthorizesBeforeTouchingStore(t *testing.T) {
 				t.Run(storageMode+"/"+tt.name+"/"+name, func(t *testing.T) {
 					// A nil database panics on first use, which proves the store
 					// was never reached.
-					service := NewService(Deps{Requirer: tt.requirer}, Config{StorageMode: storageMode}, nil)
+					service := New(Deps{Requirer: tt.requirer, Config: Config{StorageMode: storageMode}})
 					defer func() {
 						if recovered := recover(); recovered != nil {
 							t.Fatalf("store touched before authorization: %v", recovered)
@@ -226,11 +226,11 @@ func TestDeleteEmitsAuditAndFailsOpen(t *testing.T) {
 			return auditErr
 		})
 		principal, scope := f.as(f.member), f.privateTree()
-		file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "gone.sql"})
+		file, err := f.service.Create(f.ctx, principal, scopedCreateInput(scope, CreateInput{Name: "gone.sql"}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.service.Delete(f.ctx, principal, scope, file.ID); err != nil {
+		if err := f.service.Delete(f.ctx, principal, DeleteInput{Scope: scope, FileID: file.ID}); err != nil {
 			t.Fatalf("delete with audit error %v: %v", auditErr, err)
 		}
 		if len(events) != 1 || events[0].Action != "file.deleted" || events[0].Resource != "workspace_file" || events[0].Actor.SubjectID == nil || *events[0].Actor.SubjectID != f.member.ID {

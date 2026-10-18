@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -20,9 +20,9 @@ type Store interface {
 	DeleteSchemaCache(ctx context.Context, connID int64) error
 
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)
-	ListOrgMembersPage(ctx context.Context, params database.ListOrgMembersParams) (response.Paginated[database.OrgMemberListItem], error)
+	ListOrgMembersPage(ctx context.Context, params database.ListOrgMembersParams) (pagination.Page[database.OrgMemberListItem], error)
 	GetOrgMember(ctx context.Context, orgID, accountID int64) (database.OrgMemberListItem, bool, error)
-	ListAccountTeamsPage(ctx context.Context, params database.ListTeamsParams, accountID int64) (response.Paginated[database.Team], error)
+	ListAccountTeamsPage(ctx context.Context, params database.ListTeamsParams, accountID int64) (pagination.Page[database.Team], error)
 	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error
 
 	ListOrgRoles(ctx context.Context, orgID int64) ([]database.Role, error)
@@ -36,13 +36,13 @@ type Store interface {
 // TeamStore is the team metadata the service reads and writes. Teams are
 // always addressed within an organization.
 type TeamStore interface {
-	ListTeamsPage(ctx context.Context, params database.ListTeamsParams) (response.Paginated[database.Team], error)
+	ListTeamsPage(ctx context.Context, params database.ListTeamsParams) (pagination.Page[database.Team], error)
 	InsertTeam(ctx context.Context, orgID int64, slug, name string) (database.Team, error)
 	GetTeam(ctx context.Context, orgID int64, slug string) (database.Team, bool, error)
 	UpdateTeam(ctx context.Context, id, orgID int64, name string) error
 	// DeleteTeam removes the team and every role binding granted to it.
 	DeleteTeam(ctx context.Context, id, orgID int64) error
-	ListTeamMembersPage(ctx context.Context, params database.ListTeamMembersParams) (response.Paginated[database.TeamMemberListItem], error)
+	ListTeamMembersPage(ctx context.Context, params database.ListTeamMembersParams) (pagination.Page[database.TeamMemberListItem], error)
 	AddTeamMember(ctx context.Context, teamID, accountID int64) error
 	RemoveTeamMember(ctx context.Context, teamID, accountID int64) error
 	ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error)

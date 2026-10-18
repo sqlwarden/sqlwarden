@@ -7,17 +7,35 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+type TransactionStatusInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // TransactionStatus reports the transaction state of the principal's session.
-func (s *Service) TransactionStatus(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (execution.TxStatus, error) {
+func (s *Service) TransactionStatus(ctx context.Context, p access.Principal, in TransactionStatusInput) (execution.TxStatus, error) {
+	ref := in.Ref
+	id := in.ID
+
 	if err := s.transactionSession(ctx, p, ref, id); err != nil {
 		return execution.TxStatus{}, err
 	}
 	return s.deps.Runtime.Status(ctx, scope(p, ref), id)
 }
 
+type SetTransactionModeInput struct {
+	Ref  access.ConnRef
+	ID   execution.SessionID
+	Mode string
+}
+
 // SetTransactionMode switches the session between auto-commit and manual
 // transactions. The session is confirmed live before the mode is validated.
-func (s *Service) SetTransactionMode(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, mode string) (execution.TxStatus, error) {
+func (s *Service) SetTransactionMode(ctx context.Context, p access.Principal, in SetTransactionModeInput) (execution.TxStatus, error) {
+	ref := in.Ref
+	id := in.ID
+	mode := in.Mode
+
 	if err := s.transactionSession(ctx, p, ref, id); err != nil {
 		return execution.TxStatus{}, err
 	}
@@ -31,18 +49,34 @@ func (s *Service) SetTransactionMode(ctx context.Context, p access.Principal, re
 	return s.deps.Runtime.SetMode(ctx, sc, id, execution.TxMode(mode))
 }
 
+type CommitInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // Commit commits the session's open transaction.
-func (s *Service) Commit(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (execution.TxStatus, error) {
+func (s *Service) Commit(ctx context.Context, p access.Principal, in CommitInput) (execution.TxStatus, error) {
+	ref := in.Ref
+	id := in.ID
+
 	if err := s.transactionSession(ctx, p, ref, id); err != nil {
 		return execution.TxStatus{}, err
 	}
 	return s.deps.Runtime.Commit(ctx, scope(p, ref), id)
 }
 
+type RollbackInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // Rollback rolls back the session's open transaction. It requires workspace
 // membership but no connection permission, so a principal whose access was
 // revoked mid-transaction can still release it.
-func (s *Service) Rollback(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (execution.TxStatus, error) {
+func (s *Service) Rollback(ctx context.Context, p access.Principal, in RollbackInput) (execution.TxStatus, error) {
+	ref := in.Ref
+	id := in.ID
+
 	if _, _, err := s.deps.Requirer.ConnectionMember(ctx, p, ref); err != nil {
 		return execution.TxStatus{}, err
 	}

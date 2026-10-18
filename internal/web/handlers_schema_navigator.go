@@ -79,7 +79,7 @@ func (app *application) getConnectionSchemaNodes(w http.ResponseWriter, r *http.
 		}
 	}
 	start := time.Now()
-	listing, err := app.queryService().SchemaNode(r.Context(), p, connectionRef(r), requestSessionID(r), parent, folder)
+	listing, err := app.queryService().SchemaNode(r.Context(), p, queryapp.SchemaNodeInput{Ref: connectionRef(r), ID: requestSessionID(r), Parent: parent, Folder: folder})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return
@@ -108,7 +108,7 @@ func (app *application) refreshConnectionSchemaNodes(w http.ResponseWriter, r *h
 		return
 	}
 	start := time.Now()
-	listings, err := app.queryService().RefreshSchema(r.Context(), p, connectionRef(r), requestSessionID(r), input.Path)
+	listings, err := app.queryService().RefreshSchema(r.Context(), p, queryapp.RefreshSchemaInput{Ref: connectionRef(r), ID: requestSessionID(r), Root: input.Path})
 	if err != nil {
 		app.schemaError(w, r, err)
 		return

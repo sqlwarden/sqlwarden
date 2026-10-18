@@ -5,7 +5,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -20,30 +20,60 @@ type (
 	ListWorkspaceTeamsParams = database.ListWorkspaceTeamsParams
 )
 
+type ListWorkspaceMembersInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Params      ListWorkspaceMembersParams
+}
+
 // ListWorkspaceMembers returns a page of the workspace's direct members.
 // params.WorkspaceID is set from workspaceID.
-func (s *Service) ListWorkspaceMembers(ctx context.Context, p access.Principal, orgID, workspaceID int64, params ListWorkspaceMembersParams) (response.Paginated[WorkspaceMember], error) {
+func (s *Service) ListWorkspaceMembers(ctx context.Context, p access.Principal, in ListWorkspaceMembersInput) (pagination.Page[WorkspaceMember], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	params := in.Params
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
-		return response.Paginated[WorkspaceMember]{}, err
+		return pagination.Page[WorkspaceMember]{}, err
 	}
 	params.WorkspaceID = workspaceID
 	return s.deps.Workspaces.ListWorkspaceMembersPage(ctx, params)
 }
 
+type ListWorkspaceEffectiveMembersInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Params      ListWorkspaceMembersParams
+}
+
 // ListWorkspaceEffectiveMembers returns a page of the accounts that belong to
 // the workspace directly or through a workspace team. params.WorkspaceID is
 // set from workspaceID.
-func (s *Service) ListWorkspaceEffectiveMembers(ctx context.Context, p access.Principal, orgID, workspaceID int64, params ListWorkspaceMembersParams) (response.Paginated[WorkspaceEffectiveMember], error) {
+func (s *Service) ListWorkspaceEffectiveMembers(ctx context.Context, p access.Principal, in ListWorkspaceEffectiveMembersInput) (pagination.Page[WorkspaceEffectiveMember], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	params := in.Params
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
-		return response.Paginated[WorkspaceEffectiveMember]{}, err
+		return pagination.Page[WorkspaceEffectiveMember]{}, err
 	}
 	params.WorkspaceID = workspaceID
 	return s.deps.Workspaces.ListWorkspaceEffectiveMembersPage(ctx, orgID, params)
 }
 
+type AddWorkspaceMemberInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	AccountID   int64
+}
+
 // AddWorkspaceMember adds an organization member to the workspace. Accounts
 // outside the organization are reported as ErrNotFound.
-func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, orgID, workspaceID, accountID int64) error {
+func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, in AddWorkspaceMemberInput) error {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	accountID := in.AccountID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return err
 	}
@@ -65,9 +95,19 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, or
 	return nil
 }
 
+type RemoveWorkspaceMemberInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	AccountID   int64
+}
+
 // RemoveWorkspaceMember removes the account's direct workspace membership and
 // closes its live sessions in the workspace.
-func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, orgID, workspaceID, accountID int64) (revocation.Status, error) {
+func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, in RemoveWorkspaceMemberInput) (revocation.Status, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	accountID := in.AccountID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return revocation.Status{}, err
 	}
@@ -79,21 +119,41 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	return status, nil
 }
 
+type ListWorkspaceTeamsInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Params      ListWorkspaceTeamsParams
+}
+
 // ListWorkspaceTeams returns a page of the teams granted the workspace.
 // params.WorkspaceID is set from workspaceID.
-func (s *Service) ListWorkspaceTeams(ctx context.Context, p access.Principal, orgID, workspaceID int64, params ListWorkspaceTeamsParams) (response.Paginated[WorkspaceTeam], error) {
+func (s *Service) ListWorkspaceTeams(ctx context.Context, p access.Principal, in ListWorkspaceTeamsInput) (pagination.Page[WorkspaceTeam], error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	params := in.Params
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
-		return response.Paginated[WorkspaceTeam]{}, err
+		return pagination.Page[WorkspaceTeam]{}, err
 	}
 	params.WorkspaceID = workspaceID
 	return s.deps.Workspaces.ListWorkspaceTeamsPage(ctx, params)
+}
+
+type AddWorkspaceTeamInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	TeamID      int64
 }
 
 // AddWorkspaceTeam grants the organization's team the workspace and returns
 // the number of team members affected. Live sessions of those members in the
 // workspace are closed so they reopen under the new grants. A team of another
 // organization is reported as ErrNotFound.
-func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, orgID, workspaceID, teamID int64) (int, error) {
+func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in AddWorkspaceTeamInput) (int, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	teamID := in.TeamID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return 0, err
 	}
@@ -122,10 +182,20 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, orgI
 	return len(accountIDs), nil
 }
 
+type RemoveWorkspaceTeamInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	TeamID      int64
+}
+
 // RemoveWorkspaceTeam revokes the team's workspace grant, closes its members'
 // live sessions in the workspace, and returns the number of members affected
 // and the outcome of the session revocation.
-func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, orgID, workspaceID, teamID int64) (int, revocation.Status, error) {
+func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, in RemoveWorkspaceTeamInput) (int, revocation.Status, error) {
+	orgID := in.OrgID
+	workspaceID := in.WorkspaceID
+	teamID := in.TeamID
+
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return 0, revocation.Status{}, err
 	}

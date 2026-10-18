@@ -54,11 +54,19 @@ func (s *Service) Connect(ctx context.Context, p access.Principal, ref access.Co
 	return s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: scope(p, ref), Limits: limits(policy)})
 }
 
+type DisconnectInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // Disconnect closes the principal's session. It is idempotent: a session that
 // is already gone or belongs to another scope succeeds without being touched.
 // It requires no connection permission so a principal whose access was
 // narrowed can still release a session they hold.
-func (s *Service) Disconnect(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) error {
+func (s *Service) Disconnect(ctx context.Context, p access.Principal, in DisconnectInput) error {
+	ref := in.Ref
+	id := in.ID
+
 	if _, _, err := s.deps.Requirer.ResolveConnection(ctx, p, ref); err != nil {
 		return err
 	}
@@ -68,11 +76,19 @@ func (s *Service) Disconnect(ctx context.Context, p access.Principal, ref access
 	return s.deps.Runtime.Close(ctx, scope(p, ref), id)
 }
 
+type CancelStatementInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+}
+
 // CancelStatement interrupts the statement running on the principal's own
 // session. Like Disconnect it needs no connection permission, so a principal
 // whose access was narrowed can still stop a statement they started, and a
 // session that is gone or belongs to another scope is left untouched.
-func (s *Service) CancelStatement(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) error {
+func (s *Service) CancelStatement(ctx context.Context, p access.Principal, in CancelStatementInput) error {
+	ref := in.Ref
+	id := in.ID
+
 	if _, _, err := s.deps.Requirer.ResolveConnection(ctx, p, ref); err != nil {
 		return err
 	}
@@ -82,10 +98,18 @@ func (s *Service) CancelStatement(ctx context.Context, p access.Principal, ref a
 	return s.deps.Runtime.Cancel(ctx, scope(p, ref), id)
 }
 
+type ListWorkspaceSessionsInput struct {
+	OrgID       int64
+	WorkspaceID int64
+}
+
 // ListWorkspaceSessions lists live sessions in a workspace the principal
 // belongs to. Only the principal's own sessions are listed unless they hold
 // policy:read on the workspace.
-func (s *Service) ListWorkspaceSessions(ctx context.Context, p access.Principal, orgID, wsID int64) ([]execution.SessionInfo, error) {
+func (s *Service) ListWorkspaceSessions(ctx context.Context, p access.Principal, in ListWorkspaceSessionsInput) ([]execution.SessionInfo, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return nil, err
@@ -108,13 +132,23 @@ func (s *Service) ListWorkspaceSessions(ctx context.Context, p access.Principal,
 	return out, nil
 }
 
+type RevokeSessionInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	SessionID   string
+}
+
 // RevokeSession closes a session in the workspace. The caller must belong to
 // the workspace; the session owner may then always revoke it, and anyone else
 // needs policy:modify on the workspace. A
 // session outside the workspace is indistinguishable from one that has
 // already ended, so it reports nil with no error. The revoked session is
 // returned so the caller can record who owned it.
-func (s *Service) RevokeSession(ctx context.Context, p access.Principal, orgID, wsID int64, sessionID string) (*execution.SessionInfo, error) {
+func (s *Service) RevokeSession(ctx context.Context, p access.Principal, in RevokeSessionInput) (*execution.SessionInfo, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	sessionID := in.SessionID
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return nil, err

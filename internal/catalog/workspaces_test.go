@@ -9,18 +9,8 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 )
-
-// orgFakeStore adds the organization lookup the Requirer's Org check needs.
-type orgFakeStore struct{ *fakeStore }
-
-func (s orgFakeStore) GetOrg(_ context.Context, id int64) (database.Organization, bool, error) {
-	if id != 1 {
-		return database.Organization{}, false, nil
-	}
-	return database.Organization{ID: 1, Slug: "acme", Name: "Acme"}, true, nil
-}
 
 type fakeWorkspaceStore struct {
 	store *fakeStore
@@ -141,12 +131,12 @@ func (f *fakeWorkspaceStore) DeleteEnvironment(_ context.Context, id int64) erro
 	delete(f.store.environments, id)
 	return nil
 }
-func (f *fakeWorkspaceStore) ListWorkspaceMembersPage(_ context.Context, params database.ListWorkspaceMembersParams) (response.Paginated[database.WorkspaceMemberListItem], error) {
+func (f *fakeWorkspaceStore) ListWorkspaceMembersPage(_ context.Context, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceMemberListItem], error) {
 	f.memberParams = params
-	return response.Paginated[database.WorkspaceMemberListItem]{Items: []database.WorkspaceMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
+	return pagination.Page[database.WorkspaceMemberListItem]{Items: []database.WorkspaceMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
 }
-func (f *fakeWorkspaceStore) ListWorkspaceEffectiveMembersPage(_ context.Context, _ int64, params database.ListWorkspaceMembersParams) (response.Paginated[database.WorkspaceEffectiveMemberListItem], error) {
-	return response.Paginated[database.WorkspaceEffectiveMemberListItem]{Items: []database.WorkspaceEffectiveMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
+func (f *fakeWorkspaceStore) ListWorkspaceEffectiveMembersPage(_ context.Context, _ int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error) {
+	return pagination.Page[database.WorkspaceEffectiveMemberListItem]{Items: []database.WorkspaceEffectiveMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
 }
 func (f *fakeWorkspaceStore) AddWorkspaceMember(_ context.Context, workspaceID, accountID int64, createdBy *int64) error {
 	f.members[[2]int64{workspaceID, accountID}] = true
@@ -157,8 +147,8 @@ func (f *fakeWorkspaceStore) RemoveWorkspaceMember(_ context.Context, workspaceI
 	delete(f.members, [2]int64{workspaceID, accountID})
 	return nil
 }
-func (f *fakeWorkspaceStore) ListWorkspaceTeamsPage(_ context.Context, params database.ListWorkspaceTeamsParams) (response.Paginated[database.WorkspaceTeamListItem], error) {
-	return response.Paginated[database.WorkspaceTeamListItem]{Items: []database.WorkspaceTeamListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
+func (f *fakeWorkspaceStore) ListWorkspaceTeamsPage(_ context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error) {
+	return pagination.Page[database.WorkspaceTeamListItem]{Items: []database.WorkspaceTeamListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
 }
 func (f *fakeWorkspaceStore) GetTeamByID(_ context.Context, id int64) (database.Team, bool, error) {
 	team, ok := f.teams[id]
@@ -212,7 +202,6 @@ func workspaceFixture() workspaceFixtureParts {
 	workspaces.accessible[10] = true
 	workspaces.accessibleEnvs[20] = true
 	cache, ancestry, revoker, recorder := &fakeCache{}, &fakeAncestry{}, &fakeRevoker{}, &auditRecorder{}
-	service.deps.Store = orgFakeStore{store}
 	service.deps.Workspaces = workspaces
 	service.deps.Cache = cache
 	service.deps.Ancestry = ancestry
@@ -232,30 +221,32 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 	ctx := context.Background()
 	return map[string]func(*Service, access.Principal) error{
 		"get workspace": func(s *Service, p access.Principal) error {
-			_, err := s.GetWorkspace(ctx, p, orgID, workspaceID)
+			_, err := s.GetWorkspace(ctx, p, GetWorkspaceInput{OrgID: orgID, WorkspaceID: workspaceID})
 			return err
 		},
 		"update workspace": func(s *Service, p access.Principal) error {
-			return s.UpdateWorkspace(ctx, p, orgID, workspaceID, UpdateWorkspaceInput{Name: "x"})
+			return s.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(orgID, workspaceID, UpdateWorkspaceInput{Name: "x"}))
 		},
-		"delete workspace": func(s *Service, p access.Principal) error { return s.DeleteWorkspace(ctx, p, orgID, workspaceID) },
+		"delete workspace": func(s *Service, p access.Principal) error {
+			return s.DeleteWorkspace(ctx, p, DeleteWorkspaceInput{OrgID: orgID, WorkspaceID: workspaceID})
+		},
 		"list environments": func(s *Service, p access.Principal) error {
-			_, err := s.ListEnvironments(ctx, p, orgID, workspaceID, ListQuery{Page: 1, PageSize: 25})
+			_, err := s.ListEnvironments(ctx, p, ListEnvironmentsInput{OrgID: orgID, WorkspaceID: workspaceID, Query: ListQuery{Page: 1, PageSize: 25}})
 			return err
 		},
 		"create environment": func(s *Service, p access.Principal) error {
-			_, err := s.CreateEnvironment(ctx, p, orgID, workspaceID, EnvironmentInput{Name: "x"})
+			_, err := s.CreateEnvironment(ctx, p, CreateEnvironmentInput{OrgID: orgID, WorkspaceID: workspaceID, EnvironmentInput: EnvironmentInput{Name: "x"}})
 			return err
 		},
 		"get environment": func(s *Service, p access.Principal) error {
-			_, err := s.GetEnvironment(ctx, p, orgID, workspaceID, environmentID)
+			_, err := s.GetEnvironment(ctx, p, GetEnvironmentInput{OrgID: orgID, WorkspaceID: workspaceID, EnvironmentID: environmentID})
 			return err
 		},
 		"update environment": func(s *Service, p access.Principal) error {
-			return s.UpdateEnvironment(ctx, p, orgID, workspaceID, environmentID, UpdateEnvironmentInput{Name: "x"})
+			return s.UpdateEnvironment(ctx, p, updateEnvironmentInputFor(orgID, workspaceID, environmentID, UpdateEnvironmentInput{Name: "x"}))
 		},
 		"delete environment": func(s *Service, p access.Principal) error {
-			_, err := s.DeleteEnvironment(ctx, p, orgID, workspaceID, environmentID)
+			_, err := s.DeleteEnvironment(ctx, p, DeleteEnvironmentInput{OrgID: orgID, WorkspaceID: workspaceID, EnvironmentID: environmentID})
 			return err
 		},
 		"list connections": func(s *Service, p access.Principal) error {
@@ -263,30 +254,30 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return err
 		},
 		"list members": func(s *Service, p access.Principal) error {
-			_, err := s.ListWorkspaceMembers(ctx, p, orgID, workspaceID, database.ListWorkspaceMembersParams{})
+			_, err := s.ListWorkspaceMembers(ctx, p, ListWorkspaceMembersInput{OrgID: orgID, WorkspaceID: workspaceID, Params: database.ListWorkspaceMembersParams{}})
 			return err
 		},
 		"list effective members": func(s *Service, p access.Principal) error {
-			_, err := s.ListWorkspaceEffectiveMembers(ctx, p, orgID, workspaceID, database.ListWorkspaceMembersParams{})
+			_, err := s.ListWorkspaceEffectiveMembers(ctx, p, ListWorkspaceEffectiveMembersInput{OrgID: orgID, WorkspaceID: workspaceID, Params: database.ListWorkspaceMembersParams{}})
 			return err
 		},
 		"add member": func(s *Service, p access.Principal) error {
-			return s.AddWorkspaceMember(ctx, p, orgID, workspaceID, 7)
+			return s.AddWorkspaceMember(ctx, p, AddWorkspaceMemberInput{OrgID: orgID, WorkspaceID: workspaceID, AccountID: 7})
 		},
 		"remove member": func(s *Service, p access.Principal) error {
-			_, err := s.RemoveWorkspaceMember(ctx, p, orgID, workspaceID, 7)
+			_, err := s.RemoveWorkspaceMember(ctx, p, RemoveWorkspaceMemberInput{OrgID: orgID, WorkspaceID: workspaceID, AccountID: 7})
 			return err
 		},
 		"list teams": func(s *Service, p access.Principal) error {
-			_, err := s.ListWorkspaceTeams(ctx, p, orgID, workspaceID, database.ListWorkspaceTeamsParams{})
+			_, err := s.ListWorkspaceTeams(ctx, p, ListWorkspaceTeamsInput{OrgID: orgID, WorkspaceID: workspaceID, Params: database.ListWorkspaceTeamsParams{}})
 			return err
 		},
 		"add team": func(s *Service, p access.Principal) error {
-			_, err := s.AddWorkspaceTeam(ctx, p, orgID, workspaceID, 5)
+			_, err := s.AddWorkspaceTeam(ctx, p, AddWorkspaceTeamInput{OrgID: orgID, WorkspaceID: workspaceID, TeamID: 5})
 			return err
 		},
 		"remove team": func(s *Service, p access.Principal) error {
-			_, _, err := s.RemoveWorkspaceTeam(ctx, p, orgID, workspaceID, 5)
+			_, _, err := s.RemoveWorkspaceTeam(ctx, p, RemoveWorkspaceTeamInput{OrgID: orgID, WorkspaceID: workspaceID, TeamID: 5})
 			return err
 		},
 	}
@@ -296,11 +287,11 @@ func TestWorkspaceServiceDenyMatrix(t *testing.T) {
 	ctx := context.Background()
 	orgCalls := map[string]func(*Service, access.Principal) error{
 		"list workspaces": func(s *Service, p access.Principal) error {
-			_, err := s.ListWorkspaces(ctx, p, 1, ListQuery{Page: 1, PageSize: 25})
+			_, err := s.ListWorkspaces(ctx, p, ListWorkspacesInput{OrgID: 1, Query: ListQuery{Page: 1, PageSize: 25}})
 			return err
 		},
 		"create workspace": func(s *Service, p access.Principal) error {
-			_, err := s.CreateWorkspace(ctx, p, 1, CreateWorkspaceInput{Name: "x"})
+			_, err := s.CreateWorkspace(ctx, p, func() CreateWorkspaceInput { in := CreateWorkspaceInput{Name: "x"}; in.OrgID = 1; return in }())
 			return err
 		},
 	}
@@ -377,11 +368,11 @@ func TestWorkspaceReadsHideInaccessibleResources(t *testing.T) {
 	f := workspaceFixture()
 	ctx := context.Background()
 	f.workspaces.accessible[10] = false
-	if _, err := f.service.GetWorkspace(ctx, f.principal, 1, 10); !errors.Is(err, ErrNotFound) {
+	if _, err := f.service.GetWorkspace(ctx, f.principal, GetWorkspaceInput{OrgID: 1, WorkspaceID: 10}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetWorkspace error = %v, want ErrNotFound", err)
 	}
 	f.workspaces.accessibleEnvs[20] = false
-	if _, err := f.service.GetEnvironment(ctx, f.principal, 1, 10, 20); !errors.Is(err, ErrNotFound) {
+	if _, err := f.service.GetEnvironment(ctx, f.principal, GetEnvironmentInput{OrgID: 1, WorkspaceID: 10, EnvironmentID: 20}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetEnvironment error = %v, want ErrNotFound", err)
 	}
 }
@@ -398,7 +389,7 @@ func TestListWorkspacesFiltersSortsAndPages(t *testing.T) {
 	}
 	f.workspaces.accessible = map[int64]bool{10: true, 12: true, 13: true}
 
-	page, err := f.service.ListWorkspaces(context.Background(), f.principal, 1, ListQuery{Search: "DATA", Sort: "name", Order: "desc", Page: 1, PageSize: 25})
+	page, err := f.service.ListWorkspaces(context.Background(), f.principal, ListWorkspacesInput{OrgID: 1, Query: ListQuery{Search: "DATA", Sort: "name", Order: "desc", Page: 1, PageSize: 25}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,12 +397,12 @@ func TestListWorkspacesFiltersSortsAndPages(t *testing.T) {
 		t.Fatalf("page = %+v", page)
 	}
 
-	page, err = f.service.ListWorkspaces(context.Background(), f.principal, 1, ListQuery{Name: " Analytics ", Page: 1, PageSize: 25})
+	page, err = f.service.ListWorkspaces(context.Background(), f.principal, ListWorkspacesInput{OrgID: 1, Query: ListQuery{Name: " Analytics ", Page: 1, PageSize: 25}})
 	if err != nil || page.Total != 1 || page.Items[0].ID != 12 {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
 
-	page, err = f.service.ListWorkspaces(context.Background(), f.principal, 1, ListQuery{Page: 2, PageSize: 1})
+	page, err = f.service.ListWorkspaces(context.Background(), f.principal, ListWorkspacesInput{OrgID: 1, Query: ListQuery{Page: 2, PageSize: 1}})
 	if err != nil || page.Total != 3 || len(page.Items) != 1 || page.Items[0].ID != 12 {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
@@ -456,13 +447,13 @@ func TestCreateWorkspaceValidatesInvalidatesAndAudits(t *testing.T) {
 	f := workspaceFixture()
 	ctx := context.Background()
 
-	_, err := f.service.CreateWorkspace(ctx, f.principal, 1, CreateWorkspaceInput{})
+	_, err := f.service.CreateWorkspace(ctx, f.principal, func() CreateWorkspaceInput { in := CreateWorkspaceInput{}; in.OrgID = 1; return in }())
 	var validation *ValidationError
 	if !errors.As(err, &validation) || validation.Fields["name"] != "Name is required." {
 		t.Fatalf("error = %v, want name validation", err)
 	}
 
-	ws, err := f.service.CreateWorkspace(ctx, f.principal, 1, CreateWorkspaceInput{Name: "Engineering"})
+	ws, err := f.service.CreateWorkspace(ctx, f.principal, func() CreateWorkspaceInput { in := CreateWorkspaceInput{Name: "Engineering"}; in.OrgID = 1; return in }())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +472,7 @@ func TestCreateWorkspaceValidatesInvalidatesAndAudits(t *testing.T) {
 	}
 
 	f.workspaces.createErr = errors.New("UNIQUE constraint failed: workspaces.name")
-	_, err = f.service.CreateWorkspace(ctx, f.principal, 1, CreateWorkspaceInput{Name: "Engineering"})
+	_, err = f.service.CreateWorkspace(ctx, f.principal, func() CreateWorkspaceInput { in := CreateWorkspaceInput{Name: "Engineering"}; in.OrgID = 1; return in }())
 	if !errors.As(err, &validation) || validation.Fields["name"] != "A workspace with this name already exists in this organization." {
 		t.Fatalf("error = %v, want duplicate name", err)
 	}
@@ -490,10 +481,10 @@ func TestCreateWorkspaceValidatesInvalidatesAndAudits(t *testing.T) {
 func TestWorkspaceAuditFailureDoesNotFailChange(t *testing.T) {
 	f := workspaceFixture()
 	f.service.deps.Audit = failingAudit{}
-	if _, err := f.service.CreateWorkspace(context.Background(), f.principal, 1, CreateWorkspaceInput{Name: "Engineering"}); err != nil {
+	if _, err := f.service.CreateWorkspace(context.Background(), f.principal, func() CreateWorkspaceInput { in := CreateWorkspaceInput{Name: "Engineering"}; in.OrgID = 1; return in }()); err != nil {
 		t.Fatalf("CreateWorkspace error = %v", err)
 	}
-	if err := f.service.DeleteWorkspace(context.Background(), f.principal, 1, 10); err != nil {
+	if err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
 		t.Fatalf("DeleteWorkspace error = %v", err)
 	}
 }
@@ -501,7 +492,7 @@ func TestWorkspaceAuditFailureDoesNotFailChange(t *testing.T) {
 func TestUpdateWorkspaceRejectsImmutableFields(t *testing.T) {
 	f := workspaceFixture()
 	orgID, ownerType, ownerID := int64(2), "account", int64(3)
-	err := f.service.UpdateWorkspace(context.Background(), f.principal, 1, 10, UpdateWorkspaceInput{OrgID: &orgID, OwnerType: &ownerType, OwnerID: &ownerID})
+	err := f.service.UpdateWorkspace(context.Background(), f.principal, updateWorkspaceInputFor(1, 10, UpdateWorkspaceInput{OrgID: &orgID, OwnerType: &ownerType, OwnerID: &ownerID}))
 	var validation *ValidationError
 	if !errors.As(err, &validation) || len(validation.Fields) != 4 {
 		t.Fatalf("error = %v, want four field errors", err)
@@ -513,7 +504,7 @@ func TestUpdateWorkspaceRejectsImmutableFields(t *testing.T) {
 
 func TestDeleteWorkspaceInvalidatesAncestryAndAudits(t *testing.T) {
 	f := workspaceFixture()
-	if err := f.service.DeleteWorkspace(context.Background(), f.principal, 1, 10); err != nil {
+	if err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.workspaces.deleted) != 1 || len(f.ancestry.invalidated) != 1 || f.ancestry.invalidated[0] != 10 {

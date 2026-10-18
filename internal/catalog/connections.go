@@ -113,6 +113,7 @@ type CreateInput struct {
 }
 
 type UpdateInput struct {
+	Ref                  ConnRef
 	Name                 *string
 	Params               engine.Params
 	TLSConfig            *TLSConfig
@@ -284,8 +285,16 @@ func mapValues(m map[string]string) []string {
 	return out
 }
 
+const (
+	ActionConnectionCreated = "connection.created"
+	ActionConnectionUpdated = "connection.updated"
+	ActionConnectionDeleted = "connection.deleted"
+)
+
 type Store interface {
+	GetOrg(ctx context.Context, id int64) (database.Organization, bool, error)
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)
+	IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error)
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
@@ -460,6 +469,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	if err != nil {
 		return abandon(err)
 	}
+	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionCreated, conn, nil)
 	s.deps.Logger.Info("connection created", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "access_mode", conn.AccessMode)
 	return view, nil
 }
@@ -475,7 +485,9 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (Con
 // Update changes the connection's settings. A change that moves the target or
 // its scope while sessions are live requires in.Force, and then closes them;
 // the returned status reports that revocation.
-func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, in UpdateInput) (revocation.Status, error) {
+func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (revocation.Status, error) {
+	ref := in.Ref
+
 	var none revocation.Status
 	conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnUpdate)
 	if err != nil {
@@ -657,6 +669,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	if dropSessions {
 		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
 	}
+	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
 	snapshotsDisabled := conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && nextSnapshotPolicy == database.SchemaSnapshotPolicyDisabled
 	if connectionTargetChanged || snapshotsDisabled {
 		if err := s.purgeSchema(ctx, conn.ID); err != nil {
@@ -665,6 +678,60 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	}
 	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
 	return status, nil
+}
+
+// changedUpdateFields names the settings an update touches, never their values.
+func changedUpdateFields(in UpdateInput) []string {
+	var fields []string
+	for _, f := range []struct {
+		name    string
+		changed bool
+	}{
+		{"name", in.Name != nil},
+		{"params", in.Params != nil},
+		{"tls_config", in.TLSConfig != nil},
+		{"ssh_config", in.SSHConfig != nil},
+		{"secrets", in.Secrets != nil},
+		{"access_mode", in.AccessMode != nil},
+		{"schema_snapshot_policy", in.SchemaSnapshotPolicy != nil},
+		{"default_scope", in.DefaultScope != nil},
+		{"show_system_schemas", in.ShowSystemSchemas != nil},
+		{"show_all_databases", in.ShowAllDatabases != nil},
+	} {
+		if f.changed {
+			fields = append(fields, f.name)
+		}
+	}
+	return fields
+}
+
+// emitConnectionEvent records a success event on a best-effort basis; a failed
+// audit write must not undo or fail a change that already committed. Metadata
+// carries identifiers and the engine only, never parameters, DSNs or secrets.
+func (s *Service) emitConnectionEvent(ctx context.Context, p access.Principal, orgID int64, action string, conn database.Connection, changed []string) {
+	if s.deps.Audit == nil {
+		return
+	}
+	meta := map[string]string{
+		"workspace_id":   strconv.FormatInt(conn.WorkspaceID, 10),
+		"environment_id": strconv.FormatInt(conn.EnvironmentID, 10),
+		"engine":         conn.Driver,
+	}
+	if len(changed) > 0 {
+		meta["changed"] = strings.Join(changed, ",")
+	}
+	err := audit.Emit(ctx, s.deps.Audit, audit.Event{
+		OrgID:      &orgID,
+		Actor:      audit.ActorFromPrincipal(p),
+		Action:     action,
+		Resource:   "connection",
+		ResourceID: strconv.FormatInt(conn.ID, 10),
+		Outcome:    audit.OutcomeSuccess,
+		Metadata:   meta,
+	})
+	if err != nil {
+		s.deps.Logger.WarnContext(ctx, "connection audit failed", "action", action, "org_id", orgID, "connection_id", conn.ID, "error", err)
+	}
 }
 
 // purgeSchema drops the connection's stored and in-memory schema state. It
@@ -699,6 +766,7 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (
 	if s.deps.Schema != nil {
 		s.deps.Schema.PurgeConnection(conn.ID)
 	}
+	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionDeleted, conn, nil)
 	s.deps.Logger.Info("connection deleted", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
 	return status, nil
 }

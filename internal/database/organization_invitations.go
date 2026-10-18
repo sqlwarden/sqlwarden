@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
 
@@ -96,7 +96,7 @@ func (db *DB) GetOrganizationInvitationByTokenHash(ctx context.Context, tokenHas
 	return invitation, err == nil, err
 }
 
-func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOrganizationInvitationsParams) (response.Paginated[OrganizationInvitationListItem], error) {
+func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOrganizationInvitationsParams) (pagination.Page[OrganizationInvitationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 	if params.Page < 1 {
@@ -120,14 +120,14 @@ func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOr
 	}
 	total, err := query.Clone().Count(ctx)
 	if err != nil {
-		return response.Paginated[OrganizationInvitationListItem]{}, err
+		return pagination.Page[OrganizationInvitationListItem]{}, err
 	}
 	err = query.OrderExpr("invitation.created_at DESC").
 		Limit(params.PageSize).
 		Offset((params.Page-1)*params.PageSize).
 		Scan(ctx, &invitations)
 	if err != nil {
-		return response.Paginated[OrganizationInvitationListItem]{}, err
+		return pagination.Page[OrganizationInvitationListItem]{}, err
 	}
 	now := time.Now()
 	for i := range invitations {
@@ -139,7 +139,7 @@ func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOr
 	if invitations == nil {
 		invitations = []OrganizationInvitationListItem{}
 	}
-	return response.Paginated[OrganizationInvitationListItem]{Items: invitations, Page: params.Page, PageSize: params.PageSize, Total: total}, nil
+	return pagination.Page[OrganizationInvitationListItem]{Items: invitations, Page: params.Page, PageSize: params.PageSize, Total: total}, nil
 }
 
 func (db *DB) RotateOrganizationInvitation(ctx context.Context, orgID int64, id, tokenHash string, expiresAt time.Time) (OrganizationInvitation, bool, error) {

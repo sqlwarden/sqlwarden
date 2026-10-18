@@ -47,9 +47,9 @@ type Runtime interface {
 
 // FileWriter is the workspace-file surface an export file is written through.
 type FileWriter interface {
-	List(ctx context.Context, p access.Principal, req files.Scope, parentID *int64) ([]database.WorkspaceFile, error)
-	Create(ctx context.Context, p access.Principal, req files.Scope, input files.CreateInput) (database.WorkspaceFile, error)
-	WriteContent(ctx context.Context, p access.Principal, req files.Scope, fileID int64, expectedHash string, content io.Reader) (database.WorkspaceFileContent, error)
+	List(ctx context.Context, p access.Principal, in files.ListInput) ([]database.WorkspaceFile, error)
+	Create(ctx context.Context, p access.Principal, in files.CreateInput) (database.WorkspaceFile, error)
+	WriteContent(ctx context.Context, p access.Principal, in files.WriteContentInput) (database.WorkspaceFileContent, error)
 }
 
 // Files resolves the file service that applies a workspace's file policy.
@@ -97,6 +97,7 @@ func New(deps Deps) *Service {
 
 // RequestInput is the caller-supplied export definition.
 type RequestInput struct {
+	Ref      access.ConnRef
 	SQL      string
 	Format   string
 	Filename string
@@ -185,7 +186,9 @@ func (s *Service) prepare(ctx context.Context, p access.Principal, ref access.Co
 
 // Request validates the export and queues it as a user-visible background job
 // owned by the principal.
-func (s *Service) Request(ctx context.Context, p access.Principal, ref access.ConnRef, in RequestInput) (jobs.Record, error) {
+func (s *Service) Request(ctx context.Context, p access.Principal, in RequestInput) (jobs.Record, error) {
+	ref := in.Ref
+
 	conn, ws, in, err := s.prepare(ctx, p, ref, in)
 	if err != nil {
 		return jobs.Record{}, err
@@ -216,14 +219,28 @@ func (s *Service) Request(ctx context.Context, p access.Principal, ref access.Co
 	return job, nil
 }
 
+type DownloadInput struct {
+	Ref access.ConnRef
+	ID  execution.SessionID
+	RequestInput
+	W       io.Writer
+	OnStart func(filename string)
+}
+
 // Download streams the export into w through the principal's live session id;
 // an empty id yields ErrSessionRequired. onStart receives the
 // download filename after authorization and session ownership succeed and
 // before the first byte is written, so a caller sets response headers only for
 // requests that will stream. Errors returned before onStart runs have written
 // nothing.
-func (s *Service) Download(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID, in RequestInput, w io.Writer, onStart func(filename string)) (exports.StreamResult, error) {
-	conn, ws, in, err := s.prepare(ctx, p, ref, in)
+func (s *Service) Download(ctx context.Context, p access.Principal, in DownloadInput) (exports.StreamResult, error) {
+	ref := in.Ref
+	id := in.ID
+	w := in.W
+	onStart := in.OnStart
+	request := in.RequestInput
+
+	conn, ws, request, err := s.prepare(ctx, p, ref, request)
 	if err != nil {
 		return exports.StreamResult{}, err
 	}
@@ -239,14 +256,14 @@ func (s *Service) Download(ctx context.Context, p access.Principal, ref access.C
 		return exports.StreamResult{}, err
 	}
 
-	filename := safeFilename(in.Filename, s.deps.Now())
+	filename := safeFilename(request.Filename, s.deps.Now())
 	s.emitRequested(ctx, p, ref.OrgID, conn.ID, "download", nil)
 	if onStart != nil {
 		onStart(filename)
 	}
 	result, err := s.deps.Runtime.Stream(ctx, scope, id, execution.StreamRequest{
-		Format: in.Format,
-		SQL:    in.SQL,
+		Format: request.Format,
+		SQL:    request.SQL,
 		Limits: execution.Limits{MaxBytes: policy.SyncMaxBytes},
 	}, w)
 	if errors.Is(err, exports.ErrByteLimitExceeded) {

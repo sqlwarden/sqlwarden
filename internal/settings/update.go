@@ -5,12 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"strconv"
 	"strings"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/validator"
+)
+
+const (
+	ActionInstanceSettingsUpdated = "instance_settings.updated"
+	ActionOrgSettingsUpdated      = "org_settings.updated"
+	ActionOrgHistoryPurged        = "org_settings.history_purged"
+	ActionOrgFavoritesPurged      = "org_settings.favorites_purged"
 )
 
 // ErrValidation is wrapped by every ValidationError.
@@ -104,6 +114,7 @@ func (in UpdateInstanceInput) hasPatch() bool {
 // UpdateOrgInput changes the overrides that are Set. A null value clears the
 // override so the organization inherits the instance value.
 type UpdateOrgInput struct {
+	OrgID                      int64
 	QueryMaxResultRows         Patch[int]
 	QueryMaxResultBytes        Patch[int64]
 	ExportsSyncMaxBytes        Patch[int64]
@@ -195,7 +206,102 @@ func (s *Service) UpdateInstance(ctx context.Context, p access.Principal, in Upd
 		return Instance{}, err
 	}
 	s.publishInstanceChange(ctx)
+	s.emit(ctx, p, nil, ActionInstanceSettingsUpdated, InstanceKey, in.changedKeys())
 	return Instance(stored), nil
+}
+
+// emit records a success event on a best-effort basis; the change already
+// committed. changed names the settings touched and never carries values.
+func (s *Service) emit(ctx context.Context, p access.Principal, orgID *int64, action, resourceID string, changed []string) {
+	if s.audit == nil {
+		return
+	}
+	event := audit.Event{
+		OrgID:      orgID,
+		Actor:      audit.ActorFromPrincipal(p),
+		Action:     action,
+		Resource:   "settings",
+		ResourceID: resourceID,
+		Outcome:    audit.OutcomeSuccess,
+	}
+	if len(changed) > 0 {
+		event.Metadata = map[string]string{"changed": strings.Join(changed, ",")}
+	}
+	if err := audit.Emit(ctx, s.audit, event); err != nil {
+		s.logger.WarnContext(ctx, "settings audit failed", slog.String("action", action), slog.Any("error", err))
+	}
+}
+
+// changedKeys names the settings the input sets, in a stable order.
+func (in UpdateInstanceInput) changedKeys() []string {
+	var keys []string
+	for _, f := range []struct {
+		key     string
+		changed bool
+	}{
+		{"instance_name", in.InstanceName != nil},
+		{"instance_description", in.InstanceDescription != nil},
+		{"support_email", in.SupportEmail != nil},
+		{"base_url", in.BaseURL != nil},
+		{"jwt_access_token_ttl_seconds", in.JWTAccessTokenTTLSeconds != nil},
+		{"sessions_revocation_enabled", in.SessionsRevocationEnabled != nil},
+		{"query_max_result_rows", in.QueryMaxResultRows != nil},
+		{"query_cursor_page_size", in.QueryCursorPageSize != nil},
+		{"query_max_result_bytes", in.QueryMaxResultBytes != nil},
+		{"exports_sync_max_bytes", in.ExportsSyncMaxBytes != nil},
+		{"exports_background_max_bytes", in.ExportsBackgroundMaxBytes != nil},
+		{"file_revisions_enabled", in.FileRevisionsEnabled != nil},
+		{"file_revisions_keep_latest", in.FileRevisionsKeepLatest != nil},
+		{"error_notification_email", in.ErrorNotificationEmail != nil},
+		{"log_level", in.LogLevel != nil},
+		{"database_query_tracing_enabled", in.DatabaseQueryTracingEnabled != nil},
+		{"access_logs_enabled", in.AccessLogsEnabled != nil},
+		{"jobs_worker_count", in.JobsWorkerCount != nil},
+		{"jobs_poll_interval_seconds", in.JobsPollIntervalSeconds != nil},
+		{"jobs_claim_lease_seconds", in.JobsClaimLeaseSeconds != nil},
+		{"jobs_completed_retention_seconds", in.JobsCompletedRetentionSeconds != nil},
+		{"smtp_enabled", in.SMTPEnabled != nil},
+		{"smtp_host", in.SMTPHost != nil},
+		{"smtp_port", in.SMTPPort != nil},
+		{"smtp_username", in.SMTPUsername != nil},
+		{"smtp_password", in.SMTPPassword.Set},
+		{"smtp_from", in.SMTPFrom != nil},
+		{"query_history_mode", in.QueryHistoryMode != nil},
+		{"query_history_retention_count", in.QueryHistoryRetentionCount != nil},
+		{"query_history_retention_count_max", in.QueryHistoryRetentionCountMax != nil},
+		{"query_favorites_mode", in.QueryFavoritesMode != nil},
+		{"sqlite_local_targets_enabled", in.SQLiteLocalTargetsEnabled != nil},
+		{"sqlite_in_memory_targets_enabled", in.SQLiteInMemoryTargetsEnabled != nil},
+	} {
+		if f.changed {
+			keys = append(keys, f.key)
+		}
+	}
+	return keys
+}
+
+// changedKeys names the overrides the input sets, in a stable order.
+func (in UpdateOrgInput) changedKeys() []string {
+	var keys []string
+	for _, f := range []struct {
+		key     string
+		changed bool
+	}{
+		{"query_max_result_rows", in.QueryMaxResultRows.Set},
+		{"query_max_result_bytes", in.QueryMaxResultBytes.Set},
+		{"exports_sync_max_bytes", in.ExportsSyncMaxBytes.Set},
+		{"exports_background_max_bytes", in.ExportsBackgroundMaxBytes.Set},
+		{"file_revisions_enabled", in.FileRevisionsEnabled.Set},
+		{"file_revisions_keep_latest", in.FileRevisionsKeepLatest.Set},
+		{"query_history_mode", in.QueryHistoryMode.Set},
+		{"query_history_retention_count", in.QueryHistoryRetentionCount.Set},
+		{"query_favorites_mode", in.QueryFavoritesMode.Set},
+	} {
+		if f.changed {
+			keys = append(keys, f.key)
+		}
+	}
+	return keys
 }
 
 func trimmed(value *string) *string {
@@ -346,9 +452,15 @@ func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (
 	return next, nil
 }
 
+type GetOrgInput struct {
+	OrgID int64
+}
+
 // GetOrg returns an organization's runtime settings to a member holding
 // org:read.
-func (s *Service) GetOrg(ctx context.Context, p access.Principal, orgID int64) (OrgView, error) {
+func (s *Service) GetOrg(ctx context.Context, p access.Principal, in GetOrgInput) (OrgView, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgRead); err != nil {
 		return OrgView{}, err
 	}
@@ -356,7 +468,7 @@ func (s *Service) GetOrg(ctx context.Context, p access.Principal, orgID int64) (
 	if err != nil {
 		return OrgView{}, err
 	}
-	in, err := s.Instance(ctx)
+	instance, err := s.Instance(ctx)
 	if err != nil {
 		return OrgView{}, err
 	}
@@ -364,12 +476,14 @@ func (s *Service) GetOrg(ctx context.Context, p access.Principal, orgID int64) (
 	if err != nil {
 		return OrgView{}, err
 	}
-	return OrgView{Overrides: OrgOverrides(overrides), Effective: effective, Instance: in}, nil
+	return OrgView{Overrides: OrgOverrides(overrides), Effective: effective, Instance: instance}, nil
 }
 
 // UpdateOrg validates and stores a member's override changes. The member must
 // hold org:write.
-func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, orgID int64, in UpdateOrgInput) (OrgUpdate, error) {
+func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOrgInput) (OrgUpdate, error) {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return OrgUpdate{}, err
 	}
@@ -411,6 +525,7 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, orgID int64
 	if err != nil {
 		return OrgUpdate{}, err
 	}
+	s.emit(ctx, p, &orgID, ActionOrgSettingsUpdated, strconv.FormatInt(orgID, 10), in.changedKeys())
 	effective, err := s.EffectiveForOrg(ctx, &orgID)
 	if err != nil {
 		return OrgUpdate{}, err
@@ -435,21 +550,41 @@ func applyPatch[T any](dst **T, patch Patch[T]) {
 	}
 }
 
+type PurgeOrgHistoryInput struct {
+	OrgID int64
+}
+
 // PurgeOrgHistory deletes every backend-stored query history row of the
 // organization, typically after its history mode stopped being backend. The
 // member must hold org:write.
-func (s *Service) PurgeOrgHistory(ctx context.Context, p access.Principal, orgID int64) error {
+func (s *Service) PurgeOrgHistory(ctx context.Context, p access.Principal, in PurgeOrgHistoryInput) error {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
-	return s.store.ClearQueryHistoryForOrg(ctx, orgID)
+	if err := s.store.ClearQueryHistoryForOrg(ctx, orgID); err != nil {
+		return err
+	}
+	s.emit(ctx, p, &orgID, ActionOrgHistoryPurged, strconv.FormatInt(orgID, 10), nil)
+	return nil
+}
+
+type PurgeOrgFavoritesInput struct {
+	OrgID int64
 }
 
 // PurgeOrgFavorites deletes every backend-stored query favorite of the
 // organization. The member must hold org:write.
-func (s *Service) PurgeOrgFavorites(ctx context.Context, p access.Principal, orgID int64) error {
+func (s *Service) PurgeOrgFavorites(ctx context.Context, p access.Principal, in PurgeOrgFavoritesInput) error {
+	orgID := in.OrgID
+
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return err
 	}
-	return s.store.ClearQueryFavoritesForOrg(ctx, orgID)
+	if err := s.store.ClearQueryFavoritesForOrg(ctx, orgID); err != nil {
+		return err
+	}
+	s.emit(ctx, p, &orgID, ActionOrgFavoritesPurged, strconv.FormatInt(orgID, 10), nil)
+	return nil
 }

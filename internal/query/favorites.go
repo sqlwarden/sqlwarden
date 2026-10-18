@@ -39,7 +39,17 @@ func (s *Service) validateFavoriteConnection(ctx context.Context, p access.Princ
 	return err
 }
 
-func (s *Service) ListFavorites(ctx context.Context, p access.Principal, orgID, wsID int64, search string) ([]database.QueryFavorite, error) {
+type ListFavoritesInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	Search      string
+}
+
+func (s *Service) ListFavorites(ctx context.Context, p access.Principal, in ListFavoritesInput) ([]database.QueryFavorite, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	search := in.Search
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return nil, err
@@ -47,7 +57,16 @@ func (s *Service) ListFavorites(ctx context.Context, p access.Principal, orgID, 
 	return s.deps.Store.ListQueryFavorites(ctx, ws.ID, s.accountID(p), search)
 }
 
-func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, orgID, wsID int64, in FavoriteInput) (database.QueryFavorite, error) {
+type CreateFavoriteInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	FavoriteInput
+}
+
+func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, in CreateFavoriteInput) (database.QueryFavorite, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return database.QueryFavorite{}, err
@@ -74,9 +93,20 @@ func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, orgID,
 	})
 }
 
+type UpdateFavoriteInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	ID          int64
+	FavoriteInput
+}
+
 // UpdateFavorite changes one of the principal's own favorites. Another user's
 // favorite is reported as ErrNotFound.
-func (s *Service) UpdateFavorite(ctx context.Context, p access.Principal, orgID, wsID, id int64, in FavoriteInput) (database.QueryFavorite, error) {
+func (s *Service) UpdateFavorite(ctx context.Context, p access.Principal, in UpdateFavoriteInput) (database.QueryFavorite, error) {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	id := in.ID
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return database.QueryFavorite{}, err
@@ -97,7 +127,17 @@ func (s *Service) UpdateFavorite(ctx context.Context, p access.Principal, orgID,
 	return updated, nil
 }
 
-func (s *Service) DeleteFavorite(ctx context.Context, p access.Principal, orgID, wsID, id int64) error {
+type DeleteFavoriteInput struct {
+	OrgID       int64
+	WorkspaceID int64
+	ID          int64
+}
+
+func (s *Service) DeleteFavorite(ctx context.Context, p access.Principal, in DeleteFavoriteInput) error {
+	orgID := in.OrgID
+	wsID := in.WorkspaceID
+	id := in.ID
+
 	ws, err := s.deps.Requirer.WorkspaceMember(ctx, p, orgID, wsID)
 	if err != nil {
 		return err
