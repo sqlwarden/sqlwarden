@@ -29,7 +29,7 @@ var webDependencyFields = map[string]struct{ typ, reason string }{
 	"Config":                {"config.Config", "static process configuration the server, middleware, and token issuance read"},
 	"Logger":                {"*slog.Logger", "process logger"},
 	"Services":              {"*services.Services", "the transport bundle; TestWebServiceBundleHoldsOnlyServicesAndPorts pins its fields"},
-	"SettingsAppliers":      {"[]settings.Applier", "closures from services.Infra that apply instance settings; they expose no handle"},
+	"AccessLogsEnabled":     {"func() bool", "read-only view of the access log switch the instance settings applier owns"},
 	"Edition":               {"EditionCapabilities", "edition name and feature descriptors for the capabilities endpoint"},
 	"EditionHandler":        {"http.Handler", "edition routes mounted under /ee; edition handlers authorize through their own services"},
 	"Authenticators":        {"[]identity.Authenticator", "edition authenticators appended to the request authentication chain"},
@@ -58,16 +58,31 @@ var webAllowedImports = map[string]string{
 	"internal/keyrotation":            "key rotation options, report, and the operator principal of the rotate-keys command",
 	"internal/orgs":                   "organization service and the invitation policy",
 	"internal/platform/clientip":      "client IP resolution over trusted proxies",
-	"internal/platform/observability": "runtime log level switching and request id context",
+	"internal/platform/observability": "request id context",
 	"internal/query":                  "query service and its error and result types",
 	"internal/rbac":                   "RBAC service and its types",
 	"internal/request":                "JSON request decoding",
 	"internal/response":               "JSON response and error envelopes",
 	"internal/services":               "the transport bundle",
-	"internal/settings":               "settings service, instance settings, and the Applier type",
+	"internal/settings":               "settings service and instance settings types",
 	"internal/smtp":                   "ErrDisabled, so a disabled mailer is not reported as an error",
 	"internal/validator":              "request validation",
 	"pkg/result":                      "normalized query result types handlers encode",
+}
+
+// webAllowedExternalImports lists the third-party packages production web may
+// import. Database drivers, ORMs, and engine clients stay out, so a handler
+// cannot inspect driver errors or open a connection around the services.
+var webAllowedExternalImports = map[string]string{
+	"github.com/go-chi/chi/v5":            "HTTP router and URL parameters",
+	"github.com/go-chi/chi/v5/middleware": "router middleware (request ids, recovery helpers)",
+}
+
+// webForbiddenStdlibImports are standard library packages that production web
+// must not import, each also banning its subpackages. Every other standard
+// library package is allowed.
+var webForbiddenStdlibImports = []string{
+	"database/sql",
 }
 
 const modulePrefix = "github.com/sqlwarden/"
@@ -143,27 +158,49 @@ func TestWebImportsAreAllowListed(t *testing.T) {
 			t.Errorf("webAllowedImports[%q] needs a reason", pkg)
 		}
 	}
+	for pkg, reason := range webAllowedExternalImports {
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("webAllowedExternalImports[%q] needs a reason", pkg)
+		}
+	}
 	fset := token.NewFileSet()
 	seen := map[string]bool{}
+	seenExternal := map[string]bool{}
 	for path, file := range parseProductionDir(t, fset, filepath.Join(repoRoot(t), "internal", "web"), parser.ImportsOnly) {
 		for _, imported := range file.Imports {
 			importPath, err := strconv.Unquote(imported.Path.Value)
 			if err != nil {
 				t.Fatal(err)
 			}
-			pkg, ok := strings.CutPrefix(importPath, modulePrefix)
-			if !ok {
+			if pkg, ok := strings.CutPrefix(importPath, modulePrefix); ok {
+				seen[pkg] = true
+				if _, allowed := webAllowedImports[pkg]; !allowed {
+					t.Errorf("%s imports %q, which is not in webAllowedImports", filepath.Base(path), importPath)
+				}
 				continue
 			}
-			seen[pkg] = true
-			if _, allowed := webAllowedImports[pkg]; !allowed {
-				t.Errorf("%s imports %q, which is not in webAllowedImports", filepath.Base(path), importPath)
+			if !strings.Contains(strings.Split(importPath, "/")[0], ".") {
+				for _, forbidden := range webForbiddenStdlibImports {
+					if importPath == forbidden || strings.HasPrefix(importPath, forbidden+"/") {
+						t.Errorf("%s imports %q; handlers reach the metadata database only through services", filepath.Base(path), importPath)
+					}
+				}
+				continue
+			}
+			seenExternal[importPath] = true
+			if _, allowed := webAllowedExternalImports[importPath]; !allowed {
+				t.Errorf("%s imports third-party package %q, which is not in webAllowedExternalImports; map driver and library errors in the service layer instead", filepath.Base(path), importPath)
 			}
 		}
 	}
 	for pkg := range webAllowedImports {
 		if !seen[pkg] {
 			t.Errorf("webAllowedImports lists %s, which production web no longer imports; remove it", pkg)
+		}
+	}
+	for pkg := range webAllowedExternalImports {
+		if !seenExternal[pkg] {
+			t.Errorf("webAllowedExternalImports lists %s, which production web no longer imports; remove it", pkg)
 		}
 	}
 }

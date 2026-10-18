@@ -90,10 +90,10 @@ func TestInstanceRuntimeOperationsAndWriteOnlySMTPPassword(t *testing.T) {
 	if !stored.AccessLogsEnabled {
 		t.Fatal("access log setting was not persisted")
 	}
-	if err := app.ApplyInstanceSettings(context.Background(), settings.Instance(stored)); err != nil {
+	if err := settings.Apply(context.Background(), settings.Instance(stored), testInfra(app).SettingsAppliers()...); err != nil {
 		t.Fatal(err)
 	}
-	if !app.accessLogsEnabled.Load() {
+	if !app.accessLogsEnabled() {
 		t.Fatal("access log setting was not applied to the running instance")
 	}
 	plaintext, err := testKeyring(app).Decrypt(stored.SMTPPasswordEncrypted)

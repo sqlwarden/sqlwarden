@@ -22,6 +22,7 @@ import (
 	"github.com/sqlwarden/internal/filestore"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
+	"github.com/sqlwarden/internal/platform/observability"
 	"github.com/sqlwarden/internal/services"
 	"github.com/sqlwarden/internal/settings"
 )
@@ -81,10 +82,10 @@ func newTestDependenciesWithDB(t *testing.T) (Dependencies, *database.DB) {
 		t.Fatal(err)
 	}
 	return Dependencies{
-		Config:           cfg,
-		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Services:         svc,
-		SettingsAppliers: infra.SettingsAppliers(),
+		Config:            cfg,
+		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Services:          svc,
+		AccessLogsEnabled: infra.AccessLogs.Enabled,
 
 		Invitations: orgs.InvitationsEnabled,
 	}, db
@@ -116,29 +117,21 @@ func TestCloseLeavesDatabaseOpen(t *testing.T) {
 	}
 }
 
-func TestSettingsAppliersApplyChangedSettings(t *testing.T) {
+func TestAccessLogsFollowTheDependencySwitch(t *testing.T) {
+	var accessLogs observability.AccessLogSwitch
 	deps := newTestDependencies(t)
+	deps.AccessLogsEnabled = accessLogs.Enabled
 	app, err := NewApplication(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	initial := app.InitialSettings()
-	if app.accessLogsEnabled.Load() != initial.AccessLogsEnabled {
-		t.Fatal("NewApplication did not apply the initial access log setting")
+	if app.accessLogsEnabled() {
+		t.Fatal("access logs enabled before the switch was set")
 	}
-	changed := initial
-	changed.AccessLogsEnabled = !initial.AccessLogsEnabled
-	for _, apply := range app.SettingsAppliers() {
-		if err := apply(context.Background(), changed); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if app.accessLogsEnabled.Load() != changed.AccessLogsEnabled {
-		t.Fatal("settings appliers did not apply the access log change")
-	}
-	if app.InitialSettings() != initial {
-		t.Fatal("InitialSettings changed after applying later settings")
+	accessLogs.Set(true)
+	if !app.accessLogsEnabled() {
+		t.Fatal("access logs did not follow the switch")
 	}
 }
 

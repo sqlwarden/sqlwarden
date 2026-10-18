@@ -138,7 +138,7 @@ func NewMemoryAuthorizationCache() *MemoryAuthorizationCache {
 // The subscription lives as long as the bus, which the composition root owns.
 func newMemoryAuthorizationCache(bus invalidate.Invalidator, logger *slog.Logger, now func() time.Time) *MemoryAuthorizationCache {
 	if logger == nil {
-		logger = slog.Default()
+		logger = slog.New(slog.DiscardHandler)
 	}
 	if now == nil {
 		now = time.Now

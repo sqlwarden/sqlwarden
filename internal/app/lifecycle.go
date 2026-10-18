@@ -11,7 +11,6 @@ import (
 
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/services"
-	"github.com/sqlwarden/internal/web"
 )
 
 // ErrNotStarted is returned by [Application.Ready] before [Application.Start].
@@ -21,12 +20,14 @@ var ErrNotStarted = errors.New("application has not started")
 // kinds this process runs. Build it with [Build], start background work with
 // [Application.Start] or [Application.Run], and always close it.
 type Application struct {
-	web      *web.App
 	runtime  *execution.LocalRuntime
 	services *services.Services
 	infra    *services.Infra
 	handler  http.Handler
 	kinds    []ProcessKind
+	// readiness lists the shared resources every started kind depends on.
+	// Ready consults them after the kinds.
+	readiness []readinessCheck
 
 	logger           *slog.Logger
 	resources        *resourceStack
@@ -97,7 +98,28 @@ func (a *Application) Ready(ctx context.Context) error {
 			return fmt.Errorf("process kind %q is not ready: %w", kind.Name(), err)
 		}
 	}
+	for _, check := range a.readiness {
+		if err := check.run(ctx); err != nil {
+			return fmt.Errorf("%s is not ready: %w", check.name, err)
+		}
+	}
 	return nil
+}
+
+// readinessTimeout bounds one resource check, so a hung dependency fails the
+// probe instead of holding it until the prober gives up.
+const readinessTimeout = 2 * time.Second
+
+// readinessCheck reports whether a shared resource can currently serve work.
+type readinessCheck struct {
+	name  string
+	check func(context.Context) error
+}
+
+func (c readinessCheck) run(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
+	defer cancel()
+	return c.check(ctx)
 }
 
 // Run starts the application, waits until ctx is cancelled or a serving process

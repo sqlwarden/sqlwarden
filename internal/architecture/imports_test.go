@@ -89,6 +89,9 @@ func TestForbiddenProductionImports(t *testing.T) {
 			if importPath == "github.com/sqlwarden/internal/connection" && owner != "execution" && owner != "credentials" && owner != "connection" {
 				t.Errorf("%s imports internal/connection; only internal/execution and internal/credentials may", rel)
 			}
+			if owner == "profile" && (importPath == "github.com/sqlwarden/internal/database" || strings.HasPrefix(importPath, "github.com/sqlwarden/internal/database/")) {
+				t.Errorf("%s imports internal/database; profiles depend on narrow store ports the composition root satisfies", rel)
+			}
 			if owner == "credentials" && importPath == "github.com/sqlwarden/internal/database" {
 				t.Errorf("%s imports internal/database; credentials must depend on metadata ports", rel)
 			}

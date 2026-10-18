@@ -199,7 +199,13 @@ func TestWatcherApplierErrorKeepsPreviousState(t *testing.T) {
 	})
 	publish(t, f.bus)
 	receive(t, attempts, time.Second)
-	expectNone(t, applied, 50*time.Millisecond)
+	if got := receive(t, applied, time.Second); got.LogLevel != "warn" {
+		t.Fatalf("applier after the failing one got log level %q, want warn", got.LogLevel)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !strings.Contains(f.logs.String(), "runtime operations update rejected") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	logs := f.logs.String()
 	if !strings.Contains(logs, "runtime operations update rejected") || !strings.Contains(logs, "smtp rejected") {
 		t.Fatalf("applier error not logged: %s", logs)
@@ -212,6 +218,34 @@ func TestWatcherApplierErrorKeepsPreviousState(t *testing.T) {
 	receive(t, attempts, time.Second)
 	if got := receive(t, applied, time.Second); got.LogLevel != "warn" {
 		t.Fatalf("retry applied log level %q, want warn", got.LogLevel)
+	}
+}
+
+func TestWatcherJoinsEveryApplierError(t *testing.T) {
+	f := newWatcherFixture()
+	attempts := make(chan settings.Instance, 4)
+	failWith := func(msg string) settings.Applier {
+		return func(_ context.Context, in settings.Instance) error {
+			attempts <- in
+			return errors.New(msg)
+		}
+	}
+	f.watch(t, time.Hour, f.bus, failWith("log level rejected"), failWith("smtp rejected"))
+
+	f.store.mutate(func(in *database.InstanceSettings) { in.LogLevel = "warn" })
+	publish(t, f.bus)
+	receive(t, attempts, time.Second)
+	receive(t, attempts, time.Second)
+	deadline := time.Now().Add(time.Second)
+	for {
+		logs := f.logs.String()
+		if strings.Contains(logs, "log level rejected") && strings.Contains(logs, "smtp rejected") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("both applier errors not logged: %s", logs)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

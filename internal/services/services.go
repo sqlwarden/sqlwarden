@@ -25,6 +25,7 @@ import (
 	"github.com/sqlwarden/internal/keyrotation"
 	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/platform/observability"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/rbac"
 	"github.com/sqlwarden/internal/revocation"
@@ -132,6 +133,9 @@ type Infra struct {
 	// Mailer is the live mailer behind Services.Mailer. SettingsAppliers
 	// swaps it when the SMTP settings change.
 	Mailer *settings.LiveMailer
+	// AccessLogs reports whether HTTP access logs are written.
+	// SettingsAppliers sets it from the instance settings.
+	AccessLogs *observability.AccessLogSwitch
 
 	services *Services
 }
@@ -195,6 +199,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		JobStore:    jobStore,
 		Invalidator: deps.Invalidator,
 		Mailer:      mailer,
+		AccessLogs:  &observability.AccessLogSwitch{},
 		services:    s,
 	}
 	s.Settings = settings.New(settings.Deps{
@@ -337,11 +342,22 @@ func forgetSchemaOnPurge(o *orgs.Service, navigator *schema.Navigator, runtime e
 }
 
 // SettingsAppliers returns the appliers that put instance settings into
-// effect below the transports: the live mailer, then metadata query tracing.
-// The mailer comes first, so SMTP settings that cannot be built reject the
-// change before anything else is applied.
+// effect in this process: the live mailer, metadata query tracing, the log
+// level, and access logging. Run them with settings.Apply.
 func (i *Infra) SettingsAppliers() []settings.Applier {
-	return []settings.Applier{i.applyMailer, i.applyQueryTracing}
+	return []settings.Applier{i.applyMailer, i.applyQueryTracing, i.applyLogLevel, i.applyAccessLogs}
+}
+
+func (i *Infra) applyLogLevel(_ context.Context, in settings.Instance) error {
+	if err := observability.SetLevel(i.services.deps.Logger, in.LogLevel); err != nil {
+		return fmt.Errorf("apply runtime log level: %w", err)
+	}
+	return nil
+}
+
+func (i *Infra) applyAccessLogs(_ context.Context, in settings.Instance) error {
+	i.AccessLogs.Set(in.AccessLogsEnabled)
+	return nil
 }
 
 func (i *Infra) applyMailer(_ context.Context, in settings.Instance) error {

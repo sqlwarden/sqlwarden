@@ -44,8 +44,8 @@ func WithInvalidator(inv invalidate.Invalidator) Option {
 	return func(o *options) { o.invalidator = inv }
 }
 
-// WithLogger sets the logger for cache invalidation failures. It defaults to
-// slog.Default.
+// WithLogger sets the logger for cache invalidation failures. Without it,
+// they are not logged.
 func WithLogger(logger *slog.Logger) Option {
 	return func(o *options) { o.logger = logger }
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -189,9 +190,8 @@ func (k *settingsKind) Ready(context.Context) error {
 	return nil
 }
 
-func (k *settingsKind) Close(context.Context) error {
-	k.watcher.Stop()
-	return nil
+func (k *settingsKind) Close(ctx context.Context) error {
+	return stopWithin(ctx, k.watcher.Stop)
 }
 
 // jobsKind runs the job supervisor and the job scheduler. It runs only in
@@ -228,10 +228,11 @@ func (k *jobsKind) Ready(context.Context) error {
 // Close stops the scheduler before the supervisor, so no schedule enqueues
 // into a process whose runner has stopped. Supervisor.Stop cancels in-flight
 // jobs before it waits for them.
-func (k *jobsKind) Close(context.Context) error {
-	k.scheduler.Stop()
-	k.supervisor.Stop()
-	return nil
+func (k *jobsKind) Close(ctx context.Context) error {
+	return stopWithin(ctx, func() {
+		k.scheduler.Stop()
+		k.supervisor.Stop()
+	})
 }
 
 // applier reconfigures the supervisor from instance settings, keeping this
@@ -240,5 +241,28 @@ func (k *jobsKind) applier() settings.Applier {
 	return func(ctx context.Context, in settings.Instance) error {
 		k.supervisor.Apply(ctx, jobs.WorkerConfigFromSettings(in, k.workerID))
 		return nil
+	}
+}
+
+// stopWithin runs stop and waits for it until ctx ends. A stop that outlives
+// ctx keeps running in the background: the process is exiting, and returning
+// lets shutdown report the missed deadline instead of hanging on, for example,
+// a job handler that ignores cancellation.
+func stopWithin(ctx context.Context, stop func()) error {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		stop()
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return nil
+		default:
+		}
+		return fmt.Errorf("stop did not finish before the shutdown deadline: %w", context.Cause(ctx))
 	}
 }

@@ -167,6 +167,20 @@ func TestBuildAcquiresResourcesInDependencyOrder(t *testing.T) {
 	}
 }
 
+func TestBuildRotateKeysCommandBuildsNoWebApplication(t *testing.T) {
+	built, err := Build(context.Background(), Options{Config: testConfig(t), Logger: discardLogger(), Command: CommandRotateKeys, Edition: testEdition()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = built.Close(context.Background()) })
+	if want := []string{"database", "execution"}; !slices.Equal(built.ResourceOrder(), want) {
+		t.Fatalf("ResourceOrder() = %v, want %v", built.ResourceOrder(), want)
+	}
+	if _, err := built.RotateEncryptionKeys(context.Background()); err != nil {
+		t.Fatalf("RotateEncryptionKeys without the web application: %v", err)
+	}
+}
+
 func TestBuildMigrateCommandOpensOnlyTheDatabase(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.DB.Automigrate = false
@@ -215,6 +229,9 @@ func TestReadyzReportsStartState(t *testing.T) {
 	}
 	if code := probe(); code != http.StatusOK {
 		t.Fatalf("GET /readyz after Start = %d, want 200", code)
+	}
+	if len(built.readiness) != 1 || built.readiness[0].name != "metadata database" {
+		t.Fatalf("readiness checks = %+v, want the metadata database ping", built.readiness)
 	}
 }
 

@@ -20,8 +20,8 @@ const migrationLockPollInterval = 500 * time.Millisecond
 // application database, so a rollout that starts several migrate runs applies
 // migrations exactly once.
 //
-// Each database driver implements it with the locking primitive that driver
-// actually has; there is no shared conditional on the driver name.
+// Each database driver supplies its implementation through driverLocksFor,
+// using the locking primitive that driver actually has.
 type MigrationLock interface {
 	// Acquire blocks until the lock is held or ctx ends. The returned release
 	// function frees the lock and the resources held with it.
@@ -30,14 +30,11 @@ type MigrationLock interface {
 
 // MigrationLockFor returns the migration lock implementation for a driver.
 func MigrationLockFor(driver string, db *sql.DB) (MigrationLock, error) {
-	switch driver {
-	case "postgres":
-		return &postgresMigrationLock{db: db}, nil
-	case "sqlite":
-		return sqliteMigrationLock{}, nil
-	default:
-		return nil, fmt.Errorf("unsupported database driver for migrations: %s", driver)
+	locks, err := driverLocksFor(driver)
+	if err != nil {
+		return nil, err
 	}
+	return locks.migration(db), nil
 }
 
 // MigrateLocked runs migrate while holding the migration lock. The context
@@ -102,9 +99,11 @@ func (l *postgresMigrationLock) Acquire(ctx context.Context) (func(context.Conte
 	}
 }
 
-// sqliteMigrationLock is a no-op. A SQLite application database is a single
-// file served by a single process, and concurrent writers are already
-// serialized by the file lock the driver takes.
+// sqliteMigrationLock is a no-op. Configuration restricts a SQLite application
+// database to the all process kind, so one serving process migrates it. SQLite
+// serializes individual writers on the file lock, but nothing here stops two
+// separately started migrate runs against the same file from both attempting
+// the same pending migration.
 type sqliteMigrationLock struct{}
 
 func (sqliteMigrationLock) Acquire(context.Context) (func(context.Context) error, error) {

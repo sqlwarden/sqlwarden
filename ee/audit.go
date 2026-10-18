@@ -26,6 +26,9 @@ const defaultRetention = 365 * 24 * time.Hour
 
 var errChainConflict = errors.New("audit chain head changed during append")
 
+// errNotSealed reports an event that is durable but not yet sealed.
+var errNotSealed = errors.New("audit event is not sealed yet")
+
 type Seal struct {
 	Index        int64
 	PreviousHash string
@@ -56,12 +59,16 @@ type AuditWriter struct {
 	logger  *slog.Logger
 	now     func() time.Time
 	options AuditOptions
-	mu      sync.Mutex
+	// sealMu serializes chain appends in this process. exportMu serializes
+	// deliveries, so the export cursor advances in event order. They are
+	// separate so a slow exporter never holds up sealing.
+	sealMu   sync.Mutex
+	exportMu sync.Mutex
 }
 
 func NewAuditWriter(core audit.Writer, deps edition.Dependencies, options AuditOptions) *AuditWriter {
 	if deps.Logger == nil {
-		deps.Logger = slog.Default()
+		deps.Logger = slog.New(slog.DiscardHandler)
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -90,8 +97,16 @@ func (w *AuditWriter) settle(ctx context.Context) error {
 	if w.events == nil || w.db == nil {
 		return errors.New("enterprise audit dependencies are unavailable")
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	if err := w.sealPending(ctx); err != nil {
+		return err
+	}
+	return w.export(ctx)
+}
+
+// sealPending seals every durable event after the seal watermark, in order.
+func (w *AuditWriter) sealPending(ctx context.Context) error {
+	w.sealMu.Lock()
+	defer w.sealMu.Unlock()
 	if err := w.ensureState(ctx); err != nil {
 		return err
 	}
@@ -114,10 +129,9 @@ func (w *AuditWriter) settle(ctx context.Context) error {
 			}
 		}
 		if len(events) < auditBatchSize {
-			break
+			return nil
 		}
 	}
-	return w.export(ctx)
 }
 
 type chainHead struct {
@@ -250,6 +264,10 @@ func (w *AuditWriter) retention(ctx context.Context, orgID *int64) (time.Duratio
 	return time.Duration(seconds) * time.Second, nil
 }
 
+// export delivers sealed events after the exporter's cursor, in order. It
+// stops at the first event that is durable but not yet sealed: the writer that
+// seals it exports it afterwards, and the cursor never moves past an unsealed
+// event.
 func (w *AuditWriter) export(ctx context.Context) error {
 	if w.options.Exporter == nil {
 		return nil
@@ -258,6 +276,8 @@ func (w *AuditWriter) export(ctx context.Context) error {
 	if name == "" {
 		return errors.New("audit exporter name is required")
 	}
+	w.exportMu.Lock()
+	defer w.exportMu.Unlock()
 	_, err := w.db.NewInsert().TableExpr("ee_audit_export_cursors").Model(&map[string]any{
 		"exporter": name, "delivered_event_id": "", "failure_count": int64(0), "last_error_class": "", "updated_at": w.now().UTC(),
 	}).On("CONFLICT (exporter) DO NOTHING").Exec(ctx)
@@ -275,6 +295,9 @@ func (w *AuditWriter) export(ctx context.Context) error {
 		}
 		for _, event := range events {
 			if err := w.exportEvent(ctx, name, event); err != nil {
+				if errors.Is(err, errNotSealed) {
+					return nil
+				}
 				return err
 			}
 			cursor = event.ID
@@ -287,6 +310,9 @@ func (w *AuditWriter) export(ctx context.Context) error {
 
 func (w *AuditWriter) exportEvent(ctx context.Context, exporter string, event audit.Event) error {
 	seal, err := w.record(ctx, event.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotSealed
+	}
 	if err != nil {
 		return err
 	}

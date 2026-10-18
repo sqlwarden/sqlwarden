@@ -15,12 +15,27 @@ import (
 const watchPollInterval = 2 * time.Second
 
 // Applier puts instance settings into effect in this process. An error
-// leaves the previously applied settings recorded, so the next wake retries.
+// leaves the previously applied settings recorded, so the next wake runs every
+// applier again. Appliers must therefore be safe to repeat.
 type Applier func(ctx context.Context, in Instance) error
+
+// Apply runs every applier in order, including those after one that fails, so
+// one rejected setting does not hold back the others. It returns the joined
+// errors.
+func Apply(ctx context.Context, in Instance, appliers ...Applier) error {
+	var errs []error
+	for _, apply := range appliers {
+		if err := apply(ctx, in); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // Watcher applies stored instance settings changes in this process. It wakes
 // on every TopicInstanceSettings message and on a poll, re-reads the settings,
-// and runs its appliers in order when they differ from the last applied ones.
+// and runs all of its appliers in order when they differ from the last applied
+// ones.
 type Watcher struct {
 	svc      *Service
 	inv      invalidate.Invalidator
@@ -143,11 +158,9 @@ func (w *Watcher) refresh(ctx context.Context) {
 	if w.applied && sameSettings(w.last, in) {
 		return
 	}
-	for _, apply := range w.appliers {
-		if err := apply(ctx, in); err != nil {
-			w.logger.ErrorContext(ctx, "runtime operations update rejected", "error", err)
-			return
-		}
+	if err := Apply(ctx, in, w.appliers...); err != nil {
+		w.logger.ErrorContext(ctx, "runtime operations update rejected", "error", err)
+		return
 	}
 	w.last = in
 	w.applied = true

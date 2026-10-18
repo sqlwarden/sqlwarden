@@ -163,7 +163,7 @@ func (app *application) createWorkspaceFile(w http.ResponseWriter, r *http.Reque
 		FileKind:   input.FileKind,
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, files.ErrNameConflict) {
 			app.failedDuplicateField(w, r, "name", "A file or folder with this name already exists here.")
 			return
 		}
@@ -236,7 +236,7 @@ func (app *application) duplicatePrivateWorkspaceFile(w http.ResponseWriter, r *
 		files.DuplicateInput{Name: input.Name},
 	)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, files.ErrNameConflict) {
 			app.failedDuplicateField(w, r, "name", "A file or folder with this name already exists here.")
 			return
 		}
@@ -278,7 +278,7 @@ func (app *application) updateWorkspaceFile(w http.ResponseWriter, r *http.Reque
 	}
 	file, err := app.workspaceFileService().Update(r.Context(), principal, scope, fileID, parsed)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if errors.Is(err, files.ErrNameConflict) {
 			app.failedDuplicateField(w, r, "name", "A file or folder with this name already exists here.")
 			return
 		}

@@ -15,8 +15,8 @@ const setupLockID int64 = 7238105124099002
 // exists yet" check and the writes that follow it cannot interleave with a
 // concurrent setup.
 //
-// Each database driver implements it with the locking primitive that driver
-// actually has; there is no shared conditional on the driver name.
+// Each database driver supplies its implementation through driverLocksFor,
+// using the locking primitive that driver actually has.
 type SetupLock interface {
 	// Acquire blocks until tx holds the lock or ctx ends. The lock is released
 	// when tx commits or rolls back.
@@ -25,14 +25,11 @@ type SetupLock interface {
 
 // SetupLockFor returns the first-run setup lock implementation for a driver.
 func SetupLockFor(driver string) (SetupLock, error) {
-	switch driver {
-	case "postgres":
-		return postgresSetupLock{}, nil
-	case "sqlite":
-		return sqliteSetupLock{}, nil
-	default:
-		return nil, fmt.Errorf("unsupported database driver for setup lock: %s", driver)
+	locks, err := driverLocksFor(driver)
+	if err != nil {
+		return nil, err
 	}
+	return locks.setup, nil
 }
 
 // LockFirstRunSetup takes the first-run setup lock inside tx. Callers must take
@@ -58,9 +55,10 @@ func (postgresSetupLock) Acquire(ctx context.Context, tx bun.Tx) error {
 	return nil
 }
 
-// sqliteSetupLock is a no-op. The SQLite application database runs on a
-// single pooled connection, so transactions in one process already run one at
-// a time, and the file lock refuses a second concurrent writer.
+// sqliteSetupLock is a no-op. The SQLite application database pool holds one
+// connection, so transactions in one process already run one at a time, and
+// SQLite admits a single writer per file: a writer in another process waits up
+// to busy_timeout and then fails rather than interleaving its writes.
 type sqliteSetupLock struct{}
 
 func (sqliteSetupLock) Acquire(context.Context, bun.Tx) error { return nil }

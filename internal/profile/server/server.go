@@ -9,14 +9,15 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/credentials"
-	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/profile"
 )
 
+// OrganizationStore reads the per-organization secret reveal setting. found
+// is false when the organization does not exist.
 type OrganizationStore interface {
-	GetOrg(ctx context.Context, id int64) (database.Organization, bool, error)
+	OrgAllowsConnectionSecretReveal(ctx context.Context, orgID int64) (allowed bool, found bool, err error)
 }
 
 type serverProfile struct {
@@ -56,9 +57,9 @@ func (p serverRevealPolicy) Allowed(ctx context.Context, ref credentials.OrgRef,
 	if p.organizations == nil {
 		return false, errors.New("server reveal policy: organization store is not configured")
 	}
-	org, found, err := p.organizations.GetOrg(ctx, orgID)
+	allowed, found, err := p.organizations.OrgAllowsConnectionSecretReveal(ctx, orgID)
 	if err != nil || !found {
 		return false, err
 	}
-	return org.AllowConnectionSecretReveal, nil
+	return allowed, nil
 }

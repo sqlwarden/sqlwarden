@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/jobs"
@@ -237,6 +239,50 @@ func TestSettingsAndJobsKindsReadyOnlyAfterStart(t *testing.T) {
 		}
 		if err := kind.Ready(context.Background()); err != nil {
 			t.Errorf("%s not ready after Start: %v", kind.Name(), err)
+		}
+	}
+}
+
+type blockingSupervisor struct{ release chan struct{} }
+
+func (blockingSupervisor) Apply(context.Context, jobs.WorkerConfig) {}
+func (s blockingSupervisor) Stop()                                  { <-s.release }
+
+type blockingWatcher struct{ release chan struct{} }
+
+func (blockingWatcher) Seed(settings.Instance) {}
+func (blockingWatcher) Start(context.Context)  {}
+func (w blockingWatcher) Stop()                { <-w.release }
+
+func TestKindCloseHonorsDeadline(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f := &kindFakes{}
+	kinds := map[string]ProcessKind{
+		"jobs":     newJobsKind(blockingSupervisor{release}, fakeScheduler{f}, "worker-1", settings.Instance{}),
+		"settings": newSettingsKind(blockingWatcher{release}, settings.Instance{}),
+	}
+	for name, kind := range kinds {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		closed := make(chan error, 1)
+		go func() { closed <- kind.Close(ctx) }()
+		select {
+		case err := <-closed:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s Close = %v, want the deadline reported", name, err)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("%s Close blocked past its deadline", name)
+		}
+		cancel()
+	}
+}
+
+func TestKindCloseReturnsNilWhenStopFinishes(t *testing.T) {
+	f := &kindFakes{}
+	for _, kind := range serveKinds(fakePlan(f, true)) {
+		if err := kind.Close(context.Background()); err != nil {
+			t.Errorf("%s Close = %v, want nil", kind.Name(), err)
 		}
 	}
 }

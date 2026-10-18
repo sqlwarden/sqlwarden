@@ -50,6 +50,34 @@ func TestInsertAndGetOrg(t *testing.T) {
 	}
 }
 
+func TestOrgAllowsConnectionSecretReveal(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	org, err := db.InsertOrg(ctx, "reveal-org", "Reveal Org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed, found, err := db.OrgAllowsConnectionSecretReveal(ctx, org.ID)
+	if err != nil || !found || allowed {
+		t.Fatalf("default reveal = %v, %v, %v; want false, true, nil", allowed, found, err)
+	}
+
+	enabled := true
+	if err = db.UpdateOrgSettings(ctx, org.ID, nil, nil, &enabled); err != nil {
+		t.Fatal(err)
+	}
+	allowed, found, err = db.OrgAllowsConnectionSecretReveal(ctx, org.ID)
+	if err != nil || !found || !allowed {
+		t.Fatalf("enabled reveal = %v, %v, %v; want true, true, nil", allowed, found, err)
+	}
+
+	allowed, found, err = db.OrgAllowsConnectionSecretReveal(ctx, org.ID+1000)
+	if err != nil || found || allowed {
+		t.Fatalf("missing org reveal = %v, %v, %v; want false, false, nil", allowed, found, err)
+	}
+}
+
 func TestUpdateAndDeleteOrg(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -518,5 +546,24 @@ func TestOrgIDPConfigLifecycle(t *testing.T) {
 				t.Fatalf("unexpected config after update: %+v", stored)
 			}
 		})
+	}
+}
+
+func TestIsUniqueViolation(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	if _, err := db.InsertOrg(ctx, "unique-org", "Unique Org"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := db.InsertOrg(ctx, "unique-org", "Unique Org Again")
+	if !IsUniqueViolation(err) {
+		t.Fatalf("IsUniqueViolation(%v) = false, want true for a duplicate slug", err)
+	}
+	if IsUniqueViolation(nil) {
+		t.Fatal("IsUniqueViolation(nil) = true")
+	}
+	if IsUniqueViolation(ErrEnvironmentHasConnections) {
+		t.Fatal("IsUniqueViolation() matched an unrelated error")
 	}
 }
