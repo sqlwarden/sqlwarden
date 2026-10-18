@@ -45,7 +45,9 @@ func (*Driver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 	if err != nil || u.Scheme != "sqlserver" || u.Hostname() == "" || u.User == nil {
 		return nil, nil, errors.New("invalid sqlserver connection string")
 	}
-	if err := engine.RejectUnsupportedDSNParameters(u.Query(), "database", "encrypt"); err != nil {
+	// go-mssqldb matches URL query keys case-insensitively.
+	query, err := engine.FoldDSNParameters(u.Query(), strings.ToLower, "database", "encrypt")
+	if err != nil {
 		return nil, nil, err
 	}
 	port := u.Port()
@@ -53,9 +55,9 @@ func (*Driver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 		port = "1433"
 	}
 	params := engine.Params{
-		"host": u.Hostname(), "port": port, "database": u.Query().Get("database"), "username": u.User.Username(),
+		"host": u.Hostname(), "port": port, "database": query.Get("database"), "username": u.User.Username(),
 	}
-	if tlsMode := u.Query().Get("encrypt"); tlsMode != "" {
+	if tlsMode := query.Get("encrypt"); tlsMode != "" {
 		params["tls_mode"] = tlsMode
 	}
 	secrets := engine.Secrets{}

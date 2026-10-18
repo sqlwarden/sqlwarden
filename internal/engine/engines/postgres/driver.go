@@ -79,6 +79,13 @@ func buildPgxConfig(cfg engine.ConnectionConfig) (*pgx.ConnConfig, error) {
 			tlsCfg.ServerName = config.Host
 		}
 		config.TLSConfig = tlsCfg
+		// pgx derives Fallbacks from the DSN's sslmode, and the default
+		// (prefer) adds a plaintext fallback. Only the prefer mode may keep
+		// one; every other mode must fail rather than downgrade.
+		config.Fallbacks = nil
+		if cfg.TLS.Mode == engine.TLSModePrefer {
+			config.Fallbacks = []*pgconn.FallbackConfig{{Host: config.Host, Port: config.Port}}
+		}
 		for _, k := range []string{"sslmode", "sslrootcert", "sslcert", "sslkey", "sslpassword"} {
 			delete(config.RuntimeParams, k)
 		}

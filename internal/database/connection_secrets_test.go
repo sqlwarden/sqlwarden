@@ -112,45 +112,56 @@ func TestConnectionSecretCascadeDelete(t *testing.T) {
 	}
 }
 
-func TestReencryptConnectionSecretsIsAtomic(t *testing.T) {
+func TestReencryptConnectionSecretsComparesAndSwaps(t *testing.T) {
 	for _, driver := range testDrivers() {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
-			conn := insertConnectionSecretTestConnection(t, db, driver+"-reencrypt-atomic")
-			for _, name := range []string{"password", "ssh_password"} {
+			conn := insertConnectionSecretTestConnection(t, db, driver+"-reencrypt-cas")
+			for _, name := range []string{"password", "ssh_password", "tls_client_key"} {
 				if err := db.UpsertConnectionSecret(ctx, ConnectionSecret{
 					ConnectionID: conn.ID, Name: name, Source: "stored", ValueEncrypted: "old-" + name, KeyID: "old-key",
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
+			// A writer replaced one secret and cleared another after the
+			// rotator read them.
+			if err := db.UpsertConnectionSecret(ctx, ConnectionSecret{
+				ConnectionID: conn.ID, Name: "ssh_password", Source: "stored", ValueEncrypted: "user-ssh", KeyID: "new-key",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.DeleteConnectionSecret(ctx, conn.ID, "tls_client_key"); err != nil {
+				t.Fatal(err)
+			}
 
-			err := db.ReencryptConnectionSecrets(ctx, conn.ID,
-				[]string{"password", "missing"}, []string{"new-password", "new-missing"}, []string{"new-key", "new-key"})
-			if err == nil {
-				t.Fatal("expected missing secret to abort the transaction")
+			updated, err := db.ReencryptConnectionSecrets(ctx, conn.ID,
+				[]string{"password", "ssh_password", "tls_client_key", "missing"},
+				[]string{"old-password", "old-ssh_password", "old-tls_client_key", "old-missing"},
+				[]string{"new-password", "new-ssh", "new-tls", "new-missing"},
+				[]string{"new-key", "new-key", "new-key", "new-key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if updated != 1 {
+				t.Fatalf("updated = %d, want 1", updated)
 			}
 			secrets, err := db.ListConnectionSecrets(ctx, conn.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if secrets[0].ValueEncrypted != "old-password" || secrets[0].KeyID != "old-key" {
-				t.Fatalf("first secret changed despite rollback: %+v", secrets[0])
+			got := map[string]string{}
+			for _, secret := range secrets {
+				got[secret.Name] = secret.ValueEncrypted
+			}
+			want := map[string]string{"password": "new-password", "ssh_password": "user-ssh"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("secrets = %v, want %v", got, want)
 			}
 
-			if err := db.ReencryptConnectionSecrets(ctx, conn.ID,
-				[]string{"password", "ssh_password"}, []string{"new-password", "new-ssh"}, []string{"new-key", "new-key"}); err != nil {
-				t.Fatal(err)
-			}
-			secrets, err = db.ListConnectionSecrets(ctx, conn.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, secret := range secrets {
-				if secret.KeyID != "new-key" || secret.ValueEncrypted[:4] != "new-" {
-					t.Fatalf("secret was not re-encrypted: %+v", secret)
-				}
+			if _, err := db.ReencryptConnectionSecrets(ctx, conn.ID, []string{"password"}, nil, nil, nil); err == nil {
+				t.Fatal("expected mismatched lists to fail")
 			}
 		})
 	}
@@ -548,10 +559,11 @@ func TestListLegacyConnectionIDsIncludesPersonalSpaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			personalConn, err := db.InsertConnection(ctx, personalWorkspace.ID, nil, "personal", "sqlite", "legacy-personal", "open")
+			personalConn, err := db.InsertConnection(ctx, personalWorkspace.ID, nil, "personal", "sqlite", "open")
 			if err != nil {
 				t.Fatal(err)
 			}
+			setLegacyColumn(t, db, personalConn.ID, "dsn_encrypted", "legacy-personal")
 
 			legacyIDs, err := db.ListLegacyConnectionIDs(ctx)
 			if err != nil {
@@ -579,10 +591,12 @@ func insertConnectionSecretTestConnection(t *testing.T, db *DB, suffix string) C
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := db.InsertConnection(ctx, ws.ID, nil, "primary", "postgres", "legacy-ciphertext", "open")
+	conn, err := db.InsertConnection(ctx, ws.ID, nil, "primary", "postgres", "open")
 	if err != nil {
 		t.Fatal(err)
 	}
+	setLegacyColumn(t, db, conn.ID, "dsn_encrypted", "legacy-ciphertext")
+	conn.DSNEncrypted = "legacy-ciphertext"
 	return conn
 }
 
@@ -623,7 +637,7 @@ func TestLoadConnectionCredentialsScoping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			personalConn, err := db.InsertConnection(ctx, personalWS.ID, nil, "personal", "postgres", "x", "open")
+			personalConn, err := db.InsertConnection(ctx, personalWS.ID, nil, "personal", "postgres", "open")
 			if err != nil {
 				t.Fatal(err)
 			}

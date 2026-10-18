@@ -45,7 +45,9 @@ func (*oracleDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error)
 	if err != nil || u.Scheme != "oracle" || u.Hostname() == "" || u.User == nil || strings.TrimPrefix(u.Path, "/") == "" {
 		return nil, nil, errors.New("invalid oracle connection string")
 	}
-	if err := engine.RejectUnsupportedDSNParameters(u.Query(), "SSL"); err != nil {
+	// go-ora matches URL option keys case-insensitively.
+	query, err := engine.FoldDSNParameters(u.Query(), strings.ToUpper, "SSL")
+	if err != nil {
 		return nil, nil, err
 	}
 	port := u.Port()
@@ -55,7 +57,7 @@ func (*oracleDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error)
 	params := engine.Params{
 		"host": u.Hostname(), "port": port, "serviceName": strings.TrimPrefix(u.Path, "/"), "username": u.User.Username(),
 	}
-	if tlsMode := u.Query().Get("SSL"); tlsMode != "" {
+	if tlsMode := query.Get("SSL"); tlsMode != "" {
 		params["tls_mode"] = tlsMode
 	}
 	secrets := engine.Secrets{}

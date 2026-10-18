@@ -11,16 +11,22 @@ import (
 type TLSMode string
 
 const (
-	TLSModeDisable    TLSMode = "disable"
+	TLSModeDisable TLSMode = "disable"
+	// TLSModePrefer attempts an unverified TLS connection and falls back to
+	// plaintext when the server refuses TLS. Build returns the same
+	// *tls.Config as TLSModeRequire; the plaintext fallback is applied by
+	// drivers that advertise this mode in TLSSpec.Modes.
+	TLSModePrefer     TLSMode = "prefer"
 	TLSModeRequire    TLSMode = "require"
 	TLSModeVerifyCA   TLSMode = "verify-ca"
 	TLSModeVerifyFull TLSMode = "verify-full"
 )
 
-// ValidTLSMode reports whether m is one of the four supported modes.
+// ValidTLSMode reports whether m is a known mode. Engines accept only the
+// subset listed in their TLSSpec.Modes.
 func ValidTLSMode(m TLSMode) bool {
 	switch m {
-	case TLSModeDisable, TLSModeRequire, TLSModeVerifyCA, TLSModeVerifyFull:
+	case TLSModeDisable, TLSModePrefer, TLSModeRequire, TLSModeVerifyCA, TLSModeVerifyFull:
 		return true
 	default:
 		return false
@@ -74,7 +80,7 @@ func (c *TLSConfig) Build() (*tls.Config, error) {
 	}
 
 	switch c.Mode {
-	case TLSModeRequire:
+	case TLSModePrefer, TLSModeRequire:
 		out.InsecureSkipVerify = true
 	case TLSModeVerifyCA:
 		out.InsecureSkipVerify = true

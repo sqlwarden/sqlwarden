@@ -208,32 +208,45 @@ func (db *DB) ListConnectionIDsWithSecrets(ctx context.Context) ([]int64, error)
 	return ids, err
 }
 
-// ReencryptConnectionSecrets replaces ciphertext and key inventory for one
-// connection atomically.
-func (db *DB) ReencryptConnectionSecrets(ctx context.Context, connectionID int64, names, ciphertexts, keyIDs []string) error {
-	if len(names) != len(ciphertexts) || len(names) != len(keyIDs) {
-		return fmt.Errorf("re-encrypt connection %d: mismatched secret lists", connectionID)
+// ReencryptConnectionSecrets replaces the ciphertext and key id of stored
+// secrets for one connection. Each row is compared and swapped against
+// expected[i], the ciphertext the caller decrypted: a secret replaced, cleared,
+// or switched to a reference since it was read is left alone and not counted.
+// It returns the number of secrets re-encrypted.
+func (db *DB) ReencryptConnectionSecrets(ctx context.Context, connectionID int64, names, expected, ciphertexts, keyIDs []string) (int, error) {
+	if len(names) != len(expected) || len(names) != len(ciphertexts) || len(names) != len(keyIDs) {
+		return 0, fmt.Errorf("re-encrypt connection %d: mismatched secret lists", connectionID)
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	var updated int
+	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		updated = 0
+		now := time.Now()
 		for i, name := range names {
 			res, err := tx.NewUpdate().Model((*ConnectionSecret)(nil)).
 				Set("value_encrypted = ?", ciphertexts[i]).
 				Set("key_id = ?", keyIDs[i]).
-				Set("updated_at = ?", time.Now()).
+				Set("updated_at = ?", now).
 				Where("connection_id = ?", connectionID).
 				Where("name = ?", name).
 				Where("source = ?", "stored").
+				Where("value_encrypted = ?", expected[i]).
 				Exec(ctx)
 			if err != nil {
 				return err
 			}
-			if n, err := res.RowsAffected(); err == nil && n != 1 {
-				return sql.ErrNoRows
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
 			}
+			updated += int(n)
 		}
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return updated, nil
 }

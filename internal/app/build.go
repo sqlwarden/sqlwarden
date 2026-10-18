@@ -147,11 +147,15 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	if opts.Command == CommandMigrate {
 		return application, nil
 	}
-	if opts.Command != CommandRotateKeys {
-		if err := credentials.VerifyStartup(ctx, db); err != nil {
-			logger.Error(err.Error())
-			return fail(err)
-		}
+	// rotate-keys runs the legacy split, so it tolerates legacy rows but not a
+	// schema that predates the structured columns it writes.
+	verify := func(ctx context.Context) error { return credentials.VerifyStartup(ctx, db) }
+	if opts.Command == CommandRotateKeys {
+		verify = func(ctx context.Context) error { return credentials.VerifySchema(ctx, db) }
+	}
+	if err := verify(ctx); err != nil {
+		logger.Error(err.Error())
+		return fail(err)
 	}
 
 	if err := settings.InitializeInstanceBaseURL(ctx, db, cfg.BootstrapBaseURL); err != nil {

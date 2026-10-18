@@ -77,3 +77,20 @@ func TestConnectionSpecPercentRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionSpecRejectsLegacyDSNOptions(t *testing.T) {
+	spec, ok := engine.ConnectionSpecFor("sqlite")
+	if !ok {
+		t.Fatal("sqlite ConnectionSpec not found")
+	}
+	_, _, err := spec.ParseDSN("file:/var/lib/app.db?mode=ro&_pragma=topvalue")
+	if err == nil {
+		t.Fatal("ParseDSN accepted unmodeled options")
+	}
+	if !strings.Contains(err.Error(), "_pragma") {
+		t.Errorf("error %q does not name the first unsupported option", err)
+	}
+	if strings.Contains(err.Error(), "topvalue") {
+		t.Error("ParseDSN error echoed a connection value")
+	}
+}

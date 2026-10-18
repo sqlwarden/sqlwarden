@@ -73,6 +73,16 @@ func TestTLSConfigBuild(t *testing.T) {
 		}
 	})
 
+	t.Run("prefer sets InsecureSkipVerify", func(t *testing.T) {
+		got, err := (&TLSConfig{Mode: TLSModePrefer}).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.InsecureSkipVerify || got.VerifyPeerCertificate != nil {
+			t.Fatal("prefer: want an unverified config like require")
+		}
+	})
+
 	t.Run("verify-ca skips stdlib verify but sets chain callback", func(t *testing.T) {
 		got, err := (&TLSConfig{Mode: TLSModeVerifyCA, CAPEM: caPEM}).Build()
 		if err != nil {
@@ -354,7 +364,7 @@ func TestTLSConfigHandshake(t *testing.T) {
 }
 
 func TestValidTLSMode(t *testing.T) {
-	for _, m := range []TLSMode{TLSModeDisable, TLSModeRequire, TLSModeVerifyCA, TLSModeVerifyFull} {
+	for _, m := range []TLSMode{TLSModeDisable, TLSModePrefer, TLSModeRequire, TLSModeVerifyCA, TLSModeVerifyFull} {
 		if !ValidTLSMode(m) {
 			t.Fatalf("want %q valid", m)
 		}

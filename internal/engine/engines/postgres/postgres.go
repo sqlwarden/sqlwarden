@@ -14,11 +14,12 @@ var (
 func (d *Driver) SupportsSSHTunnel() bool { return true }
 
 // TLSSpec advertises the TLS material PostgreSQL accepts. pgx applies the
-// resulting *tls.Config directly, so every mode and every field is supported.
+// resulting *tls.Config directly, so every mode and every field is supported;
+// prefer additionally keeps a plaintext fallback like libpq sslmode=prefer.
 func (d *Driver) TLSSpec() engine.TLSSpec {
 	return engine.TLSSpec{
 		Modes: []engine.TLSMode{
-			engine.TLSModeDisable, engine.TLSModeRequire,
+			engine.TLSModeDisable, engine.TLSModePrefer, engine.TLSModeRequire,
 			engine.TLSModeVerifyCA, engine.TLSModeVerifyFull,
 		},
 		SupportsCABundle:   true,

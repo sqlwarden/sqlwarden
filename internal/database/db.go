@@ -112,6 +112,29 @@ func (db *DB) MigrateUp() error {
 
 // MigrateStream applies an independently-versioned migration stream using its
 // own history table.
+// sqliteMigrationDSN returns dsn with foreign key enforcement off. SQLite
+// migrations rebuild tables with DROP TABLE, which runs the ON DELETE actions
+// of referencing tables while foreign keys are enforced, and golang-migrate
+// wraps each file in a transaction, where PRAGMA foreign_keys is a no-op. The
+// driver applies _pragma values in sorted order rather than as given, so any
+// foreign_keys pragma in the configured DSN is replaced, not overridden.
+func sqliteMigrationDSN(dsn string) string {
+	path, rawQuery, _ := strings.Cut(dsn, "?")
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		// The driver rejects the same query when it opens the connection.
+		return dsn
+	}
+	pragmas := query["_pragma"][:0:0]
+	for _, pragma := range query["_pragma"] {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(pragma)), "foreign_keys") {
+			pragmas = append(pragmas, pragma)
+		}
+	}
+	query["_pragma"] = append(pragmas, "foreign_keys(0)")
+	return path + "?" + query.Encode()
+}
+
 func (db *DB) MigrateStream(files fs.FS, postgresPath, sqlitePath, historyTable string) error {
 	if !validMigrationTable(historyTable) {
 		return fmt.Errorf("invalid migration history table %q", historyTable)
@@ -136,7 +159,7 @@ func (db *DB) MigrateStream(files fs.FS, postgresPath, sqlitePath, historyTable 
 			databaseURL = "postgres://" + databaseURL
 		}
 	case "sqlite":
-		databaseURL = "sqlite://" + db.dsn
+		databaseURL = "sqlite://" + sqliteMigrationDSN(db.dsn)
 	default:
 		return fmt.Errorf("unsupported database driver for migrations: %s", db.driver)
 	}

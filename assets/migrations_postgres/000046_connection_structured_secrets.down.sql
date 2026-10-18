@@ -1,3 +1,5 @@
+-- Not reversible: drops connection_secrets and params; converted connections lose their credentials.
+
 DELETE FROM role_permissions
 WHERE permission = 'conn:reveal_secret';
 
