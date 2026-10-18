@@ -22,6 +22,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/jobs"
+	"github.com/sqlwarden/internal/keyrotation"
 	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/services"
 	"github.com/sqlwarden/internal/settings"
@@ -60,7 +61,9 @@ var (
 
 // Build constructs the process in dependency order: configuration, database,
 // edition composition, migrations, database-backed startup checks, enforcer,
-// file stores, keyring, the web application, then process kinds. If a step
+// file stores, keyring, the service graph and the initial instance settings,
+// then, for a serving process, the web application (API processes only) and
+// the process kinds. If a step
 // fails, every resource already acquired is closed in reverse order.
 func Build(ctx context.Context, opts Options) (*Application, error) {
 	logger := opts.Logger
@@ -113,6 +116,7 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 		openDatabases.Add(-1)
 		return nil
 	})
+	application.readiness = append(application.readiness, readinessCheck{name: "metadata database", check: db.PingContext})
 	// The reveal policy reads organization settings, so the profile is
 	// selected again now that the database exists.
 	if prof, err = selectProfile(cfg.Profile, db); err != nil {
@@ -236,27 +240,14 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	}
 	application.services = svc
 	application.infra = infra
-	webApp, err := web.NewApplication(web.Dependencies{
-		Config:                cfg,
-		Logger:                logger,
-		Services:              svc,
-		SettingsAppliers:      infra.SettingsAppliers(),
-		Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: webFeatures},
-		EditionHandler:        composition.Handler(),
-		Authenticators:        composition.Authenticators(),
-		DecorateAuthenticator: composition.Authenticator,
-		RequestPolicies:       composition.RequestPolicies(),
-		PostureProviders:      composition.PostureProviders(),
-
-		TrustedProxies: trustedProxies,
-
-		Invitations: prof.Invitations(),
-	})
+	initial, err := svc.Settings.Instance(ctx)
 	if err != nil {
-		return fail(err)
+		return fail(fmt.Errorf("read instance settings: %w", err))
 	}
-	application.web = webApp
-	application.resources.push("web", func(context.Context) error { webApp.Close(); return nil })
+	appliers := infra.SettingsAppliers()
+	if err := settings.Apply(ctx, initial, appliers...); err != nil {
+		return fail(fmt.Errorf("apply instance settings: %w", err))
+	}
 
 	if opts.Command != CommandServe {
 		return application, nil
@@ -272,6 +263,26 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	serveAPI, runJobs := selectKinds(cfg)
 	var api http.Handler
 	if serveAPI {
+		webApp, err := web.NewApplication(web.Dependencies{
+			Config:                cfg,
+			Logger:                logger,
+			Services:              svc,
+			AccessLogsEnabled:     infra.AccessLogs.Enabled,
+			Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: webFeatures},
+			EditionHandler:        composition.Handler(),
+			Authenticators:        composition.Authenticators(),
+			DecorateAuthenticator: composition.Authenticator,
+			RequestPolicies:       composition.RequestPolicies(),
+			PostureProviders:      composition.PostureProviders(),
+
+			TrustedProxies: trustedProxies,
+
+			Invitations: prof.Invitations(),
+		})
+		if err != nil {
+			return fail(err)
+		}
+		application.resources.push("web", func(context.Context) error { webApp.Close(); return nil })
 		api = webApp.Handler()
 	}
 	handler := httpHandler(api, health)
@@ -279,8 +290,8 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	tls := web.TLSFiles{Enabled: cfg.TLS.Enabled, CertFile: cfg.TLS.CertFile, KeyFile: cfg.TLS.KeyFile}
 	application.kinds = serveKinds(serveKindsPlan{
 		runJobs:  runJobs,
-		initial:  webApp.InitialSettings(),
-		appliers: webApp.SettingsAppliers(),
+		initial:  initial,
+		appliers: appliers,
 		workerID: jobs.NewWorkerID(),
 		newJobs: func() (jobSupervisor, jobScheduler) {
 			return jobs.NewSupervisor(infra.JobStore, registry, logger), jobs.NewScheduler(logger, infra.FileReapSchedule())
@@ -300,13 +311,13 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 }
 
 // RotateEncryptionKeys re-encrypts application-encrypted data with the
-// primary key. It is available only on an application built for
-// CommandRotateKeys or CommandServe.
-func (a *Application) RotateEncryptionKeys(ctx context.Context) (web.EncryptionRotationReport, error) {
-	if a.web == nil {
-		return web.EncryptionRotationReport{}, fmt.Errorf("application was built without the web application")
+// primary key as the rotate-keys operator. It is available only on an
+// application built for CommandRotateKeys or CommandServe.
+func (a *Application) RotateEncryptionKeys(ctx context.Context) (keyrotation.Report, error) {
+	if a.services == nil {
+		return keyrotation.Report{}, fmt.Errorf("application was built without the service graph")
 	}
-	return a.web.RotateEncryptionKeys(ctx)
+	return a.services.KeyRotation.Rotate(ctx, keyrotation.OperatorPrincipal(), keyrotation.Options{})
 }
 
 func (a *Application) httpHandler() http.Handler { return a.handler }

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"sort"
 	"time"
 
@@ -313,6 +314,12 @@ func Compose(ctx context.Context, candidate Edition, deps Dependencies) (*Compos
 		now = time.Now
 	}
 	if license.ExpiresAt != nil && !now().Before(*license.ExpiresAt) {
+		logger := deps.Logger
+		if logger == nil {
+			logger = slog.New(slog.DiscardHandler)
+		}
+		logger.WarnContext(ctx, "edition license expired; licensed features are disabled",
+			"edition", candidate.Name(), "expired_at", license.ExpiresAt.UTC())
 		license.Features = nil
 	}
 
@@ -414,22 +421,35 @@ func (c *Composition) Authenticator(core identity.Authenticator) identity.Authen
 	return core
 }
 
+// consumedContributions names the Registrar slice fields whose contributions
+// the running core consumes. Unwired reports every other slice field, so a
+// new contribution kind fails startup until the host consumes it and lists it
+// here.
+var consumedContributions = map[string]bool{
+	"auditDecorators":         true,
+	"policyDecorators":        true,
+	"authenticatorDecorators": true,
+	"credentialDecorators":    true,
+	"routes":                  true,
+	"jobs":                    true,
+	"migrations":              true,
+	"authenticators":          true,
+	"requestPolicies":         true,
+	"posture":                 true,
+}
+
 // Unwired lists contribution kinds that a module registered but that the
 // running core does not consume yet. The host must refuse to start with them
 // rather than drop them silently.
 func (c *Composition) Unwired() []string {
-	r := c.registrar
+	v := reflect.ValueOf(c.registrar).Elem()
 	var kinds []string
-	for kind, count := range map[string]int{
-		"settings":         len(r.settings),
-		"methods":          len(r.methods),
-		"factors":          len(r.factors),
-		"factor policies":  len(r.factorPolicies),
-		"sign-in policies": len(r.signInPolicies),
-		"conditions":       len(r.conditions),
-	} {
-		if count > 0 {
-			kinds = append(kinds, kind)
+	for _, field := range reflect.VisibleFields(v.Type()) {
+		if field.Type.Kind() != reflect.Slice || consumedContributions[field.Name] {
+			continue
+		}
+		if v.FieldByIndex(field.Index).Len() > 0 {
+			kinds = append(kinds, field.Name)
 		}
 	}
 	sort.Strings(kinds)

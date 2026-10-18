@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/sqlwarden/internal/platform/observability"
 	"github.com/sqlwarden/internal/services"
 )
 
@@ -19,9 +20,9 @@ var errTestServerFailure = errors.New("test server failure")
 func TestRequestLoggingContextGeneratesRequestIDAndSafeAccessLog(t *testing.T) {
 	var buf bytes.Buffer
 	app := &application{
-		logger: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		logger:            slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		accessLogsEnabled: func() bool { return true },
 	}
-	app.accessLogsEnabled.Store(true)
 
 	router := chi.NewRouter()
 	router.Use(app.requestLoggingContext)
@@ -72,8 +73,10 @@ func TestRequestLoggingContextGeneratesRequestIDAndSafeAccessLog(t *testing.T) {
 
 func TestAccessLogsCanBeToggledLive(t *testing.T) {
 	var buf bytes.Buffer
+	var accessLogs observability.AccessLogSwitch
 	app := &application{
-		logger: slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		logger:            slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		accessLogsEnabled: accessLogs.Enabled,
 	}
 	router := chi.NewRouter()
 	router.Use(app.requestLoggingContext)
@@ -87,13 +90,13 @@ func TestAccessLogsCanBeToggledLive(t *testing.T) {
 		t.Fatalf("access log emitted while disabled by default: %s", buf.String())
 	}
 
-	app.accessLogsEnabled.Store(true)
+	accessLogs.Set(true)
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 	if !strings.Contains(buf.String(), "http request") {
 		t.Fatalf("access log missing after live enable: %s", buf.String())
 	}
 
-	app.accessLogsEnabled.Store(false)
+	accessLogs.Set(false)
 	buf.Reset()
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 	if buf.Len() != 0 {

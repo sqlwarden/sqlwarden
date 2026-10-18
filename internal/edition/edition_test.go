@@ -1,10 +1,13 @@
 package edition
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,6 +87,74 @@ func TestComposeTreatsExpiredLicenseAsUnlicensed(t *testing.T) {
 	}
 	if got := composition.Capabilities().Features[0].State; got != StateUnlicensed {
 		t.Fatalf("state = %q, want %q", got, StateUnlicensed)
+	}
+}
+
+func TestComposeLogsExpiredLicense(t *testing.T) {
+	var logs bytes.Buffer
+	expired := time.Now().Add(-time.Second)
+	_, err := Compose(context.Background(), testEdition{
+		name: editionNameForTest,
+		licenser: LicenserFunc(func(context.Context) (License, error) {
+			return License{Features: map[string]bool{Catalog[0].Key: true}, ExpiresAt: &expired}, nil
+		}),
+	}, Dependencies{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "edition license expired") {
+		t.Fatalf("expired license not logged as a warning: %q", got)
+	}
+}
+
+func TestComposeDoesNotLogUnexpiredLicense(t *testing.T) {
+	var logs bytes.Buffer
+	future := time.Now().Add(time.Hour)
+	_, err := Compose(context.Background(), testEdition{
+		name: editionNameForTest,
+		licenser: LicenserFunc(func(context.Context) (License, error) {
+			return License{Features: map[string]bool{Catalog[0].Key: true}, ExpiresAt: &future}, nil
+		}),
+	}, Dependencies{Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(logs.String(), "edition license expired") {
+		t.Fatalf("unexpired license logged as expired: %q", logs.String())
+	}
+}
+
+func TestUnwiredReportsEveryUnconsumedContributionKind(t *testing.T) {
+	composition, err := Compose(context.Background(), testEdition{
+		name:     editionNameForTest,
+		licenser: licensed(Catalog[0].Key),
+		modules: []Module{testModule{name: "unwired", feature: Catalog[0].Key, register: func(r *Registrar) error {
+			r.Method(nil)
+			r.Factor(nil)
+			r.FactorPolicy(nil)
+			r.SignInPolicy(nil)
+			r.Condition(nil)
+			return r.Setting(Setting{Key: "retention"})
+		}}},
+	}, Dependencies{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"conditions", "factorPolicies", "factors", "methods", "settings", "signInPolicies"}
+	if got := composition.Unwired(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Unwired() = %v, want %v", got, want)
+	}
+}
+
+func TestConsumedContributionsNameRegistrarSliceFields(t *testing.T) {
+	fields := map[string]reflect.Kind{}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Registrar]()) {
+		fields[field.Name] = field.Type.Kind()
+	}
+	for name := range consumedContributions {
+		if kind, ok := fields[name]; !ok || kind != reflect.Slice {
+			t.Errorf("consumedContributions lists %q, which is not a Registrar slice field", name)
+		}
 	}
 }
 

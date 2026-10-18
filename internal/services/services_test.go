@@ -16,6 +16,7 @@ import (
 	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/platform/observability"
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/smtp"
 )
@@ -109,6 +110,48 @@ func TestInfraSettingsAppliersInstallTheMailerServicesSendThrough(t *testing.T) 
 		t.Fatal("settings appliers did not install a mailer")
 	}
 	assert.ErrorIs(t, svc.Mailer.Send("someone@example.com", nil, "error-notification.tmpl"), smtp.ErrDisabled)
+}
+
+func TestInfraSettingsAppliersSetLogLevelAndAccessLogs(t *testing.T) {
+	deps := newTestDeps(t)
+	logger, err := observability.NewLogger("text", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.Logger = logger
+	ctx := context.Background()
+	if err := settings.InitializeInstanceBaseURL(ctx, deps.DB, "https://sqlwarden.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	svc, infra, err := Build(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := svc.Settings.Instance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.SMTPEnabled = false
+	in.LogLevel = "error"
+	in.AccessLogsEnabled = true
+	if err := settings.Apply(ctx, in, infra.SettingsAppliers()...); err != nil {
+		t.Fatal(err)
+	}
+	if logger.Enabled(ctx, slog.LevelWarn) {
+		t.Fatal("log level applier did not raise the level to error")
+	}
+	if !infra.AccessLogs.Enabled() {
+		t.Fatal("access log applier did not enable access logs")
+	}
+
+	in.LogLevel = "verbose"
+	in.AccessLogsEnabled = false
+	if err := settings.Apply(ctx, in, infra.SettingsAppliers()...); err == nil {
+		t.Fatal("an unsupported log level was applied without an error")
+	}
+	if infra.AccessLogs.Enabled() {
+		t.Fatal("a rejected log level stopped the access log applier")
+	}
 }
 
 func TestBuildRequiresSecretSealer(t *testing.T) {

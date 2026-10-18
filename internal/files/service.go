@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -41,6 +42,7 @@ var (
 	ErrStaleContent              = errors.New("workspace file content is stale")
 	ErrStorageDestinationExists  = errors.New("workspace file destination exists")
 	ErrInvalidSearchQuery        = errors.New("workspace file search query is invalid")
+	ErrNameConflict              = errors.New("workspace file name is already used in this folder")
 )
 
 // File is a workspace file or folder.
@@ -385,7 +387,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, req Scope, inp
 		UpdatedBy:      scope.AccountID,
 	}
 	if err := s.db.InsertWorkspaceFile(ctx, &file); err != nil {
-		return database.WorkspaceFile{}, err
+		return database.WorkspaceFile{}, nameConflict(err)
 	}
 	return file, nil
 }
@@ -479,7 +481,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, req Scope, fil
 		if errors.Is(err, sql.ErrNoRows) {
 			return database.WorkspaceFile{}, ErrNotFound
 		}
-		return database.WorkspaceFile{}, err
+		return database.WorkspaceFile{}, nameConflict(err)
 	}
 	s.finishRelocations(ctx, planner, scope, file, relocations)
 	if err := s.enrichFileWithCurrentContent(ctx, &updated); err != nil {
@@ -1244,4 +1246,13 @@ func sameNullableID(left, right *int64) bool {
 		return left == nil && right == nil
 	}
 	return *left == *right
+}
+
+// nameConflict marks a unique-constraint violation from the metadata store as
+// ErrNameConflict and returns any other error unchanged.
+func nameConflict(err error) error {
+	if database.IsUniqueViolation(err) {
+		return fmt.Errorf("%w: %w", ErrNameConflict, err)
+	}
+	return err
 }

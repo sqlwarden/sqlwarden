@@ -113,7 +113,6 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.initialSettings = settings.Instance(instance)
 	keyring, err := encrypt.NewKeyring("test-encryption-key-32bytes!!!!!")
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +186,7 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 		t.Fatal(err)
 	}
 	app.services = svc
-	app.settingsAppliers = infra.SettingsAppliers()
+	app.accessLogsEnabled = infra.AccessLogs.Enabled
 	state.infra = infra
 	app.authChain = app.newAuthChain()
 	infra.Mailer.Set(smtp.NewMockMailer("test@example.com"))

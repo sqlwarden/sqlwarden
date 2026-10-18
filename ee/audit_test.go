@@ -171,6 +171,73 @@ func TestExporterRetriesContiguouslyFromDurableEvents(t *testing.T) {
 	}
 }
 
+// gatedExporter blocks its first export until released.
+type gatedExporter struct {
+	entered  chan struct{}
+	release  chan struct{}
+	mu       sync.Mutex
+	attempts []string
+}
+
+func (*gatedExporter) Name() string { return "gated-exporter" }
+func (e *gatedExporter) Export(_ context.Context, event audit.Event, _ Seal) error {
+	e.mu.Lock()
+	e.attempts = append(e.attempts, event.ID)
+	first := len(e.attempts) == 1
+	e.mu.Unlock()
+	if first {
+		close(e.entered)
+		<-e.release
+	}
+	return nil
+}
+
+func TestSlowExportDoesNotBlockSealing(t *testing.T) {
+	db, store := enterpriseAuditDB(t)
+	exporter := &gatedExporter{entered: make(chan struct{}), release: make(chan struct{})}
+	writer := NewAuditWriter(audit.NewCoreWriter(store, time.Now), edition.Dependencies{
+		SQL: db.DB, AuditEvents: store, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now,
+	}, AuditOptions{Exporter: exporter})
+	ctx := context.Background()
+
+	written := make(chan error, 2)
+	go func() { written <- writer.Write(ctx, auditEvent("event-1")) }()
+	select {
+	case <-exporter.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first export never started")
+	}
+	go func() { written <- writer.Write(ctx, auditEvent("event-2")) }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := writer.record(ctx, "event-2"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(exporter.release)
+			t.Fatal("event-2 was not sealed while the first export was in flight")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(exporter.release)
+	for range 2 {
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exporter.mu.Lock()
+	attempts := append([]string(nil), exporter.attempts...)
+	exporter.mu.Unlock()
+	if want := []string{"event-1", "event-2"}; fmt.Sprint(attempts) != fmt.Sprint(want) {
+		t.Fatalf("export attempts = %v, want %v", attempts, want)
+	}
+	if err := VerifyAuditChain(ctx, store, db.DB); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConcurrentAuditAppendsRemainVerifiable(t *testing.T) {
 	db, store := enterpriseAuditDB(t)
 	writer := NewAuditWriter(audit.NewCoreWriter(store, time.Now), edition.Dependencies{

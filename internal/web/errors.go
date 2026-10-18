@@ -12,7 +12,6 @@ import (
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/smtp"
 	"github.com/sqlwarden/internal/validator"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 const statusClientClosedRequest = 499
@@ -142,19 +141,6 @@ func (app *application) rejectCredential(w http.ResponseWriter, r *http.Request,
 func (app *application) notPermitted(w http.ResponseWriter, r *http.Request) {
 	message := "You do not have permission to perform this action."
 	app.apiError(w, r, http.StatusForbidden, apiErrorNotPermitted, message, response.APIError{}, nil)
-}
-
-// isUniqueViolation returns true if err is a unique-constraint violation from
-// either the PostgreSQL (pgx) or SQLite driver.
-func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
 func (app *application) authenticationRequired(w http.ResponseWriter, r *http.Request) {

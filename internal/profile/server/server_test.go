@@ -8,7 +8,6 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/credentials"
-	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
 )
@@ -39,13 +38,13 @@ func TestServerProfile(t *testing.T) {
 }
 
 type fakeOrganizationStore struct {
-	org   database.Organization
-	found bool
-	err   error
+	allowed bool
+	found   bool
+	err     error
 }
 
-func (s fakeOrganizationStore) GetOrg(context.Context, int64) (database.Organization, bool, error) {
-	return s.org, s.found, s.err
+func (s fakeOrganizationStore) OrgAllowsConnectionSecretReveal(context.Context, int64) (bool, bool, error) {
+	return s.allowed, s.found, s.err
 }
 
 func TestServerRevealPolicyUsesOrganizationFlag(t *testing.T) {
@@ -55,8 +54,9 @@ func TestServerRevealPolicyUsesOrganizationFlag(t *testing.T) {
 		store fakeOrganizationStore
 		want  bool
 	}{
-		{name: "disabled", store: fakeOrganizationStore{org: database.Organization{}, found: true}},
-		{name: "enabled", store: fakeOrganizationStore{org: database.Organization{AllowConnectionSecretReveal: true}, found: true}, want: true},
+		{name: "disabled", store: fakeOrganizationStore{found: true}},
+		{name: "enabled", store: fakeOrganizationStore{allowed: true, found: true}, want: true},
+		{name: "missing organization", store: fakeOrganizationStore{allowed: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			allowed, err := New(tt.store).RevealPolicy().Allowed(context.Background(), credentials.OrgRef{OrgID: "1"}, principal)

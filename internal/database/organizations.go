@@ -144,6 +144,16 @@ func (db *DB) GetOrg(ctx context.Context, id int64) (Organization, bool, error) 
 	return org, true, nil
 }
 
+// OrgAllowsConnectionSecretReveal reports the organization's secret reveal
+// flag. found is false when the organization does not exist.
+func (db *DB) OrgAllowsConnectionSecretReveal(ctx context.Context, id int64) (allowed bool, found bool, err error) {
+	org, found, err := db.GetOrg(ctx, id)
+	if err != nil || !found {
+		return false, found, err
+	}
+	return org.AllowConnectionSecretReveal, true, nil
+}
+
 func (db *DB) GetOrgBySlug(ctx context.Context, slug string) (Organization, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

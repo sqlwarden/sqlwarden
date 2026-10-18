@@ -1,20 +1,17 @@
 package web
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"sync/atomic"
 
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/services"
-	"github.com/sqlwarden/internal/settings"
 )
 
 type App = application
@@ -29,9 +26,9 @@ type Dependencies struct {
 	// Services is the transport half of the service graph; every handler
 	// reaches metadata, secrets, and sessions through it.
 	Services *services.Services
-	// SettingsAppliers put instance settings into effect below web, such as
-	// the live mailer. They run before web's own appliers, in order.
-	SettingsAppliers      []settings.Applier
+	// AccessLogsEnabled reports, per request, whether the access log is
+	// written. The instance settings applier owns the value; nil never logs.
+	AccessLogsEnabled     func() bool
 	Edition               EditionCapabilities
 	EditionHandler        http.Handler
 	Authenticators        []identity.Authenticator
@@ -48,9 +45,7 @@ type application struct {
 	config                config.Config
 	logger                *slog.Logger
 	services              *services.Services
-	settingsAppliers      []settings.Applier
-	initialSettings       settings.Instance
-	accessLogsEnabled     atomic.Bool
+	accessLogsEnabled     func() bool
 	invitationPolicy      orgs.InvitationPolicy
 	clientIPs             clientip.Resolver
 	authChain             identity.Chain
@@ -62,9 +57,9 @@ type application struct {
 	postureProviders      []identity.PostureProvider
 }
 
-// NewApplication wires the web application from its dependencies. It applies
-// the stored instance settings but starts no background work; the caller runs
-// the settings watcher and job runner.
+// NewApplication wires the web application from its dependencies. It starts
+// no background work and applies no instance settings; the caller applies
+// them and runs the settings watcher and job runner.
 func NewApplication(deps Dependencies) (*App, error) {
 	logger := deps.Logger
 	if logger == nil {
@@ -81,7 +76,7 @@ func NewApplication(deps Dependencies) (*App, error) {
 		config:                deps.Config,
 		logger:                logger,
 		services:              deps.Services,
-		settingsAppliers:      deps.SettingsAppliers,
+		accessLogsEnabled:     deps.AccessLogsEnabled,
 		edition:               deps.Edition,
 		editionHandler:        deps.EditionHandler,
 		authenticators:        deps.Authenticators,
@@ -91,14 +86,6 @@ func NewApplication(deps Dependencies) (*App, error) {
 	}
 	app.clientIPs = clientip.New(deps.TrustedProxies)
 	app.authChain = app.newAuthChain()
-	initialSettings, err := deps.Services.Settings.Instance(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	if err := app.ApplyInstanceSettings(context.Background(), initialSettings); err != nil {
-		return nil, err
-	}
-	app.initialSettings = initialSettings
 	return app, nil
 }
 

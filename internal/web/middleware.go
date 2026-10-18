@@ -63,7 +63,7 @@ func (app *application) noStoreCache(next http.Handler) http.Handler {
 
 func (app *application) logAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !app.accessLogsEnabled.Load() {
+		if app.accessLogsEnabled == nil || !app.accessLogsEnabled() {
 			next.ServeHTTP(w, r)
 			return
 		}

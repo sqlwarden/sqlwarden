@@ -53,7 +53,7 @@ var (
 func NewLocal(cfg LocalConfig) *LocalRuntime {
 	logger := cfg.Logger
 	if logger == nil {
-		logger = slog.Default()
+		logger = slog.New(slog.DiscardHandler)
 	}
 	manager := cfg.Manager
 	if manager == nil {

@@ -1,43 +1,192 @@
 package web
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"bytes"
+	"flag"
+	"fmt"
 	"net/http"
-	"sort"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"text/tabwriter"
 
 	"github.com/go-chi/chi/v5"
 )
 
-// TestArchitectureRouteInventory pins the complete method and path surface.
-// Behavioral handler tests own request and response semantics. This snapshot
-// catches a route that is dropped or remapped when handlers move between
-// packages. When a route is added or removed on purpose, update both values.
+var updateRouteInventory = flag.Bool("update-route-inventory", false, "rewrite testdata/route_inventory.golden from the current router")
+
+const routeInventoryGolden = "testdata/route_inventory.golden"
+
+// globalRouteMiddleware runs, in this order, in front of every route. The
+// golden table lists only the middleware each route adds after it.
+var globalRouteMiddleware = []string{"requestLoggingContext", "logAccess", "recoverPanic", "middleware.(*Compressor).Handler"}
+
+type inventoryRoute struct {
+	method     string
+	pattern    string
+	middleware []string
+	handler    string
+}
+
+func (r inventoryRoute) key() string { return r.method + " " + r.pattern }
+
+func (r inventoryRoute) chain() string {
+	if len(r.middleware) == 0 {
+		return "-"
+	}
+	return strings.Join(r.middleware, " > ")
+}
+
+// TestArchitectureRouteInventory pins every route's method, path, middleware
+// chain, and handler. Behavioral handler tests own request and response
+// semantics; this table catches a route that is dropped, remapped, or loses
+// its authentication or path middleware when routes move. After an
+// intentional change, regenerate the table with
+//
+//	go test ./internal/web -run TestArchitectureRouteInventory -update-route-inventory
+//
+// and review the diff.
 func TestArchitectureRouteInventory(t *testing.T) {
 	app := newTestApplication(t)
 	router, ok := app.routes().(chi.Routes)
 	if !ok {
 		t.Fatal("application router does not expose chi routes")
 	}
-	var routes []string
-	if err := chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		routes = append(routes, method+" "+route)
+
+	var routes []inventoryRoute
+	err := chi.Walk(router, func(method, pattern string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
+		names := make([]string, 0, len(middlewares))
+		for _, middleware := range middlewares {
+			names = append(names, funcName(middleware))
+		}
+		if len(names) < len(globalRouteMiddleware) || !slices.Equal(names[:len(globalRouteMiddleware)], globalRouteMiddleware) {
+			t.Errorf("%s %s middleware = %v; want it to start with the global chain %v", method, pattern, names, globalRouteMiddleware)
+		} else {
+			names = names[len(globalRouteMiddleware):]
+		}
+		routes = append(routes, inventoryRoute{method: method, pattern: pattern, middleware: names, handler: handlerName(handler)})
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	sort.Strings(routes)
-	sum := sha256.Sum256([]byte(strings.Join(routes, "\n")))
-	digest := hex.EncodeToString(sum[:])
+	slices.SortFunc(routes, func(a, b inventoryRoute) int {
+		if c := strings.Compare(a.pattern, b.pattern); c != 0 {
+			return c
+		}
+		return strings.Compare(a.method, b.method)
+	})
+	got := renderRouteInventory(routes)
 
-	const (
-		wantCount  = 201
-		wantDigest = "da4c2d38b23ef25554b3eb02ceebc93f7f5a1c3aee5cb879685da2ce35d80a1b"
-	)
-	if len(routes) != wantCount || digest != wantDigest {
-		t.Fatalf("route inventory count=%d digest=%s, want count=%d digest=%s\n%s",
-			len(routes), digest, wantCount, wantDigest, strings.Join(routes, "\n"))
+	if *updateRouteInventory {
+		if err := os.MkdirAll(filepath.Dir(routeInventoryGolden), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(routeInventoryGolden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
+
+	want, err := os.ReadFile(routeInventoryGolden)
+	if err != nil {
+		t.Fatalf("read %s: %v; generate it with -update-route-inventory", routeInventoryGolden, err)
+	}
+	if bytes.Equal(got, want) {
+		return
+	}
+	wantRows := parseRouteInventory(t, want)
+	gotRows := parseRouteInventory(t, got)
+	for _, key := range sortedKeys(wantRows) {
+		gotRow, ok := gotRows[key]
+		switch {
+		case !ok:
+			t.Errorf("route %s was removed\n  want: %s", key, wantRows[key])
+		case gotRow != wantRows[key]:
+			t.Errorf("route %s changed\n  want: %s\n  got:  %s", key, wantRows[key], gotRow)
+		}
+	}
+	for _, key := range sortedKeys(gotRows) {
+		if _, ok := wantRows[key]; !ok {
+			t.Errorf("route %s was added\n  got:  %s", key, gotRows[key])
+		}
+	}
+	if !t.Failed() {
+		t.Errorf("%s differs from the router only in layout; regenerate it with -update-route-inventory", routeInventoryGolden)
+	}
+}
+
+func renderRouteInventory(routes []inventoryRoute) []byte {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "# Generated by TestArchitectureRouteInventory -update-route-inventory.\n")
+	fmt.Fprintf(&buf, "# Global middleware on every route: %s\n", strings.Join(globalRouteMiddleware, " > "))
+	writer := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(writer, "METHOD\tPATH\tMIDDLEWARE\tHANDLER")
+	for _, route := range routes {
+		fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", route.method, route.pattern, route.chain(), route.handler)
+	}
+	_ = writer.Flush()
+	return buf.Bytes()
+}
+
+// parseRouteInventory maps "METHOD PATH" to the whitespace-normalized row so
+// a failure names the route and shows only its own line.
+func parseRouteInventory(t *testing.T, table []byte) map[string]string {
+	t.Helper()
+	rows := map[string]string{}
+	for _, line := range strings.Split(string(table), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") || fields[0] == "METHOD" {
+			continue
+		}
+		if len(fields) < 4 {
+			t.Fatalf("malformed route inventory row %q", line)
+		}
+		rows[fields[0]+" "+fields[1]] = strings.Join(fields, " ")
+	}
+	return rows
+}
+
+func sortedKeys(rows map[string]string) []string {
+	keys := make([]string, 0, len(rows))
+	for key := range rows {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+var closureSuffix = regexp.MustCompile(`(\.func\d+)+$`)
+
+// funcName names a middleware or handler function by its declaration, so a
+// closure returned by a middleware factory reads as the factory's name.
+func funcName(fn any) string {
+	value := reflect.ValueOf(fn)
+	if value.Kind() != reflect.Func || value.IsNil() {
+		return fmt.Sprintf("%T", fn)
+	}
+	function := runtime.FuncForPC(value.Pointer())
+	if function == nil {
+		return fmt.Sprintf("%T", fn)
+	}
+	name := function.Name()
+	if slash := strings.LastIndex(name, "/"); slash >= 0 {
+		name = name[slash+1:]
+	}
+	name = strings.TrimSuffix(name, "-fm")
+	name = closureSuffix.ReplaceAllString(name, "")
+	name = strings.TrimPrefix(name, "web.(*application).")
+	return strings.TrimPrefix(name, "web.")
+}
+
+func handlerName(handler http.Handler) string {
+	if handlerFunc, ok := handler.(http.HandlerFunc); ok {
+		return funcName(handlerFunc)
+	}
+	return fmt.Sprintf("%T", handler)
 }

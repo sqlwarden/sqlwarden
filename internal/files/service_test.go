@@ -238,6 +238,30 @@ func TestCreateRejectsInvalidObjectsAndParents(t *testing.T) {
 	accesstest.AssertNotFound(t, accesstest.Err(f.service.Create(f.ctx, f.as(f.member), f.sharedTree(), CreateInput{Name: "wrong-tree.sql", ParentID: &sharedParent.ID})), "wrong visibility parent")
 }
 
+func TestNameCollisionsReturnErrNameConflict(t *testing.T) {
+	f := newServiceFixture(t, Config{StorageMode: StorageModeObject, RevisionPolicy: RevisionPolicyDisabled})
+	principal, scope := f.as(f.member), f.privateTree()
+
+	if _, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "taken.sql"}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "other.sql"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "taken.sql"}); !errors.Is(err, ErrNameConflict) {
+		t.Fatalf("Create() duplicate name error = %v, want %v", err, ErrNameConflict)
+	}
+	if _, err := f.service.Duplicate(f.ctx, principal, scope, other.ID, DuplicateInput{Name: "taken.sql"}); !errors.Is(err, ErrNameConflict) {
+		t.Fatalf("Duplicate() duplicate name error = %v, want %v", err, ErrNameConflict)
+	}
+	taken := "taken.sql"
+	if _, err := f.service.Update(f.ctx, principal, scope, other.ID, UpdateInput{Name: &taken}); !errors.Is(err, ErrNameConflict) {
+		t.Fatalf("Update() duplicate name error = %v, want %v", err, ErrNameConflict)
+	}
+}
+
 func TestDuplicateCopiesCurrentContentIntoIndependentFile(t *testing.T) {
 	for _, storageMode := range []string{StorageModeObject, StorageModeFile} {
 		t.Run(storageMode, func(t *testing.T) {

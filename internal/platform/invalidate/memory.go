@@ -23,10 +23,10 @@ type subscription struct {
 	fn func(key string)
 }
 
-// NewMemory returns an in-process Invalidator. A nil logger uses slog.Default.
+// NewMemory returns an in-process Invalidator. A nil logger discards logs.
 func NewMemory(logger *slog.Logger) *Memory {
 	if logger == nil {
-		logger = slog.Default()
+		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Memory{logger: logger, subs: make(map[Topic][]subscription)}
 }
