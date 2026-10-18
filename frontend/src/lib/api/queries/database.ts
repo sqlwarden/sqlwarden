@@ -114,18 +114,6 @@ export function completeConnectionSQL(
   )
 }
 
-/** Connection drivers use their driver library's name; the engine registry
- *  keys capabilities by SQLWarden's own engine id. */
-function normalizeEngineID(driver: string): string {
-  return driver === 'postgresql'
-    ? 'postgres'
-    : driver === 'mariadb'
-      ? 'mysql'
-      : driver === 'sqlite3'
-        ? 'sqlite'
-        : driver
-}
-
 export function getConnectionCompletionIndex(
   slug: string,
   workspaceId: string | number,
@@ -142,15 +130,14 @@ export function getConnectionCompletionIndex(
   )
 }
 
-export function getSQLCompletionVocabulary(driver: string, signal?: AbortSignal) {
+export function getSQLCompletionVocabulary(engineID: string, signal?: AbortSignal) {
   return api.get<SQLCompletionVocabulary>(
-    `/api/v1/engines/${normalizeEngineID(driver)}/completion-vocabulary`,
+    `/api/v1/engines/${engineID}/completion-vocabulary`,
     signal ? { signal } : undefined,
   )
 }
 
-export function engineDetailQueryOptions(driver: string) {
-  const engineID = normalizeEngineID(driver)
+export function engineDetailQueryOptions(engineID: string) {
   return queryOptions({
     queryKey: queryKeys.engine(engineID),
     queryFn: () => api.get<EngineView>(`/api/v1/engines/${engineID}`),

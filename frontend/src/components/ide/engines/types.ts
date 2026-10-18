@@ -8,7 +8,7 @@ export interface EngineBrand {
   description: string
 }
 
-export type TlsMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
+export type TlsMode = 'disable' | 'prefer' | 'require' | 'verify-ca' | 'verify-full'
 
 export interface EngineTlsSpec {
   modes: { value: TlsMode; label: string }[]
@@ -20,6 +20,11 @@ export interface EngineTlsSpec {
 export interface FrontendEngine {
   id: string
   label: string
+  /** Id of the backend engine that serves this engine's capability endpoints,
+   *  when it differs from `id` (MariaDB is served by the MySQL engine). */
+  backendId?: string
+  /** Other names a connection's driver string may use for this engine. */
+  driverAliases?: readonly string[]
   brand: EngineBrand
   dialect: SqlDialect
   objectDetail: ObjectDetailHooks

@@ -2,6 +2,8 @@ import type {
   Account,
   ConnectionDetail,
   ConnectionFieldSpec,
+  EditionCapabilities,
+  EditionFeatureState,
   InstanceConfiguration,
   InstanceSettings,
   Organization,
@@ -85,6 +87,26 @@ export function setupStatusFixture(
     setup_requires_input: true,
     invitations_enabled: true,
     profile: 'server',
+    ...overrides,
+  }
+}
+
+export function editionCapabilitiesFixture(
+  state: EditionFeatureState = 'upgrade',
+  overrides: Partial<EditionCapabilities> = {},
+): EditionCapabilities {
+  return {
+    edition: 'community',
+    features: [
+      {
+        key: 'audit.tamper_evidence',
+        label: 'Tamper-evident audit',
+        description: 'Hash-chained audit evidence.',
+        docs_url: null,
+        navigation: null,
+        state,
+      },
+    ],
     ...overrides,
   }
 }

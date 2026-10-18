@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EditionCapabilities, EditionFeatureState } from '#/lib/api/types'
-import { lockedEditionNavigation, resolveEditionPage } from './resolve'
+import { lockedEditionNavigation, resolveEditionFeature, resolveEditionPage } from './resolve'
 import { emptyEditionRegistry, type EditionRegistry } from './types'
 
 function capabilities(state: EditionFeatureState, navigation: string | null = null) {
@@ -63,6 +63,22 @@ describe('resolveEditionPage', () => {
     expect(resolveEditionPage(emptyEditionRegistry(), capabilities('upgrade'), 'nope')).toEqual({
       kind: 'not-found',
     })
+  })
+})
+
+describe('resolveEditionFeature', () => {
+  it('reports an available feature', () => {
+    expect(resolveEditionFeature(capabilities('available'), 'audit.tamper_evidence')).toMatchObject(
+      { kind: 'available', feature: { key: 'audit.tamper_evidence' } },
+    )
+  })
+
+  it.each(['upgrade', 'unlicensed'] as const)('locks a feature in state %s', (state) => {
+    expect(resolveEditionFeature(capabilities(state), 'audit.tamper_evidence').kind).toBe('locked')
+  })
+
+  it('returns not found for a feature outside the catalog', () => {
+    expect(resolveEditionFeature(capabilities('available'), 'nope')).toEqual({ kind: 'not-found' })
   })
 })
 

@@ -1,6 +1,16 @@
 import { http, HttpResponse } from 'msw'
-import type { ConnectionFieldSpec, SessionResponse, SetupStatusResponse } from '#/lib/api/types'
-import { connectionFieldSpecFixture, sessionFixture, setupStatusFixture } from './fixtures'
+import type {
+  ConnectionFieldSpec,
+  EditionCapabilities,
+  SessionResponse,
+  SetupStatusResponse,
+} from '#/lib/api/types'
+import {
+  connectionFieldSpecFixture,
+  editionCapabilitiesFixture,
+  sessionFixture,
+  setupStatusFixture,
+} from './fixtures'
 
 export function connectionFieldsHandler(
   fields: ConnectionFieldSpec[] = connectionFieldSpecFixture(),
@@ -24,4 +34,10 @@ export function apiErrorHandler(
   code = 'test_error',
 ) {
   return http[method](path, () => HttpResponse.json({ error: { code, message } }, { status }))
+}
+
+export function editionCapabilitiesHandler(
+  payload: EditionCapabilities = editionCapabilitiesFixture(),
+) {
+  return http.get('/api/v1/instance/capabilities', () => HttpResponse.json(payload))
 }

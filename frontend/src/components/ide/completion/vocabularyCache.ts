@@ -3,19 +3,13 @@ import {
   type SQLCompletionSuggestion,
 } from '#/lib/api/queries/database'
 
+import { backendEngineId } from '../engines/registry'
+
 const vocabularyCache = new Map<string, Promise<SQLCompletionSuggestion[]>>()
 
 export function normalizedDriver(driver?: string): string {
-  switch (driver?.toLowerCase()) {
-    case 'postgresql':
-      return 'postgres'
-    case 'mariadb':
-      return 'mysql'
-    case 'sqlite3':
-      return 'sqlite'
-    default:
-      return driver?.toLowerCase() || 'standard'
-  }
+  const lowered = driver?.toLowerCase()
+  return lowered ? backendEngineId(lowered) : 'standard'
 }
 
 export function loadVocabulary(driver: string): Promise<SQLCompletionSuggestion[]> {

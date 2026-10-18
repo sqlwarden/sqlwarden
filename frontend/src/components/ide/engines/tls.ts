@@ -11,3 +11,14 @@ export const standardTlsSpec: EngineTlsSpec = {
   clientCert: true,
   serverName: true,
 }
+
+// PostgreSQL-protocol engines also accept prefer, which tries TLS and falls
+// back to a plaintext connection when the server refuses it.
+export const postgresTlsSpec: EngineTlsSpec = {
+  ...standardTlsSpec,
+  modes: [
+    standardTlsSpec.modes[0],
+    { value: 'prefer', label: 'Prefer (no verification, plaintext fallback)' },
+    ...standardTlsSpec.modes.slice(1),
+  ],
+}

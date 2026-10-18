@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { errorMessage, isApiError } from '#/lib/api/errors'
-import { engineConnectionFieldsQueryOptions } from '#/lib/api/queries/workspace'
+import {
+  createConnection as createConnectionRequest,
+  engineConnectionFieldsQueryOptions,
+  testConnection as testConnectionRequest,
+} from '#/lib/api/queries/workspace'
 import { queryKeys } from '#/lib/api/query-keys'
-import type { Environment, ScopePath } from '#/lib/api/types'
+import type { Environment, ScopeDiscovery, ScopePath } from '#/lib/api/types'
 import { driverMap, drivers } from './connection-drivers'
 import {
   fieldDefaults,
@@ -22,10 +25,7 @@ import { useEngineNavigatorOptions } from './useEngineNavigatorOptions'
 import { useSecretFields } from './useSecretFields'
 
 export type ConnectionFormStage = 'driver' | 'form'
-export type ScopeDiscovery = {
-  current?: ScopePath
-  scopes: ScopePath[]
-}
+export type { ScopeDiscovery }
 export type ConnectionTestState =
   | { status: 'idle' }
   | { status: 'pending' }
@@ -216,14 +216,7 @@ export function useConnectionForm({
   }
 
   const testConnection = useMutation({
-    mutationFn: () =>
-      api.post<{
-        ok: boolean
-        latency_ms: number
-        error?: string
-        scope_discovery?: ScopeDiscovery
-        scope_discovery_error?: string
-      }>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections/test`, connectionPayload()),
+    mutationFn: () => testConnectionRequest(orgSlug, workspaceId, connectionPayload()),
     onMutate: () => setTestState({ status: 'pending' }),
     onSuccess: (data) => {
       if (data.ok && data.scope_discovery) {
@@ -250,13 +243,7 @@ export function useConnectionForm({
       )
     },
     onError: (error) =>
-      setTestState({
-        status: 'error',
-        message:
-          isApiError(error) && error.code === 'connection_test_failed'
-            ? error.message
-            : 'Request failed.',
-      }),
+      setTestState({ status: 'error', message: errorMessage(error, 'Connection test failed.') }),
   })
 
   function selectDatabase(database: string) {
@@ -300,7 +287,7 @@ export function useConnectionForm({
 
   const createConnection = useMutation({
     mutationFn: () =>
-      api.post(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections`, {
+      createConnectionRequest(orgSlug, workspaceId, {
         ...connectionPayload(),
         name: name.trim(),
         environment_id: Number(environmentId),

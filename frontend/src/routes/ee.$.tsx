@@ -22,6 +22,7 @@ function EditionPage() {
   const capabilities = useQuery({ ...editionCapabilitiesQueryOptions(), enabled: hasToken })
 
   if (!hasToken) return <NavigateToLogin />
+  if (capabilities.isError) return <EmptyState message="Unable to load edition features" />
   if (!capabilities.data) return <RoutePending />
 
   const page = resolveEditionPage(editionRegistry, capabilities.data, path)

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { engineDetailQueryOptions } from '#/lib/api/queries/database'
+import { backendEngineId } from './engines/registry'
 
 export function useEngineNavigatorOptions(driver: string, enabled: boolean) {
   const { data } = useQuery({
-    ...engineDetailQueryOptions(driver),
+    ...engineDetailQueryOptions(backendEngineId(driver)),
     enabled: enabled && driver !== '',
   })
   return {

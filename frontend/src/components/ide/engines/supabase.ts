@@ -2,7 +2,7 @@ import supabaseIcon from '#/assets/drivers/supabase.svg'
 import { supabaseDriver } from '../connection-drivers/supabase'
 import { postgresHooks } from '../object-detail/drivers/postgres'
 import { postgresDialect } from './postgres/dialect'
-import { standardTlsSpec } from './tls'
+import { postgresTlsSpec } from './tls'
 import type { FrontendEngine } from './types'
 
 export const supabaseEngine: FrontendEngine = {
@@ -13,7 +13,7 @@ export const supabaseEngine: FrontendEngine = {
   objectDetail: postgresHooks,
   diagram: {},
   connection: supabaseDriver,
-  tls: standardTlsSpec,
+  tls: postgresTlsSpec,
   sshTunnel: true,
   semanticCompletion: true,
 }
