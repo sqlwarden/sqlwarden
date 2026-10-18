@@ -15,6 +15,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/revocation"
 	"github.com/sqlwarden/internal/settings"
 
 	_ "github.com/sqlwarden/internal/engine/engines/oracle"
@@ -174,21 +175,39 @@ func (a *fakeAncestry) InvalidateAncestry(_ string, id int64) {
 type fakeRevoker struct {
 	active           int
 	revoked          int
+	revokedIDs       []string
+	connectionErr    error
+	pending          bool
 	workspaceRevokes [][2]string
 	workspaceErr     error
 }
 
-func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (int, error) {
+func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
 	r.workspaceRevokes = append(r.workspaceRevokes, [2]string{workspaceID, accountID})
-	return 0, r.workspaceErr
+	return revocation.Status{Pending: r.pending}, r.workspaceErr
+}
+
+func (r *fakeRevoker) RevokeOrgAccount(context.Context, string, string) (revocation.Status, error) {
+	return revocation.Status{}, nil
 }
 
 func (r *fakeRevoker) CountForConnection(context.Context, string) (int, error) {
 	return r.active, nil
 }
-func (r *fakeRevoker) RevokeConnection(context.Context, string) (int, error) {
+
+func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
 	r.revoked++
-	return r.active, nil
+	r.revokedIDs = append(r.revokedIDs, connectionID)
+	if r.pending {
+		return revocation.Status{Pending: true}, r.connectionErr
+	}
+	return revocation.Status{Revoked: r.active}, r.connectionErr
+}
+
+type fakeSchemaCache struct{ purged []int64 }
+
+func (c *fakeSchemaCache) PurgeConnection(connectionID int64) {
+	c.purged = append(c.purged, connectionID)
 }
 
 func (p *captureProber) Probe(_ context.Context, _ execution.Scope, creds credentials.Credentials, _ execution.Limits, _ func(metadata.SchemaInspector) error) error {
@@ -272,14 +291,14 @@ func TestUpdateSecretsKeepClearAndReplacePerName(t *testing.T) {
 			ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
 
 			newName := "renamed"
-			if err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &newName}); err != nil {
+			if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &newName}); err != nil {
 				t.Fatalf("keep Update: %v", err)
 			}
 			if len(provider.setCalls[name]) != 0 || provider.clearCalls[name] != 0 {
 				t.Fatalf("absent secret was changed: sets=%v clears=%d", provider.setCalls[name], provider.clearCalls[name])
 			}
 
-			if err := service.Update(context.Background(), principal, ref, UpdateInput{Secrets: map[credentials.SecretName]*string{name: nil}}); err != nil {
+			if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Secrets: map[credentials.SecretName]*string{name: nil}}); err != nil {
 				t.Fatalf("clear Update: %v", err)
 			}
 			if provider.clearCalls[name] != 1 {
@@ -287,7 +306,7 @@ func TestUpdateSecretsKeepClearAndReplacePerName(t *testing.T) {
 			}
 
 			replacement := "new"
-			if err := service.Update(context.Background(), principal, ref, UpdateInput{Secrets: map[credentials.SecretName]*string{name: &replacement}, Force: true}); err != nil {
+			if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Secrets: map[credentials.SecretName]*string{name: &replacement}, Force: true}); err != nil {
 				t.Fatalf("replace Update: %v", err)
 			}
 			calls := provider.setCalls[name]
@@ -323,7 +342,7 @@ func TestUpdateRejectsClearingRequiredSSHSecret(t *testing.T) {
 	provider.states[credentials.SecretSSHPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 	provider.values[credentials.SecretSSHPassword] = "stored"
 
-	err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: nil}})
+	_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: nil}})
 	if !errors.Is(err, ErrValidation) {
 		t.Fatalf("Update error = %v, want ErrValidation", err)
 	}
@@ -338,13 +357,13 @@ func TestUpdateActiveSessionsRequireForceAndRevokeAfterChange(t *testing.T) {
 	service.deps.Revoker = revoker
 	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
 	nextParams := engine.Params{"host": "new"}
-	if err := service.Update(context.Background(), principal, ref, UpdateInput{Params: nextParams}); !errors.Is(err, ErrActiveSessions) {
+	if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: nextParams}); !errors.Is(err, ErrActiveSessions) {
 		t.Fatalf("Update error = %v, want ErrActiveSessions", err)
 	}
 	if revoker.revoked != 0 || store.cacheDeletes != 0 {
 		t.Fatalf("denied update side effects: revoked=%d cache_deletes=%d", revoker.revoked, store.cacheDeletes)
 	}
-	if err := service.Update(context.Background(), principal, ref, UpdateInput{Params: nextParams, Force: true}); err != nil {
+	if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: nextParams, Force: true}); err != nil {
 		t.Fatalf("forced Update: %v", err)
 	}
 	if revoker.revoked != 1 || store.cacheDeletes != 1 {
@@ -469,7 +488,7 @@ func TestUpdateHonorsTargetPolicyDenial(t *testing.T) {
 	service, store, _, principal := catalogFixture()
 	want := errors.New("denied")
 	service.deps.TargetPolicy = &fakeTargetPolicy{err: want}
-	err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}})
+	_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}})
 	if !errors.Is(err, want) || string(store.connections[30].Params) != `{"host":"old"}` {
 		t.Fatalf("Update error = %v params=%s", err, store.connections[30].Params)
 	}
@@ -488,7 +507,7 @@ func TestCreateSuccessAndDelete(t *testing.T) {
 	if view.Name != "new" || view.Params["host"] != "db" || !view.Secrets[credentials.SecretPassword].Set || provider.values[credentials.SecretPassword] != "pw" {
 		t.Fatalf("view = %+v", view)
 	}
-	if err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: view.ID}); err != nil {
+	if _, err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: view.ID}); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, ok := store.connections[view.ID]; ok || len(ancestry.invalidated) != 1 || ancestry.invalidated[0] != view.ID {
@@ -506,9 +525,13 @@ func TestMutationsDenyMissingPermissionAndNonMembers(t *testing.T) {
 			return err
 		},
 		"update": func(s *Service, p access.Principal) error {
-			return s.Update(context.Background(), p, ref, UpdateInput{Name: &name})
+			_, err := s.Update(context.Background(), p, ref, UpdateInput{Name: &name})
+			return err
 		},
-		"delete": func(s *Service, p access.Principal) error { return s.Delete(context.Background(), p, ref) },
+		"delete": func(s *Service, p access.Principal) error {
+			_, err := s.Delete(context.Background(), p, ref)
+			return err
+		},
 	}
 	for label, call := range calls {
 		t.Run(label+"/no permission", func(t *testing.T) {
@@ -551,10 +574,10 @@ func TestConnectionInOtherWorkspaceOrEnvironmentIsNotFound(t *testing.T) {
 		if _, err := service.Get(context.Background(), principal, ref); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("Get(%+v) = %v", ref, err)
 		}
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &name}); !errors.Is(err, ErrNotFound) {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &name}); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("Update(%+v) = %v", ref, err)
 		}
-		if err := service.Delete(context.Background(), principal, ref); !errors.Is(err, ErrNotFound) {
+		if _, err := service.Delete(context.Background(), principal, ref); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("Delete(%+v) = %v", ref, err)
 		}
 	}
@@ -640,7 +663,7 @@ func TestUpdateRestoresStateWhenLaterStepFails(t *testing.T) {
 			provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 			provider.values[credentials.SecretPassword] = "old-password"
 			mutate(store, provider)
-			err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input)
+			_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input)
 			if err == nil {
 				t.Fatal("Update succeeded")
 			}
@@ -670,7 +693,7 @@ func TestUpdateRejectsReplaceAndClearOfReferenceSecret(t *testing.T) {
 			service, store, provider, principal := catalogFixture()
 			provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceReference}
 			name := "renamed"
-			err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: change}})
+			_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: change}})
 			var validation *ValidationError
 			if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 				t.Fatalf("Update error = %v, want field error on secrets.password", err)
@@ -689,7 +712,7 @@ func TestUpdateKeepsReferenceSecretWhenAbsent(t *testing.T) {
 	service, store, provider, principal := catalogFixture()
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceReference}
 	name := "renamed"
-	if err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name}); err != nil {
+	if _, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if store.connections[30].Name != "renamed" || provider.states[credentials.SecretPassword].Source != credentials.SourceReference {
@@ -943,7 +966,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "evil"}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "evil"}})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 			t.Fatalf("Update error = %v, want field error on secrets.password", err)
@@ -955,7 +978,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 	t.Run("repoint host with new password", func(t *testing.T) {
 		service, _, provider, principal := catalogFixture()
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "new"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &newPassword}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "new"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &newPassword}})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
@@ -963,7 +986,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 	t.Run("repoint host clearing password", func(t *testing.T) {
 		service, _, provider, principal := catalogFixture()
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "new"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: nil}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "new"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: nil}})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
@@ -972,7 +995,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 		service, _, provider, principal := catalogFixture()
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 		name := "renamed"
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &name}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Name: &name}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 	})
@@ -984,7 +1007,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 		store.connections[30] = conn
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "db", "port": "5432", "username": "user", "database": "b"}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "db", "port": "5432", "username": "user", "database": "b"}})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
@@ -997,7 +1020,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 		store.connections[30] = conn
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "db", "port": "1521", "username": "user", "serviceName": "b"}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "db", "port": "1521", "username": "user", "serviceName": "b"}})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
@@ -1017,11 +1040,11 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 		next := &SSHConfig{Enabled: true, Host: "evil", User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
 		sshPassword := "ssh"
-		err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &sshPassword}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &sshPassword}})
 		if !errors.Is(err, ErrValidation) {
 			t.Fatalf("Update error = %v, want ErrValidation for kept password", err)
 		}
-		err = service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &sshPassword, credentials.SecretPassword: nil}})
+		_, err = service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &sshPassword, credentials.SecretPassword: nil}})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}
@@ -1052,7 +1075,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		postgres(store, &TLSConfig{Mode: "verify-full"}, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "disable"}}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "disable"}}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		var saved TLSConfig
@@ -1069,7 +1092,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		postgres(store, &TLSConfig{Mode: "verify-ca", CAPEM: "old-ca"}, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-ca", CAPEM: "new-ca"}}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-ca", CAPEM: "new-ca"}}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		var saved TLSConfig
@@ -1088,7 +1111,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretTLSClientKey] = stored
 		provider.values[credentials.SecretTLSClientKey] = "key"
-		err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.tls_client_key"] == "" {
 			t.Fatalf("Update error = %v, want tls client key field error", err)
@@ -1107,7 +1130,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		newSSH := "new-ssh"
 		next := *ssh
 		next.Host = "bastion-b"
-		err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &newSSH}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &newSSH}})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 			t.Fatalf("Update error = %v, want database password field error", err)
@@ -1120,7 +1143,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		postgres(store, nil, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
-		err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "other", "port": "5432", "username": "user"}})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "other", "port": "5432", "username": "user"}})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 			t.Fatalf("Update error = %v, want database password field error", err)
@@ -1137,7 +1160,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		provider.values[credentials.SecretSSHPassword] = "old-ssh"
 		next := *ssh
 		next.Host = "bastion-b"
-		err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.ssh_password"] == "" {
 			t.Fatalf("Update error = %v, want ssh password field error", err)
@@ -1154,7 +1177,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		provider.values[credentials.SecretSSHPassword] = "old-ssh"
 		next := *ssh
 		next.Enabled = false
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: nil}}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next, Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: nil}}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if provider.states[credentials.SecretSSHPassword].Set || provider.clearCalls[credentials.SecretSSHPassword] != 1 {
@@ -1173,7 +1196,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		provider.values[credentials.SecretSSHPassword] = "ssh-password"
 		next := *ssh
 		next.Enabled = false
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: &next}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if !provider.states[credentials.SecretPassword].Set {
@@ -1229,7 +1252,7 @@ func TestUpdateAnyTargetChangeRequiresEveryStoredSecretForNonRevealer(t *testing
 			if tc.nextParams != nil {
 				input.Params = tc.nextParams
 			}
-			err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input)
+			_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input)
 			var validation *ValidationError
 			if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 				t.Fatalf("Update error = %v, want database password re-entry", err)
@@ -1249,7 +1272,7 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		provider.states[credentials.SecretPassword] = stored
 		provider.values[credentials.SecretPassword] = "db-password"
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "corrected"}}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{Params: engine.Params{"host": "corrected"}}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if string(store.connections[30].Params) != `{"host":"corrected"}` || provider.values[credentials.SecretPassword] != "db-password" || provider.revealCalls != 0 {
@@ -1273,7 +1296,7 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 			provider.values[name] = value
 		}
 		next := &SSHConfig{Enabled: true, Host: "bastion-b", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		var saved SSHConfig
@@ -1301,7 +1324,7 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 		provider.states[credentials.SecretTLSClientKey] = stored
 		provider.values[credentials.SecretTLSClientKey] = "client-key"
 		next := &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: next}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{TLSConfig: next}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		var saved TLSConfig
@@ -1324,7 +1347,7 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 		provider.states[credentials.SecretSSHPassword] = stored
 		provider.values[credentials.SecretSSHPassword] = "ssh-password"
 		next := &SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy", AuthMethod: "password", Fingerprint: "SHA256:new"}
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if !provider.states[credentials.SecretSSHPassword].Set || provider.values[credentials.SecretSSHPassword] != "ssh-password" {
@@ -1395,7 +1418,7 @@ func TestUpdateTargetChangesRejectUsersWhoCannotReveal(t *testing.T) {
 				service, store, provider, principal := catalogFixture()
 				tc.configure(store, provider, service)
 				gate.apply(service)
-				err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, tc.input)
+				_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, tc.input)
 				var validation *ValidationError
 				if !errors.As(err, &validation) || validation.Fields[tc.field] == "" {
 					t.Fatalf("Update error = %v, want field error on %s", err, tc.field)
@@ -1427,7 +1450,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 
 	t.Run("revealing user", func(t *testing.T) {
 		service, store, provider, principal := fixture()
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 		if !provider.states[credentials.SecretPassword].Set || !provider.states[credentials.SecretSSHPassword].Set {
@@ -1442,7 +1465,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 	t.Run("non-revealing user must re-enter both", func(t *testing.T) {
 		service, _, _, principal := fixture()
 		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
-		err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next})
+		_, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next})
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
 			t.Fatalf("Update error = %v, want database password error", err)
@@ -1451,7 +1474,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 		service, _, provider, principal := fixture()
 		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
 		reentered := "new-db-password"
-		err = service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &reentered}})
+		_, err = service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: next, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &reentered}})
 		if !errors.As(err, &validation) || validation.Fields["secrets.ssh_password"] == "" {
 			t.Fatalf("Update error = %v, want SSH password error", err)
 		}
@@ -1467,7 +1490,7 @@ func TestUpdateRejectsEmptySecretAsTargetGateBypass(t *testing.T) {
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 	provider.values[credentials.SecretPassword] = "stored-password"
 	empty := ""
-	err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{
+	_, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{
 		Params: engine.Params{"host": "other"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &empty},
 	})
 	var validation *ValidationError
@@ -1488,7 +1511,7 @@ func TestUpdateDesktopStyleAlwaysAllowPolicyKeepsStoredSecret(t *testing.T) {
 	service.deps.RevealPolicy = policy
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 	provider.values[credentials.SecretPassword] = "stored-password"
-	if err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "corrected"}}); err != nil {
+	if _, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "corrected"}}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if policy.calls != 1 || provider.values[credentials.SecretPassword] != "stored-password" || string(store.connections[30].Params) != `{"host":"corrected"}` {
@@ -1516,7 +1539,7 @@ func TestStoredSSHDefaultsAreCanonicalForUpdateAndTest(t *testing.T) {
 	t.Run("update", func(t *testing.T) {
 		service, _, principal := fixture()
 		ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
-		if err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: normalized}); err != nil {
+		if _, err := service.Update(context.Background(), principal, ref, UpdateInput{SSHConfig: normalized}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
 	})
@@ -1669,5 +1692,164 @@ func TestTestConnectionIDChangedTargetAuditsEveryStoredSecretUsed(t *testing.T) 
 	}
 	if len(wantNames) != 0 {
 		t.Fatalf("missing audit events for %v", wantNames)
+	}
+}
+
+func TestUpdateSecretOnlyTunnelAndTLSChangesRequireForce(t *testing.T) {
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+	for _, name := range []credentials.SecretName{credentials.SecretSSHPassword, credentials.SecretSSHPrivateKey, credentials.SecretSSHPassphrase, credentials.SecretTLSClientKey} {
+		t.Run(string(name), func(t *testing.T) {
+			service, store, _, principal := catalogFixture()
+			revoker := &fakeRevoker{active: 1}
+			schema := &fakeSchemaCache{}
+			service.deps.Revoker, service.deps.Schema = revoker, schema
+			value := "rotated"
+			in := UpdateInput{Secrets: map[credentials.SecretName]*string{name: &value}}
+			if _, err := service.Update(context.Background(), principal, ref, in); !errors.Is(err, ErrActiveSessions) {
+				t.Fatalf("Update error = %v, want ErrActiveSessions", err)
+			}
+			if revoker.revoked != 0 || store.cacheDeletes != 0 || len(schema.purged) != 0 {
+				t.Fatalf("denied update side effects: revoked=%d cache_deletes=%d purged=%v", revoker.revoked, store.cacheDeletes, schema.purged)
+			}
+			in.Force = true
+			status, err := service.Update(context.Background(), principal, ref, in)
+			if err != nil {
+				t.Fatalf("forced Update: %v", err)
+			}
+			if revoker.revoked != 1 || status.Revoked != 1 || status.Pending {
+				t.Fatalf("forced update: revoked=%d status=%+v", revoker.revoked, status)
+			}
+		})
+	}
+}
+
+func TestUpdateWithoutLiveSessionsSkipsForceForSecretOnlyChange(t *testing.T) {
+	service, _, _, principal := catalogFixture()
+	revoker := &fakeRevoker{}
+	service.deps.Revoker = revoker
+	value := "rotated"
+	status, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &value}})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if revoker.revoked != 0 || status.Pending {
+		t.Fatalf("revoked=%d status=%+v", revoker.revoked, status)
+	}
+}
+
+func TestUpdateTargetChangePurgesSchemaAfterCommit(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	schema := &fakeSchemaCache{}
+	service.deps.Schema = schema
+	if _, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if store.cacheDeletes != 1 || len(schema.purged) != 1 || schema.purged[0] != 30 {
+		t.Fatalf("cache_deletes=%d purged=%v", store.cacheDeletes, schema.purged)
+	}
+}
+
+func TestUpdateRenameLeavesSchemaCached(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	schema := &fakeSchemaCache{}
+	service.deps.Schema = schema
+	name := "renamed"
+	if _, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if store.cacheDeletes != 0 || len(schema.purged) != 0 {
+		t.Fatalf("cache_deletes=%d purged=%v", store.cacheDeletes, schema.purged)
+	}
+}
+
+func TestUpdateFailureLeavesSchemaAndSessions(t *testing.T) {
+	newPassword := "new-password"
+	input := UpdateInput{Params: engine.Params{"host": "new"}, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &newPassword}}
+	for label, mutate := range map[string]func(*fakeStore, *fakeCredentials){
+		"structured columns": func(s *fakeStore, _ *fakeCredentials) { s.structuredErr = errors.New("boom") },
+		"secret write": func(_ *fakeStore, c *fakeCredentials) {
+			c.setErr = map[credentials.SecretName]error{credentials.SecretPassword: errors.New("boom")}
+		},
+	} {
+		t.Run(label, func(t *testing.T) {
+			service, store, provider, principal := catalogFixture()
+			revoker := &fakeRevoker{active: 1}
+			schema := &fakeSchemaCache{}
+			service.deps.Revoker, service.deps.Schema = revoker, schema
+			mutate(store, provider)
+			if _, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input); err == nil {
+				t.Fatal("Update succeeded")
+			}
+			if store.cacheDeletes != 0 || len(schema.purged) != 0 || revoker.revoked != 0 {
+				t.Fatalf("failed update side effects: cache_deletes=%d purged=%v revoked=%d", store.cacheDeletes, schema.purged, revoker.revoked)
+			}
+		})
+	}
+}
+
+func TestUpdateReportsPendingRevocation(t *testing.T) {
+	service, _, _, principal := catalogFixture()
+	service.deps.Revoker = &fakeRevoker{active: 1, connectionErr: errors.New("runtime unavailable")}
+	status, err := service.Update(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}, Force: true})
+	if err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
+	}
+}
+
+func TestDeleteRevokesSessionsAndPurgesSchema(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	revoker := &fakeRevoker{active: 2}
+	schema := &fakeSchemaCache{}
+	service.deps.Revoker, service.deps.Schema = revoker, schema
+	status, err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30})
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, ok := store.connections[30]; ok {
+		t.Fatal("connection was not deleted")
+	}
+	if len(revoker.revokedIDs) != 1 || revoker.revokedIDs[0] != "30" || status.Revoked != 2 || status.Pending {
+		t.Fatalf("revoked=%v status=%+v", revoker.revokedIDs, status)
+	}
+	if len(schema.purged) != 1 || schema.purged[0] != 30 {
+		t.Fatalf("purged = %v", schema.purged)
+	}
+}
+
+func TestDeleteReportsPendingRevocation(t *testing.T) {
+	for label, revoker := range map[string]*fakeRevoker{
+		"queued": {pending: true},
+		"failed": {connectionErr: errors.New("runtime unavailable")},
+	} {
+		t.Run(label, func(t *testing.T) {
+			service, store, _, principal := catalogFixture()
+			service.deps.Revoker = revoker
+			status, err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30})
+			if err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if !status.Pending {
+				t.Fatalf("status = %+v, want pending", status)
+			}
+			if _, ok := store.connections[30]; ok {
+				t.Fatal("connection was not deleted")
+			}
+		})
+	}
+}
+
+func TestDeleteDeniedRevokesNothing(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	revoker := &fakeRevoker{active: 1}
+	service.deps.Revoker = revoker
+	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	if _, err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}); err == nil {
+		t.Fatal("Delete succeeded without permission")
+	}
+	if _, ok := store.connections[30]; !ok || revoker.revoked != 0 {
+		t.Fatalf("denied delete side effects: revoked=%d", revoker.revoked)
 	}
 }

@@ -627,10 +627,8 @@ Policy changes invalidate org policy cache. Team membership changes invalidate p
 | `authz` | `access.MemoryAuthorizationCache` (key `org:<id>`, `principals:<org>:<account>`, `ancestry:<type>:<id>`) | the same cache, in every process | 15 min |
 | `schema`, `completion` | `schema.Navigator` on `Refresh`, `Invalidate`, and `PurgeConnection` (key `<connectionID>/<originID>`) | `schema.Navigator`; `schema` drops a connection's listings, objects, and relationships, `completion` drops its session scopes and decode memo | 15 min navigator memory and decode memo; 30 s session scopes |
 | `instance_settings` | `settings.Service` on `UpdateInstance` and a re-sealing `RotateSMTPPassword` | `settings.Watcher` | 2 s poll |
-| `credentials` | `identity` on logout, session revocation, and password change; `orgs` on member removal (key `session:<id>` or `account:<id>`) | none | n/a |
-| `policy` | none | none | n/a |
 
-Navigator messages carry a random per-instance origin id, and a navigator ignores its own origin so a self-delivered message does not wipe freshly loaded memory. An unparseable key clears the whole cache for that topic. `credentials` and `policy` are declared so a future cache (for example a caching authenticator) can subscribe without changing publishers; today authentication and policy evaluation read the database per request.
+Navigator messages carry a random per-instance origin id, and a navigator ignores its own origin so a self-delivered message does not wipe freshly loaded memory. An unparseable key clears the whole cache for that topic. Only topics with a subscriber are declared; authentication reads the database per request, and the policy cache is covered by `authz`. A future cache adds its topic together with its subscriber.
 
 PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future work (SQLW-164). Until then a multi-process deployment relies on the TTL ceilings above for cross-process convergence of `authz`, `schema`, and `completion`.
 
@@ -758,12 +756,25 @@ state.
 
 `internal/query.Service` is the authorization boundary for interactive query behavior. It connects and disconnects live sessions; classifies SQL and checks the per-class `conn:dql`, `conn:dml`, `conn:ddl`, or `conn:execute` permission before execution; starts, fetches, and closes cursors; reports and changes transaction state; lists and revokes workspace sessions; and owns query history and favorites. Every exported request-facing method takes a context and `access.Principal` and authorizes within the method before reaching settings, storage, classifiers, or the execution runtime.
 
-Session revocation runs through the services (`orgs`, `catalog`) using the
-`queuedRevoker` built in `internal/services`. It is called only after the access
-change (membership removal, connection deletion, and similar) has committed in
-the database. If revocation fails, the outcome is unchanged and a
-`session_revoke` job is enqueued with
-`EnqueueSingleton` (keyed by the revoke kind and ids) and up to 5 attempts.
+Session revocation runs through the services (`orgs`, `catalog`, `rbac`) using
+`revocation.Revoke` in `internal/revocation` over the one `queuedRevoker` built
+in `internal/services`. It is called only after the access change has committed
+in the database, with the caller's cancellation detached. Every access-removal
+path revokes: org member removal and org delete, team member removal, workspace
+member and team removal, connection delete, a forced connection update, and
+org and workspace policy revocation. A revoked policy binding closes the
+subject's sessions in the binding's scope (the org for an org binding, else the
+binding's workspace; a team's members individually); a group subject
+(`org_members`, `workspace_members`) closes every session on the connections
+inside the binding's resource. Whether the subject keeps access through another
+binding is not evaluated; a session that still may connect reconnects.
+
+If revocation fails, the outcome is unchanged and a `session_revoke` job is
+enqueued with `EnqueueSingleton` (keyed by the revoke kind and ids) and up to 5
+attempts. The service returns a `revocation.Status`; when any revocation is
+pending (queued for retry, or failed with no retry queued, which is logged at
+Error), the route answers `202 Accepted` with
+`{"session_revocation":{"status":"pending"}}` instead of the usual empty `204`.
 Retries only help when the jobs worker shares the API process, because sessions
 are process-local; a split API/jobs deployment needs a cross-process runtime
 (SQLW-164). See Process Kinds And Runtime.
@@ -837,7 +848,9 @@ PostgreSQL and its wire-compatible variants use host, port, database, username, 
 
 `catalog.Service` in `internal/catalog` owns connection create, read, update, delete, test, and secret reveal. It authorizes against the policy evaluator, validates params against the engine spec, and drives the `Writer`. Handlers translate its results and errors to HTTP and do not read or write secrets themselves. `GET` connection responses carry `params`, `tls_config`, `ssh_config`, and a `secrets` map of `{set, source, revealable}` per name. They never carry a secret value.
 
-`catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected live sessions through the revoker, which queues a retry when revocation fails. `workspace.created` and `workspace.deleted` audit events carry ids only, and an audit failure does not fail the change.
+`catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected live sessions through the revoker, which queues a retry when revocation fails.
+
+A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while sessions are live is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions. `workspace.created` and `workspace.deleted` audit events carry ids only, and an audit failure does not fail the change.
 
 ### Reveal
 
@@ -1044,7 +1057,10 @@ The view's default scope is the connection's configured default scope,
 extended with the live session's current scope where the configuration stops
 short. Engines report that scope through the optional
 `metadata.SessionScoper` capability (current database and schema), memoized
-per connection for 30 seconds. Cached listings' current flags never drive it:
+per connection and session key for 30 seconds. The key comes from the optional
+`schema.SessionKeyed` capability; `query` keys each live session by account and
+session id through `schema.WithSessionKey`, and a `Live` without a key is asked
+on every read, so one session's scope is never served to another. Cached listings' current flags never drive it:
 they reflect whichever pooled connection ran the listing and persist across
 sessions. Without a live session the configured scope is used as is.
 

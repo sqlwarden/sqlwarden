@@ -37,8 +37,12 @@ func TestAddWorkspaceMemberRequiresOrgMember(t *testing.T) {
 func TestRemoveWorkspaceMemberRevokesSessions(t *testing.T) {
 	f := workspaceFixture()
 	f.workspaces.members[[2]int64{10, 42}] = true
-	if err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42); err != nil {
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if status.Pending {
+		t.Fatalf("status = %+v, want nothing pending", status)
 	}
 	if f.workspaces.members[[2]int64{10, 42}] {
 		t.Fatal("member was not removed")
@@ -54,8 +58,24 @@ func TestRemoveWorkspaceMemberRevokesSessions(t *testing.T) {
 func TestRemoveWorkspaceMemberRevocationFailureDoesNotFailRemoval(t *testing.T) {
 	f := workspaceFixture()
 	f.revoker.workspaceErr = errors.New("runtime unavailable")
-	if err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42); err != nil {
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	if err != nil {
 		t.Fatalf("error = %v", err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending after a failed revocation", status)
+	}
+}
+
+func TestRemoveWorkspaceMemberReportsQueuedRevocation(t *testing.T) {
+	f := workspaceFixture()
+	f.revoker.pending = true
+	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, 1, 10, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
 	}
 }
 
@@ -90,9 +110,9 @@ func TestRemoveWorkspaceTeamRevokesMembersCollectedBeforeRemoval(t *testing.T) {
 	f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
 	f.workspaces.teamMembers[5] = []int64{42, 43}
 
-	affected, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, 1, 10, 5)
-	if err != nil || affected != 2 {
-		t.Fatalf("RemoveWorkspaceTeam = %d, %v", affected, err)
+	affected, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, 1, 10, 5)
+	if err != nil || affected != 2 || status.Pending {
+		t.Fatalf("RemoveWorkspaceTeam = %d, %+v, %v", affected, status, err)
 	}
 	if f.workspaces.workspaceTeams[[2]int64{10, 5}] {
 		t.Fatal("team was not removed")
@@ -108,5 +128,23 @@ func TestListWorkspaceMembersScopesToWorkspace(t *testing.T) {
 	_, err := f.service.ListWorkspaceMembers(context.Background(), f.principal, 1, 10, database.ListWorkspaceMembersParams{WorkspaceID: 11, Page: 1, PageSize: 25})
 	if err != nil || f.workspaces.memberParams.WorkspaceID != 10 {
 		t.Fatalf("ListWorkspaceMembers params = %+v, %v", f.workspaces.memberParams, err)
+	}
+}
+
+func TestRemoveWorkspaceTeamReportsPendingOnRevocationFailure(t *testing.T) {
+	f := workspaceFixture()
+	f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
+	f.workspaces.teamMembers[5] = []int64{42}
+	f.revoker.workspaceErr = errors.New("runtime unavailable")
+
+	_, status, err := f.service.RemoveWorkspaceTeam(context.Background(), f.principal, 1, 10, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
+	}
+	if f.workspaces.workspaceTeams[[2]int64{10, 5}] {
+		t.Fatal("team was not removed")
 	}
 }

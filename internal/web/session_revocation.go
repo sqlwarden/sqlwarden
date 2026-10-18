@@ -1,0 +1,32 @@
+package web
+
+import (
+	"net/http"
+
+	"github.com/sqlwarden/internal/response"
+)
+
+// sessionRevocationStatusPending reports that some live sessions the change
+// revoked were still open when the response was written; they are closed in
+// the background.
+const sessionRevocationStatusPending = "pending"
+
+type sessionRevocationBody struct {
+	Status string `json:"status"`
+}
+
+// writeAccessRemoved answers a committed change that revoked live sessions.
+// A complete revocation keeps the empty 204 response, so existing clients see
+// no change; a pending one answers 202 with
+// {"session_revocation":{"status":"pending"}}.
+func (app *application) writeAccessRemoved(w http.ResponseWriter, r *http.Request, revocationPending bool) {
+	if !revocationPending {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	app.logWarn(r, "session revocation pending after access change")
+	body := map[string]sessionRevocationBody{"session_revocation": {Status: sessionRevocationStatusPending}}
+	if err := response.JSON(w, http.StatusAccepted, body); err != nil {
+		app.serverError(w, r, err)
+	}
+}

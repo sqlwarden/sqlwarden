@@ -207,11 +207,11 @@ func (app *application) removeTeamMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	team, affected, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, contextGetPathIDs(r).OrgID, slug, accountID)
+	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, contextGetPathIDs(r).OrgID, slug, accountID)
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
 	}
-	app.logInfo(r, "team member removed", slog.Int64("org_id", ids.OrgID), slog.Int64("team_id", team.ID), slog.Int64("target_account_id", accountID), slog.Int("affected_workspaces", affected))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "team member removed", slog.Int64("org_id", ids.OrgID), slog.Int64("team_id", team.ID), slog.Int64("target_account_id", accountID), slog.Int("affected_workspaces", affected), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }

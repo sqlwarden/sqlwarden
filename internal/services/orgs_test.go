@@ -174,7 +174,9 @@ func TestOrgsRemoveMemberRevokesOrgSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert.Nil(t, svc.Orgs.RemoveMember(ctx, accountPrincipal(owner.ID), org.ID, member.ID))
+	status, err := svc.Orgs.RemoveMember(ctx, accountPrincipal(owner.ID), org.ID, member.ID)
+	assert.Nil(t, err)
+	assert.Equal(t, status.Pending, false)
 
 	want := [2]string{strconv.FormatInt(org.ID, 10), strconv.FormatInt(member.ID, 10)}
 	if len(revoker.calls) != 1 || revoker.calls[0] != want {
@@ -195,9 +197,10 @@ func TestQueuedRevokerQueuesOrgAccountRetryOnFailure(t *testing.T) {
 	revoker := &orgRevoker{Revoker: deps.Runtime, err: errors.New("runtime unavailable")}
 	queued := queuedRevoker{revoker: revoker, queue: jobs.NewStore(deps.DB), logger: deps.Logger}
 
-	revoked, err := queued.RevokeOrgAccount(context.Background(), "7", "9")
+	status, err := queued.RevokeOrgAccount(context.Background(), "7", "9")
 	assert.Nil(t, err)
-	assert.Equal(t, revoked, 0)
+	assert.Equal(t, status.Pending, true)
+	assert.Equal(t, status.Revoked, 0)
 	assert.Equal(t, sessionRevokeJobs(t, deps), 1)
 
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeOrgAccount, OrgID: "7", AccountID: "9"}

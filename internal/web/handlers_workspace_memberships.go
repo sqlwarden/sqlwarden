@@ -106,13 +106,14 @@ func (app *application) removeWorkspaceMember(w http.ResponseWriter, r *http.Req
 	}
 
 	ids := contextGetPathIDs(r)
-	if err := app.services.Catalog.RemoveWorkspaceMember(r.Context(), principal, ids.OrgID, ids.WorkspaceID, accountID); err != nil {
+	revoked, err := app.services.Catalog.RemoveWorkspaceMember(r.Context(), principal, ids.OrgID, ids.WorkspaceID, accountID)
+	if err != nil {
 		app.catalogError(w, r, err)
 		return
 	}
 
-	app.logInfo(r, "workspace member removed", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("target_account_id", accountID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "workspace member removed", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("target_account_id", accountID), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) listWorkspaceTeams(w http.ResponseWriter, r *http.Request) {
@@ -182,12 +183,12 @@ func (app *application) removeWorkspaceTeam(w http.ResponseWriter, r *http.Reque
 	}
 
 	ids := contextGetPathIDs(r)
-	affected, err := app.services.Catalog.RemoveWorkspaceTeam(r.Context(), principal, ids.OrgID, ids.WorkspaceID, teamID)
+	affected, revoked, err := app.services.Catalog.RemoveWorkspaceTeam(r.Context(), principal, ids.OrgID, ids.WorkspaceID, teamID)
 	if err != nil {
 		app.catalogError(w, r, err)
 		return
 	}
 
-	app.logInfo(r, "workspace team removed", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("team_id", teamID), slog.Int("affected_accounts", affected))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "workspace team removed", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("team_id", teamID), slog.Int("affected_accounts", affected), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }

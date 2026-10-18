@@ -43,7 +43,6 @@ func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal
 	if err := s.store.RevokeAuthSessionsForAccount(ctx, accountID, &revokedBy, "instance_admin_revoked_all"); err != nil {
 		return err
 	}
-	s.publishAccountRevoked(ctx, accountID)
 	return nil
 }
 
@@ -81,7 +80,6 @@ func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Pri
 	if err := s.store.RevokeOrgAccessSession(ctx, session.ID, orgID, &revokedBy, "org_admin_revoked"); err != nil {
 		return err
 	}
-	s.publishAccountRevoked(ctx, accountID)
 	return nil
 }
 

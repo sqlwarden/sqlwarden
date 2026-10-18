@@ -2,12 +2,11 @@ package orgs
 
 import (
 	"context"
-	"log/slog"
-	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Team is an organization team as the service returns it.
@@ -176,27 +175,29 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, orgID i
 
 // RemoveTeamMember removes the account from the team and closes its live
 // sessions in every workspace the team grants access to. It returns the team
-// and the number of those workspaces.
-func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, int, error) {
+// the number of those workspaces, and the outcome of the session revocation.
+func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, orgID int64, slug string, accountID int64) (Team, int, revocation.Status, error) {
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return Team{}, 0, err
+		return Team{}, 0, revocation.Status{}, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)
 	if err != nil {
-		return Team{}, 0, err
+		return Team{}, 0, revocation.Status{}, err
 	}
 	if err := s.teams.RemoveTeamMember(ctx, team.ID, accountID); err != nil {
-		return Team{}, 0, err
+		return Team{}, 0, revocation.Status{}, err
 	}
 	workspaceIDs, err := s.teams.ListWorkspaceIDsForTeam(ctx, team.ID)
 	if err != nil {
-		return Team{}, 0, err
+		return Team{}, 0, revocation.Status{}, err
 	}
+	targets := make([]revocation.Target, 0, len(workspaceIDs))
 	for _, workspaceID := range workspaceIDs {
-		s.revokeWorkspaceSessions(ctx, workspaceID, accountID)
+		targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
 	}
+	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	s.invalidatePrincipals(orgID, accountID)
-	return team, len(workspaceIDs), nil
+	return team, len(workspaceIDs), status, nil
 }
 
 func (s *Service) loadTeam(ctx context.Context, orgID int64, slug string) (Team, error) {
@@ -208,15 +209,4 @@ func (s *Service) loadTeam(ctx context.Context, orgID int64, slug string) (Team,
 		return Team{}, ErrNotFound
 	}
 	return team, nil
-}
-
-// revokeWorkspaceSessions runs after the membership change committed; see
-// revokeSessions.
-func (s *Service) revokeWorkspaceSessions(ctx context.Context, workspaceID, accountID int64) {
-	if s.revoker == nil {
-		return
-	}
-	if _, err := s.revoker.RevokeWorkspaceAccount(context.WithoutCancel(ctx), strconv.FormatInt(workspaceID, 10), strconv.FormatInt(accountID, 10)); err != nil {
-		s.logger.WarnContext(ctx, "team member workspace session revocation failed", slog.Int64("workspace_id", workspaceID), slog.Int64("target_account_id", accountID), slog.Any("error", err))
-	}
 }

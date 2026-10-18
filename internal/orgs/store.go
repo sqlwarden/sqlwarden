@@ -5,6 +5,7 @@ import (
 
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Store is the organization metadata the service reads and writes.
@@ -47,12 +48,9 @@ type TeamStore interface {
 	ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error)
 }
 
-// SessionRevoker closes an account's live sessions after its access changed.
-// Implementations queue a retry when revocation fails.
-type SessionRevoker interface {
-	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
-	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error)
-}
+// SessionRevoker closes live sessions after access changed. Implementations
+// queue a retry when revocation fails.
+type SessionRevoker = revocation.Revoker
 
 // PolicyCache drops cached policy after bindings or memberships change.
 type PolicyCache interface {

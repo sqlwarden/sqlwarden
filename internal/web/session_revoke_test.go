@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/jobs"
 )
@@ -76,9 +78,7 @@ func TestSessionRevokeOrgMemberRemovalFailureEnqueuesJob(t *testing.T) {
 	req := newTestRequest(t, http.MethodDelete, "/api/v1/orgs/"+slug+"/members/"+memberID, nil)
 	req.Header.Set("Authorization", "Bearer "+ownerTok)
 	res := send(t, req, app.routes())
-	if res.StatusCode != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204", res.StatusCode)
-	}
+	assertRevocationPending(t, res)
 
 	records := sessionRevokeJobs(t, app)
 	if len(records) != 1 {
@@ -150,37 +150,37 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 
 	tests := []struct {
 		name string
-		run  func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (*http.Response, []jobs.SessionRevokeInput)
+		run  func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput)
 	}{
 		{
 			name: "workspace member removal",
-			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (*http.Response, []jobs.SessionRevokeInput) {
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				res := send(t, newAuthRequest(t, http.MethodDelete,
 					fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/users/%d", org.Slug, ws.ID, member.ID), nil, tok), app.routes())
-				return res.Response, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
 			},
 		},
 		{
 			name: "workspace team removal",
-			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (*http.Response, []jobs.SessionRevokeInput) {
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				team := addTeam(t, app, org, ws, member)
 				res := send(t, newAuthRequest(t, http.MethodDelete,
 					fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/teams/%d", org.Slug, ws.ID, team.ID), nil, tok), app.routes())
-				return res.Response, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
 			},
 		},
 		{
 			name: "team member removal",
-			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (*http.Response, []jobs.SessionRevokeInput) {
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				team := addTeam(t, app, org, ws, member)
 				res := send(t, newAuthRequest(t, http.MethodDelete,
 					fmt.Sprintf("/api/v1/orgs/%s/teams/%s/members/%d", org.Slug, team.Slug, member.ID), nil, tok), app.routes())
-				return res.Response, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: strconv.FormatInt(ws.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
 			},
 		},
 		{
 			name: "connection update with forced dsn rotation",
-			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (*http.Response, []jobs.SessionRevokeInput) {
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				envID := defaultEnvironmentID(t, app, ws.ID)
 				createRes := send(t, newAuthRequest(t, http.MethodPost, orgEnvConnectionsURL(org.Slug, ws.ID, envID),
 					map[string]any{"name": "Primary", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
@@ -190,7 +190,48 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 				connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
 					map[string]any{"name": "Primary", "params": map[string]any{"path": filepath.Join(t.TempDir(), "rotated.db")}, "access_mode": "open", "force": true}, tok), app.routes())
-				return res.Response, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+			},
+		},
+		{
+			name: "connection delete",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				envID := defaultEnvironmentID(t, app, ws.ID)
+				connID := createSQLiteConnection(t, app, org, ws, envID, tok)
+				res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+			},
+		},
+		{
+			name: "org delete",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				connID := createSQLiteConnection(t, app, org, ws, defaultEnvironmentID(t, app, ws.ID), tok)
+				res := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/orgs/"+org.Slug, nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+			},
+		},
+		{
+			name: "org policy revoke",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				roleID := createRoleForTest(t, app, org.ID, nil, "org", access.PermPolicyRead)
+				if grant := grantOrgPolicyRole(t, app, tok, org.Slug, roleID, access.SubjectTypeAccount, member.ID); grant.StatusCode != http.StatusNoContent {
+					t.Fatalf("grant status = %d", grant.StatusCode)
+				}
+				var bindingID int64
+				if err := testDB(app).NewRaw("SELECT id FROM role_bindings WHERE org_id = ? AND role_id = ? AND subject_id = ?", org.ID, roleID, member.ID).Scan(context.Background(), &bindingID); err != nil {
+					t.Fatal(err)
+				}
+				res := send(t, newAuthRequest(t, http.MethodDelete, fmt.Sprintf("/api/v1/orgs/%s/policies/%d", org.Slug, bindingID), nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeOrgAccount, OrgID: strconv.FormatInt(org.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
+			},
+		},
+		{
+			name: "workspace members policy revoke",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				connID := createSQLiteConnection(t, app, org, ws, defaultEnvironmentID(t, app, ws.ID), tok)
+				bindingID := findWorkspacePolicyBindingID(t, app, tok, org.Slug, ws.ID, access.SubjectTypeWorkspaceMembers, access.BuiltinWorkspaceMemberRole)
+				res := send(t, newAuthRequest(t, http.MethodDelete, workspacePoliciesURL(org.Slug, ws.ID)+"/"+strconv.FormatInt(bindingID, 10), nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
 			},
 		},
 	}
@@ -199,9 +240,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 			t.Parallel()
 			app, org, ws, tok, member, _ := setup(t)
 			res, want := tc.run(t, app, org, ws, tok, member)
-			if res.StatusCode != http.StatusNoContent {
-				t.Fatalf("status = %d, want 204", res.StatusCode)
-			}
+			assertRevocationPending(t, res)
 			records := sessionRevokeJobs(t, app)
 			if len(records) != len(want) {
 				t.Fatalf("session_revoke jobs = %d, want %d", len(records), len(want))
@@ -217,5 +256,45 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 				t.Fatalf("singleton key = %q, want %q", records[0].SingletonKey, want[0].UniqueKey())
 			}
 		})
+	}
+}
+
+func createSQLiteConnection(t *testing.T, app *application, org database.Organization, ws database.Workspace, envID int64, tok string) string {
+	t.Helper()
+	res := send(t, newAuthRequest(t, http.MethodPost, orgEnvConnectionsURL(org.Slug, ws.ID, envID),
+		map[string]any{"name": "Revoked", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create connection status = %d", res.StatusCode)
+	}
+	return fmt.Sprintf("%v", res.BodyFields["id"])
+}
+
+func assertRevocationPending(t *testing.T, res testResponse) {
+	t.Helper()
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", res.StatusCode)
+	}
+	body, ok := res.BodyFields["session_revocation"].(map[string]any)
+	if !ok || body["status"] != "pending" {
+		t.Fatalf("body = %s, want pending session revocation", res.BodyBytes)
+	}
+}
+
+func TestSessionRevokeSuccessfulRemovalAnswersNoContent(t *testing.T) {
+	t.Parallel()
+	fake := &fakeRevoker{}
+	app, org, ws, tok := setupWorkspaceOwnerWith(t, testAppOptions{revoker: fake})
+	envID := defaultEnvironmentID(t, app, ws.ID)
+	connID := createSQLiteConnection(t, app, org, ws, envID, tok)
+
+	res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	if res.StatusCode != http.StatusNoContent || len(res.BodyBytes) != 0 {
+		t.Fatalf("status = %d body = %s, want empty 204", res.StatusCode, res.BodyBytes)
+	}
+	if !slices.Contains(fake.calls, "connection:"+connID) {
+		t.Fatalf("revoker calls = %v, want connection:%s", fake.calls, connID)
+	}
+	if got := sessionRevokeJobs(t, app); len(got) != 0 {
+		t.Fatalf("session_revoke jobs = %d, want 0", len(got))
 	}
 }

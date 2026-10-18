@@ -2,12 +2,11 @@ package catalog
 
 import (
 	"context"
-	"log/slog"
-	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 type (
@@ -68,16 +67,16 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, or
 
 // RemoveWorkspaceMember removes the account's direct workspace membership and
 // closes its live sessions in the workspace.
-func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, orgID, workspaceID, accountID int64) error {
+func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, orgID, workspaceID, accountID int64) (revocation.Status, error) {
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	if err := s.deps.Workspaces.RemoveWorkspaceMember(ctx, workspaceID, accountID); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
-	s.revokeWorkspaceSessions(ctx, workspaceID, accountID)
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.WorkspaceAccount(workspaceID, accountID))
 	s.invalidatePrincipals(orgID, accountID)
-	return nil
+	return status, nil
 }
 
 // ListWorkspaceTeams returns a page of the teams granted the workspace.
@@ -116,33 +115,34 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, orgI
 	if err != nil {
 		return 0, err
 	}
+	revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
-		s.revokeWorkspaceSessions(ctx, workspaceID, accountID)
 		s.invalidatePrincipals(orgID, accountID)
 	}
 	return len(accountIDs), nil
 }
 
 // RemoveWorkspaceTeam revokes the team's workspace grant, closes its members'
-// live sessions in the workspace, and returns the number of members affected.
-func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, orgID, workspaceID, teamID int64) (int, error) {
+// live sessions in the workspace, and returns the number of members affected
+// and the outcome of the session revocation.
+func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, orgID, workspaceID, teamID int64) (int, revocation.Status, error) {
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
-		return 0, err
+		return 0, revocation.Status{}, err
 	}
 	// Membership through the team is gone after the removal, so the affected
 	// accounts are collected first.
 	accountIDs, err := s.deps.Workspaces.ListWorkspaceTeamMemberAccountIDs(ctx, workspaceID, teamID)
 	if err != nil {
-		return 0, err
+		return 0, revocation.Status{}, err
 	}
 	if err := s.deps.Workspaces.RemoveWorkspaceTeam(ctx, workspaceID, teamID); err != nil {
-		return 0, err
+		return 0, revocation.Status{}, err
 	}
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
-		s.revokeWorkspaceSessions(ctx, workspaceID, accountID)
 		s.invalidatePrincipals(orgID, accountID)
 	}
-	return len(accountIDs), nil
+	return len(accountIDs), status, nil
 }
 
 func (s *Service) invalidatePrincipals(orgID, accountID int64) {
@@ -151,13 +151,10 @@ func (s *Service) invalidatePrincipals(orgID, accountID int64) {
 	}
 }
 
-// revokeWorkspaceSessions runs after the membership change committed. The
-// revoker queues a retry on failure, so an error here never fails the change.
-func (s *Service) revokeWorkspaceSessions(ctx context.Context, workspaceID, accountID int64) {
-	if s.deps.Revoker == nil {
-		return
+func workspaceAccounts(workspaceID int64, accountIDs []int64) []revocation.Target {
+	targets := make([]revocation.Target, 0, len(accountIDs))
+	for _, accountID := range accountIDs {
+		targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
 	}
-	if _, err := s.deps.Revoker.RevokeWorkspaceAccount(context.WithoutCancel(ctx), strconv.FormatInt(workspaceID, 10), strconv.FormatInt(accountID, 10)); err != nil {
-		s.deps.Logger.WarnContext(ctx, "workspace session revocation failed", slog.Int64("workspace_id", workspaceID), slog.Int64("target_account_id", accountID), slog.Any("error", err))
-	}
+	return targets
 }

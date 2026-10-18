@@ -387,11 +387,13 @@ type publication struct {
 
 type recordingInvalidator struct {
 	published []publication
+	ctxs      []context.Context
 	err       error
 }
 
-func (r *recordingInvalidator) Publish(_ context.Context, topic invalidate.Topic, key string) error {
+func (r *recordingInvalidator) Publish(ctx context.Context, topic invalidate.Topic, key string) error {
 	r.published = append(r.published, publication{topic: topic, key: key})
+	r.ctxs = append(r.ctxs, ctx)
 	return r.err
 }
 
@@ -451,6 +453,22 @@ func TestUpdateInstancePublishesOnlyStoredChanges(t *testing.T) {
 	}
 	if len(inv.published) != 0 {
 		t.Fatalf("rejected updates published %+v", inv.published)
+	}
+}
+
+func TestUpdateInstancePublishesDetachedFromCallerCancellation(t *testing.T) {
+	inv := &recordingInvalidator{}
+	svc := newPublishingService(newFakeStore(), inv)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{InstanceName: ptr("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.ctxs) != 1 {
+		t.Fatalf("published %d times, want 1", len(inv.ctxs))
+	}
+	if inv.ctxs[0].Done() != nil {
+		t.Fatal("publish context still carries the caller's cancellation")
 	}
 }
 

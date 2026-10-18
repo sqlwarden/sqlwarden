@@ -97,13 +97,13 @@ func TestMemoryUnsubscribeInsideCallback(t *testing.T) {
 	m := NewMemory(nil)
 	var n int
 	var unsub func()
-	unsub = m.Subscribe(TopicPolicy, func(string) {
+	unsub = m.Subscribe(TopicInstanceSettings, func(string) {
 		n++
 		unsub()
 	})
 
-	_ = m.Publish(context.Background(), TopicPolicy, "k")
-	_ = m.Publish(context.Background(), TopicPolicy, "k")
+	_ = m.Publish(context.Background(), TopicInstanceSettings, "k")
+	_ = m.Publish(context.Background(), TopicInstanceSettings, "k")
 
 	if n != 1 {
 		t.Fatalf("callback ran %d times, want 1", n)

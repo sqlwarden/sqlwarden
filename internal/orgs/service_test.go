@@ -3,6 +3,7 @@ package orgs_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -10,8 +11,8 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 const (
@@ -231,19 +232,33 @@ func (c *fakeCache) InvalidatePrincipals(orgID, accountID int64) {
 }
 
 type fakeRevoker struct {
-	calls          [][2]string
-	workspaceCalls [][2]string
-	err            error
+	calls           [][2]string
+	workspaceCalls  [][2]string
+	connectionCalls []string
+	pending         bool
+	err             error
 }
 
-func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (int, error) {
+func (r *fakeRevoker) result() (revocation.Status, error) {
+	if r.pending {
+		return revocation.Status{Pending: true}, r.err
+	}
+	return revocation.Status{Revoked: 1}, r.err
+}
+
+func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (revocation.Status, error) {
 	r.calls = append(r.calls, [2]string{orgID, accountID})
-	return 1, r.err
+	return r.result()
 }
 
-func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (int, error) {
+func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
 	r.workspaceCalls = append(r.workspaceCalls, [2]string{workspaceID, accountID})
-	return 1, r.err
+	return r.result()
+}
+
+func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.connectionCalls = append(r.connectionCalls, connectionID)
+	return r.result()
 }
 
 type harness struct {
@@ -252,7 +267,6 @@ type harness struct {
 	teams   *fakeTeamStore
 	cache   *fakeCache
 	revoker *fakeRevoker
-	inval   *invalidate.Memory
 	invites *fakeInvitationStore
 	mailer  *fakeMailer
 	events  []audit.Event
@@ -265,7 +279,7 @@ func newHarness(t *testing.T) *harness {
 func newHarnessWith(t *testing.T, invitations orgs.InvitationPolicy) *harness {
 	t.Helper()
 	h := &harness{
-		store: newFakeStore(), teams: newFakeTeamStore(), cache: &fakeCache{}, revoker: &fakeRevoker{}, inval: invalidate.NewMemory(nil),
+		store: newFakeStore(), teams: newFakeTeamStore(), cache: &fakeCache{}, revoker: &fakeRevoker{},
 		invites: newFakeInvitationStore(), mailer: &fakeMailer{},
 	}
 	h.svc = orgs.New(orgs.Deps{
@@ -274,7 +288,6 @@ func newHarnessWith(t *testing.T, invitations orgs.InvitationPolicy) *harness {
 		Requirer:         access.NewRequirer(fakeDirectory{store: h.store}, fakePolicy{}),
 		Cache:            h.cache,
 		Revoker:          h.revoker,
-		Invalidator:      h.inval,
 		Invitations:      h.invites,
 		InvitationPolicy: invitations,
 		Mailer:           h.mailer,
@@ -310,7 +323,7 @@ func orgCalls(h *harness) map[string]func(access.Principal, int64) error {
 		"Update": func(p access.Principal, org int64) error {
 			return accesstest.Err(h.svc.Update(ctx, p, org, orgs.UpdateOrgInput{Name: ptr("New")}))
 		},
-		"Delete": func(p access.Principal, org int64) error { return h.svc.Delete(ctx, p, org) },
+		"Delete": func(p access.Principal, org int64) error { _, err := h.svc.Delete(ctx, p, org); return err },
 		"ListMembers": func(p access.Principal, org int64) error {
 			return accesstest.Err(h.svc.ListMembers(ctx, p, org, database.ListOrgMembersParams{}))
 		},
@@ -320,7 +333,10 @@ func orgCalls(h *harness) map[string]func(access.Principal, int64) error {
 		"ListMemberTeams": func(p access.Principal, org int64) error {
 			return accesstest.Err(h.svc.ListMemberTeams(ctx, p, org, readerID, database.ListTeamsParams{}))
 		},
-		"RemoveMember": func(p access.Principal, org int64) error { return h.svc.RemoveMember(ctx, p, org, readerID) },
+		"RemoveMember": func(p access.Principal, org int64) error {
+			_, err := h.svc.RemoveMember(ctx, p, org, readerID)
+			return err
+		},
 		"UpdateMemberRole": func(p access.Principal, org int64) error {
 			return h.svc.UpdateMemberRole(ctx, p, org, readerID, access.BuiltinOrgAdminRole)
 		},
@@ -511,7 +527,7 @@ func TestUpdateDisablingSnapshotsPurgesSchemaCaches(t *testing.T) {
 
 func TestDeleteInvalidatesPolicyAndAudits(t *testing.T) {
 	h := newHarness(t)
-	if err := h.svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
+	if _, err := h.svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.deleted) != 1 || len(h.cache.orgs) != 1 {
@@ -522,6 +538,45 @@ func TestDeleteInvalidatesPolicyAndAudits(t *testing.T) {
 	}
 }
 
+func TestDeleteRevokesSessionsOnEveryOrgConnection(t *testing.T) {
+	h := newHarness(t)
+	status, err := h.svc.Delete(context.Background(), account(ownerID), testOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.revoker.connectionCalls, []string{"41", "42"}) {
+		t.Fatalf("connection revocations = %v, want both org connections", h.revoker.connectionCalls)
+	}
+	if status.Pending || status.Revoked != 2 {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestDeleteReportsPendingRevocation(t *testing.T) {
+	h := newHarness(t)
+	h.revoker.pending = true
+	status, err := h.svc.Delete(context.Background(), account(ownerID), testOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
+	}
+	if len(h.store.deleted) != 1 {
+		t.Fatal("organization was not deleted")
+	}
+}
+
+func TestDeleteDeniedRevokesNothing(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.svc.Delete(context.Background(), account(readerID), testOrg); err == nil {
+		t.Fatal("expected a denial")
+	}
+	if len(h.revoker.connectionCalls) != 0 {
+		t.Fatalf("denied delete revoked sessions: %v", h.revoker.connectionCalls)
+	}
+}
+
 func TestAuditFailureDoesNotFailTheChange(t *testing.T) {
 	store := newFakeStore()
 	svc := orgs.New(orgs.Deps{
@@ -529,7 +584,7 @@ func TestAuditFailureDoesNotFailTheChange(t *testing.T) {
 		Requirer: access.NewRequirer(fakeDirectory{store: store}, fakePolicy{}),
 		Audit:    audit.WriterFunc(func(context.Context, audit.Event) error { return errors.New("audit down") }),
 	})
-	if err := svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
+	if _, err := svc.Delete(context.Background(), account(ownerID), testOrg); err != nil {
 		t.Fatalf("Delete with failing audit: %v", err)
 	}
 }

@@ -166,6 +166,21 @@ func (db *DB) RemoveTeamMember(ctx context.Context, teamID, accountID int64) err
 	return err
 }
 
+// ListTeamMemberAccountIDs returns the accounts in the team.
+func (db *DB) ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var ids []int64
+	err := db.NewSelect().
+		Model((*TeamMember)(nil)).
+		Column("account_id").
+		Where("team_id = ?", teamID).
+		OrderExpr("account_id ASC").
+		Scan(ctx, &ids)
+	return ids, err
+}
+
 func (db *DB) ListTeamMembersPage(ctx context.Context, params ListTeamMembersParams) (response.Paginated[TeamMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

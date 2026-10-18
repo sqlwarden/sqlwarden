@@ -80,19 +80,23 @@ type sessionScopeMemo struct {
 }
 
 // sessionScope returns the live session's current scope, memoized per
-// connection. A failed lookup yields no fill-in and is memoized like a
-// result, so a session that cannot report its scope is not asked on every
-// keystroke.
+// connection and session key. Sessions on one connection can sit in different
+// scopes, so a Live without a session key is asked every time. A failed lookup
+// yields no fill-in and is memoized like a result, so a session that cannot
+// report its scope is not asked on every keystroke.
 func (n *Navigator) sessionScope(ctx context.Context, connID int64, live Live) metadata.ScopePath {
 	if live == nil {
 		return ""
 	}
+	key := sessionKeyOf(live)
 	now := n.now()
-	n.mu.Lock()
-	memo, ok := n.sessionScopes[connID]
-	n.mu.Unlock()
-	if ok && now.Sub(memo.at) < sessionScopeTTL {
-		return memo.scope
+	if key != "" {
+		n.mu.Lock()
+		memo, ok := n.sessionScopes[connID][key]
+		n.mu.Unlock()
+		if ok && now.Sub(memo.at) < sessionScopeTTL {
+			return memo.scope
+		}
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, sessionScopeTimeout)
 	defer cancel()
@@ -104,8 +108,21 @@ func (n *Navigator) sessionScope(ctx context.Context, connID int64, live Live) m
 		n.logger.Debug("session scope unavailable", slog.Int64("connection_id", connID), slog.Any("error", err))
 		scope = ""
 	}
+	if key == "" {
+		return scope
+	}
 	n.mu.Lock()
-	n.sessionScopes[connID] = sessionScopeMemo{scope: scope, at: now}
+	sessions := n.sessionScopes[connID]
+	if sessions == nil {
+		sessions = map[string]sessionScopeMemo{}
+		n.sessionScopes[connID] = sessions
+	}
+	for k, memo := range sessions {
+		if now.Sub(memo.at) >= sessionScopeTTL {
+			delete(sessions, k)
+		}
+	}
+	sessions[key] = sessionScopeMemo{scope: scope, at: now}
 	n.mu.Unlock()
 	return scope
 }

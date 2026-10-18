@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Org is an organization as the service returns it.
@@ -33,9 +33,6 @@ type Deps struct {
 	// be nil when no policy is cached.
 	Cache   PolicyCache
 	Revoker SessionRevoker
-	// Invalidator announces credential revocations to other replicas. It
-	// may be nil.
-	Invalidator invalidate.Invalidator
 	// Invitations stores organization invitations. InvitationPolicy gates
 	// them and defaults to InvitationsDisabled. A nil Mailer reports every
 	// delivery as disabled.
@@ -56,7 +53,6 @@ type Service struct {
 	requirer *access.Requirer
 	cache    PolicyCache
 	revoker  SessionRevoker
-	inval    invalidate.Invalidator
 	audit    audit.Writer
 	logger   *slog.Logger
 
@@ -82,7 +78,6 @@ func New(deps Deps) *Service {
 		requirer: deps.Requirer,
 		cache:    deps.Cache,
 		revoker:  deps.Revoker,
-		inval:    deps.Invalidator,
 		audit:    deps.Audit,
 		logger:   deps.Logger,
 
@@ -210,17 +205,29 @@ func (s *Service) Update(ctx context.Context, p access.Principal, orgID int64, i
 	return updated, nil
 }
 
-// Delete deletes the organization and everything it owns.
-func (s *Service) Delete(ctx context.Context, p access.Principal, orgID int64) error {
+// Delete deletes the organization and everything it owns, and closes the
+// live sessions on its connections.
+func (s *Service) Delete(ctx context.Context, p access.Principal, orgID int64) (revocation.Status, error) {
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgDelete); err != nil {
-		return err
+		return revocation.Status{}, err
+	}
+	// The connections are listed first because deleting the organization
+	// deletes them; their live sessions outlive the rows.
+	connections, err := s.store.ListOrgConnections(ctx, orgID)
+	if err != nil {
+		return revocation.Status{}, err
 	}
 	if err := s.store.DeleteOrg(ctx, orgID); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
+	targets := make([]revocation.Target, 0, len(connections))
+	for _, conn := range connections {
+		targets = append(targets, revocation.Connection(conn.ID))
+	}
+	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	s.invalidateOrgPolicy(orgID)
 	s.emit(ctx, p, orgID, ActionOrgDeleted, "org", orgID, nil)
-	return nil
+	return status, nil
 }
 
 func (s *Service) loadOrg(ctx context.Context, orgID int64) (Org, error) {

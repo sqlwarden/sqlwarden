@@ -312,7 +312,7 @@ func (app *application) revokeWorkspacePolicy(w http.ResponseWriter, r *http.Req
 	}
 	ids := contextGetPathIDs(r)
 
-	rb, err := app.services.RBAC.RevokeWorkspacePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, bindingID)
+	rb, revoked, err := app.services.RBAC.RevokeWorkspacePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, bindingID)
 	var refusal *rbac.RefusalError
 	if errors.As(err, &refusal) {
 		app.logWarn(r, "protected workspace policy revoke blocked", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("binding_id", bindingID), slog.Int64("role_id", refusal.Role.ID), slog.String("subject_type", refusal.Binding.SubjectType), slog.Int64("subject_id", refusal.Binding.SubjectID))
@@ -321,6 +321,6 @@ func (app *application) revokeWorkspacePolicy(w http.ResponseWriter, r *http.Req
 		app.rbacError(w, r, err)
 		return
 	}
-	app.logInfo(r, "workspace policy revoked", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("binding_id", bindingID), slog.Int64("role_id", rb.RoleID), slog.String("subject_type", rb.SubjectType), slog.Int64("subject_id", rb.SubjectID), slog.String("resource_type", rb.ResourceType), slog.Int64("resource_id", rb.ResourceID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "workspace policy revoked", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("binding_id", bindingID), slog.Int64("role_id", rb.RoleID), slog.String("subject_type", rb.SubjectType), slog.Int64("subject_id", rb.SubjectID), slog.String("resource_type", rb.ResourceType), slog.Int64("resource_id", rb.ResourceID), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }

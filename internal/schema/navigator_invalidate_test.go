@@ -254,7 +254,7 @@ func TestCompletionInvalidationClearsOnlyThatConnection(t *testing.T) {
 	store := newFakeStore()
 	bus := invalidate.NewMemory(nil)
 	n := busNavigator(store, bus, &testClock{now: fixedNow()})
-	live := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "public")}
+	live := &scopedCatalog{fakeCatalog: cat, key: "7/session-a", scope: schemaPathOf("app", "public")}
 	one, two := Connection{ID: 1, Persistent: true}, Connection{ID: 2, Persistent: true}
 	for _, conn := range []Connection{one, two} {
 		if _, err := n.Children(ctx, conn, tree, cat, "", "databases"); err != nil {
@@ -293,7 +293,7 @@ func TestUnparseableInvalidationKeyClearsEveryConnection(t *testing.T) {
 	store := newFakeStore()
 	bus := invalidate.NewMemory(nil)
 	n := busNavigator(store, bus, &testClock{now: fixedNow()})
-	live := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "public")}
+	live := &scopedCatalog{fakeCatalog: cat, key: "7/session-a", scope: schemaPathOf("app", "public")}
 	conns := []Connection{{ID: 1}, {ID: 2}}
 	for _, conn := range conns {
 		if _, err := n.Children(ctx, conn, tree, cat, "", "databases"); err != nil {

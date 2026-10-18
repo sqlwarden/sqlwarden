@@ -88,7 +88,6 @@ func (s *Service) UpdatePassword(ctx context.Context, p access.Principal, in Upd
 	if err := s.store.ChangeAccountPassword(ctx, account.ID, hashed, keep, PasswordChangedReason); err != nil {
 		return err
 	}
-	s.publishAccountRevoked(ctx, account.ID)
 	return nil
 }
 
@@ -169,7 +168,6 @@ func (s *Service) RevokeOwnSessions(ctx context.Context, p access.Principal) err
 	if err := s.store.RevokeAuthSessionsForAccount(ctx, p.Subject.ID, &revokedBy, "user_revoked_all"); err != nil {
 		return err
 	}
-	s.publishAccountRevoked(ctx, p.Subject.ID)
 	return nil
 }
 
@@ -208,6 +206,5 @@ func (s *Service) revokeSession(ctx context.Context, accountID int64, sessionID 
 	if err := s.store.RevokeAuthSession(ctx, session.ID, &revokedBy, reason); err != nil {
 		return err
 	}
-	s.publishSessionRevoked(ctx, session.ID)
 	return nil
 }
