@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { EmptyState } from '#/components/EmptyState'
+import { RoutePending } from '#/components/RoutePending'
 import { editionCapabilitiesQueryOptions } from '#/lib/api/query'
 import { EditionUpsell } from './EditionUpsell'
-import { findEditionFeature } from './resolve'
+import { resolveEditionFeature } from './resolve'
 
 interface EditionGateProps {
   feature: string
@@ -11,9 +13,12 @@ interface EditionGateProps {
 
 export function EditionGate({ feature, children }: EditionGateProps) {
   const capabilities = useQuery(editionCapabilitiesQueryOptions())
-  if (!capabilities.data) return null
-  const capability = findEditionFeature(capabilities.data, feature)
-  if (!capability) return null
-  if (capability.state === 'available') return <>{children}</>
-  return <EditionUpsell feature={capability} />
+
+  if (capabilities.isError) return <EmptyState message="Unable to load edition features" />
+  if (!capabilities.data) return <RoutePending />
+
+  const access = resolveEditionFeature(capabilities.data, feature)
+  if (access.kind === 'available') return <>{children}</>
+  if (access.kind === 'locked') return <EditionUpsell feature={access.feature} />
+  return null
 }

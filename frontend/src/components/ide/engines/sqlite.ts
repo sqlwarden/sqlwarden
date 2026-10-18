@@ -7,6 +7,7 @@ import type { FrontendEngine } from './types'
 export const sqliteEngine: FrontendEngine = {
   id: 'sqlite',
   label: 'SQLite',
+  driverAliases: ['sqlite3'],
   brand: { icon: sqliteIcon, description: 'Embedded relational database' },
   dialect: sqliteDialect,
   objectDetail: sqliteHooks,

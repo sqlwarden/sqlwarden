@@ -8,6 +8,7 @@ import type { FrontendEngine } from './types'
 export const mariadbEngine: FrontendEngine = {
   id: 'mariadb',
   label: 'MariaDB',
+  backendId: 'mysql',
   brand: { icon: mariadbIcon, description: 'MariaDB database' },
   dialect: mariadbDialect,
   objectDetail: mysqlHooks,

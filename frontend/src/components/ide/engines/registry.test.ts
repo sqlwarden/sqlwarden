@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  backendEngineId,
   connectableEngines,
   dialectFor,
   findFrontendEngine,
@@ -78,7 +79,9 @@ describe('frontend engine registry', () => {
       'yugabyte',
     ]) {
       expect(byId[id].tls, id).toBeDefined()
-      expect(byId[id].tls!.modes.length).toBe(4)
+      expect(byId[id].tls!.modes.map((mode) => mode.value)).toEqual(
+        expect.arrayContaining(['disable', 'require', 'verify-ca', 'verify-full']),
+      )
     }
     expect(byId['sqlite'].tls).toBeUndefined()
   })
@@ -131,4 +134,38 @@ describe('frontend engine registry', () => {
     expect(() => getFrontendEngine('unknown')).toThrow(UnsupportedFrontendEngineError)
     expect(() => dialectFor('unknown')).toThrow(UnsupportedFrontendEngineError)
   })
+})
+
+describe('backendEngineId', () => {
+  it.each([
+    ['postgres', 'postgres'],
+    ['postgresql', 'postgres'],
+    ['mysql', 'mysql'],
+    ['mariadb', 'mysql'],
+    ['sqlite', 'sqlite'],
+    ['sqlite3', 'sqlite'],
+    ['unknown-db', 'unknown-db'],
+    ['', ''],
+  ])('maps driver %s to backend engine %s', (driver, expected) => {
+    expect(backendEngineId(driver)).toBe(expected)
+  })
+})
+
+describe('frontend engine registry — TLS modes', () => {
+  const offersPrefer = (id: string) =>
+    getFrontendEngine(id).tls?.modes.some((mode) => mode.value === 'prefer') ?? false
+
+  it.each(['postgres', 'cockroachdb', 'neon', 'supabase', 'yugabyte'])(
+    'offers prefer for the postgres-protocol engine %s',
+    (id) => {
+      expect(offersPrefer(id)).toBe(true)
+    },
+  )
+
+  it.each(['mysql', 'mariadb', 'tidb', 'oracle', 'sqlserver'])(
+    'does not offer prefer for %s',
+    (id) => {
+      expect(offersPrefer(id)).toBe(false)
+    },
+  )
 })

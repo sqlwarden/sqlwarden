@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { engineDetailQueryOptions } from '#/lib/api/queries/database'
 import type { Connection, Workspace } from '#/lib/api/types'
+import { backendEngineId } from './engines/registry'
 import { sqlStatementAtCursor } from './sqlStatements'
 import type { EditorTab } from './useIdeStore'
 import { useIde } from './useIdeStore'
@@ -195,7 +196,7 @@ export function useToolbarQueryAction({
   }, [bindShortcut, activeTabId, queryRunRegistry, runOnConnection])
 
   const { data: activeEngine } = useQuery({
-    ...engineDetailQueryOptions(activeConnection?.driver ?? ''),
+    ...engineDetailQueryOptions(backendEngineId(activeConnection?.driver ?? '')),
     enabled: !!activeConnection,
   })
   const canExplain = Boolean(activeConnection && activeEngine?.explain)

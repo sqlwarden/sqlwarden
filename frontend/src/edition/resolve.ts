@@ -14,6 +14,22 @@ export function findEditionFeature(
   return capabilities.features.find((feature) => feature.key === key)
 }
 
+export type EditionFeatureAccess =
+  | { kind: 'available'; feature: EditionFeatureCapability }
+  | { kind: 'locked'; feature: EditionFeatureCapability }
+  | { kind: 'not-found' }
+
+// The single edition-gating decision: every page and gate resolves through it.
+export function resolveEditionFeature(
+  capabilities: EditionCapabilities,
+  key: string,
+): EditionFeatureAccess {
+  const feature = findEditionFeature(capabilities, key)
+  if (!feature) return { kind: 'not-found' }
+  if (feature.state !== 'available') return { kind: 'locked', feature }
+  return { kind: 'available', feature }
+}
+
 // A registered page renders only while its feature is available. Any other
 // path that names a catalog feature renders that feature's locked page.
 export function resolveEditionPage(
@@ -22,9 +38,8 @@ export function resolveEditionPage(
   path: string,
 ): EditionPage {
   const route = registry.routes.find((candidate) => candidate.path === path)
-  const feature = findEditionFeature(capabilities, route?.feature ?? path)
-  if (!feature) return { kind: 'not-found' }
-  if (feature.state !== 'available') return { kind: 'locked', feature }
+  const access = resolveEditionFeature(capabilities, route?.feature ?? path)
+  if (access.kind !== 'available') return access
   return route ? { kind: 'route', component: route.component } : { kind: 'not-found' }
 }
 

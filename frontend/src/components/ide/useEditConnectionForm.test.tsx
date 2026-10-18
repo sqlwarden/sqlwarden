@@ -3,6 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { queryKeys } from '#/lib/api/query-keys'
 import type { Connection, ConnectionDetail } from '#/lib/api/types'
 import { connectionDetailFixture } from '#/test/fixtures'
 import { connectionFieldsHandler } from '#/test/handlers'
@@ -509,5 +510,66 @@ describe('useEditConnectionForm', () => {
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(patch.body.show_all_databases).toBe(false)
+  })
+
+  it('keeps edited fields and replaced or cleared secrets when the detail refetches', async () => {
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.bindSecret('password').state.kind).toBe('saved'))
+
+    act(() => result.current.changeField('host', 'edited.example.test'))
+    act(() => result.current.bindSecret('password').dispatch({ type: 'edit', value: 'new-secret' }))
+    act(() => result.current.bindSecret('ssh_password').dispatch({ type: 'clear' }))
+
+    let detailRequests = 0
+    server.use(
+      http.get(connectionPath, () => {
+        detailRequests += 1
+        return HttpResponse.json(connectionDetailFixture())
+      }),
+    )
+    await act(() =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.connectionDetail('acme', 3, 7) }),
+    )
+    await waitFor(() => expect(detailRequests).toBeGreaterThan(0))
+
+    expect(result.current.fields.host).toBe('edited.example.test')
+    expect(result.current.bindSecret('password').state).toMatchObject({
+      kind: 'replaced',
+      value: 'new-secret',
+    })
+  })
+
+  it('reports the backend message when a test fails before reaching the target', async () => {
+    server.use(
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/test', () =>
+        HttpResponse.json(
+          { error: { code: 'connection_test_failed', message: 'SSH tunnel refused.' } },
+          { status: 422 },
+        ),
+      ),
+    )
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.requiredFieldsFilled).toBe(true))
+
+    await act(() => result.current.testConnection.mutateAsync().catch(() => undefined))
+
+    expect(result.current.testState).toEqual({ status: 'error', message: 'SSH tunnel refused.' })
+  })
+
+  it('reports the result error when the target is reached but the test fails', async () => {
+    server.use(
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/test', () =>
+        HttpResponse.json({ ok: false, latency_ms: 4, error: 'password authentication failed' }),
+      ),
+    )
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.requiredFieldsFilled).toBe(true))
+
+    await act(() => result.current.testConnection.mutateAsync())
+
+    expect(result.current.testState).toEqual({
+      status: 'error',
+      message: 'password authentication failed',
+    })
   })
 })

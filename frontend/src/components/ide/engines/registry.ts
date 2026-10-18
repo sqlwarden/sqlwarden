@@ -34,8 +34,21 @@ export const frontendEngines: readonly FrontendEngine[] = [
 
 const engineMap = new Map(frontendEngines.map((engine) => [engine.id, engine]))
 
+const aliasMap = new Map(
+  frontendEngines.flatMap((engine) =>
+    (engine.driverAliases ?? []).map((alias) => [alias, engine] as const),
+  ),
+)
+
 export function findFrontendEngine(driver: string): FrontendEngine | undefined {
   return engineMap.get(driver)
+}
+
+/** The backend engine id that serves capability endpoints for a connection
+ *  driver string. Unknown drivers pass through unchanged. */
+export function backendEngineId(driver: string): string {
+  const engine = engineMap.get(driver) ?? aliasMap.get(driver)
+  return engine ? (engine.backendId ?? engine.id) : driver
 }
 
 export function getFrontendEngine(driver: string): FrontendEngine {

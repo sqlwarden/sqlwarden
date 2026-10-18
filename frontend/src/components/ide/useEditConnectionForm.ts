@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { errorMessage, isApiError } from '#/lib/api/errors'
 import { queryKeys } from '#/lib/api/query-keys'
 import {
   connectionDetailQueryOptions,
   engineConnectionFieldsQueryOptions,
   revealConnectionSecret,
+  testConnection as testConnectionRequest,
+  updateConnection as updateConnectionRequest,
 } from '#/lib/api/queries/workspace'
 import type { Connection, ConnectionSecretName, ScopePath } from '#/lib/api/types'
 import { driverMap, drivers } from './connection-drivers'
@@ -104,9 +105,11 @@ export function useEditConnectionForm({
   )
   const secrets = useSecretFields({ reveal: connection ? revealSecret : undefined })
   const { load: loadSecrets } = secrets
+  const hydrated = useRef(false)
 
   useEffect(() => {
     if (!open || !connection) return
+    hydrated.current = false
     setName(connection.name)
     setFields({})
     setErrors({ fields: {} })
@@ -123,12 +126,13 @@ export function useEditConnectionForm({
   }, [open, connection?.id])
 
   useEffect(() => {
-    if (!open || !detail.data) return
+    if (!open || !detail.data || hydrated.current) return
+    hydrated.current = true
     setFields(detail.data.params)
     setTls(tlsConfigToState(detail.data.tls_config))
     setSsh(sshConfigToState(detail.data.ssh_config))
     loadSecrets(detail.data.secrets)
-  }, [open, detail.data, detail.dataUpdatedAt, loadSecrets])
+  }, [open, detail.data, loadSecrets])
 
   function changeField(key: string, value: string) {
     setFields((current) => ({ ...current, [key]: value }))
@@ -170,6 +174,7 @@ export function useEditConnectionForm({
   }
 
   function reset() {
+    hydrated.current = false
     setName('')
     setFields({})
     setErrors({ fields: {} })
@@ -225,13 +230,7 @@ export function useEditConnectionForm({
 
   const testConnection = useMutation({
     mutationFn: () =>
-      api.post<{
-        ok: boolean
-        latency_ms: number
-        error?: string
-        scope_discovery?: ScopeDiscovery
-        scope_discovery_error?: string
-      }>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections/test`, {
+      testConnectionRequest(orgSlug, workspaceId, {
         ...connectionPayload(),
         driver: driver.id,
         connection_id: connection?.id,
@@ -262,13 +261,7 @@ export function useEditConnectionForm({
       )
     },
     onError: (error) =>
-      setTestState({
-        status: 'error',
-        message:
-          isApiError(error) && error.code === 'connection_test_failed'
-            ? error.message
-            : 'Request failed.',
-      }),
+      setTestState({ status: 'error', message: errorMessage(error, 'Connection test failed.') }),
   })
 
   function selectDatabase(database: string) {
@@ -312,7 +305,7 @@ export function useEditConnectionForm({
 
   const updateConnection = useMutation({
     mutationFn: (force: boolean) =>
-      api.patch(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections/${connection?.id}`, {
+      updateConnectionRequest(orgSlug, workspaceId, connection?.id ?? '', {
         ...connectionPayload(),
         name: name.trim(),
         access_mode: connection?.access_mode ?? 'open',

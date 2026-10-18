@@ -208,7 +208,7 @@ export type ConnectionSecretsPayload = Partial<Record<ConnectionSecretName, stri
 export type ConnectionParams = Record<string, string>
 
 export interface ConnectionTlsConfig {
-  mode: 'disable' | 'require' | 'verify-ca' | 'verify-full'
+  mode: 'disable' | 'prefer' | 'require' | 'verify-ca' | 'verify-full'
   server_name?: string
   ca_pem?: string
   client_cert_pem?: string
@@ -231,6 +231,21 @@ export interface ConnectionDetail extends Connection {
   tls_config?: ConnectionTlsConfig
   ssh_config?: ConnectionSshConfig
   secrets: ConnectionSecretViews
+}
+
+export interface ScopeDiscovery {
+  current?: ScopePath
+  scopes: ScopePath[]
+}
+
+/** The 200 body of a connection test. A test that fails before reaching the
+ *  target is reported as a 422 error envelope instead. */
+export interface ConnectionTestResult {
+  ok: boolean
+  latency_ms: number
+  error?: string
+  scope_discovery?: ScopeDiscovery
+  scope_discovery_error?: string
 }
 
 export interface ConnectionFieldSpec {
@@ -494,11 +509,15 @@ export interface InstanceSettingsPatch extends Omit<InstanceSettings, 'smtp_pass
   smtp_password?: string | null
 }
 
+export type ProfileName = 'server' | 'desktop'
+
+export type EditionName = 'community' | 'enterprise'
+
 export interface InstanceConfiguration {
   deployment_managed: boolean
   restart_required: boolean
   http_port: number
-  profile: string
+  profile: ProfileName
   log_format: 'json' | 'text'
   database_driver: string
   database_automigrate: boolean
@@ -519,7 +538,7 @@ export interface EditionFeatureCapability {
 }
 
 export interface EditionCapabilities {
-  edition: 'community' | 'enterprise' | string
+  edition: EditionName
   features: EditionFeatureCapability[]
 }
 
@@ -586,7 +605,7 @@ export interface SetupStatusResponse {
   configured: boolean
   setup_requires_input: boolean
   invitations_enabled: boolean
-  profile: 'server' | 'desktop'
+  profile: ProfileName
 }
 
 export interface SetupResponse {

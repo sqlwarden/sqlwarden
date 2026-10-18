@@ -5,6 +5,7 @@ import type {
   ConnectionDetail,
   ConnectionFieldSpec,
   ConnectionSecretName,
+  ConnectionTestResult,
   Environment,
   JobRecord,
   ListQuery,
@@ -209,6 +210,38 @@ export async function revealConnectionSecret(
     `/api/v1/orgs/${slug}/workspaces/${workspaceId}/connections/${connectionId}/secrets/${name}/reveal`,
   )
   return value
+}
+
+function connectionsBase(slug: string, workspaceId: string | number) {
+  return `/api/v1/orgs/${slug}/workspaces/${workspaceId}/connections`
+}
+
+/** Probes a connection definition. Resolves with the result for any failure
+ *  that reaches the target; a failure before that (SSH tunnel, driver init)
+ *  rejects with an `ApiError` carrying the backend message. */
+export function testConnection(
+  slug: string,
+  workspaceId: string | number,
+  body: Record<string, unknown>,
+) {
+  return api.post<ConnectionTestResult>(`${connectionsBase(slug, workspaceId)}/test`, body)
+}
+
+export function createConnection(
+  slug: string,
+  workspaceId: string | number,
+  body: Record<string, unknown>,
+) {
+  return api.post(connectionsBase(slug, workspaceId), body)
+}
+
+export function updateConnection(
+  slug: string,
+  workspaceId: string | number,
+  connectionId: string | number,
+  body: Record<string, unknown>,
+) {
+  return api.patch(`${connectionsBase(slug, workspaceId)}/${connectionId}`, body)
 }
 
 export function orgWorkspaceJobsQueryOptions(
