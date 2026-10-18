@@ -586,6 +586,7 @@ export interface SetupStatusResponse {
   configured: boolean
   setup_requires_input: boolean
   invitations_enabled: boolean
+  profile: 'server' | 'desktop'
 }
 
 export interface SetupResponse {

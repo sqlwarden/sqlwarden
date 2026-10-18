@@ -2670,13 +2670,14 @@ func TestTestConnectionSurfacesSSHFailure(t *testing.T) {
 		},
 	}, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusUnprocessableEntity)
+	assert.Equal(t, res.ErrorCode(), apiErrorConnectionTestFailed)
 	assert.True(t, strings.HasPrefix(res.errorField("message"), "SSH tunnel: "))
 	assert.False(t, strings.Contains(string(res.BodyBytes), "ssh-tunnel-canary"))
 	assert.True(t, strings.Contains(logs.String(), `"stage":"ssh_tunnel"`))
 	assert.True(t, strings.Contains(logs.String(), "target_unreachable"))
 }
 
-func TestTestConnectionUnregisteredDriverKeepsLegacyShape(t *testing.T) {
+func TestTestConnectionUnregisteredDriverReturnsFailureEnvelope(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	owner, tok, org := seedOrgOwner(t, app, "conn-test-unregistered@example.com", "Unreg Owner", "Unreg Org")
@@ -2686,8 +2687,10 @@ func TestTestConnectionUnregisteredDriverKeepsLegacyShape(t *testing.T) {
 	res := send(t, newAuthRequest(t, http.MethodPost, orgEnvConnectionsURL(org.Slug, ws.ID, envID)+"/test",
 		map[string]any{"driver": "db2", "params": map[string]any{"x": "y"}}, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusUnprocessableEntity)
-	assert.Equal(t, res.BodyFields["ok"], false)
-	if msg, _ := res.BodyFields["error"].(string); msg == "" {
-		t.Fatalf("error = %#v, want driver text", res.BodyFields["error"])
+	assert.Equal(t, res.ErrorCode(), apiErrorConnectionTestFailed)
+	if res.errorField("message") == "" {
+		t.Fatalf("body = %s, want the driver initialization message", res.BodyBytes)
 	}
+	_, hasOK := res.BodyFields["ok"]
+	assert.Equal(t, hasOK, false)
 }

@@ -6,7 +6,6 @@ import (
 	"mime"
 	"net/http"
 
-	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/exportjob"
 	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/request"
@@ -24,13 +23,13 @@ func (r exportRequest) input() exportjob.RequestInput {
 }
 
 func (app *application) createConnectionExport(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input exportRequest
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ref := connectionRef(r)
@@ -46,13 +45,13 @@ func (app *application) createConnectionExport(w http.ResponseWriter, r *http.Re
 }
 
 func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input exportRequest
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ref := connectionRef(r)
@@ -79,19 +78,17 @@ func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.
 }
 
 // exportError maps export service failures to the standard error envelope.
-// Failures that are not export domain or authorization errors come from the
-// execution runtime.
+// Failures that are not export domain, authorization, or validation errors
+// come from the execution runtime.
 func (app *application) exportError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *exportjob.ValidationError
+	if app.sharedServiceError(w, r, err) {
+		return
+	}
 	switch {
-	case errors.As(err, &validation):
-		app.failedValidation(w, r, fieldErrors(validation.Fields))
 	case errors.Is(err, exportjob.ErrClassifierUnavailable):
 		app.errorMessage(w, r, http.StatusNotImplemented, exportjob.ClassifierUnavailableMessage, nil)
 	case errors.Is(err, exportjob.ErrSessionRequired):
 		app.errorMessage(w, r, http.StatusBadRequest, "X-Warden-Session header is required.", nil)
-	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
-		app.serviceError(w, r, err)
 	default:
 		app.executionError(w, r, err)
 	}

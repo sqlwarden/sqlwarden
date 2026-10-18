@@ -11,6 +11,11 @@ import (
 
 const sessionHeader = "X-Warden-Session"
 
+const (
+	sessionGoneMessage     = "Session has expired or does not exist."
+	transactionGoneMessage = "The transaction is no longer available because its session ended. Reconnect and run it again."
+)
+
 func requestSessionID(r *http.Request) execution.SessionID {
 	return execution.SessionID(r.Header.Get(sessionHeader))
 }
@@ -28,9 +33,13 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 	var failure *execution.Failure
 	if errors.As(err, &failure) {
 		switch failure.Code {
-		case execution.FailureSessionNotFound, execution.FailureSessionLost, execution.FailureTransactionLost:
+		case execution.FailureSessionNotFound:
 			app.logDebug(r, "execution session unavailable", slog.String("failure_code", string(failure.Code)))
-			app.errorMessage(w, r, http.StatusGone, "Session has expired or does not exist.", nil)
+			app.errorMessage(w, r, http.StatusGone, sessionGoneMessage, nil)
+			return
+		case execution.FailureTransactionLost:
+			app.logDebug(r, "execution transaction unavailable", slog.String("failure_code", string(failure.Code)))
+			app.errorMessage(w, r, http.StatusGone, transactionGoneMessage, nil)
 			return
 		case execution.FailureCursorLost:
 			app.logDebug(r, "query cursor unavailable", slog.String("failure_code", string(failure.Code)))
@@ -70,5 +79,24 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support on-demand object definitions.", nil)
 	default:
 		app.serverError(w, r, err)
+	}
+}
+
+// executionErrorKind classifies a runtime error for logs without its text,
+// which can carry SQL fragments or row values echoed by the target.
+func executionErrorKind(err error) string {
+	var failure *execution.Failure
+	var target *execution.TargetError
+	switch {
+	case errors.As(err, &failure):
+		return string(failure.Code)
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.As(err, &target):
+		return "target_error"
+	default:
+		return "internal"
 	}
 }

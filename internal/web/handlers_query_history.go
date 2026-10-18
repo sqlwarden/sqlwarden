@@ -13,6 +13,10 @@ import (
 )
 
 func (app *application) createQueryHistoryEntry(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		SQL          string  `json:"sql_text"`
 		Status       string  `json:"status"`
@@ -22,10 +26,6 @@ func (app *application) createQueryHistoryEntry(w http.ResponseWriter, r *http.R
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -47,13 +47,13 @@ func (app *application) createQueryHistoryEntry(w http.ResponseWriter, r *http.R
 }
 
 func (app *application) listQueryHistory(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), nil)
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -69,6 +69,10 @@ func (app *application) listQueryHistory(w http.ResponseWriter, r *http.Request)
 }
 
 func (app *application) listWorkspaceQueryHistory(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), nil)
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
@@ -84,10 +88,6 @@ func (app *application) listWorkspaceQueryHistory(w http.ResponseWriter, r *http
 		}
 		connectionID = &id
 	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 
 	result, err := app.queryService().ListWorkspaceHistory(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, connectionID, query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize})
 	if err != nil {
@@ -101,13 +101,13 @@ func (app *application) listWorkspaceQueryHistory(w http.ResponseWriter, r *http
 }
 
 func (app *application) deleteQueryHistoryEntry(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "history_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 

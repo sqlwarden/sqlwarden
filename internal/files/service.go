@@ -65,7 +65,8 @@ func IsMoveCycle(err error) bool {
 }
 
 // Config controls logical workspace-file storage behavior. The byte backend is
-// still selected by the injected filestore.Store.
+// still selected by the injected filestore.Store. RevisionPolicy and
+// RevisionKeepLatest apply when Deps.Revisions is nil.
 type Config struct {
 	StorageMode            string
 	ActiveStorageBackendID string
@@ -164,25 +165,40 @@ type BrowserResult struct {
 	Children []database.WorkspaceFile `json:"children"`
 }
 
-// Deps are the collaborators of a Service. Audit and Logger are optional.
+// Revisions is a workspace's effective content-revision policy.
+type Revisions struct {
+	Policy     string
+	KeepLatest int
+}
+
+// RevisionSource resolves the effective content-revision policy of a
+// workspace, which organization settings can override.
+type RevisionSource interface {
+	WorkspaceRevisions(ctx context.Context, ws access.Workspace) (Revisions, error)
+}
+
+// Deps are the collaborators of a Service. Audit, Logger, and Revisions are
+// optional.
 type Deps struct {
-	DB       Store
-	Stores   StoreResolver
-	Requirer *access.Requirer
-	Audit    audit.Writer
-	Logger   *slog.Logger
+	DB        Store
+	Stores    StoreResolver
+	Requirer  *access.Requirer
+	Revisions RevisionSource
+	Audit     audit.Writer
+	Logger    *slog.Logger
 }
 
 // Service owns workspace-file authorization, metadata mutations, storage-key
 // planning, and content IO orchestration.
 type Service struct {
-	db       Store
-	stores   StoreResolver
-	requirer *access.Requirer
-	audit    audit.Writer
-	logger   *slog.Logger
-	config   Config
-	locks    *sync.Map
+	db        Store
+	stores    StoreResolver
+	requirer  *access.Requirer
+	revisions RevisionSource
+	audit     audit.Writer
+	logger    *slog.Logger
+	config    Config
+	locks     *sync.Map
 }
 
 // New creates a workspace-file service over a database, byte store, and
@@ -206,13 +222,14 @@ func NewService(deps Deps, config Config, locks *sync.Map) *Service {
 		config.ActiveStorageBackendID = database.DefaultFileStorageBackendID
 	}
 	return &Service{
-		db:       deps.DB,
-		stores:   deps.Stores,
-		requirer: deps.Requirer,
-		audit:    deps.Audit,
-		logger:   deps.Logger,
-		config:   config,
-		locks:    locks,
+		db:        deps.DB,
+		stores:    deps.Stores,
+		requirer:  deps.Requirer,
+		revisions: deps.Revisions,
+		audit:     deps.Audit,
+		logger:    deps.Logger,
+		config:    config,
+		locks:     locks,
 	}
 }
 
@@ -528,7 +545,12 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, req Scope, 
 		return database.WorkspaceFile{}, cleanupMetadata(err)
 	}
 
-	planner := s.planner()
+	revisions, err := s.workspaceRevisions(ctx, scope)
+	if err != nil {
+		_ = reader.Close()
+		return database.WorkspaceFile{}, cleanupMetadata(err)
+	}
+	planner := s.contentPlanner(revisions)
 	storageKey, err := planner.ContentKey(ctx, s, scope, duplicate, database.WorkspaceFileContent{}, false)
 	if err != nil {
 		_ = reader.Close()
@@ -710,7 +732,11 @@ func (s *Service) WriteContent(ctx context.Context, p access.Principal, req Scop
 		}
 	}
 
-	planner := s.planner()
+	revisions, err := s.workspaceRevisions(ctx, scope)
+	if err != nil {
+		return database.WorkspaceFileContent{}, err
+	}
+	planner := s.contentPlanner(revisions)
 	storageKey, err := planner.ContentKey(ctx, s, scope, file, current, found)
 	if err != nil {
 		return database.WorkspaceFileContent{}, err
@@ -736,15 +762,15 @@ func (s *Service) WriteContent(ctx context.Context, p access.Principal, req Scop
 		return database.WorkspaceFileContent{}, err
 	}
 	if planner.UsesRevisions(file) {
-		s.enqueueFileContentRevisionCleanup(ctx, file)
+		s.enqueueFileContentRevisionCleanup(ctx, file, revisions.KeepLatest)
 	}
 	return saved, nil
 }
 
 // enqueueFileContentRevisionCleanup records stale non-current revisions for the
 // background reaper. Enqueue is best-effort so cleanup never fails a write.
-func (s *Service) enqueueFileContentRevisionCleanup(ctx context.Context, file database.WorkspaceFile) {
-	candidates, err := s.db.ListWorkspaceFileContentRetentionCandidates(ctx, file.ID, s.config.RevisionKeepLatest)
+func (s *Service) enqueueFileContentRevisionCleanup(ctx context.Context, file database.WorkspaceFile, keepLatest int) {
+	candidates, err := s.db.ListWorkspaceFileContentRetentionCandidates(ctx, file.ID, keepLatest)
 	if err != nil {
 		return
 	}
@@ -962,11 +988,33 @@ type storagePlanner interface {
 	UsesRevisions(database.WorkspaceFile) bool
 }
 
+// planner serves operations that never write a content version, so the
+// revision policy it carries is never consulted.
 func (s *Service) planner() storagePlanner {
+	return s.contentPlanner(Revisions{Policy: RevisionPolicyDisabled})
+}
+
+func (s *Service) contentPlanner(revisions Revisions) storagePlanner {
 	if s.config.StorageMode == StorageModeFile {
 		return workspaceDirectoryPlanner{}
 	}
-	return objectStorePlanner{revisionPolicy: s.config.RevisionPolicy}
+	return objectStorePlanner{revisionPolicy: revisions.Policy}
+}
+
+// workspaceRevisions returns the revision policy that content writes in the
+// scope's workspace must honor.
+func (s *Service) workspaceRevisions(ctx context.Context, scope treeScope) (Revisions, error) {
+	if s.revisions == nil {
+		return Revisions{Policy: s.config.RevisionPolicy, KeepLatest: s.config.RevisionKeepLatest}, nil
+	}
+	ws := scope.Workspace
+	return s.revisions.WorkspaceRevisions(ctx, access.Workspace{
+		ID:        ws.ID,
+		OrgID:     ws.OrgID,
+		OwnerType: ws.OwnerType,
+		OwnerID:   ws.OwnerID,
+		Name:      ws.Name,
+	})
 }
 
 type objectStorePlanner struct {

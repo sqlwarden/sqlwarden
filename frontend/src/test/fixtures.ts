@@ -84,6 +84,7 @@ export function setupStatusFixture(
     configured: true,
     setup_requires_input: true,
     invitations_enabled: true,
+    profile: 'server',
     ...overrides,
   }
 }

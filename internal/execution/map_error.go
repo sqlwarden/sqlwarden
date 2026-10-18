@@ -58,8 +58,6 @@ func mapError(err error, op operation) error {
 	switch {
 	case errors.Is(err, ErrSessionNotFound):
 		return &Failure{Code: FailureSessionNotFound, Err: err}
-	case errors.Is(err, ErrSessionLost):
-		return &Failure{Code: FailureSessionLost, Err: err}
 	case errors.Is(err, ErrCursorLost):
 		return &Failure{Code: FailureCursorLost, Err: err}
 	case errors.Is(err, cursor.ErrCursorClosed):

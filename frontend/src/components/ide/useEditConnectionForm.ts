@@ -261,7 +261,14 @@ export function useEditConnectionForm({
           : { status: 'error', message: data.error ?? 'Connection failed.' },
       )
     },
-    onError: () => setTestState({ status: 'error', message: 'Request failed.' }),
+    onError: (error) =>
+      setTestState({
+        status: 'error',
+        message:
+          isApiError(error) && error.code === 'connection_test_failed'
+            ? error.message
+            : 'Request failed.',
+      }),
   })
 
   function selectDatabase(database: string) {

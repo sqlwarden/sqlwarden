@@ -59,6 +59,7 @@ func (app *application) setupStatus(w http.ResponseWriter, r *http.Request) {
 		"configured":           state.Configured,
 		"setup_requires_input": state.RequiresInput,
 		"invitations_enabled":  app.invitationPolicy.Enabled(),
+		"profile":              app.config.Profile,
 	})
 	if err != nil {
 		app.serverError(w, r, err)
@@ -86,6 +87,10 @@ func toIdentityListQuery(q listQuery) identity.ListQuery {
 
 // listInstanceAdmins handles GET /api/v1/instance/admins.
 func (app *application) listInstanceAdmins(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"account_id": "account_id",
 		"created_at": "created_at",
@@ -98,10 +103,6 @@ func (app *application) listInstanceAdmins(w http.ResponseWriter, r *http.Reques
 	}
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -117,6 +118,10 @@ func (app *application) listInstanceAdmins(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) listOrganizations(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"slug":       "slug",
@@ -125,10 +130,6 @@ func (app *application) listOrganizations(w http.ResponseWriter, r *http.Request
 	slug := r.URL.Query().Get("slug")
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -144,6 +145,10 @@ func (app *application) listOrganizations(w http.ResponseWriter, r *http.Request
 }
 
 func (app *application) listInstanceAccounts(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"id":         "id",
 		"email":      "email",
@@ -152,10 +157,6 @@ func (app *application) listInstanceAccounts(w http.ResponseWriter, r *http.Requ
 	})
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -171,6 +172,10 @@ func (app *application) listInstanceAccounts(w http.ResponseWriter, r *http.Requ
 }
 
 func (app *application) createInstanceAccount(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name     string `json:"name"`
 		Email    string `json:"email"`
@@ -178,10 +183,6 @@ func (app *application) createInstanceAccount(w http.ResponseWriter, r *http.Req
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -320,15 +321,15 @@ func instanceSettingsResponse(in settings.Instance) map[string]any {
 // addInstanceAdmin handles POST /api/v1/instance/admins. It grants instance
 // admin status to an existing account looked up by email.
 func (app *application) addInstanceAdmin(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Email string `json:"email"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -345,13 +346,13 @@ func (app *application) addInstanceAdmin(w http.ResponseWriter, r *http.Request)
 // removeInstanceAdmin handles DELETE /api/v1/instance/admins/{account_id}. The
 // last instance admin cannot be removed.
 func (app *application) removeInstanceAdmin(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	accountID, err := strconv.ParseInt(chi.URLParam(r, "account_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 

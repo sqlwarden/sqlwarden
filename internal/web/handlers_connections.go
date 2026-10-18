@@ -21,6 +21,10 @@ import (
 )
 
 func (app *application) listConnections(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"created_at": "created_at",
@@ -58,10 +62,6 @@ func (app *application) listConnections(w http.ResponseWriter, r *http.Request) 
 			in.EnvironmentID = &envID
 		}
 	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 	page, err := app.services.Catalog.ListConnections(r.Context(), principal, in)
 	if err != nil {
 		app.catalogError(w, r, err)
@@ -95,7 +95,7 @@ func routeEnvironmentID(r *http.Request) *int64 {
 func (app *application) requestPrincipal(w http.ResponseWriter, r *http.Request) (access.Principal, bool) {
 	principal, ok := contextGetPrincipal(r)
 	if !ok {
-		app.notPermitted(w, r)
+		app.authenticationRequired(w, r)
 		return access.Principal{}, false
 	}
 	return principal, true
@@ -104,19 +104,8 @@ func (app *application) requestPrincipal(w http.ResponseWriter, r *http.Request)
 // catalogError translates catalog failures to the standard error envelope.
 // Messages never include request values.
 func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *catalog.ValidationError
 	var reveal *catalog.ErrReveal
 	switch {
-	case errors.As(err, &validation):
-		v := validator.Validator{}
-		for field, message := range validation.Fields {
-			v.AddFieldError(field, message)
-		}
-		app.failedValidation(w, r, v)
-	case errors.Is(err, catalog.ErrNotFound):
-		app.notFound(w, r)
-	case errors.Is(err, catalog.ErrForbidden):
-		app.notPermitted(w, r)
 	case errors.Is(err, catalog.ErrEnvironmentHasConnections):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Environment has connections.", nil)
 	case errors.Is(err, catalog.ErrActiveSessions):
@@ -131,7 +120,7 @@ func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err
 		v.AddFieldError("driver", targetConnectionFieldError(err))
 		app.failedValidation(w, r, v)
 	default:
-		app.serverError(w, r, err)
+		app.serviceError(w, r, err)
 	}
 }
 
@@ -146,6 +135,10 @@ func (app *application) revealError(w http.ResponseWriter, r *http.Request, reve
 }
 
 func (app *application) createConnection(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name              string                             `json:"name"`
 		Driver            string                             `json:"driver"`
@@ -161,10 +154,6 @@ func (app *application) createConnection(w http.ResponseWriter, r *http.Request)
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	routeEnv := routeEnvironmentID(r)
@@ -192,7 +181,6 @@ func (app *application) createConnection(w http.ResponseWriter, r *http.Request)
 		app.catalogError(w, r, err)
 		return
 	}
-	app.logInfo(r, "connection created", slog.Int64("workspace_id", view.WorkspaceID), slog.Int64("connection_id", view.ID), slog.String("driver", view.Driver), slog.String("access_mode", view.AccessMode))
 	if err := response.JSON(w, http.StatusCreated, view); err != nil {
 		app.serverError(w, r, err)
 	}
@@ -218,6 +206,10 @@ func (app *application) getConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateConnection(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name                 *string                            `json:"name"`
 		Driver               *string                            `json:"driver"`
@@ -240,10 +232,6 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		app.failedDuplicateField(w, r, "driver", "Driver cannot be changed.")
 		return
 	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 	ref := connectionRef(r)
 	revoked, err := app.catalogService().Update(r.Context(), principal, ref, catalog.UpdateInput{
 		Name:                 input.Name,
@@ -262,7 +250,6 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		app.catalogError(w, r, err)
 		return
 	}
-	app.logInfo(r, "connection updated", slog.Int64("connection_id", ref.ConnectionID), slog.Int("sessions_revoked", revoked.Revoked))
 	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
@@ -277,11 +264,14 @@ func (app *application) deleteConnection(w http.ResponseWriter, r *http.Request)
 		app.catalogError(w, r, err)
 		return
 	}
-	app.logInfo(r, "connection deleted", slog.Int64("connection_id", ref.ConnectionID), slog.Int64("workspace_id", ref.WorkspaceID), slog.Int("sessions_revoked", revoked.Revoked))
 	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		ConnectionID *int64                             `json:"connection_id"`
 		Driver       string                             `json:"driver"`
@@ -293,10 +283,6 @@ func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	settings, err := app.services.Settings.EffectiveForOrg(r.Context(), nil)
@@ -326,13 +312,8 @@ func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
 	if !result.OK {
 		app.logWarn(r, "connection test failed", slog.String("driver", input.Driver), slog.Int64("latency_ms", result.LatencyMS), slog.String("stage", result.Stage), slog.String("error_category", result.ErrorCategory))
 		switch result.Stage {
-		case catalog.TestStageSSHTunnel:
-			app.errorMessage(w, r, http.StatusUnprocessableEntity, result.Error, nil)
-			return
-		case catalog.TestStageDriverInit:
-			if err := response.JSON(w, http.StatusUnprocessableEntity, map[string]any{"ok": false, "error": result.Error}); err != nil {
-				app.serverError(w, r, err)
-			}
+		case catalog.TestStageSSHTunnel, catalog.TestStageDriverInit:
+			app.apiError(w, r, http.StatusUnprocessableEntity, apiErrorConnectionTestFailed, result.Error, response.APIError{}, nil)
 			return
 		}
 	} else {
@@ -407,7 +388,7 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 			}
 			app.logWarn(r, "database session open failed", slog.Int64("connection_id", ids.ConnectionID), slog.String("driver", driver), slog.String("error_category", connectionTestErrorCategory(err)))
 			message := "Connection failed."
-			if redacted, redactErr := app.services.ConnectErrors.RedactConnectError(r.Context(), ids.OrgID, ids.WorkspaceID, ids.ConnectionID, err.Error()); redactErr == nil {
+			if redacted, redactErr := app.services.ConnectErrors.RedactConnectError(r.Context(), principal, connectionRef(r), err.Error()); redactErr == nil {
 				message = redacted
 			} else {
 				app.logWarn(r, "connect error redaction unavailable", slog.Int64("connection_id", ids.ConnectionID), slog.String("error_category", connectionTestErrorCategory(redactErr)))
@@ -488,16 +469,16 @@ func (app *application) listActiveSessions(w http.ResponseWriter, r *http.Reques
 // disconnectFromDatabase is idempotent: a session that is already gone or
 // belongs to another scope answers 204 without being touched.
 func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	sessionID := requestSessionID(r)
 	if sessionID == "" {
 		app.badRequest(w, r, errors.New("X-Warden-Session header is required"))
 		return
 	}
 
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 	if err := app.queryService().Disconnect(r.Context(), principal, connectionRef(r), sessionID); err != nil {
 		app.queryError(w, r, err)
 		return
@@ -507,14 +488,14 @@ func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Re
 }
 
 func (app *application) revokeWorkspaceDatabaseSession(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	ids := contextGetPathIDs(r)
 	sessionID := strings.TrimSpace(chi.URLParam(r, "session_id"))
 	if sessionID == "" {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	session, err := app.queryService().RevokeSession(r.Context(), principal, ids.OrgID, ids.WorkspaceID, sessionID)
@@ -531,6 +512,10 @@ func (app *application) revokeWorkspaceDatabaseSession(w http.ResponseWriter, r 
 }
 
 func (app *application) executeQuery(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		SQL           string `json:"sql"`
 		Explain       string `json:"explain,omitempty"`
@@ -540,10 +525,6 @@ func (app *application) executeQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	out, err := app.queryService().Execute(r.Context(), principal, connectionRef(r), queryapp.ExecuteInput{

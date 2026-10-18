@@ -7,7 +7,6 @@ type FailureCode string
 
 const (
 	FailureSessionNotFound         FailureCode = "session_not_found"
-	FailureSessionLost             FailureCode = "session_lost"
 	FailureCursorLost              FailureCode = "cursor_lost"
 	FailureTransactionLost         FailureCode = "transaction_lost"
 	FailureExecutionOutcomeUnknown FailureCode = "execution_outcome_unknown"
@@ -57,7 +56,6 @@ func (e *ConnectError) Unwrap() error { return e.Err }
 
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
-	ErrSessionLost              = errors.New("execution session is no longer available")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")

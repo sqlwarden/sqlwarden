@@ -18,11 +18,8 @@ import (
 // identityError translates identity service failures to the standard error
 // envelope.
 func (app *application) identityError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *identity.ValidationError
 	var credErr *identity.CredentialError
 	switch {
-	case errors.As(err, &validation):
-		app.failedValidation(w, r, fieldErrors(validation.Fields))
 	case errors.As(err, &credErr):
 		app.rejectCredential(w, r, credErr.Reason)
 	case errors.Is(err, identity.ErrSetupIncomplete):
@@ -358,15 +355,15 @@ func (app *application) getAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateAccount(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name string `json:"name"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	account, err := app.services.Identity.UpdateAccount(r.Context(), principal, identity.UpdateAccountInput{Name: input.Name})
@@ -381,16 +378,16 @@ func (app *application) updateAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateAccountPassword(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	err := app.services.Identity.UpdatePassword(r.Context(), principal, identity.UpdatePasswordInput{

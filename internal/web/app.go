@@ -7,9 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/identity"
@@ -49,7 +47,6 @@ type Dependencies struct {
 type application struct {
 	config                config.Config
 	logger                *slog.Logger
-	wg                    sync.WaitGroup
 	services              *services.Services
 	settingsAppliers      []settings.Applier
 	initialSettings       settings.Instance
@@ -105,13 +102,11 @@ func NewApplication(deps Dependencies) (*App, error) {
 	return app, nil
 }
 
-// Close waits for request-spawned background tasks. Sessions, cursors, the
-// settings watcher, the job runner, and the database belong to the caller
-// that created them.
+// Close marks the end of the web application's lifecycle. The application
+// owns no background work: sessions, cursors, the settings watcher, the job
+// runner, and the database belong to the caller that created them.
 func (app *application) Close() {
-	startedAt := time.Now()
-	app.wg.Wait()
-	app.logger.Info("background workers stopped", "duration_ms", time.Since(startedAt).Milliseconds())
+	app.logger.Info("web application stopped")
 }
 
 func (app *application) Handler() http.Handler {

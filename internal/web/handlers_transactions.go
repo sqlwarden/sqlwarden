@@ -39,6 +39,10 @@ func (app *application) writeTransactionStatus(w http.ResponseWriter, r *http.Re
 }
 
 func (app *application) setTransactionMode(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	// Mode is decoded untyped so a wrongly typed value reaches the service,
 	// which validates it only after authorizing the session.
 	var input struct {
@@ -49,10 +53,6 @@ func (app *application) setTransactionMode(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	mode, _ := input.Mode.(string)
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 	sessionID := requestSessionID(r)
 	status, err := app.queryService().SetTransactionMode(r.Context(), principal, connectionRef(r), sessionID, mode)
 	if err != nil {

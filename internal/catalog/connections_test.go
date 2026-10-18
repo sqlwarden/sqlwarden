@@ -888,14 +888,39 @@ func (r *refResolver) Resolve(_ context.Context, ref credentials.ConnectionRef) 
 	return r.creds, r.err
 }
 
-func TestConnectErrorRedactorResolvesTheConnectionAndRedacts(t *testing.T) {
+type fakeConnectionAuthorizer struct {
+	conn  access.Connection
+	err   error
+	gotP  access.Principal
+	gotR  access.ConnRef
+	perms []string
+}
+
+func (a *fakeConnectionAuthorizer) Connection(_ context.Context, p access.Principal, ref access.ConnRef, anyOf ...string) (access.Connection, access.Workspace, error) {
+	a.gotP, a.gotR, a.perms = p, ref, anyOf
+	if a.err != nil {
+		return access.Connection{}, access.Workspace{}, a.err
+	}
+	return a.conn, access.Workspace{ID: a.conn.WorkspaceID}, nil
+}
+
+func TestConnectErrorRedactorAuthorizesResolvesAndRedacts(t *testing.T) {
+	principal := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: 7}}
+	ref := ConnRef{OrgID: 1, WorkspaceID: 2, ConnectionID: 3}
 	resolver := &refResolver{creds: credentials.Credentials{Driver: "postgres", DSN: "postgresql://user:db-password@db.example.com:5432/app"}}
-	redacted, err := NewConnectErrorRedactor(resolver).RedactConnectError(context.Background(), 1, 2, 3, "dial failed: db-password")
+	authorizer := &fakeConnectionAuthorizer{conn: access.Connection{ID: 3, WorkspaceID: 2}}
+	redacted, err := NewConnectErrorRedactor(resolver, authorizer).RedactConnectError(context.Background(), principal, ref, "dial failed: db-password")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(redacted, "db-password") {
 		t.Fatalf("redacted message contains the secret: %s", redacted)
+	}
+	if authorizer.gotP.Subject != principal.Subject || authorizer.gotR != ref {
+		t.Fatalf("authorized %+v %+v, want %+v %+v", authorizer.gotP, authorizer.gotR, principal, ref)
+	}
+	if len(authorizer.perms) == 0 {
+		t.Fatal("redactor authorized without connection permissions")
 	}
 	want := credentials.ConnectionRef{OrgID: "1", WorkspaceID: "2", ConnectionID: "3"}
 	if resolver.got != want {
@@ -903,8 +928,22 @@ func TestConnectErrorRedactorResolvesTheConnectionAndRedacts(t *testing.T) {
 	}
 
 	failing := &refResolver{err: errors.New("resolve failed")}
-	if _, err := NewConnectErrorRedactor(failing).RedactConnectError(context.Background(), 1, 2, 3, "dial failed"); err == nil {
+	if _, err := NewConnectErrorRedactor(failing, authorizer).RedactConnectError(context.Background(), principal, ref, "dial failed"); err == nil {
 		t.Fatal("a resolve failure returned no error")
+	}
+}
+
+func TestConnectErrorRedactorRefusesUnauthorizedPrincipals(t *testing.T) {
+	for _, denial := range []error{access.ErrNotFound, access.ErrForbidden} {
+		resolver := &refResolver{creds: credentials.Credentials{Driver: "postgres", DSN: "postgresql://user:db-password@db.example.com:5432/app"}}
+		authorizer := &fakeConnectionAuthorizer{err: denial}
+		_, err := NewConnectErrorRedactor(resolver, authorizer).RedactConnectError(context.Background(), access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: 9}}, ConnRef{OrgID: 1, WorkspaceID: 2, ConnectionID: 3}, "dial failed: db-password")
+		if !errors.Is(err, denial) {
+			t.Fatalf("err = %v, want %v", err, denial)
+		}
+		if resolver.got != (credentials.ConnectionRef{}) {
+			t.Fatalf("resolver ran for an unauthorized principal: %+v", resolver.got)
+		}
 	}
 }
 

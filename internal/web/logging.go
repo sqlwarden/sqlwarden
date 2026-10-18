@@ -8,7 +8,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sqlwarden/internal/response"
-	"github.com/tomasen/realip"
 )
 
 const requestIDHeader = "X-Request-ID"
@@ -35,13 +34,13 @@ func accessLogLevel(status int) slog.Level {
 	}
 }
 
-func requestAttrs(r *http.Request) []slog.Attr {
+func (app *application) requestAttrs(r *http.Request) []slog.Attr {
 	meta := contextGetRequestLogContext(r)
 	attrs := []slog.Attr{
 		slog.String("method", r.Method),
 		slog.String("path", requestPath(r)),
 		slog.String("proto", r.Proto),
-		slog.String("remote_ip", realip.FromRequest(r)),
+		slog.String("remote_ip", app.clientIP(r)),
 	}
 	if route := routePattern(r); route != "" {
 		attrs = append(attrs, slog.String("route", route))
@@ -86,9 +85,9 @@ func resourceAttrs(r *http.Request) []slog.Attr {
 	return attrs
 }
 
-func accessLogAttrs(r *http.Request, mw *response.MetricsResponseWriter, duration time.Duration) []slog.Attr {
+func (app *application) accessLogAttrs(r *http.Request, mw *response.MetricsResponseWriter, duration time.Duration) []slog.Attr {
 	return []slog.Attr{
-		slog.Group("request", attrsToAny(requestAttrs(r))...),
+		slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 		slog.Group("response",
 			slog.Int("status", mw.StatusCode),
 			slog.Int("size", mw.BytesCount),
@@ -105,7 +104,7 @@ func (app *application) logInfo(r *http.Request, message string, attrs ...slog.A
 		return
 	}
 	base := []slog.Attr{
-		slog.Group("request", attrsToAny(requestAttrs(r))...),
+		slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 		slog.Group("resource", attrsToAny(resourceAttrs(r))...),
 	}
 	base = append(base, attrs...)
@@ -120,7 +119,7 @@ func (app *application) logDebug(r *http.Request, message string, attrs ...slog.
 		return
 	}
 	base := []slog.Attr{
-		slog.Group("request", attrsToAny(requestAttrs(r))...),
+		slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 		slog.Group("resource", attrsToAny(resourceAttrs(r))...),
 	}
 	base = append(base, attrs...)
@@ -134,7 +133,7 @@ func (app *application) logWarn(r *http.Request, message string, attrs ...slog.A
 		return
 	}
 	base := []slog.Attr{
-		slog.Group("request", attrsToAny(requestAttrs(r))...),
+		slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 		slog.Group("resource", attrsToAny(resourceAttrs(r))...),
 	}
 	base = append(base, attrs...)

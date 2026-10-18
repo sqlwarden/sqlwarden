@@ -29,8 +29,7 @@ func TestExecutionErrorMapping(t *testing.T) {
 		wantMsg    string
 	}{
 		{name: "session not found", err: failure(execution.FailureSessionNotFound, execution.ErrSessionNotFound), wantStatus: http.StatusGone, wantMsg: "Session has expired or does not exist."},
-		{name: "session lost", err: failure(execution.FailureSessionLost, execution.ErrSessionLost), wantStatus: http.StatusGone, wantMsg: "Session has expired or does not exist."},
-		{name: "transaction lost", err: failure(execution.FailureTransactionLost, execution.ErrTransactionLost), wantStatus: http.StatusGone, wantMsg: "Session has expired or does not exist."},
+		{name: "transaction lost", err: failure(execution.FailureTransactionLost, execution.ErrTransactionLost), wantStatus: http.StatusGone, wantMsg: transactionGoneMessage},
 		{name: "cursor lost", err: failure(execution.FailureCursorLost, execution.ErrCursorLost), wantStatus: http.StatusGone, wantCode: apiErrorQueryCursorUnavailable},
 		{name: "outcome unknown", err: failure(execution.FailureExecutionOutcomeUnknown, execution.ErrOutcomeUnknown), wantStatus: statusClientClosedRequest, wantMsg: "Query was cancelled."},
 		{name: "limit exceeded", err: failure(execution.FailureLimitExceeded, execution.ErrLimitExceeded), wantStatus: http.StatusUnprocessableEntity, wantMsg: "The result exceeded the configured size limit."},

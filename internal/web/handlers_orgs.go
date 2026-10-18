@@ -17,10 +17,7 @@ import (
 // orgError translates orgs service failures to the standard error envelope.
 // lastOwnerMessage is the validation message for ErrLastOwner.
 func (app *application) orgError(w http.ResponseWriter, r *http.Request, err error, lastOwnerMessage string) {
-	var validation *orgs.ValidationError
 	switch {
-	case errors.As(err, &validation):
-		app.failedValidation(w, r, fieldErrors(validation.Fields))
 	case errors.Is(err, orgs.ErrLastOwner) && lastOwnerMessage != "":
 		v := validator.Validator{}
 		v.AddError(lastOwnerMessage)
@@ -46,6 +43,10 @@ func (app *application) getOrg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateOrg(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	ids := contextGetPathIDs(r)
 
 	var input struct {
@@ -55,10 +56,6 @@ func (app *application) updateOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -93,16 +90,16 @@ func (app *application) deleteOrg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) createOrg(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name string `json:"name"`
 		Slug string `json:"slug"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -118,6 +115,10 @@ func (app *application) createOrg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) listOrgMembers(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"email":      "email",
@@ -129,10 +130,6 @@ func (app *application) listOrgMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -154,13 +151,13 @@ func (app *application) listOrgMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) getOrgMember(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	accountID, err := strconv.ParseInt(chi.URLParam(r, "account_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	member, err := app.services.Orgs.GetMember(r.Context(), principal, contextGetPathIDs(r).OrgID, accountID)
@@ -174,6 +171,10 @@ func (app *application) getOrgMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) listOrgMemberTeams(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	accountID, err := strconv.ParseInt(chi.URLParam(r, "account_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
@@ -185,10 +186,6 @@ func (app *application) listOrgMemberTeams(w http.ResponseWriter, r *http.Reques
 	})
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -210,14 +207,14 @@ func (app *application) listOrgMemberTeams(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	ids := contextGetPathIDs(r)
 	accountID, err := strconv.ParseInt(chi.URLParam(r, "account_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -234,6 +231,10 @@ func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) 
 }
 
 func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Role string `json:"role"`
 	}
@@ -249,10 +250,6 @@ func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
