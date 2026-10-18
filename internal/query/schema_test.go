@@ -15,6 +15,7 @@ import (
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 	"github.com/sqlwarden/internal/engine/statement"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/schema"
 )
 
 const (
@@ -501,4 +502,33 @@ func TestObjectDDL(t *testing.T) {
 			t.Fatalf("err = %v, want ErrDDLUnsupported", err)
 		}
 	})
+}
+
+func TestSessionLiveKeysByAccountAndSession(t *testing.T) {
+	s := &Service{}
+	key := func(account string, id execution.SessionID) string {
+		t.Helper()
+		req := &schemaRequest{
+			scope:   execution.Scope{OrgID: "1", WorkspaceID: "2", AccountID: account, ConnectionID: "3"},
+			session: &schemaSession{id: id},
+		}
+		keyed, ok := s.sessionLive(req).(schema.SessionKeyed)
+		if !ok {
+			t.Fatal("session live has no session key")
+		}
+		return keyed.SessionKey()
+	}
+	base := key("7", "session-a")
+	if base == "" || base != key("7", "session-a") {
+		t.Fatalf("session key %q is not stable", base)
+	}
+	if base == key("8", "session-a") {
+		t.Fatal("two accounts share a session key")
+	}
+	if base == key("7", "session-b") {
+		t.Fatal("two sessions share a session key")
+	}
+	if live := s.sessionLive(&schemaRequest{}); live != nil {
+		t.Fatalf("sessionLive without a session = %v", live)
+	}
 }

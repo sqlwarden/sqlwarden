@@ -44,4 +44,10 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
+
+	ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error)
+	ListOrgConnections(ctx context.Context, orgID int64) ([]database.Connection, error)
+	// ListConnectionIDsInWorkspace narrows to one environment when
+	// environmentID is set.
+	ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int64, environmentID *int64) ([]int64, error)
 }

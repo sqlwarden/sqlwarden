@@ -102,8 +102,9 @@ type Navigator struct {
 	// and group.Forget are only called, while holding mu, so presence here
 	// exactly means a new caller for the key would join an existing load.
 	inflight map[string]struct{}
-	// sessionScopes memoizes each connection's live session scope.
-	sessionScopes map[int64]sessionScopeMemo
+	// sessionScopes memoizes live session scopes by connection, then by
+	// session key.
+	sessionScopes map[int64]map[string]sessionScopeMemo
 
 	decoded *decodeMemo
 }
@@ -143,7 +144,7 @@ func NewNavigator(store Store, logger *slog.Logger, opts ...NavigatorOption) *Na
 		origin:        newOriginID(),
 		memory:        map[int64]*connectionMemory{},
 		inflight:      map[string]struct{}{},
-		sessionScopes: map[int64]sessionScopeMemo{},
+		sessionScopes: map[int64]map[string]sessionScopeMemo{},
 		decoded:       newDecodeMemo(),
 	}
 	for _, opt := range opts {

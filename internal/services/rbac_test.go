@@ -114,7 +114,7 @@ func TestRBACRevokeLastOwnerIsRefused(t *testing.T) {
 	bindings := orgBindings(t, deps, org.ID, ownerRoleID, owner.ID)
 	assert.Equal(t, len(bindings), 1)
 
-	_, err := svc.RBAC.RevokePolicy(ctx, accountPrincipal(owner.ID), org.ID, bindings[0].ID)
+	_, _, err := svc.RBAC.RevokePolicy(ctx, accountPrincipal(owner.ID), org.ID, bindings[0].ID)
 	assert.ErrorIs(t, err, rbac.ErrLastOwner)
 	assert.Equal(t, len(orgBindings(t, deps, org.ID, ownerRoleID, owner.ID)), 1)
 }

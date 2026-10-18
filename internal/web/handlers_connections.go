@@ -245,7 +245,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ref := connectionRef(r)
-	err := app.catalogService().Update(r.Context(), principal, ref, catalog.UpdateInput{
+	revoked, err := app.catalogService().Update(r.Context(), principal, ref, catalog.UpdateInput{
 		Name:                 input.Name,
 		Params:               input.Params,
 		TLSConfig:            input.TLSConfig,
@@ -262,8 +262,8 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		app.catalogError(w, r, err)
 		return
 	}
-	app.logInfo(r, "connection updated", slog.Int64("connection_id", ref.ConnectionID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "connection updated", slog.Int64("connection_id", ref.ConnectionID), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) deleteConnection(w http.ResponseWriter, r *http.Request) {
@@ -272,12 +272,13 @@ func (app *application) deleteConnection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ref := connectionRef(r)
-	if err := app.catalogService().Delete(r.Context(), principal, ref); err != nil {
+	revoked, err := app.catalogService().Delete(r.Context(), principal, ref)
+	if err != nil {
 		app.catalogError(w, r, err)
 		return
 	}
-	app.logInfo(r, "connection deleted", slog.Int64("connection_id", ref.ConnectionID), slog.Int64("workspace_id", ref.WorkspaceID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "connection deleted", slog.Int64("connection_id", ref.ConnectionID), slog.Int64("workspace_id", ref.WorkspaceID), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {

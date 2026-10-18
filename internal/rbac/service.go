@@ -8,6 +8,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 const (
@@ -21,6 +22,9 @@ const (
 type Deps struct {
 	Store    Store
 	Requirer *access.Requirer
+	// Revoker closes the live sessions a revoked binding may have allowed. It
+	// may be nil.
+	Revoker revocation.Revoker
 	// Audit defaults to audit.Discard and Logger to a discarding logger.
 	Audit  audit.Writer
 	Logger *slog.Logger
@@ -31,6 +35,7 @@ type Deps struct {
 type Service struct {
 	store    Store
 	requirer *access.Requirer
+	revoker  revocation.Revoker
 	audit    audit.Writer
 	logger   *slog.Logger
 }
@@ -45,6 +50,7 @@ func New(deps Deps) *Service {
 	return &Service{
 		store:    deps.Store,
 		requirer: deps.Requirer,
+		revoker:  deps.Revoker,
 		audit:    deps.Audit,
 		logger:   deps.Logger,
 	}

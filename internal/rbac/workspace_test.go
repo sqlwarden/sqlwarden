@@ -132,7 +132,7 @@ func workspaceCases() []workspaceCase {
 			return accesstest.Err(h.svc.GrantWorkspacePolicy(ctx, p, org, ws, rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID}))
 		}},
 		{"RevokeWorkspacePolicy", access.PermPolicyModify, func(h *harness, p access.Principal, org, ws int64) error {
-			return accesstest.Err(h.svc.RevokeWorkspacePolicy(ctx, p, org, ws, wsBindingID))
+			return revokeErr(h.svc.RevokeWorkspacePolicy(ctx, p, org, ws, wsBindingID))
 		}},
 		{"ListWorkspacePermissions", "", func(h *harness, p access.Principal, org, ws int64) error {
 			return accesstest.Err(h.svc.ListWorkspacePermissions(ctx, p, org, ws))
@@ -425,7 +425,7 @@ func TestWorkspacePrivilegedPolicyRequiresActorToHoldPermissions(t *testing.T) {
 	if !errors.Is(err, rbac.ErrPrivilegedPolicy) || !errors.As(err, &refusal) || refusal.Role.ID != wsPrivRoleID {
 		t.Fatalf("grant error = %v, want privileged refusal", err)
 	}
-	_, err = h.svc.RevokeWorkspacePolicy(ctx, account(readerID), testOrg, testWS, wsPrivBindingID)
+	_, _, err = h.svc.RevokeWorkspacePolicy(ctx, account(readerID), testOrg, testWS, wsPrivBindingID)
 	if !errors.Is(err, rbac.ErrPrivilegedPolicy) || !errors.As(err, &refusal) || refusal.Binding.ID != wsPrivBindingID {
 		t.Fatalf("revoke error = %v, want privileged refusal", err)
 	}
@@ -437,7 +437,7 @@ func TestWorkspacePrivilegedPolicyRequiresActorToHoldPermissions(t *testing.T) {
 	if _, err := h.svc.GrantWorkspacePolicy(ctx, account(readerID), testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsPrivRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: actorID}); err != nil {
 		t.Fatalf("grant with privilege: %v", err)
 	}
-	if _, err := h.svc.RevokeWorkspacePolicy(ctx, account(readerID), testOrg, testWS, wsPrivBindingID); err != nil {
+	if _, _, err := h.svc.RevokeWorkspacePolicy(ctx, account(readerID), testOrg, testWS, wsPrivBindingID); err != nil {
 		t.Fatalf("revoke with privilege: %v", err)
 	}
 }
@@ -455,7 +455,7 @@ func TestWorkspaceBindingsOutsideWorkspaceAreNotFound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
 			accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetWorkspacePolicy(ctx, p, testOrg, testWS, bindingID)), "get")
-			accesstest.AssertNotFound(t, accesstest.Err(h.svc.RevokeWorkspacePolicy(ctx, p, testOrg, testWS, bindingID)), "revoke")
+			accesstest.AssertNotFound(t, revokeErr(h.svc.RevokeWorkspacePolicy(ctx, p, testOrg, testWS, bindingID)), "revoke")
 			if len(h.store.unbound) != 0 {
 				t.Fatalf("binding outside workspace revoked")
 			}
@@ -465,7 +465,7 @@ func TestWorkspaceBindingsOutsideWorkspaceAreNotFound(t *testing.T) {
 
 func TestRevokeWorkspacePolicyOnEnvironmentAudits(t *testing.T) {
 	h := newWorkspaceHarness(t)
-	b, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), testOrg, testWS, envBindingID)
+	b, _, err := h.svc.RevokeWorkspacePolicy(context.Background(), account(actorID), testOrg, testWS, envBindingID)
 	if err != nil {
 		t.Fatalf("revoke: %v", err)
 	}

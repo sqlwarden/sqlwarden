@@ -13,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/rbac"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 const (
@@ -57,6 +58,10 @@ type fakeStore struct {
 	workspaces   map[int64]database.Workspace
 	environments map[int64]database.Environment
 	connections  map[int64]database.Connection
+
+	teamMembers   map[int64][]int64
+	targetErr     error
+	connListCalls []string
 
 	created   []string
 	updated   []int64
@@ -204,6 +209,73 @@ func (s *fakeStore) IsOrgMember(_ context.Context, orgID, accountID int64) (bool
 	return orgID == testOrg && s.members[accountID], nil
 }
 
+func (s *fakeStore) ListTeamMemberAccountIDs(_ context.Context, id int64) ([]int64, error) {
+	if s.targetErr != nil {
+		return nil, s.targetErr
+	}
+	return s.teamMembers[id], nil
+}
+
+func (s *fakeStore) ListOrgConnections(_ context.Context, orgID int64) ([]database.Connection, error) {
+	s.connListCalls = append(s.connListCalls, "org")
+	if s.targetErr != nil {
+		return nil, s.targetErr
+	}
+	out := []database.Connection{}
+	for _, conn := range s.connections {
+		if ws, ok := s.workspaces[conn.WorkspaceID]; ok && ws.OrgID != nil && *ws.OrgID == orgID {
+			out = append(out, conn)
+		}
+	}
+	slices.SortFunc(out, func(a, b database.Connection) int { return int(a.ID - b.ID) })
+	return out, nil
+}
+
+func (s *fakeStore) ListConnectionIDsInWorkspace(_ context.Context, workspaceID int64, environmentID *int64) ([]int64, error) {
+	s.connListCalls = append(s.connListCalls, "workspace")
+	if s.targetErr != nil {
+		return nil, s.targetErr
+	}
+	ids := []int64{}
+	for _, conn := range s.connections {
+		if conn.WorkspaceID == workspaceID && (environmentID == nil || conn.EnvironmentID == *environmentID) {
+			ids = append(ids, conn.ID)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// fakeRevoker records the session revocations a revoked binding triggers.
+type fakeRevoker struct {
+	org        []string
+	workspace  []string
+	connection []string
+	pending    bool
+	err        error
+}
+
+func (r *fakeRevoker) status() (revocation.Status, error) {
+	return revocation.Status{Revoked: 1, Pending: r.pending}, r.err
+}
+
+func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (revocation.Status, error) {
+	r.org = append(r.org, orgID+"/"+accountID)
+	return r.status()
+}
+
+func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
+	r.workspace = append(r.workspace, workspaceID+"/"+accountID)
+	return r.status()
+}
+
+func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.connection = append(r.connection, connectionID)
+	return r.status()
+}
+
+func revokeErr(_ rbac.Binding, _ revocation.Status, err error) error { return err }
+
 func (s *fakeStore) GetTeamByID(_ context.Context, id int64) (database.Team, bool, error) {
 	switch id {
 	case teamID:
@@ -290,17 +362,19 @@ type harness struct {
 	svc      *rbac.Service
 	store    *fakeStore
 	policy   *fakePolicy
+	revoker  *fakeRevoker
 	events   []audit.Event
 	auditErr error
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{store: newFakeStore(), policy: &fakePolicy{grants: map[int64]map[string]bool{}, wsGrants: map[int64]map[string]bool{}}}
+	h := &harness{store: newFakeStore(), revoker: &fakeRevoker{}, policy: &fakePolicy{grants: map[int64]map[string]bool{}, wsGrants: map[int64]map[string]bool{}}}
 	h.policy.set(actorID, access.AllPermissions()...)
 	h.policy.setWorkspace(actorID, access.AllPermissions()...)
 	h.svc = rbac.New(rbac.Deps{
 		Store:    h.store,
+		Revoker:  h.revoker,
 		Requirer: access.NewRequirer(fakeDirectory{store: h.store}, h.policy),
 		Audit: audit.WriterFunc(func(_ context.Context, e audit.Event) error {
 			if h.auditErr != nil {
@@ -369,7 +443,7 @@ func methodCases() []methodCase {
 			return h.svc.GrantPolicy(ctx, p, org, rbac.GrantPolicyInput{RoleID: customRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID})
 		}},
 		{"RevokePolicy", access.PermPolicyModify, func(h *harness, p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.RevokePolicy(ctx, p, org, customBindingID))
+			return revokeErr(h.svc.RevokePolicy(ctx, p, org, customBindingID))
 		}},
 		{"ListPermissions", "", func(h *harness, p access.Principal, org int64) error {
 			return accesstest.Err(h.svc.ListPermissions(ctx, p, org))
@@ -531,8 +605,8 @@ func TestForeignRolesAndBindingsAreNotFound(t *testing.T) {
 	accesstest.AssertNotFound(t, h.svc.DeleteRole(ctx, p, testOrg, foreignRoleID), "DeleteRole foreign")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetPolicy(ctx, p, testOrg, foreignBindingID)), "GetPolicy foreign")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetPolicy(ctx, p, testOrg, wsBindingID)), "GetPolicy workspace binding")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.RevokePolicy(ctx, p, testOrg, foreignBindingID)), "RevokePolicy foreign")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.RevokePolicy(ctx, p, testOrg, wsBindingID)), "RevokePolicy workspace binding")
+	accesstest.AssertNotFound(t, revokeErr(h.svc.RevokePolicy(ctx, p, testOrg, foreignBindingID)), "RevokePolicy foreign")
+	accesstest.AssertNotFound(t, revokeErr(h.svc.RevokePolicy(ctx, p, testOrg, wsBindingID)), "RevokePolicy workspace binding")
 	err := h.svc.GrantPolicy(ctx, p, testOrg, rbac.GrantPolicyInput{RoleID: foreignRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID})
 	accesstest.AssertNotFound(t, err, "GrantPolicy foreign role")
 	if len(h.store.bound) != 0 || len(h.store.unbound) != 0 {
@@ -628,7 +702,7 @@ func TestPrivilegedGrantRequiresActorToHoldPermissions(t *testing.T) {
 func TestPrivilegedRevokeRequiresActorToHoldPermissions(t *testing.T) {
 	h := newHarness(t)
 	h.policy.set(readerID, access.PermPolicyModify)
-	_, err := h.svc.RevokePolicy(context.Background(), account(readerID), testOrg, privBindingID)
+	_, _, err := h.svc.RevokePolicy(context.Background(), account(readerID), testOrg, privBindingID)
 	var refusal *rbac.RefusalError
 	if !errors.Is(err, rbac.ErrPrivilegedPolicy) || !errors.As(err, &refusal) || refusal.Binding.ID != privBindingID || refusal.Role.ID != privRoleID {
 		t.Fatalf("error = %v, want privileged refusal", err)
@@ -637,7 +711,7 @@ func TestPrivilegedRevokeRequiresActorToHoldPermissions(t *testing.T) {
 		t.Fatalf("unbound despite refusal")
 	}
 	h.policy.set(readerID, access.PermPolicyModify, access.PermOrgDelete)
-	if _, err := h.svc.RevokePolicy(context.Background(), account(readerID), testOrg, privBindingID); err != nil {
+	if _, _, err := h.svc.RevokePolicy(context.Background(), account(readerID), testOrg, privBindingID); err != nil {
 		t.Fatalf("RevokePolicy with privilege: %v", err)
 	}
 }
@@ -732,7 +806,7 @@ func TestUpdateRoleAudits(t *testing.T) {
 func TestRevokeLastOwnerIsRefused(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	_, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, ownerBindingID)
+	_, _, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, ownerBindingID)
 	var refusal *rbac.RefusalError
 	if !errors.Is(err, rbac.ErrLastOwner) || !errors.As(err, &refusal) || refusal.Binding.SubjectID != actorID {
 		t.Fatalf("error = %v, want ErrLastOwner", err)
@@ -742,7 +816,7 @@ func TestRevokeLastOwnerIsRefused(t *testing.T) {
 	}
 
 	h.store.bindings[300] = database.RoleBinding{ID: 300, OrgID: testOrg, RoleID: ownerRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID, ResourceType: "org", ResourceID: testOrg}
-	if _, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, ownerBindingID); err != nil {
+	if _, _, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, ownerBindingID); err != nil {
 		t.Fatalf("revoke with a second owner: %v", err)
 	}
 }
@@ -753,7 +827,7 @@ func TestPolicyAuditEvents(t *testing.T) {
 	if err := h.svc.GrantPolicy(ctx, account(actorID), testOrg, rbac.GrantPolicyInput{RoleID: customRoleID, SubjectType: access.SubjectTypeTeam, SubjectID: teamID}); err != nil {
 		t.Fatalf("GrantPolicy: %v", err)
 	}
-	b, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, customBindingID)
+	b, _, err := h.svc.RevokePolicy(ctx, account(actorID), testOrg, customBindingID)
 	if err != nil {
 		t.Fatalf("RevokePolicy: %v", err)
 	}

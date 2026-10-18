@@ -2,14 +2,13 @@ package orgs
 
 import (
 	"context"
-	"log/slog"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/rbac"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Member is an organization member with the builtin role it holds.
@@ -77,27 +76,26 @@ func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, orgID
 // RemoveMember removes the account from the organization, revokes the access
 // it held there, and closes its live sessions. Removing an account that is not
 // a member succeeds without effect. The last owner cannot be removed.
-func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, accountID int64) error {
+func (s *Service) RemoveMember(ctx context.Context, p access.Principal, orgID, accountID int64) (revocation.Status, error) {
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	lastOwner, err := s.isLastOwner(ctx, orgID, accountID)
 	if err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	if lastOwner {
-		return ErrLastOwner
+		return revocation.Status{}, ErrLastOwner
 	}
 
 	actorID := p.Subject.ID
 	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, &actorID, MemberRemovalReason); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
-	s.revokeSessions(ctx, orgID, accountID)
-	s.publishCredentialsRevoked(ctx, accountID)
+	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
 	s.invalidatePrincipals(orgID, accountID)
 	s.emit(ctx, p, orgID, ActionMemberRemoved, "account", accountID, nil)
-	return nil
+	return status, nil
 }
 
 // UpdateMemberRole replaces the member's builtin organization role with role.
@@ -200,27 +198,4 @@ func (s *Service) isLastOwner(ctx context.Context, orgID, accountID int64) (bool
 		return false, nil
 	}
 	return s.store.AccountHasRoleBinding(ctx, orgID, ownerRoleID, accountID, "org", orgID)
-}
-
-// revokeSessions runs after the membership change committed, so a client
-// disconnect must not skip it. The revoker queues its own retry; a failure here
-// only means the retry could not be arranged and is logged.
-func (s *Service) revokeSessions(ctx context.Context, orgID, accountID int64) {
-	if s.revoker == nil {
-		return
-	}
-	if _, err := s.revoker.RevokeOrgAccount(context.WithoutCancel(ctx), strconv.FormatInt(orgID, 10), strconv.FormatInt(accountID, 10)); err != nil {
-		s.logger.WarnContext(ctx, "organization member session revocation failed", slog.Int64("org_id", orgID), slog.Int64("target_account_id", accountID), slog.Any("error", err))
-	}
-}
-
-// publishCredentialsRevoked announces the removed member's revoked org access.
-// Delivery is best-effort: a failure is logged and never fails the removal.
-func (s *Service) publishCredentialsRevoked(ctx context.Context, accountID int64) {
-	if s.inval == nil {
-		return
-	}
-	if err := s.inval.Publish(context.WithoutCancel(ctx), invalidate.TopicCredentials, "account:"+strconv.FormatInt(accountID, 10)); err != nil {
-		s.logger.WarnContext(ctx, "credential invalidation publish failed", slog.Any("error", err))
-	}
 }

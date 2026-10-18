@@ -207,6 +207,21 @@ func (db *DB) ListOrgConnections(ctx context.Context, orgID int64) ([]Connection
 	return conns, err
 }
 
+// ListConnectionIDsInWorkspace returns the ids of the workspace's connections,
+// narrowed to one environment when environmentID is set.
+func (db *DB) ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int64, environmentID *int64) ([]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var ids []int64
+	query := db.NewSelect().Model((*Connection)(nil)).Column("id").Where("workspace_id = ?", workspaceID)
+	if environmentID != nil {
+		query = query.Where("environment_id = ?", *environmentID)
+	}
+	err := query.OrderExpr("id ASC").Scan(ctx, &ids)
+	return ids, err
+}
+
 func (db *DB) UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

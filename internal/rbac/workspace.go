@@ -9,6 +9,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 const duplicateWorkspaceRoleMessage = "A role with this name already exists in this workspace."
@@ -304,24 +305,25 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 }
 
 // RevokeWorkspacePolicy removes a binding on the workspace or on a resource
-// inside it and returns it. Other bindings are reported as ErrNotFound.
-func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal, orgID, workspaceID, bindingID int64) (Binding, error) {
+// inside it and returns it, closing the live sessions it may have allowed.
+// Other bindings are reported as ErrNotFound.
+func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal, orgID, workspaceID, bindingID int64) (Binding, revocation.Status, error) {
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	binding, err := s.loadWorkspaceBinding(ctx, orgID, workspaceID, bindingID)
 	if err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	role, err := s.loadRole(ctx, orgID, binding.RoleID)
 	if err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
-		return Binding{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
+		return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 	}
 	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionPolicyRevoked, "role_binding", binding.ID, map[string]string{
 		"workspace_id":  strconv.FormatInt(workspaceID, 10),
@@ -331,7 +333,8 @@ func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal,
 		"resource_type": binding.ResourceType,
 		"resource_id":   strconv.FormatInt(binding.ResourceID, 10),
 	})
-	return binding, nil
+	status := s.revokeBindingSessions(ctx, orgID, workspaceID, binding)
+	return binding, status, nil
 }
 
 func (s *Service) loadWorkspaceRole(ctx context.Context, orgID, workspaceID, roleID int64) (Role, error) {

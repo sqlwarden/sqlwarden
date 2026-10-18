@@ -274,7 +274,8 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return s.AddWorkspaceMember(ctx, p, orgID, workspaceID, 7)
 		},
 		"remove member": func(s *Service, p access.Principal) error {
-			return s.RemoveWorkspaceMember(ctx, p, orgID, workspaceID, 7)
+			_, err := s.RemoveWorkspaceMember(ctx, p, orgID, workspaceID, 7)
+			return err
 		},
 		"list teams": func(s *Service, p access.Principal) error {
 			_, err := s.ListWorkspaceTeams(ctx, p, orgID, workspaceID, database.ListWorkspaceTeamsParams{})
@@ -285,7 +286,7 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return err
 		},
 		"remove team": func(s *Service, p access.Principal) error {
-			_, err := s.RemoveWorkspaceTeam(ctx, p, orgID, workspaceID, 5)
+			_, _, err := s.RemoveWorkspaceTeam(ctx, p, orgID, workspaceID, 5)
 			return err
 		},
 	}

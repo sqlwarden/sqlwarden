@@ -7,8 +7,6 @@ type Topic string
 
 const (
 	TopicAuthz            Topic = "authz"
-	TopicCredentials      Topic = "credentials"
-	TopicPolicy           Topic = "policy"
 	TopicInstanceSettings Topic = "instance_settings"
 	TopicSchema           Topic = "schema"
 	TopicCompletion       Topic = "completion"

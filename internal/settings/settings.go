@@ -105,12 +105,13 @@ func New(deps Deps) *Service {
 
 // publishInstanceChange announces a stored instance settings change. A
 // failed publish never fails the update: watchers still pick the change up
-// on their next poll.
+// on their next poll. The change already committed, so a caller's
+// cancellation must not suppress the announcement.
 func (s *Service) publishInstanceChange(ctx context.Context) {
 	if s.inval == nil {
 		return
 	}
-	if err := s.inval.Publish(ctx, invalidate.TopicInstanceSettings, InstanceKey); err != nil {
+	if err := s.inval.Publish(context.WithoutCancel(ctx), invalidate.TopicInstanceSettings, InstanceKey); err != nil {
 		s.logger.WarnContext(ctx, "instance settings invalidation publish failed", "error", err)
 	}
 }

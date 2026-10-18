@@ -312,7 +312,7 @@ func (app *application) revokeOrgPolicy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	rb, err := app.services.RBAC.RevokePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, bindingID)
+	rb, revoked, err := app.services.RBAC.RevokePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, bindingID)
 	var refusal *rbac.RefusalError
 	if errors.As(err, &refusal) {
 		b := refusal.Binding
@@ -326,8 +326,8 @@ func (app *application) revokeOrgPolicy(w http.ResponseWriter, r *http.Request) 
 		app.rbacError(w, r, err)
 		return
 	}
-	app.logInfo(r, "organization policy revoked", slog.Int64("binding_id", bindingID), slog.Int64("role_id", rb.RoleID), slog.String("subject_type", rb.SubjectType), slog.Int64("subject_id", rb.SubjectID), slog.String("resource_type", rb.ResourceType), slog.Int64("resource_id", rb.ResourceID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "organization policy revoked", slog.Int64("binding_id", bindingID), slog.Int64("role_id", rb.RoleID), slog.String("subject_type", rb.SubjectType), slog.Int64("subject_id", rb.SubjectID), slog.String("resource_type", rb.ResourceType), slog.Int64("resource_id", rb.ResourceID), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) listPermissions(w http.ResponseWriter, r *http.Request) {

@@ -179,7 +179,9 @@ func TestCatalogWorkspaceMembershipRequiresOrgMemberAndRevokesOnRemoval(t *testi
 		t.Fatal(err)
 	}
 	assert.Nil(t, svc.Catalog.AddWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, member.ID))
-	assert.Nil(t, svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, member.ID))
+	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, member.ID)
+	assert.Nil(t, err)
+	assert.Equal(t, status.Pending, false)
 
 	want := [2]string{strconv.FormatInt(ws.ID, 10), strconv.FormatInt(member.ID, 10)}
 	if len(revoker.calls) != 1 || revoker.calls[0] != want {
@@ -231,6 +233,8 @@ func TestCatalogWorkspaceMemberRemovalQueuesRetryWhenRevocationFails(t *testing.
 		t.Fatal(err)
 	}
 
-	assert.Nil(t, svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, owner.ID))
+	status, err := svc.Catalog.RemoveWorkspaceMember(ctx, accountPrincipal(owner.ID), org.ID, ws.ID, owner.ID)
+	assert.Nil(t, err)
+	assert.Equal(t, status.Pending, true)
 	assert.Equal(t, sessionRevokeJobs(t, deps), 1)
 }

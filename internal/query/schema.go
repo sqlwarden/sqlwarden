@@ -113,7 +113,8 @@ func (s *Service) sessionLive(req *schemaRequest) schema.Live {
 	if req.session.caps.Schema != nil {
 		tree = *req.session.caps.Schema
 	}
-	return execution.NewLive(s.deps.Runtime, req.scope, req.session.id, tree)
+	live := execution.NewLive(s.deps.Runtime, req.scope, req.session.id, tree)
+	return schema.WithSessionKey(live, req.scope.AccountID+"/"+string(req.session.id))
 }
 
 // navigatorLive binds the session only when its driver has a navigator tree.

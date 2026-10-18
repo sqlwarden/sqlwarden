@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strconv"
@@ -26,6 +27,7 @@ import (
 	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/rbac"
+	"github.com/sqlwarden/internal/revocation"
 	"github.com/sqlwarden/internal/schema"
 	"github.com/sqlwarden/internal/settings"
 )
@@ -217,8 +219,6 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Secret:   deps.Config.JWT.SecretKey,
 		Audit:    deps.Audit,
 		Logger:   deps.Logger,
-
-		Invalidator: deps.Invalidator,
 	}
 	if deps.Enforcer != nil {
 		identityDeps.Cache = deps.Enforcer
@@ -251,6 +251,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Logger:   deps.Logger,
 	})
 
+	revoker := queuedRevoker{revoker: deps.Revoker, queue: jobStore, logger: deps.Logger}
 	catalogDeps := catalog.Deps{
 		Store:        deps.DB,
 		Workspaces:   workspaceStore{DB: deps.DB, enforcer: deps.Enforcer},
@@ -263,7 +264,8 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Logger:       deps.Logger,
 		TargetPolicy: deps.TargetPolicy,
 		Prober:       deps.Runtime,
-		Revoker:      queuedRevoker{revoker: deps.Revoker, queue: jobStore, logger: deps.Logger},
+		Revoker:      revoker,
+		Schema:       infra.Navigator,
 	}
 	// A nil *Enforcer stored in the interface would not compare equal to nil.
 	if deps.Enforcer != nil {
@@ -277,8 +279,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Store:            store,
 		Teams:            deps.DB,
 		Requirer:         requirer,
-		Revoker:          queuedRevoker{revoker: deps.Revoker, queue: jobStore, logger: deps.Logger},
-		Invalidator:      deps.Invalidator,
+		Revoker:          revoker,
 		Invitations:      store,
 		InvitationPolicy: deps.Invitations,
 		Mailer:           invitationMailer{live: mailer},
@@ -295,6 +296,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	s.RBAC = rbac.New(rbac.Deps{
 		Store:    rbacStore{DB: deps.DB, enforcer: deps.Enforcer},
 		Requirer: requirer,
+		Revoker:  revoker,
 		Audit:    deps.Audit,
 		Logger:   deps.Logger,
 	})
@@ -453,8 +455,9 @@ func (f exportFiles) ForWorkspace(ctx context.Context, ws access.Workspace) (exp
 	return f.services.FilesForWorkspace(ctx, ws)
 }
 
-// queuedRevoker revokes live sessions for the catalog. A failed revocation
-// is queued for retry instead of failing the update that already committed.
+// queuedRevoker revokes live sessions after an access change. A failed
+// revocation is queued for retry instead of failing the change that already
+// committed, and is reported to the caller as pending.
 type queuedRevoker struct {
 	revoker execution.Revoker
 	queue   *jobs.DatabaseStore
@@ -465,21 +468,21 @@ func (r queuedRevoker) CountForConnection(ctx context.Context, connectionID stri
 	return r.revoker.CountForConnection(ctx, connectionID)
 }
 
-func (r queuedRevoker) RevokeConnection(ctx context.Context, connectionID string) (int, error) {
+func (r queuedRevoker) RevokeConnection(ctx context.Context, connectionID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeConnection, ConnectionID: connectionID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
 		return r.revoker.RevokeConnection(ctx, connectionID)
 	})
 }
 
-func (r queuedRevoker) RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error) {
+func (r queuedRevoker) RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: workspaceID, AccountID: accountID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
 		return r.revoker.RevokeWorkspaceAccount(ctx, workspaceID, accountID)
 	})
 }
 
-func (r queuedRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error) {
+func (r queuedRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeOrgAccount, OrgID: orgID, AccountID: accountID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
 		return r.revoker.RevokeOrgAccount(ctx, orgID, accountID)
@@ -487,13 +490,14 @@ func (r queuedRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID st
 }
 
 // revoke runs after the access change committed, so a caller's cancellation
-// must neither skip the revocation nor lose the retry.
-func (r queuedRevoker) revoke(ctx context.Context, in jobs.SessionRevokeInput, apply func(context.Context) (int, error)) (int, error) {
+// must neither skip the revocation nor lose the retry. An already queued retry
+// for the same target covers this one, so it is still pending, not failed.
+func (r queuedRevoker) revoke(ctx context.Context, in jobs.SessionRevokeInput, apply func(context.Context) (int, error)) (revocation.Status, error) {
 	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobs.SessionRevokeSyncTimeout)
 	defer cancel()
 	revoked, err := apply(syncCtx)
 	if err == nil {
-		return revoked, nil
+		return revocation.Status{Revoked: revoked}, nil
 	}
 	r.logger.Warn("session revocation failed; queueing retry", attrsToAny(append(in.LogAttrs(), slog.String("error", err.Error())))...)
 	_, _, enqueueErr := r.queue.EnqueueSingleton(context.WithoutCancel(ctx), jobs.EnqueueInput{
@@ -505,9 +509,9 @@ func (r queuedRevoker) revoke(ctx context.Context, in jobs.SessionRevokeInput, a
 		Input:        in,
 	})
 	if enqueueErr != nil && !errors.Is(enqueueErr, jobs.ErrActiveExists) {
-		r.logger.Warn("session revocation retry could not be queued", slog.String("error", enqueueErr.Error()))
+		return revocation.Status{Pending: true}, fmt.Errorf("queue session revocation retry: %w", enqueueErr)
 	}
-	return 0, nil
+	return revocation.Status{Pending: true}, nil
 }
 
 func attrsToAny(attrs []slog.Attr) []any {

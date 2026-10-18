@@ -10,12 +10,11 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/platform/invalidate"
 )
 
 func TestRemoveMemberProtectsLastOwner(t *testing.T) {
 	h := newHarness(t)
-	err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID)
+	_, err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID)
 	if !errors.Is(err, orgs.ErrLastOwner) {
 		t.Fatalf("RemoveMember(last owner) = %v, want ErrLastOwner", err)
 	}
@@ -25,15 +24,19 @@ func TestRemoveMemberProtectsLastOwner(t *testing.T) {
 
 	h.store.owners[coOwnerID] = true
 	h.store.members[coOwnerID] = true
-	if err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID); err != nil {
+	if _, err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID); err != nil {
 		t.Fatalf("RemoveMember(owner with co-owner) = %v", err)
 	}
 }
 
 func TestRemoveMemberRevokesSessionsAndAudits(t *testing.T) {
 	h := newHarness(t)
-	if err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID); err != nil {
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if status.Pending || status.Revoked != 1 {
+		t.Fatalf("status = %+v", status)
 	}
 	if !slices.Equal(h.store.removed, []int64{readerID}) || h.store.removedRevokedBy == nil || *h.store.removedRevokedBy != writerID {
 		t.Fatalf("removed=%v revokedBy=%v", h.store.removed, h.store.removedRevokedBy)
@@ -49,35 +52,30 @@ func TestRemoveMemberRevokesSessionsAndAudits(t *testing.T) {
 	}
 }
 
-func TestRemoveMemberPublishesCredentialRevocation(t *testing.T) {
+func TestRemoveMemberReportsPendingRevocation(t *testing.T) {
 	h := newHarness(t)
-	var keys []string
-	h.inval.Subscribe(invalidate.TopicCredentials, func(key string) { keys = append(keys, key) })
-	if err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID); err != nil {
-		t.Fatal(err)
+	h.revoker.pending = true
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	if err != nil {
+		t.Fatalf("RemoveMember with queued revocation = %v", err)
 	}
-	if !slices.Equal(keys, []string{"account:8"}) {
-		t.Fatalf("published keys = %v", keys)
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
 	}
-}
-
-func TestRemoveMemberPublishesNothingWhenStoreFails(t *testing.T) {
-	h := newHarness(t)
-	var keys []string
-	h.inval.Subscribe(invalidate.TopicCredentials, func(key string) { keys = append(keys, key) })
-	if err := h.svc.RemoveMember(context.Background(), account(ownerID), testOrg, ownerID); err == nil {
-		t.Fatal("expected last owner error")
-	}
-	if len(keys) != 0 {
-		t.Fatalf("published keys = %v", keys)
+	if len(h.store.removed) != 1 {
+		t.Fatal("membership was not removed")
 	}
 }
 
 func TestRemoveMemberSucceedsWhenRevocationFails(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.err = errors.New("runtime unavailable")
-	if err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID); err != nil {
+	status, err := h.svc.RemoveMember(context.Background(), account(writerID), testOrg, readerID)
+	if err != nil {
 		t.Fatalf("RemoveMember with failing revoker = %v", err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending after a failed revocation", status)
 	}
 	if len(h.store.removed) != 1 {
 		t.Fatal("membership was not removed")

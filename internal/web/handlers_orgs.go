@@ -83,12 +83,13 @@ func (app *application) deleteOrg(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := app.services.Orgs.Delete(r.Context(), principal, contextGetPathIDs(r).OrgID); err != nil {
+	revoked, err := app.services.Orgs.Delete(r.Context(), principal, contextGetPathIDs(r).OrgID)
+	if err != nil {
 		app.orgError(w, r, err, "")
 		return
 	}
-	app.logInfo(r, "organization deleted", slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "organization deleted", slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) createOrg(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +221,7 @@ func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	err = app.services.Orgs.RemoveMember(r.Context(), principal, contextGetPathIDs(r).OrgID, accountID)
+	revoked, err := app.services.Orgs.RemoveMember(r.Context(), principal, contextGetPathIDs(r).OrgID, accountID)
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner removal blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug))
 	}
@@ -228,8 +229,8 @@ func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) 
 		app.orgError(w, r, err, "Cannot remove the last owner of an organization.")
 		return
 	}
-	app.logInfo(r, "organization member removed", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "organization member removed", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug), slog.Int("sessions_revoked", revoked.Revoked))
+	app.writeAccessRemoved(w, r, revoked.Pending)
 }
 
 func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Request) {

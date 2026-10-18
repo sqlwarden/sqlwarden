@@ -8,6 +8,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // PolicyItem is a policy binding as lists and lookups return it.
@@ -140,33 +141,34 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, orgID int
 
 // RevokePolicy removes an organization-level binding and returns it. Revoking
 // a role with owner-level permissions requires the caller to hold each of
-// them, and the organization's last owner binding cannot be revoked.
-func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (Binding, error) {
+// them, and the organization's last owner binding cannot be revoked. The
+// live sessions the binding may have allowed are closed.
+func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, orgID, bindingID int64) (Binding, revocation.Status, error) {
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	binding, err := s.loadOrgBinding(ctx, orgID, bindingID)
 	if err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	role, err := s.loadRole(ctx, orgID, binding.RoleID)
 	if err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
-		return Binding{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
+		return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 	}
 	if isOrgOwnerRole(role) {
 		count, err := s.store.CountRoleBindings(ctx, orgID, role.ID, "org", orgID)
 		if err != nil {
-			return Binding{}, err
+			return Binding{}, revocation.Status{}, err
 		}
 		if count <= 1 {
-			return Binding{}, &RefusalError{Err: ErrLastOwner, Role: role, Binding: binding}
+			return Binding{}, revocation.Status{}, &RefusalError{Err: ErrLastOwner, Role: role, Binding: binding}
 		}
 	}
 	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
-		return Binding{}, err
+		return Binding{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionPolicyRevoked, "role_binding", binding.ID, map[string]string{
 		"role_id":       strconv.FormatInt(binding.RoleID, 10),
@@ -175,7 +177,8 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, orgID, b
 		"resource_type": binding.ResourceType,
 		"resource_id":   strconv.FormatInt(binding.ResourceID, 10),
 	})
-	return binding, nil
+	status := s.revokeBindingSessions(ctx, orgID, 0, binding)
+	return binding, status, nil
 }
 
 // loadOrgBinding returns a binding on the organization itself.

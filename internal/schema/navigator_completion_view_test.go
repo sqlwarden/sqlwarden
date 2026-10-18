@@ -220,12 +220,17 @@ func TestCompletionViewShowAllKeepsDatabasesMissingFromStaleRoot(t *testing.T) {
 	}
 }
 
+// scopedCatalog is a live session reporting scope. Its scope is memoized
+// only when key is set.
 type scopedCatalog struct {
 	*fakeCatalog
+	key   string
 	scope metadata.ScopePath
 	err   error
 	calls int
 }
+
+func (c *scopedCatalog) SessionKey() string { return c.key }
 
 func (c *scopedCatalog) CurrentScope(context.Context) (metadata.ScopePath, error) {
 	c.calls++
@@ -271,7 +276,7 @@ func TestCompletionViewMemoizesSessionScope(t *testing.T) {
 	now := fixedNow()
 	n := newTestNavigator(nil)
 	n.now = func() time.Time { return now }
-	live := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "public")}
+	live := &scopedCatalog{fakeCatalog: cat, key: "7/session-a", scope: schemaPathOf("app", "public")}
 	read := func() metadata.ScopePath {
 		t.Helper()
 		view, err := n.CompletionView(ctx, conn, tree, live)
@@ -305,7 +310,7 @@ func TestCompletionViewMemoizesSessionScope(t *testing.T) {
 	}
 
 	other := Connection{ID: 2}
-	failing := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "public"), err: errors.New("boom")}
+	failing := &scopedCatalog{fakeCatalog: cat, key: "7/session-b", scope: schemaPathOf("app", "public"), err: errors.New("boom")}
 	view, err := n.CompletionView(ctx, other, tree, failing)
 	if err != nil {
 		t.Fatal(err)
@@ -377,5 +382,64 @@ func TestCompletionViewReflectsStoreChangesBetweenReads(t *testing.T) {
 	store.mu.Unlock()
 	if got := tables(); len(got) != 0 {
 		t.Fatalf("read after row removal = %v", got)
+	}
+}
+
+func TestCompletionViewSessionScopeIsNotSharedAcrossSessions(t *testing.T) {
+	cat := newFakeCatalog()
+	tree := cat.Tree()
+	ctx := context.Background()
+	conn := Connection{ID: 1}
+	now := fixedNow()
+	n := newTestNavigator(nil)
+	n.now = func() time.Time { return now }
+	read := func(live Live) metadata.ScopePath {
+		t.Helper()
+		view, err := n.CompletionView(ctx, conn, tree, live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view.DefaultScope()
+	}
+
+	alice := &scopedCatalog{fakeCatalog: cat, key: "7/session-a", scope: schemaPathOf("app", "public")}
+	bob := &scopedCatalog{fakeCatalog: cat, key: "8/session-b", scope: schemaPathOf("app", "sales")}
+	if got := read(alice); got != schemaPathOf("app", "public") {
+		t.Fatalf("alice scope = %q", got)
+	}
+	if got := read(bob); got != schemaPathOf("app", "sales") || bob.calls != 1 {
+		t.Fatalf("bob scope = %q calls %d, want his own session asked", got, bob.calls)
+	}
+	if got := read(alice); got != schemaPathOf("app", "public") || alice.calls != 1 {
+		t.Fatalf("alice memoized scope = %q calls %d", got, alice.calls)
+	}
+
+	keyless := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "audit")}
+	for i := 1; i <= 2; i++ {
+		if got := read(keyless); got != schemaPathOf("app", "audit") || keyless.calls != i {
+			t.Fatalf("keyless read %d = %q calls %d, want an unmemoized lookup", i, got, keyless.calls)
+		}
+	}
+
+	wrapped := &scopedCatalog{fakeCatalog: cat, scope: schemaPathOf("app", "billing")}
+	keyed := WithSessionKey(wrapped, "9/session-c")
+	for i := 0; i < 2; i++ {
+		if got := read(keyed); got != schemaPathOf("app", "billing") || wrapped.calls != 1 {
+			t.Fatalf("WithSessionKey read = %q calls %d, want one memoized lookup", got, wrapped.calls)
+		}
+	}
+	if WithSessionKey(nil, "x") != nil {
+		t.Fatal("WithSessionKey(nil) is not nil")
+	}
+
+	now = now.Add(sessionScopeTTL)
+	if got := read(bob); got != schemaPathOf("app", "sales") || bob.calls != 2 {
+		t.Fatalf("bob expired read = %q calls %d", got, bob.calls)
+	}
+	n.mu.Lock()
+	_, aliceKept := n.sessionScopes[conn.ID][alice.key]
+	n.mu.Unlock()
+	if aliceKept {
+		t.Fatal("expired session scope was not pruned")
 	}
 }

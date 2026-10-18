@@ -19,6 +19,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/revocation"
 	schemaapp "github.com/sqlwarden/internal/schema"
 	"github.com/sqlwarden/internal/settings"
 	"golang.org/x/crypto/ssh"
@@ -283,9 +284,14 @@ type TargetPolicy interface {
 // SessionRevoker closes live sessions after access to them changed.
 // Implementations queue a retry when revocation fails.
 type SessionRevoker interface {
+	revocation.Revoker
 	CountForConnection(ctx context.Context, connectionID string) (int, error)
-	RevokeConnection(ctx context.Context, connectionID string) (int, error)
-	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error)
+}
+
+// SchemaCache drops a connection's in-memory schema state in this process and
+// announces the drop to the others.
+type SchemaCache interface {
+	PurgeConnection(connectionID int64)
 }
 
 type AncestryInvalidator interface {
@@ -313,8 +319,11 @@ type Deps struct {
 	TargetPolicy TargetPolicy
 	Prober       execution.Prober
 	Revoker      SessionRevoker
-	Ancestry     AncestryInvalidator
-	SpecLookup   credentials.SpecLookup
+	// Schema, when set, is purged after an update that changes what the
+	// connection's schema reflects and after a delete.
+	Schema     SchemaCache
+	Ancestry   AncestryInvalidator
+	SpecLookup credentials.SpecLookup
 	// Requirer defaults to one built from Store and Policy.
 	Requirer *access.Requirer
 }
@@ -444,31 +453,35 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (Con
 	return s.connectionView(ctx, p, ref, ws, conn)
 }
 
-func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, in UpdateInput) error {
+// Update changes the connection's settings. A change that moves the target or
+// its scope while sessions are live requires in.Force, and then closes them;
+// the returned status reports that revocation.
+func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, in UpdateInput) (revocation.Status, error) {
+	var none revocation.Status
 	conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnUpdate)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" {
-			return validationError("name", "Name must not be empty.")
+			return none, validationError("name", "Name must not be empty.")
 		}
 		in.Name = &name
 	}
 	if in.AccessMode != nil && *in.AccessMode != "open" && *in.AccessMode != "restricted" {
-		return validationError("access_mode", "Access mode must be open or restricted.")
+		return none, validationError("access_mode", "Access mode must be open or restricted.")
 	}
 	if in.SchemaSnapshotPolicy != nil && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyInherit && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled {
-		return validationError("schema_snapshot_policy", "Schema snapshot policy must be inherit or disabled.")
+		return none, validationError("schema_snapshot_policy", "Schema snapshot policy must be inherit or disabled.")
 	}
 	if in.Name == nil && in.Params == nil && in.TLSConfig == nil && in.SSHConfig == nil && in.Secrets == nil && in.AccessMode == nil && in.SchemaSnapshotPolicy == nil && in.DefaultScope == nil && in.ShowSystemSchemas == nil && in.ShowAllDatabases == nil {
-		return validationError("request", "At least one setting is required.")
+		return none, validationError("request", "At least one setting is required.")
 	}
 
 	currentParams, currentTLS, currentSSH, err := decodeConfigs(conn)
 	if err != nil {
-		return err
+		return none, err
 	}
 	nextParams := currentParams
 	if in.Params != nil {
@@ -476,7 +489,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	}
 	nextParams, spec, err := s.validateParams(conn.Driver, nextParams)
 	if err != nil {
-		return err
+		return none, err
 	}
 	nextTLS, nextSSH := currentTLS, currentSSH
 	if in.TLSConfig != nil {
@@ -487,13 +500,15 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	}
 	plainChanges, err := inputSecretValues(in.Secrets)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if err := s.rejectReferenceSecretChanges(ctx, credentialsRef(ref), in.Secrets); err != nil {
-		return err
+		return none, err
 	}
-	tlsInputsChanged := in.TLSConfig != nil || secretChanged(in.Secrets, credentials.SecretTLSClientKey)
-	sshInputsChanged := in.SSHConfig != nil || secretChanged(in.Secrets, credentials.SecretSSHPassword) || secretChanged(in.Secrets, credentials.SecretSSHPrivateKey) || secretChanged(in.Secrets, credentials.SecretSSHPassphrase)
+	tlsSecretChanged := secretChanged(in.Secrets, credentials.SecretTLSClientKey)
+	sshSecretChanged := secretChanged(in.Secrets, credentials.SecretSSHPassword) || secretChanged(in.Secrets, credentials.SecretSSHPrivateKey) || secretChanged(in.Secrets, credentials.SecretSSHPassphrase)
+	tlsInputsChanged := in.TLSConfig != nil || tlsSecretChanged
+	sshInputsChanged := in.SSHConfig != nil || sshSecretChanged
 	baseline := currentParams
 	if normalized, _, err := s.validateParams(conn.Driver, currentParams); err == nil {
 		baseline = normalized
@@ -506,32 +521,32 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	if connectionTargetChanged(spec, currentTarget, nextTarget) {
 		gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
 		if err := s.requireSecretsResupplied(ctx, ref, in.Secrets, allSecretNames[:], gate); err != nil {
-			return err
+			return none, err
 		}
 	}
 	if tlsInputsChanged || sshInputsChanged {
 		validationSecrets, err := s.mergeStoredSecrets(ctx, credentialsRef(ref), in.Secrets, plainChanges)
 		if err != nil {
-			return err
+			return none, err
 		}
 		if tlsInputsChanged {
 			if err := validateTLS(conn.Driver, nextTLS, validationSecrets); err != nil {
-				return err
+				return none, err
 			}
 		}
 		if sshInputsChanged {
 			if err := validateSSH(conn.Driver, nextSSH, validationSecrets); err != nil {
-				return err
+				return none, err
 			}
 		}
 	}
 	dsn, err := spec.BuildDSN(nextParams, engine.Secrets(plainChanges))
 	if err != nil {
-		return validationError("params", "Connection parameters are invalid.")
+		return none, validationError("params", "Connection parameters are invalid.")
 	}
 	if s.deps.TargetPolicy != nil {
 		if err := s.deps.TargetPolicy.Check(ctx, conn.Driver, dsn); err != nil {
-			return err
+			return none, err
 		}
 	}
 
@@ -541,23 +556,20 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 		nextDefaultScope = *in.DefaultScope
 	}
 	scopeChanged := nextDefaultScope != conn.DefaultScope
-	connectionTargetChanged := paramsChanged || tlsConfigChanged || sshConfigChanged || passwordChanged
+	// A rotated TLS or SSH secret changes how sessions reach the target even
+	// when the stored configuration is identical, so it is gated like a move.
+	connectionTargetChanged := paramsChanged || tlsConfigChanged || sshConfigChanged || passwordChanged || tlsSecretChanged || sshSecretChanged
 	dropSessions := false
 	if connectionTargetChanged || scopeChanged {
 		if s.deps.Revoker != nil {
 			active, err := s.deps.Revoker.CountForConnection(ctx, strconv.FormatInt(conn.ID, 10))
 			if err != nil {
-				return err
+				return none, err
 			}
 			if active > 0 && !in.Force {
-				return ErrActiveSessions
+				return none, ErrActiveSessions
 			}
 			dropSessions = active > 0 && in.Force
-		}
-	}
-	if connectionTargetChanged {
-		if err := s.deps.Store.DeleteSchemaCache(ctx, conn.ID); err != nil {
-			return err
 		}
 	}
 
@@ -590,11 +602,11 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 
 	paramsRaw, err := json.Marshal(nextParams)
 	if err != nil {
-		return errors.New("catalog: encode connection parameters")
+		return none, errors.New("catalog: encode connection parameters")
 	}
 	tlsRaw, sshRaw, err := encodeConfigs(nextTLS, nextSSH)
 	if err != nil {
-		return err
+		return none, err
 	}
 	// Columns and secrets live in separate stores; a failure part-way restores
 	// the original columns and secrets so no half-applied configuration remains.
@@ -612,43 +624,64 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 	}
 	if err := s.deps.Store.UpdateConnectionWithScopeAndPolicy(ctx, conn.ID, nextName, nextAccessMode, nextSnapshotPolicy, nextDefaultScope, nextShowSystemSchemas, nextShowAllDatabases); err != nil {
 		restoreColumns()
-		return err
+		return none, err
 	}
 	if err := s.deps.Store.UpdateConnectionStructured(ctx, conn.ID, paramsRaw, tlsRaw, sshRaw); err != nil {
 		restoreColumns()
-		return err
+		return none, err
 	}
 	if err := s.applySecretsWithRollback(ctx, credentialsRef(ref), in.Secrets); err != nil {
 		restoreColumns()
-		return err
+		return none, err
 	}
-	if conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && nextSnapshotPolicy == database.SchemaSnapshotPolicyDisabled && !connectionTargetChanged {
-		if err := s.deps.Store.DeleteSchemaCache(ctx, conn.ID); err != nil {
-			return err
+	var status revocation.Status
+	if dropSessions {
+		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
+	}
+	snapshotsDisabled := conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && nextSnapshotPolicy == database.SchemaSnapshotPolicyDisabled
+	if connectionTargetChanged || snapshotsDisabled {
+		if err := s.purgeSchema(ctx, conn.ID); err != nil {
+			return status, err
 		}
 	}
-	if dropSessions && s.deps.Revoker != nil {
-		if _, err := s.deps.Revoker.RevokeConnection(context.WithoutCancel(ctx), strconv.FormatInt(conn.ID, 10)); err != nil {
-			return err
-		}
-	}
-	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged)
-	return nil
+	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged, "session_revocation_pending", status.Pending)
+	return status, nil
 }
 
-func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) error {
+// purgeSchema drops the connection's stored and in-memory schema state. It
+// runs only after the change committed, so a rejected update leaves a schema
+// that still matches the unchanged target. The in-memory purge runs even when
+// the stored purge fails, so this process stops serving it either way.
+func (s *Service) purgeSchema(ctx context.Context, connectionID int64) error {
+	err := s.deps.Store.DeleteSchemaCache(context.WithoutCancel(ctx), connectionID)
+	if s.deps.Schema != nil {
+		s.deps.Schema.PurgeConnection(connectionID)
+	}
+	if err != nil {
+		s.deps.Logger.WarnContext(ctx, "connection schema cache purge failed", "connection_id", connectionID, "error", err)
+	}
+	return err
+}
+
+// Delete deletes the connection and closes its live sessions; the returned
+// status reports that revocation.
+func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (revocation.Status, error) {
 	conn, _, err := s.loadConnection(ctx, p, ref, access.PermConnDelete)
 	if err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	if err := s.deps.Store.DeleteConnection(ctx, conn.ID); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	if s.deps.Ancestry != nil {
 		s.deps.Ancestry.InvalidateAncestry("connection", conn.ID)
 	}
-	s.deps.Logger.Info("connection deleted", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver)
-	return nil
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
+	if s.deps.Schema != nil {
+		s.deps.Schema.PurgeConnection(conn.ID)
+	}
+	s.deps.Logger.Info("connection deleted", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "session_revocation_pending", status.Pending)
+	return status, nil
 }
 
 func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (TestResult, error) {

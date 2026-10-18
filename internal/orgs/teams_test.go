@@ -129,7 +129,7 @@ func teamCalls(h *harness, slug string) map[string]func(access.Principal, int64)
 			return accesstest.Err(h.svc.AddTeamMember(ctx, p, org, slug, writerID))
 		},
 		"RemoveTeamMember": func(p access.Principal, org int64) error {
-			_, _, err := h.svc.RemoveTeamMember(ctx, p, org, slug, readerID)
+			_, _, _, err := h.svc.RemoveTeamMember(ctx, p, org, slug, readerID)
 			return err
 		},
 	}
@@ -317,9 +317,12 @@ func TestAddTeamMemberStoreViolations(t *testing.T) {
 func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.err = errors.New("runtime down")
-	_, affected, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending after a failed revocation", status)
 	}
 	if affected != 2 {
 		t.Fatalf("affected = %d, want 2", affected)
@@ -330,5 +333,28 @@ func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 	}
 	if len(h.cache.principals) != 1 || h.cache.principals[0] != [2]int64{testOrg, readerID} {
 		t.Fatalf("principals = %v", h.cache.principals)
+	}
+}
+
+func TestRemoveTeamMemberReportsPendingRevocation(t *testing.T) {
+	h := newHarness(t)
+	h.revoker.pending = true
+	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Pending {
+		t.Fatalf("status = %+v, want pending", status)
+	}
+}
+
+func TestRemoveTeamMemberReportsRevokedSessions(t *testing.T) {
+	h := newHarness(t)
+	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), testOrg, "core", readerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Pending || status.Revoked != 2 {
+		t.Fatalf("status = %+v, want 2 revoked and nothing pending", status)
 	}
 }

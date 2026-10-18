@@ -5,9 +5,7 @@
 // best-effort, so every subscriber must keep a TTL ceiling that heals a lost
 // message.
 //
-// TopicPolicy (never published) and TopicCredentials (published on session and
-// credential revocation) have no subscribers today: policy
-// evaluation and authentication read the database on every request, so
-// nothing caches state that these topics would drop. The topics are declared
-// so a future cache can subscribe without changing the publishers.
+// Every declared topic has a publisher and a subscriber. Authentication and
+// credential checks read the database on every request, so no topic exists for
+// them; a cache of that state must add its topic together with its publishers.
 package invalidate
