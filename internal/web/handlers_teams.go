@@ -13,16 +13,16 @@ import (
 )
 
 func (app *application) listTeams(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"created_at": "created_at",
 	})
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -44,16 +44,16 @@ func (app *application) listTeams(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) createTeam(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Slug string `json:"slug"`
 		Name string `json:"name"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -85,6 +85,10 @@ func (app *application) getTeam(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name  string  `json:"name"`
 		Slug  *string `json:"slug"`
@@ -92,10 +96,6 @@ func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -172,15 +172,15 @@ func (app *application) listTeamMembers(w http.ResponseWriter, r *http.Request) 
 }
 
 func (app *application) addTeamMember(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		AccountID int64 `json:"account_id"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 

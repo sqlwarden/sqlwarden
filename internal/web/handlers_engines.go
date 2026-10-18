@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
 	queryapp "github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/response"
@@ -19,10 +18,8 @@ func (app *application) engineError(w http.ResponseWriter, r *http.Request, err 
 		app.errorMessage(w, r, http.StatusNotFound, "Unknown engine.", nil)
 	case errors.Is(err, queryapp.ErrVocabularyUnsupported):
 		app.errorMessage(w, r, http.StatusNotImplemented, "This engine does not provide a completion vocabulary.", nil)
-	case errors.Is(err, access.ErrForbidden):
-		app.notPermitted(w, r)
 	default:
-		app.serverError(w, r, err)
+		app.serviceError(w, r, err)
 	}
 }
 

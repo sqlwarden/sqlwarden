@@ -38,11 +38,11 @@ func (app *application) browseSharedWorkspaceFiles(w http.ResponseWriter, r *htt
 
 // browseWorkspaceFiles returns the editor browser snapshot for root, folder, or file.
 func (app *application) browseWorkspaceFiles(w http.ResponseWriter, r *http.Request, visibility string) {
-	fileID, ok := app.optionalPositiveID(w, r, "file_id")
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	fileID, ok := app.optionalPositiveID(w, r, "file_id")
 	if !ok {
 		return
 	}
@@ -66,11 +66,11 @@ func (app *application) listRecentSharedWorkspaceFiles(w http.ResponseWriter, r 
 
 // listRecentWorkspaceFiles returns recently changed openable files for the route-selected tree.
 func (app *application) listRecentWorkspaceFiles(w http.ResponseWriter, r *http.Request, visibility string) {
-	limit, ok := app.optionalPositiveLimit(w, r, "limit", 20, 100)
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	limit, ok := app.optionalPositiveLimit(w, r, "limit", 20, 100)
 	if !ok {
 		return
 	}
@@ -111,11 +111,11 @@ func (app *application) searchWorkspaceFiles(w http.ResponseWriter, r *http.Requ
 
 // listWorkspaceFiles lists direct children for the route-selected file tree.
 func (app *application) listWorkspaceFiles(w http.ResponseWriter, r *http.Request, visibility string) {
-	parentID, ok := app.optionalPositiveID(w, r, "parent_id")
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	parentID, ok := app.optionalPositiveID(w, r, "parent_id")
 	if !ok {
 		return
 	}
@@ -139,6 +139,10 @@ func (app *application) createSharedWorkspaceFile(w http.ResponseWriter, r *http
 
 // createWorkspaceFile creates a file/folder in the route-selected file tree.
 func (app *application) createWorkspaceFile(w http.ResponseWriter, r *http.Request, visibility string) {
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name       string              `json:"name"`
 		ObjectType string              `json:"object_type"`
@@ -149,10 +153,6 @@ func (app *application) createWorkspaceFile(w http.ResponseWriter, r *http.Reque
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
-	if !ok {
 		return
 	}
 	file, err := app.workspaceFileService().Create(r.Context(), principal, scope, files.CreateInput{
@@ -186,11 +186,11 @@ func (app *application) getSharedWorkspaceFile(w http.ResponseWriter, r *http.Re
 
 // getWorkspaceFile returns one file/folder's metadata from the selected tree.
 func (app *application) getWorkspaceFile(w http.ResponseWriter, r *http.Request, visibility string) {
-	fileID, ok := app.workspaceFileID(w, r)
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	fileID, ok := app.workspaceFileID(w, r)
 	if !ok {
 		return
 	}
@@ -213,6 +213,10 @@ func (app *application) updateSharedWorkspaceFile(w http.ResponseWriter, r *http
 }
 
 func (app *application) duplicatePrivateWorkspaceFile(w http.ResponseWriter, r *http.Request) {
+	principal, scope, ok := app.workspaceFileRequest(w, r, files.VisibilityPrivate)
+	if !ok {
+		return
+	}
 	fileID, ok := app.workspaceFileID(w, r)
 	if !ok {
 		return
@@ -224,16 +228,7 @@ func (app *application) duplicatePrivateWorkspaceFile(w http.ResponseWriter, r *
 		app.badRequest(w, r, err)
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, files.VisibilityPrivate)
-	if !ok {
-		return
-	}
-	service, err := app.workspaceFileServiceForRequest(r, principal, scope)
-	if err != nil {
-		app.workspaceFileError(w, r, err)
-		return
-	}
-	file, err := service.Duplicate(
+	file, err := app.workspaceFileService().Duplicate(
 		r.Context(),
 		principal,
 		scope,
@@ -256,6 +251,10 @@ func (app *application) duplicatePrivateWorkspaceFile(w http.ResponseWriter, r *
 
 // updateWorkspaceFile renames and/or moves a file/folder in the selected tree.
 func (app *application) updateWorkspaceFile(w http.ResponseWriter, r *http.Request, visibility string) {
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	if !ok {
+		return
+	}
 	fileID, ok := app.workspaceFileID(w, r)
 	if !ok {
 		return
@@ -276,10 +275,6 @@ func (app *application) updateWorkspaceFile(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		parsed.ParentID = &parentID
-	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
-	if !ok {
-		return
 	}
 	file, err := app.workspaceFileService().Update(r.Context(), principal, scope, fileID, parsed)
 	if err != nil {
@@ -306,11 +301,11 @@ func (app *application) deleteSharedWorkspaceFile(w http.ResponseWriter, r *http
 
 // deleteWorkspaceFile recursively tombstones a file/folder subtree.
 func (app *application) deleteWorkspaceFile(w http.ResponseWriter, r *http.Request, visibility string) {
-	fileID, ok := app.workspaceFileID(w, r)
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	fileID, ok := app.workspaceFileID(w, r)
 	if !ok {
 		return
 	}
@@ -332,11 +327,11 @@ func (app *application) getSharedWorkspaceFileContent(w http.ResponseWriter, r *
 
 // getWorkspaceFileContent streams the current bytes for a file.
 func (app *application) getWorkspaceFileContent(w http.ResponseWriter, r *http.Request, visibility string) {
-	fileID, ok := app.workspaceFileID(w, r)
+	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
+	fileID, ok := app.workspaceFileID(w, r)
 	if !ok {
 		return
 	}
@@ -373,20 +368,15 @@ func (app *application) updateSharedWorkspaceFileContent(w http.ResponseWriter, 
 
 // updateWorkspaceFileContent stores new bytes for a file.
 func (app *application) updateWorkspaceFileContent(w http.ResponseWriter, r *http.Request, visibility string) {
-	fileID, ok := app.workspaceFileID(w, r)
-	if !ok {
-		return
-	}
 	principal, scope, ok := app.workspaceFileRequest(w, r, visibility)
 	if !ok {
 		return
 	}
-	service, err := app.workspaceFileServiceForRequest(r, principal, scope)
-	if err != nil {
-		app.workspaceFileError(w, r, err)
+	fileID, ok := app.workspaceFileID(w, r)
+	if !ok {
 		return
 	}
-	saved, err := service.WriteContent(
+	saved, err := app.workspaceFileService().WriteContent(
 		r.Context(),
 		principal,
 		scope,
@@ -408,10 +398,6 @@ func (app *application) updateWorkspaceFileContent(w http.ResponseWriter, r *htt
 	if err := response.JSON(w, http.StatusOK, saved); err != nil {
 		app.serverError(w, r, err)
 	}
-}
-
-func (app *application) workspaceFileServiceForRequest(r *http.Request, p access.Principal, scope files.Scope) (*files.Service, error) {
-	return app.services.FilesForPrincipal(r.Context(), p, scope.OrgID, scope.WorkspaceID)
 }
 
 // workspaceFileRequest returns the request principal and the routed file scope.
@@ -440,10 +426,6 @@ func (app *application) workspaceFileID(w http.ResponseWriter, r *http.Request) 
 // workspaceFileError maps domain errors to stable API responses.
 func (app *application) workspaceFileError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, files.ErrForbidden):
-		app.notPermitted(w, r)
-	case errors.Is(err, files.ErrNotFound):
-		app.notFound(w, r)
 	case errors.Is(err, files.ErrStorageBackendUnavailable):
 		app.logWarn(r, "workspace file storage unavailable")
 		app.errorMessage(w, r, http.StatusServiceUnavailable, "File storage backend is unavailable.", nil)
@@ -472,7 +454,7 @@ func (app *application) workspaceFileError(w http.ResponseWriter, r *http.Reques
 		app.logWarn(r, "workspace file storage destination conflict")
 		app.errorMessage(w, r, http.StatusConflict, "A file already exists at the destination path on storage.", nil)
 	default:
-		app.serverError(w, r, err)
+		app.serviceError(w, r, err)
 	}
 }
 

@@ -98,8 +98,8 @@ type Services struct {
 	Orgs     *orgs.Service
 	RBAC     *rbac.Service
 	Query    *query.Service
-	// Files applies the default instance file revision policy. Writes that
-	// must honor a workspace's effective policy use FilesForWorkspace.
+	// Files resolves each workspace's effective file revision policy for
+	// content writes.
 	Files   *files.Service
 	Exports *exportjob.Service
 	Jobs    *jobs.Service
@@ -115,9 +115,7 @@ type Services struct {
 	// failures.
 	ConnectErrors catalog.ConnectErrorRedactor
 
-	deps      Deps
-	requirer  *access.Requirer
-	fileLocks *sync.Map
+	deps Deps
 }
 
 // Infra is the infrastructure half of the service graph. See Services.
@@ -187,10 +185,8 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	s := &Services{
 		Mailer:         mailer,
 		Authentication: identity.NewAuthentication(deps.DB),
-		ConnectErrors:  catalog.NewConnectErrorRedactor(deps.Credentials),
+		ConnectErrors:  catalog.NewConnectErrorRedactor(deps.Credentials, requirer),
 		deps:           deps,
-		requirer:       requirer,
-		fileLocks:      &sync.Map{},
 	}
 	infra := &Infra{
 		Requirer:    requirer,
@@ -226,8 +222,17 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	s.Identity = identity.New(identityDeps)
 	s.Jobs = jobs.NewService(jobStore, requirer)
 
-	defaults := database.DefaultInstanceSettings()
-	s.Files = s.newFiles(defaults.FileRevisionsEnabled, defaults.FileRevisionsKeepLatest)
+	s.Files = files.NewService(files.Deps{
+		DB:        deps.DB,
+		Stores:    deps.FileStores,
+		Requirer:  requirer,
+		Revisions: fileRevisions{settings: s.Settings},
+		Audit:     deps.Audit,
+		Logger:    deps.Logger,
+	}, files.Config{
+		StorageMode:            deps.Config.Files.StorageMode,
+		ActiveStorageBackendID: deps.Config.Files.ActiveStorageBackend,
+	}, &sync.Map{})
 
 	infra.Navigator = schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator))
 	s.Query = query.New(query.Deps{
@@ -363,47 +368,20 @@ func (r smtpRotation) RotateSMTPPassword(ctx context.Context) (bool, bool, error
 	return r.settings.RotateSMTPPassword(ctx, r.keys)
 }
 
-// FilesForWorkspace returns a file service that applies the workspace's
-// effective file revision policy.
-func (s *Services) FilesForWorkspace(ctx context.Context, ws access.Workspace) (*files.Service, error) {
-	effective, err := s.Settings.EffectiveForWorkspace(ctx, ws)
-	if err != nil {
-		return nil, err
-	}
-	return s.newFiles(effective.FileRevisionsEnabled, effective.FileRevisionsKeepLatest), nil
-}
+// fileRevisions projects each workspace's effective settings onto the file
+// revision policy.
+type fileRevisions struct{ settings *settings.Service }
 
-// FilesForPrincipal returns the file service for an organization workspace
-// the principal can reach. A non-member is access.ErrForbidden and a
-// workspace outside the organization is access.ErrNotFound; the returned
-// service still authorizes each file operation.
-func (s *Services) FilesForPrincipal(ctx context.Context, p access.Principal, orgID, workspaceID int64) (*files.Service, error) {
-	ws, err := s.requirer.Workspace(ctx, p, orgID, workspaceID, "")
+func (r fileRevisions) WorkspaceRevisions(ctx context.Context, ws access.Workspace) (files.Revisions, error) {
+	e, err := r.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
-		return nil, err
+		return files.Revisions{}, err
 	}
-	return s.FilesForWorkspace(ctx, ws)
-}
-
-// newFiles builds a file service. Every instance shares one lock map so
-// process-local serialization of a workspace tree holds across policies.
-func (s *Services) newFiles(revisionsEnabled bool, keepLatest int) *files.Service {
-	revisionPolicy := files.RevisionPolicyDisabled
-	if revisionsEnabled {
-		revisionPolicy = files.RevisionPolicyVersioned
+	policy := files.RevisionPolicyDisabled
+	if e.FileRevisionsEnabled {
+		policy = files.RevisionPolicyVersioned
 	}
-	return files.NewService(files.Deps{
-		DB:       s.deps.DB,
-		Stores:   s.deps.FileStores,
-		Requirer: s.requirer,
-		Audit:    s.deps.Audit,
-		Logger:   s.deps.Logger,
-	}, files.Config{
-		StorageMode:            s.deps.Config.Files.StorageMode,
-		ActiveStorageBackendID: s.deps.Config.Files.ActiveStorageBackend,
-		RevisionPolicy:         revisionPolicy,
-		RevisionKeepLatest:     keepLatest,
-	}, s.fileLocks)
+	return files.Revisions{Policy: policy, KeepLatest: e.FileRevisionsKeepLatest}, nil
 }
 
 // queryPolicies projects each workspace's effective settings onto the query
@@ -451,8 +429,8 @@ func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (
 
 type exportFiles struct{ services *Services }
 
-func (f exportFiles) ForWorkspace(ctx context.Context, ws access.Workspace) (exportjob.FileWriter, error) {
-	return f.services.FilesForWorkspace(ctx, ws)
+func (f exportFiles) ForWorkspace(context.Context, access.Workspace) (exportjob.FileWriter, error) {
+	return f.services.Files, nil
 }
 
 // queuedRevoker revokes live sessions after an access change. A failed

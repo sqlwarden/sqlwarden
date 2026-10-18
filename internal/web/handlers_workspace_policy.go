@@ -14,6 +14,10 @@ import (
 )
 
 func (app *application) listWorkspaceRoles(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"created_at": "created_at",
@@ -26,10 +30,6 @@ func (app *application) listWorkspaceRoles(w http.ResponseWriter, r *http.Reques
 	}
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -52,6 +52,10 @@ func (app *application) listWorkspaceRoles(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) createWorkspaceRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name        string   `json:"name"`
 		Description string   `json:"description"`
@@ -60,10 +64,6 @@ func (app *application) createWorkspaceRole(w http.ResponseWriter, r *http.Reque
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)
@@ -85,13 +85,13 @@ func (app *application) createWorkspaceRole(w http.ResponseWriter, r *http.Reque
 }
 
 func (app *application) getWorkspaceRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	roleID, err := strconv.ParseInt(chi.URLParam(r, "role_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	role, err := app.services.RBAC.GetWorkspaceRole(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, roleID)
@@ -105,6 +105,10 @@ func (app *application) getWorkspaceRole(w http.ResponseWriter, r *http.Request)
 }
 
 func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name        string   `json:"name"`
 		Description string   `json:"description"`
@@ -121,10 +125,6 @@ func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)
@@ -145,13 +145,13 @@ func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Reque
 }
 
 func (app *application) deleteWorkspaceRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	roleID, err := strconv.ParseInt(chi.URLParam(r, "role_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)
@@ -181,6 +181,10 @@ func (app *application) listWorkspacePermissions(w http.ResponseWriter, r *http.
 // listWorkspacePolicies returns all role bindings for the workspace
 // and every resource inside it (environments, connections).
 func (app *application) listWorkspacePolicies(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"created_at":    "created_at",
 		"subject_name":  "subject_name",
@@ -213,10 +217,6 @@ func (app *application) listWorkspacePolicies(w http.ResponseWriter, r *http.Req
 		app.failedValidation(w, r, fieldErrors(errs))
 		return
 	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
-	}
 
 	result, err := app.services.RBAC.ListWorkspacePolicies(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, rbac.ListWorkspacePoliciesParams{
 		Search:       q.Search,
@@ -240,13 +240,13 @@ func (app *application) listWorkspacePolicies(w http.ResponseWriter, r *http.Req
 }
 
 func (app *application) getWorkspacePolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	bindingID, err := strconv.ParseInt(chi.URLParam(r, "binding_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	item, err := app.services.RBAC.GetWorkspacePolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, contextGetPathIDs(r).WorkspaceID, bindingID)
@@ -260,6 +260,10 @@ func (app *application) getWorkspacePolicy(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) grantWorkspacePolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		RoleID       int64  `json:"role_id"`
 		SubjectType  string `json:"subject_type"`
@@ -269,10 +273,6 @@ func (app *application) grantWorkspacePolicy(w http.ResponseWriter, r *http.Requ
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)
@@ -301,13 +301,13 @@ func (app *application) grantWorkspacePolicy(w http.ResponseWriter, r *http.Requ
 }
 
 func (app *application) revokeWorkspacePolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	bindingID, err := strconv.ParseInt(chi.URLParam(r, "binding_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)

@@ -44,6 +44,10 @@ func (app *application) invitationError(w http.ResponseWriter, r *http.Request, 
 }
 
 func (app *application) listOrganizationInvitations(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	if !app.organizationInvitationsAvailable(w, r) {
 		return
 	}
@@ -51,10 +55,6 @@ func (app *application) listOrganizationInvitations(w http.ResponseWriter, r *ht
 	if len(fieldErrors) > 0 {
 		v := validator.Validator{FieldErrors: fieldErrors}
 		app.failedValidation(w, r, v)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	page, err := app.services.Orgs.ListInvitations(r.Context(), principal, contextGetPathIDs(r).OrgID, orgs.ListInvitationsParams{
@@ -70,6 +70,10 @@ func (app *application) listOrganizationInvitations(w http.ResponseWriter, r *ht
 }
 
 func (app *application) createOrganizationInvitation(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	if !app.organizationInvitationsAvailable(w, r) {
 		return
 	}
@@ -78,10 +82,6 @@ func (app *application) createOrganizationInvitation(w http.ResponseWriter, r *h
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)

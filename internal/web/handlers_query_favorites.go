@@ -29,6 +29,10 @@ func (app *application) listQueryFavorites(w http.ResponseWriter, r *http.Reques
 }
 
 func (app *application) createQueryFavorite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name         string `json:"name"`
 		SQL          string `json:"sql_text"`
@@ -36,10 +40,6 @@ func (app *application) createQueryFavorite(w http.ResponseWriter, r *http.Reque
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -59,6 +59,10 @@ func (app *application) createQueryFavorite(w http.ResponseWriter, r *http.Reque
 }
 
 func (app *application) updateQueryFavorite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "favorite_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
@@ -71,10 +75,6 @@ func (app *application) updateQueryFavorite(w http.ResponseWriter, r *http.Reque
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -90,13 +90,13 @@ func (app *application) updateQueryFavorite(w http.ResponseWriter, r *http.Reque
 }
 
 func (app *application) deleteQueryFavorite(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "favorite_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 

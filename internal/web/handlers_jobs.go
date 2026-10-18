@@ -1,21 +1,14 @@
 package web
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/response"
 )
 
 func (app *application) jobError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *jobs.ValidationError
-	if errors.As(err, &validation) {
-		app.failedValidation(w, r, fieldErrors(validation.Fields))
-		return
-	}
 	app.serviceError(w, r, err)
 }
 

@@ -137,7 +137,7 @@ In a split deployment (`api` and `jobs` processes), `session_revoke` retry jobs 
 
 `services.Build(services.Deps)` returns `(*Services, *Infra, error)`:
 
-- `Services` is the bundle handed to `internal/web`: the authorization services (`Settings`, `Identity`, `Catalog`, `Orgs`, `RBAC`, `Query`, `Files`, `Exports`, `Jobs`, `KeyRotation`) and three narrow ports: `settings.Sender` (send mail only), `identity.Authentication` (builds the session authenticator and instance-admin lookup without exposing the auth store), and `catalog.ConnectErrorRedactor` (removes resolved secrets from connect failures).
+- `Services` is the bundle handed to `internal/web`: the authorization services (`Settings`, `Identity`, `Catalog`, `Orgs`, `RBAC`, `Query`, `Files`, `Exports`, `Jobs`, `KeyRotation`) and three narrow ports: `settings.Sender` (send mail only), `identity.Authentication` (builds the session authenticator and instance-admin lookup without exposing the auth store), and `catalog.ConnectErrorRedactor` (authorizes the principal against the connection, then removes its resolved secrets from connect failures).
 - `Infra` holds everything else: `Requirer`, `Policy`, `Runtime`, `Navigator`, `JobStore`, `Invalidator`, the live mailer, plus `JobRegistry`, `FileReapSchedule`, and `SettingsAppliers`. Only `internal/app` holds it; web never references it. `web.Dependencies` carries opaque `settings.Applier` closures instead.
 
 `internal/architecture/bundle_test.go` pins this shape (see Testing).
@@ -150,7 +150,7 @@ Important concepts:
 
 - `profile` (`server` or `desktop`) selects a `profile.Profile` implementation. The profile supplies config defaults, validation, the setup plan, the invitation policy, and the sign-in strategy. Shared code reads these capabilities and never branches on the profile name.
 - The desktop profile requires SQLite, derives the default DB path from `desktop.app_dir`, disables invitations, and disables password sign-in.
-- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/platform/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check.
+- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/platform/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check. The same resolution supplies `remote_ip` in request and access logs and the client IP recorded on auth sessions and audit events.
 - Session revocation can be enabled/disabled for deployments that do not need account session management overhead.
 - File storage currently supports local filesystem storage. Config names are designed around active backend plus future backend registry.
 - Target SQLite connections are explicitly gated through database-backed instance settings; REST clients cannot rely on the frontend driver list as the security control.
@@ -180,7 +180,7 @@ HTTP request
   -> requireAccount
   -> orgScope (org slug -> org id; the org membership gate)
   -> workspacePath / environmentPath / connectionPath as needed (integer id parsing only)
-  -> handler (decode input, call service)
+  -> handler (take the principal, decode input, call service)
   -> service method (authorizes the access.Principal, then validates and acts)
   -> response.JSON / centralized API error helpers
 ```
@@ -188,6 +188,8 @@ HTTP request
 `internal/web` is transport only. Route middleware does authentication, `orgScope` org entry, and path id parsing into the request's `pathIDs`; a malformed or non-positive path id is 404. No middleware reads a store or checks a permission. Every service method authorizes its `access.Principal` before validation, storage, or runtime work, so the service is the only authorization boundary. The service graph is built once by `services.Build(services.Deps)` in `internal/services`; web receives only the `Services` bundle (see Services And Infrastructure).
 
 `internal/web` never imports `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
+
+Every authenticated handler takes the request principal before it reads the body, query, or headers; a request that reaches a handler without one gets 401 `authentication_required`. The handlers that take no principal are the unauthenticated endpoints: register, login, refresh, logout, edition capabilities, setup, setup status, and invitation lookup and acceptance.
 
 Handlers decode and validate the request shape before calling the service. A malformed body, query, or path id therefore yields 400, 422, or 404 for any caller whose request reached the handler, including callers the service would deny. Organization membership is still checked first by `orgScope`, so non-members learn nothing across organizations.
 
@@ -228,6 +230,10 @@ Common HTTP semantics:
 - `409`: state conflict.
 - `422`: validation failure.
 - `500`: unexpected server error.
+
+Each service has a domain mapper in `internal/web` for its own sentinels. Every mapper falls through to the shared `serviceError`, which alone maps `access.ErrNotFound` to 404 `not_found`, `access.ErrForbidden` to 403 `not_permitted`, and each service's `ValidationError` to 422 `validation_failed` with its field errors; anything else is 500. Mappers for runtime-backed operations (query execution, schema edits, exports) apply the same shared cases and treat the remainder as an execution failure.
+
+Execution failures for a session that is gone return 410 with a message that names the cause: `Session has expired or does not exist.` for an unknown or expired session, and `The transaction is no longer available because its session ended. Reconnect and run it again.` when an open transaction was lost with its session.
 
 ### Lists
 
@@ -271,7 +277,7 @@ Implemented auth flow:
 - First-run setup creates the initial account and instance admin.
 - On the server profile, setup also requires creation of the first organization.
 - On the desktop profile, setup takes no input. It seeds a local account and a local organization and grants the account owner-level access through normal RBAC. It returns an access token and sets no refresh cookie.
-- `GET /api/setup/status` returns capabilities (`setup_requires_input`, `invitations_enabled`), not the profile name.
+- `GET /api/setup/status` returns `configured`, the capabilities `setup_requires_input` and `invitations_enabled`, and `profile` (`server` or `desktop`). Clients branch on the capabilities; `profile` is informational.
 - Login runs the profile's `identity.SignInStrategy`: the method verifies the primary credential (`Begin`), the factor policy and sign-in policy can deny, and `Complete` returns the credential info recorded on the auth session. The desktop strategy is disabled and login returns 404.
 - Password sign-in returns the same `invalid_credentials` reason for an unknown email, a missing password hash, an inactive account, and a wrong password. It compares against a dummy hash when no account hash exists so timing does not reveal account existence.
 - Login creates a refresh token, JWT access token, and auth session. Each auth session stores `auth_method` and `assurance` (for example `password`/`aal1`, or `local` for desktop setup).
@@ -745,7 +751,7 @@ Rules every implementation follows:
 
 - Every operation takes a `Scope`, which is never empty. Sessions and cursors owned by another scope and ids that do not exist are indistinguishable to the caller.
 - Operations are keyed by opaque session and cursor ids. Request contexts bound only the single operation, never the lifetime of a session or cursor.
-- Failures map to stable codes: `session_not_found`, `session_lost`, `cursor_lost`, `transaction_lost`, `execution_outcome_unknown`, and `limit_exceeded`. A statement is never retried automatically, because the outcome of a statement that was in flight when the session was lost is unknown.
+- Failures map to stable codes: `session_not_found`, `cursor_lost`, `transaction_lost`, `execution_outcome_unknown`, and `limit_exceeded`. A statement is never retried automatically, because the outcome of a statement that was in flight when the session was lost is unknown.
 - Credentials arrive through the `credentials.Provider` seam, which resolves a connection's driver, DSN, TLS settings, and SSH tunnel settings from its structured storage (see Connection Credentials). Background exports go through the same path, so they honor the connection's stored TLS and SSH settings.
 
 Schema access has two modes over the same inspector. `schema.Navigator` is the
@@ -865,6 +871,8 @@ A successful reveal emits the `connection.secret_revealed` audit event with the 
 
 ### Routes
 
+Connection test returns 200 `{ok, latency_ms, ...}` for a successful test and for a failure at the `connect` stage. A failure while starting the SSH tunnel (`ssh_tunnel` stage) or initializing the driver (`driver_init` stage, including an unregistered driver) returns 422 in the standard envelope with code `connection_test_failed` and the redacted failure as `message`.
+
 Connection create, update, and test accept `params`, `tls_config`, `ssh_config`, and a `secrets` map. In `secrets`, a non-empty string sets the value, `null` clears it, and an omitted name is unchanged. An actor who passes the same organization-policy and `conn:reveal_secret` checks used by the reveal endpoint can keep saved secrets across connection edits; Update preserves those values without opening them. When Test with `connection_id` reuses a saved secret against a changed target for such an actor, it emits one successful `connection.secret_revealed` audit event per reused secret with `via: test` before using the value, and an audit failure fails the test operation. Reuse against the unchanged stored target is not audited.
 
 For actors who cannot reveal, any canonical target change requires re-entry or an explicit `null` clear for every omitted stored secret that exists. The target comprises all network parameters identified by the driver connection spec, TLS mode, TLS server name, CA PEM, TLS client certificate, port-relevant parameters, and every SSH setting: enabled, host, port, user, authentication method, known-hosts entry, fingerprint, and insecure host-key verification. Pure metadata edits and non-network parameter changes such as the database name do not trigger re-entry. Stored and submitted targets are normalized before comparison, including empty TLS mode as `disable`, SSH port `0` as `22`, and empty SSH authentication method as `password`, so unchanged legacy rows do not appear changed. Reference-sourced secrets remain immutable, and updates cannot repoint a target while leaving one in place. Connection routes expose secret operations through the reveal endpoint rather than per-document DSN, TLS, or SSH routes. Organization settings use `allow_connection_secret_reveal` to control stored-secret reveal; desktop's always-allow reveal policy therefore never prompts for re-entry on edits.
@@ -937,6 +945,7 @@ Implemented:
 - Browser/tree API.
 - Content save/read APIs with ETag support.
 - Retention reaper for stale content.
+- Content revisions follow the workspace's effective settings (whether file revisions are enabled and how many to keep). `files.Service` resolves them through its `RevisionSource` dependency, which `internal/services` adapts from `settings.Service.EffectiveForWorkspace`, when a write creates a content version (content save and duplicate). Without a source the service uses its configured policy.
 - File encryption key rotation foundation.
 
 Background jobs:
@@ -1247,6 +1256,10 @@ Authorization moved from route middleware into services. Valid requests behave a
 - `RevokeSession` requires workspace membership first, matching `ListWorkspaceSessions`.
 - Job list and job events no longer validate `sort`/`order` (unknown values return 200), and events ignore a malformed page.
 - `setTransactionMode` returns 410 for a foreign or unknown session and 422 for an invalid mode on the caller's own session; malformed JSON is 400.
+- Connection test failures at the `ssh_tunnel` and `driver_init` stages return 422 `connection_test_failed` in the standard envelope instead of a `{ok: false}` body.
+- A handler reached without a request principal returns 401 `authentication_required` instead of 403.
+- A lost transaction returns 410 with its own message instead of the expired-session message, and the `session_lost` failure code no longer exists.
+- `GET /api/setup/status` includes `profile`.
 - Workspace resolution requires `owner_type = "org"`.
 - New audit events: `org.created`, `org.updated`, `org.deleted`, `org.member_removed`, `org.member_role_changed`, `invitation.created`, `invitation.accepted`, `workspace.created`, `workspace.deleted`, `role.created`, `role.updated`, `role.deleted`, `policy.granted`, `policy.revoked`, `instance_admin.added`, `instance_admin.removed`, and `instance_account.created`.
 

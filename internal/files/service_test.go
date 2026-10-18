@@ -920,3 +920,54 @@ func TestDeleteRemovesMetadataTreeAndStoredContent(t *testing.T) {
 		t.Fatalf("stored content get error = %v, want %v", err, os.ErrNotExist)
 	}
 }
+
+type fixedRevisions struct {
+	revisions Revisions
+	got       []access.Workspace
+}
+
+func (r *fixedRevisions) WorkspaceRevisions(_ context.Context, ws access.Workspace) (Revisions, error) {
+	r.got = append(r.got, ws)
+	return r.revisions, nil
+}
+
+func TestContentWritesFollowTheWorkspaceRevisionSource(t *testing.T) {
+	f := newServiceFixture(t, Config{StorageMode: StorageModeObject, RevisionPolicy: RevisionPolicyDisabled})
+	source := &fixedRevisions{revisions: Revisions{Policy: RevisionPolicyVersioned, KeepLatest: 5}}
+	f.service = NewService(Deps{
+		DB:        f.db,
+		Stores:    singleStoreResolver{backendID: database.DefaultFileStorageBackendID, store: f.store},
+		Requirer:  f.requirer,
+		Revisions: source,
+	}, Config{StorageMode: StorageModeObject, RevisionPolicy: RevisionPolicyDisabled}, &sync.Map{})
+	principal, scope := f.as(f.member), f.privateTree()
+
+	file, err := f.service.Create(f.ctx, principal, scope, CreateInput{Name: "scratch.sql", MediaType: "text/plain", FileKind: "query"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.got) != 0 {
+		t.Fatalf("create consulted the revision source %d times", len(source.got))
+	}
+	saved, err := f.service.WriteContent(f.ctx, principal, scope, file.ID, "", strings.NewReader("select 1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Version != 1 || !strings.HasSuffix(saved.StorageKey, "/versions/1") {
+		t.Fatalf("version/key = %d/%q, want the workspace policy's versions/1", saved.Version, saved.StorageKey)
+	}
+	if len(source.got) != 1 || source.got[0].ID != f.ws.ID {
+		t.Fatalf("revision source calls = %+v, want one for workspace %d", source.got, f.ws.ID)
+	}
+
+	duplicate, err := f.service.Duplicate(f.ctx, principal, scope, file.ID, DuplicateInput{Name: "copy.sql"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(source.got) != 2 {
+		t.Fatalf("duplicate did not consult the revision source: %+v", source.got)
+	}
+	if duplicate.ID == file.ID {
+		t.Fatal("duplicate returned the source file")
+	}
+}

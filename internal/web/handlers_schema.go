@@ -60,14 +60,14 @@ func schemaMode(persistent bool) string {
 // schemaError maps schema read failures. Anything unclassified is internal.
 func (app *application) schemaError(w http.ResponseWriter, r *http.Request, err error) {
 	if !app.schemaDomainError(w, r, err) {
-		app.serverError(w, r, err)
+		app.serviceError(w, r, err)
 	}
 }
 
 // schemaRuntimeError maps failures from schema edits, where anything
 // unclassified came from the execution runtime.
 func (app *application) schemaRuntimeError(w http.ResponseWriter, r *http.Request, err error) {
-	if !app.schemaDomainError(w, r, err) {
+	if !app.schemaDomainError(w, r, err) && !app.sharedServiceError(w, r, err) {
 		app.executionError(w, r, err)
 	}
 }
@@ -81,7 +81,7 @@ func (app *application) schemaDomainError(w http.ResponseWriter, r *http.Request
 	switch {
 	case errors.Is(err, queryapp.ErrSchemaSessionExpired):
 		app.logWarn(r, "schema session unavailable", connID)
-		app.errorMessage(w, r, http.StatusGone, "Session has expired or does not exist.", nil)
+		app.errorMessage(w, r, http.StatusGone, sessionGoneMessage, nil)
 	case errors.Is(err, queryapp.ErrSchemaSessionRequired):
 		app.logWarn(r, "schema session missing", connID)
 		app.apiError(w, r, http.StatusConflict, "session_required", "Connect to this database to load schema objects.", response.APIError{}, nil)
@@ -114,11 +114,10 @@ func (app *application) schemaDomainError(w http.ResponseWriter, r *http.Request
 		app.errorMessage(w, r, http.StatusNotFound, "Schema object was not found.", nil)
 	case errors.As(err, &edit):
 		app.apiError(w, r, http.StatusUnprocessableEntity, edit.Code, edit.Error(), response.APIError{}, nil)
-	case errors.As(err, &read) && errors.As(err, &failure) &&
-		(failure.Code == execution.FailureSessionNotFound || failure.Code == execution.FailureSessionLost):
+	case errors.As(err, &read) && errors.As(err, &failure) && failure.Code == execution.FailureSessionNotFound:
 		app.executionError(w, r, err)
 	case errors.As(err, &read):
-		app.logWarn(r, "schema navigator load failed", connID, slog.Any("error", err))
+		app.logWarn(r, "schema navigator load failed", connID, slog.String("error_kind", executionErrorKind(err)))
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Schema metadata could not be loaded from the database.", nil)
 	default:
 		return app.queryDomainError(w, r, err)

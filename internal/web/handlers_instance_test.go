@@ -15,6 +15,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/audit"
+	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
@@ -339,11 +340,10 @@ func TestSetupStatus_ReturnsStableShape(t *testing.T) {
 
 	res := send(t, newTestRequest(t, http.MethodGet, "/api/setup/status", nil), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
-	assertBodyContainsJSONKeys(t, res.BodyBytes, "configured", "setup_requires_input", "invitations_enabled")
+	assertBodyContainsJSONKeys(t, res.BodyBytes, "configured", "setup_requires_input", "invitations_enabled", "profile")
 	assert.Equal(t, res.BodyFields["setup_requires_input"].(bool), true)
 	assert.Equal(t, res.BodyFields["invitations_enabled"].(bool), true)
-	_, hasProfile := res.BodyFields["profile"]
-	assert.Equal(t, hasProfile, false)
+	assert.Equal(t, res.BodyFields["profile"].(string), config.ProfileServer)
 }
 
 func TestSetupBlockedAfterFirstAdmin(t *testing.T) {
@@ -1033,6 +1033,16 @@ func TestSetupStatusReportsCapabilities(t *testing.T) {
 	assert.Equal(t, res.BodyFields["configured"].(bool), false)
 	assert.Equal(t, res.BodyFields["setup_requires_input"].(bool), false)
 	assert.Equal(t, res.BodyFields["invitations_enabled"].(bool), false)
+}
+
+func TestSetupStatusReportsConfiguredProfile(t *testing.T) {
+	t.Parallel()
+	app := newTestAppWith(t, testAppOptions{setup: identity.LocalSetup})
+	app.config.Profile = config.ProfileDesktop
+
+	res := send(t, newTestRequest(t, http.MethodGet, "/api/setup/status", nil), app.routes())
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	assert.Equal(t, res.BodyFields["profile"].(string), config.ProfileDesktop)
 }
 
 func TestSetupStoresResolvedClientIPOnAuthSession(t *testing.T) {

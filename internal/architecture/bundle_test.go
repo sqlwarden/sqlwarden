@@ -20,7 +20,7 @@ import (
 var webBundlePorts = map[string]string{
 	"settings.Sender":              "sends notification email; it cannot replace the live mailer or read SMTP settings",
 	"identity.Authentication":      "builds the bearer session authenticator and instance admin lookup for the request chain without exposing the auth store",
-	"catalog.ConnectErrorRedactor": "removes resolved connection secrets from a connect failure message without returning the secrets",
+	"catalog.ConnectErrorRedactor": "authorizes the principal against the connection, then removes resolved connection secrets from a connect failure message without returning the secrets",
 }
 
 // webDependencyFields are the exported fields of web.Dependencies and their

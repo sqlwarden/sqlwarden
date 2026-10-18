@@ -39,7 +39,7 @@ func TestDesktopProfileEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(status.Body.Bytes(), &s); err != nil {
 		t.Fatalf("status body = %s", status.Body)
 	}
-	if s["setup_requires_input"] != false || s["invitations_enabled"] != false {
+	if s["setup_requires_input"] != false || s["invitations_enabled"] != false || s["profile"] != config.ProfileDesktop {
 		t.Fatalf("status = %v", s)
 	}
 

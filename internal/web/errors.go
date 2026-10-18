@@ -29,6 +29,7 @@ const (
 	apiErrorResourceInUse              = "resource_in_use"
 	apiErrorInternalServer             = "internal_server_error"
 	apiErrorSettingsUnavailable        = "settings_unavailable"
+	apiErrorConnectionTestFailed       = "connection_test_failed"
 )
 
 func (app *application) reportServerError(r *http.Request, err error) {
@@ -40,7 +41,7 @@ func (app *application) reportServerError(r *http.Request, err error) {
 	)
 
 	app.logger.ErrorContext(r.Context(), message,
-		slog.Group("request", attrsToAny(requestAttrs(r))...),
+		slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 		slog.Group("resource", attrsToAny(resourceAttrs(r))...),
 		"trace", trace,
 	)
@@ -67,7 +68,7 @@ func (app *application) reportServerError(r *http.Request, err error) {
 		if err != nil {
 			trace = string(debug.Stack())
 			app.logger.ErrorContext(r.Context(), err.Error(),
-				slog.Group("request", attrsToAny(requestAttrs(r))...),
+				slog.Group("request", attrsToAny(app.requestAttrs(r))...),
 				slog.Group("resource", attrsToAny(resourceAttrs(r))...),
 				"trace", trace,
 			)

@@ -17,10 +17,7 @@ import (
 
 // rbacError translates rbac service failures to the standard error envelope.
 func (app *application) rbacError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *rbac.ValidationError
 	switch {
-	case errors.As(err, &validation):
-		app.failedValidation(w, r, fieldErrors(validation.Fields))
 	case errors.Is(err, rbac.ErrLastOwner):
 		v := validator.Validator{}
 		v.AddError("Cannot revoke the last owner policy of an organization.")
@@ -37,6 +34,10 @@ func (app *application) rbacError(w http.ResponseWriter, r *http.Request, err er
 }
 
 func (app *application) listRoles(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"name":       "name",
 		"created_at": "created_at",
@@ -49,10 +50,6 @@ func (app *application) listRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -76,6 +73,10 @@ func (app *application) listRoles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name        string   `json:"name"`
 		Description string   `json:"description"`
@@ -85,10 +86,6 @@ func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -110,13 +107,13 @@ func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) getRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	roleID, err := strconv.ParseInt(chi.URLParam(r, "role_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	role, err := app.services.RBAC.GetRole(r.Context(), principal, contextGetPathIDs(r).OrgID, roleID)
@@ -130,6 +127,10 @@ func (app *application) getRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		Name        string   `json:"name"`
 		Description string   `json:"description"`
@@ -146,10 +147,6 @@ func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -173,13 +170,13 @@ func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) deleteRole(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	roleID, err := strconv.ParseInt(chi.URLParam(r, "role_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	if err := app.services.RBAC.DeleteRole(r.Context(), principal, contextGetPathIDs(r).OrgID, roleID); err != nil {
@@ -202,6 +199,10 @@ func (app *application) roleInUse(w http.ResponseWriter, r *http.Request, err er
 }
 
 func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"created_at":   "created_at",
 		"subject_name": "subject_name",
@@ -222,10 +223,6 @@ func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) 
 	}
 	if len(errs) != 0 {
 		app.failedValidation(w, r, fieldErrors(errs))
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 
@@ -249,13 +246,13 @@ func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) 
 }
 
 func (app *application) getOrgPolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	bindingID, err := strconv.ParseInt(chi.URLParam(r, "binding_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	item, err := app.services.RBAC.GetPolicy(r.Context(), principal, contextGetPathIDs(r).OrgID, bindingID)
@@ -269,6 +266,10 @@ func (app *application) getOrgPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) grantOrgPolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input struct {
 		RoleID      int64  `json:"role_id"`
 		SubjectType string `json:"subject_type"`
@@ -276,10 +277,6 @@ func (app *application) grantOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	ids := contextGetPathIDs(r)
@@ -302,13 +299,13 @@ func (app *application) grantOrgPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) revokeOrgPolicy(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	bindingID, err := strconv.ParseInt(chi.URLParam(r, "binding_id"), 10, 64)
 	if err != nil {
 		app.notFound(w, r)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 

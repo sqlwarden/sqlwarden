@@ -12,6 +12,8 @@ import (
 	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/files"
+	"github.com/sqlwarden/internal/settings"
 )
 
 type workspaceRevoker struct {
@@ -190,7 +192,7 @@ func TestCatalogWorkspaceMembershipRequiresOrgMemberAndRevokesOnRemoval(t *testi
 	assert.Equal(t, sessionRevokeJobs(t, deps), 0)
 }
 
-func TestFilesForPrincipalDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
+func TestFilesDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
 	deps := newTestDeps(t)
 	svc, _, err := Build(deps)
 	if err != nil {
@@ -212,11 +214,51 @@ func TestFilesForPrincipalDeniesOutsidersAndForeignWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = svc.FilesForPrincipal(ctx, accountPrincipal(outsider.ID), org.ID, ws.ID)
+	scope := files.Scope{OrgID: org.ID, WorkspaceID: ws.ID, Visibility: files.VisibilityShared}
+	_, err = svc.Files.List(ctx, accountPrincipal(outsider.ID), scope, nil)
 	assert.ErrorIs(t, err, access.ErrNotFound)
 
-	_, err = svc.FilesForPrincipal(ctx, accountPrincipal(owner.ID), org.ID, foreign.ID)
+	scope.WorkspaceID = foreign.ID
+	_, err = svc.Files.List(ctx, accountPrincipal(owner.ID), scope, nil)
 	assert.ErrorIs(t, err, access.ErrNotFound)
+}
+
+func TestFileRevisionsFollowWorkspaceEffectiveSettings(t *testing.T) {
+	deps := newTestDeps(t)
+	ctx := context.Background()
+	if err := settings.InitializeInstanceBaseURL(ctx, deps.DB, "https://sqlwarden.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	svc, _, err := Build(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, owner := seedOwnedOrg(t, svc, deps, "files-revisions")
+	ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), org.ID, catalog.CreateWorkspaceInput{Name: "Revisions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accessWS := access.Workspace{ID: ws.ID, OrgID: ws.OrgID, OwnerType: ws.OwnerType, OwnerID: ws.OwnerID, Name: ws.Name}
+
+	revisions := fileRevisions{settings: svc.Settings}
+	got, err := revisions.WorkspaceRevisions(ctx, accessWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, got.Policy, files.RevisionPolicyVersioned)
+	assert.Equal(t, got.KeepLatest, database.DefaultFileRevisionsKeepLatest)
+
+	disabled := false
+	if _, err := svc.Settings.UpdateOrg(ctx, accountPrincipal(owner.ID), org.ID, settings.UpdateOrgInput{
+		FileRevisionsEnabled: settings.Patch[bool]{Set: true, Value: &disabled},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = revisions.WorkspaceRevisions(ctx, accessWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, got.Policy, files.RevisionPolicyDisabled)
 }
 
 func TestCatalogWorkspaceMemberRemovalQueuesRetryWhenRevocationFails(t *testing.T) {

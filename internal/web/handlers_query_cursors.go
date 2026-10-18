@@ -44,13 +44,13 @@ func queryLimits(effective settings.Effective) execution.Limits {
 }
 
 func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input queryCursorRequest
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
-		return
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
 		return
 	}
 	sessionID := requestSessionID(r)
@@ -72,7 +72,7 @@ func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request)
 		if errors.As(err, &runtimeErr) && !isRequestCanceled(r, err) {
 			app.logWarn(r, "query cursor start failed",
 				slog.String("session_id", string(sessionID)),
-				slog.String("error", err.Error()),
+				slog.String("error_kind", executionErrorKind(err)),
 			)
 		}
 		app.queryRuntimeError(w, r, err)
@@ -89,16 +89,16 @@ func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request)
 }
 
 func (app *application) fetchQueryCursor(w http.ResponseWriter, r *http.Request) {
+	principal, ok := app.requestPrincipal(w, r)
+	if !ok {
+		return
+	}
 	var input queryCursorFetchRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := request.DecodeJSON(w, r, &input); err != nil {
 			app.badRequest(w, r, err)
 			return
 		}
-	}
-	principal, ok := app.requestPrincipal(w, r)
-	if !ok {
-		return
 	}
 	cursorID := execution.CursorID(strings.TrimSpace(chi.URLParam(r, "query_cursor_id")))
 	page, err := app.queryService().FetchCursor(r.Context(), principal, connectionRef(r), queryapp.FetchInput{
@@ -112,7 +112,7 @@ func (app *application) fetchQueryCursor(w http.ResponseWriter, r *http.Request)
 		if errors.As(err, &runtimeErr) && !errors.As(err, &failure) && !isRequestCanceled(r, err) {
 			app.logWarn(r, "query cursor fetch failed",
 				slog.String("query_cursor_id", string(cursorID)),
-				slog.String("error", err.Error()),
+				slog.String("error_kind", executionErrorKind(err)),
 			)
 		}
 		app.queryRuntimeError(w, r, err)

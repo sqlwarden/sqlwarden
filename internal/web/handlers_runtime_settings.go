@@ -1,7 +1,6 @@
 package web
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/sqlwarden/internal/request"
@@ -12,11 +11,6 @@ import (
 // settingsError maps settings service failures to the standard error
 // envelope.
 func (app *application) settingsError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *settings.ValidationError
-	if errors.As(err, &validation) {
-		app.failedValidation(w, r, validation.Validator)
-		return
-	}
 	app.serviceError(w, r, err)
 }
 

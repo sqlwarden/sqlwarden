@@ -232,24 +232,43 @@ func RedactConnectionError(text string, creds credentials.Credentials) string {
 
 // ConnectErrorRedactor removes a connection's resolved secret values from a
 // connect failure message. Callers report driver errors without ever holding
-// the secrets themselves.
+// the secrets themselves. The principal must be able to connect to the
+// connection; otherwise the redactor would let any caller test guessed
+// secrets against a connection it cannot reach.
 type ConnectErrorRedactor interface {
-	RedactConnectError(ctx context.Context, orgID, workspaceID, connectionID int64, message string) (string, error)
+	RedactConnectError(ctx context.Context, p access.Principal, ref ConnRef, message string) (string, error)
 }
 
-// NewConnectErrorRedactor returns the redactor that resolves secrets through
-// resolver.
-func NewConnectErrorRedactor(resolver credentials.Resolver) ConnectErrorRedactor {
-	return connectErrorRedactor{resolver: resolver}
+// ConnectionAuthorizer resolves a routed connection and authorizes the
+// principal against it. *access.Requirer implements it.
+type ConnectionAuthorizer interface {
+	Connection(ctx context.Context, p access.Principal, ref access.ConnRef, anyOf ...string) (access.Connection, access.Workspace, error)
 }
 
-type connectErrorRedactor struct{ resolver credentials.Resolver }
+// connectErrorPermissions are the permissions that open a session, matching
+// the query service's connect gate.
+var connectErrorPermissions = []string{access.PermConnExecute, access.PermConnDQL, access.PermConnDML, access.PermConnDDL}
 
-func (r connectErrorRedactor) RedactConnectError(ctx context.Context, orgID, workspaceID, connectionID int64, message string) (string, error) {
+// NewConnectErrorRedactor returns the redactor that authorizes through
+// authorizer and resolves secrets through resolver.
+func NewConnectErrorRedactor(resolver credentials.Resolver, authorizer ConnectionAuthorizer) ConnectErrorRedactor {
+	return connectErrorRedactor{resolver: resolver, authorizer: authorizer}
+}
+
+type connectErrorRedactor struct {
+	resolver   credentials.Resolver
+	authorizer ConnectionAuthorizer
+}
+
+func (r connectErrorRedactor) RedactConnectError(ctx context.Context, p access.Principal, ref ConnRef, message string) (string, error) {
+	conn, _, err := r.authorizer.Connection(ctx, p, ref, connectErrorPermissions...)
+	if err != nil {
+		return "", err
+	}
 	resolved, err := r.resolver.Resolve(ctx, credentials.ConnectionRef{
-		OrgID:        strconv.FormatInt(orgID, 10),
-		WorkspaceID:  strconv.FormatInt(workspaceID, 10),
-		ConnectionID: strconv.FormatInt(connectionID, 10),
+		OrgID:        strconv.FormatInt(ref.OrgID, 10),
+		WorkspaceID:  strconv.FormatInt(conn.WorkspaceID, 10),
+		ConnectionID: strconv.FormatInt(conn.ID, 10),
 	})
 	if err != nil {
 		return "", err
@@ -441,7 +460,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	if err != nil {
 		return abandon(err)
 	}
-	s.deps.Logger.Info("connection created", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver)
+	s.deps.Logger.Info("connection created", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "access_mode", conn.AccessMode)
 	return view, nil
 }
 
@@ -644,7 +663,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, ref ConnRef, i
 			return status, err
 		}
 	}
-	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged, "session_revocation_pending", status.Pending)
+	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
 	return status, nil
 }
 
@@ -680,7 +699,7 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (
 	if s.deps.Schema != nil {
 		s.deps.Schema.PurgeConnection(conn.ID)
 	}
-	s.deps.Logger.Info("connection deleted", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "session_revocation_pending", status.Pending)
+	s.deps.Logger.Info("connection deleted", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
 	return status, nil
 }
 
@@ -791,7 +810,6 @@ func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (T
 		}
 		return result, nil
 	}
-	s.deps.Logger.Info("connection test completed", "driver", in.Driver, "latency_ms", result.LatencyMS, "ok", true)
 	return result, nil
 }
 
