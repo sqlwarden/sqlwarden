@@ -48,7 +48,7 @@ func (s *fakeStore) GetConnection(_ context.Context, id int64) (database.Connect
 	value, ok := s.connections[id]
 	return value, ok, nil
 }
-func (s *fakeStore) InsertConnectionWithScope(_ context.Context, workspaceID int64, envID *int64, name, driver, _ string, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error) {
+func (s *fakeStore) InsertConnectionWithScope(_ context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error) {
 	s.nextID++
 	environmentID := int64(20)
 	if envID != nil {

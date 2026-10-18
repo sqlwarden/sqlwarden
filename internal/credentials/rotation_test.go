@@ -37,6 +37,9 @@ type fakeRotationStore struct {
 	rows      map[int64]*fakeLegacyRow
 	secrets   map[int64]map[string]fakeSecret
 	skipSplit bool
+	// beforeReencrypt runs between the rotator reading a connection's
+	// secrets and writing them back, to model a concurrent writer.
+	beforeReencrypt func(connectionID int64)
 }
 
 func newFakeRotationStore() *fakeRotationStore {
@@ -135,14 +138,22 @@ func (s *fakeRotationStore) ListConnectionSecretValues(_ context.Context, id int
 	return sources, ciphertexts, nil
 }
 
-func (s *fakeRotationStore) ReencryptConnectionSecrets(_ context.Context, id int64, names, ciphertexts, keyIDs []string) error {
+func (s *fakeRotationStore) ReencryptConnectionSecrets(_ context.Context, id int64, names, expected, ciphertexts, keyIDs []string) (int, error) {
+	if s.beforeReencrypt != nil {
+		s.beforeReencrypt(id)
+	}
+	updated := 0
 	for i, name := range names {
-		secret := s.secrets[id][name]
+		secret, ok := s.secrets[id][name]
+		if !ok || secret.source != "stored" || secret.ciphertext != expected[i] {
+			continue
+		}
 		secret.ciphertext = ciphertexts[i]
 		secret.keyID = keyIDs[i]
 		s.secrets[id][name] = secret
+		updated++
 	}
-	return nil
+	return updated, nil
 }
 
 func mustKeyring(t *testing.T, primary string, previous ...string) *encrypt.Keyring {
@@ -306,6 +317,62 @@ func TestRotatorLiftsDSNTLSModeWhenNoTLSDocument(t *testing.T) {
 	}
 }
 
+func TestRotatorSplitsPostgresLegacyDSNForms(t *testing.T) {
+	cases := []struct {
+		name, dsn, wantMode string
+	}{
+		{"uri_disable", "postgresql://app:pw@db.example.com/app?sslmode=disable", "disable"},
+		{"uri_allow", "postgresql://app:pw@db.example.com/app?sslmode=allow", "prefer"},
+		{"uri_prefer", "postgresql://app:pw@db.example.com/app?sslmode=prefer", "prefer"},
+		{"uri_require", "postgresql://app:pw@db.example.com/app?sslmode=require", "require"},
+		{"uri_verify_ca", "postgresql://app:pw@db.example.com/app?sslmode=verify-ca", "verify-ca"},
+		{"uri_verify_full", "postgresql://app:pw@db.example.com/app?sslmode=verify-full", "verify-full"},
+		{"uri_no_sslmode", "postgresql://app:pw@db.example.com/app", ""},
+		{"keyword_prefer", "host=db.example.com user=app password='pw' dbname=app sslmode=prefer", "prefer"},
+		{"keyword_no_sslmode", "host=db.example.com user=app password=pw dbname=app", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kr := mustKeyring(t, "k")
+			store := newFakeRotationStore()
+			store.rows[1] = &fakeLegacyRow{driver: "postgres", dsn: seal(t, kr, tc.dsn)}
+			report, err := NewRotator(store, kr, engine.ConnectionSpecFor).Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Split != 1 {
+				t.Fatalf("report = %+v", report)
+			}
+			row := store.rows[1]
+			var params engine.Params
+			if err := json.Unmarshal(row.params, &params); err != nil {
+				t.Fatal(err)
+			}
+			want := engine.Params{"host": "db.example.com", "port": "5432", "database": "app", "username": "app"}
+			if fmt.Sprint(params) != fmt.Sprint(want) {
+				t.Errorf("params = %v, want %v", params, want)
+			}
+			if tc.wantMode == "" {
+				if len(row.tls) != 0 {
+					t.Errorf("tls_config = %s, want none so the driver default applies", row.tls)
+				}
+			} else {
+				var tls TLSDocument
+				if err := json.Unmarshal(row.tls, &tls); err != nil {
+					t.Fatalf("tls_config = %q: %v", row.tls, err)
+				}
+				if tls.Mode != tc.wantMode {
+					t.Errorf("mode = %q, want %q", tls.Mode, tc.wantMode)
+				}
+			}
+			plaintext, err := kr.Decrypt(store.secrets[1][string(SecretPassword)].ciphertext)
+			if err != nil || plaintext != "pw" {
+				t.Errorf("password = %q, %v", plaintext, err)
+			}
+		})
+	}
+}
+
 func TestRotatorIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	old := mustKeyring(t, "old-key")
@@ -391,6 +458,47 @@ type failingSplitStore struct {
 func (s *failingSplitStore) SplitLegacyConnection(ctx context.Context, id int64, d, l, h bool, p, t, sdoc json.RawMessage, n, c, k []string) (bool, error) {
 	s.splits++
 	return s.fakeRotationStore.SplitLegacyConnection(ctx, id, d, l, h, p, t, sdoc, n, c, k)
+}
+
+func TestRotatorSkipsSecretsChangedDuringRotation(t *testing.T) {
+	ctx := context.Background()
+	old := mustKeyring(t, "old-key")
+	active := mustKeyring(t, "active-key", "old-key")
+	store := newFakeRotationStore()
+	store.rows[1] = &fakeLegacyRow{structured: true}
+	replacement := seal(t, active, "replaced-by-user")
+	store.secrets[1] = map[string]fakeSecret{
+		"password":        {"stored", seal(t, old, "pw"), "old"},
+		"ssh_password":    {"stored", seal(t, old, "ssh-pw"), "old"},
+		"tls_client_key":  {"stored", seal(t, old, "key"), "old"},
+		"ssh_private_key": {"stored", seal(t, old, "pk"), "old"},
+	}
+	store.beforeReencrypt = func(id int64) {
+		delete(store.secrets[id], "ssh_password")
+		store.secrets[id]["tls_client_key"] = fakeSecret{"stored", replacement, active.PrimaryKeyID()}
+		store.secrets[id]["ssh_private_key"] = fakeSecret{"reference", "vault/path", ""}
+	}
+
+	report, err := NewRotator(store, active, engine.ConnectionSpecFor).Run(ctx)
+	if err != nil {
+		t.Fatalf("a concurrent clear must not fail rotation: %v", err)
+	}
+	if report.Reencrypted != 1 || report.Skipped != 3 {
+		t.Fatalf("report = %+v, want 1 re-encrypted and 3 skipped", report)
+	}
+	if _, present := store.secrets[1]["ssh_password"]; present {
+		t.Fatal("rotation resurrected a cleared secret")
+	}
+	if got := store.secrets[1]["tls_client_key"].ciphertext; got != replacement {
+		t.Fatal("rotation overwrote a secret replaced during the run")
+	}
+	if got := store.secrets[1]["ssh_private_key"]; got.source != "reference" || got.ciphertext != "vault/path" {
+		t.Fatalf("rotation overwrote a secret switched to a reference: %+v", got)
+	}
+	plaintext, err := active.Decrypt(store.secrets[1]["password"].ciphertext)
+	if err != nil || plaintext != "pw" || active.NeedsRotation(store.secrets[1]["password"].ciphertext) {
+		t.Fatalf("unchanged secret was not re-encrypted: %q, %v", plaintext, err)
+	}
 }
 
 func TestRotatorParseFailureStopsAndNamesConnection(t *testing.T) {

@@ -200,7 +200,7 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 func insertStructuredConnection(t *testing.T, app *application, workspaceID int64, environmentID *int64, name, driver string, params map[string]any) database.Connection {
 	t.Helper()
 
-	conn, err := testDB(app).InsertConnection(context.Background(), workspaceID, environmentID, name, driver, "", "open")
+	conn, err := testDB(app).InsertConnection(context.Background(), workspaceID, environmentID, name, driver, "open")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,7 @@ func seedEnvironment(t *testing.T, app *application, workspaceID int64, orgID in
 func seedConnection(t *testing.T, app *application, workspaceID int64, environmentID *int64, orgID int64, driver, name, accessMode string) database.Connection {
 	t.Helper()
 
-	conn, err := testDB(app).InsertConnection(context.Background(), workspaceID, environmentID, name, driver, "dsn", accessMode)
+	conn, err := testDB(app).InsertConnection(context.Background(), workspaceID, environmentID, name, driver, accessMode)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -107,3 +107,18 @@ func TestStartupRequiresMigrationWhenSchemaIsOutdated(t *testing.T) {
 		t.Fatalf("Build error = %v, want run migrate first", err)
 	}
 }
+
+func TestRotateKeysRequiresMigrationWhenSchemaIsOutdated(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.DB.Automigrate = false
+	_, err := buildOnce(t, cfg, CommandRotateKeys)
+	if !errors.Is(err, credentials.ErrSchemaOutdated) {
+		t.Fatalf("Build error = %v, want %v", err, credentials.ErrSchemaOutdated)
+	}
+	if !strings.Contains(err.Error(), "run migrate first") {
+		t.Fatalf("message = %q, want run migrate first", err.Error())
+	}
+	if openDatabases.Load() != 0 {
+		t.Fatalf("%d databases left open after the schema check failed", openDatabases.Load())
+	}
+}

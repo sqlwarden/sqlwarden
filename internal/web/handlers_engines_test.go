@@ -120,7 +120,7 @@ func TestListEnginesReportsTLSSpec(t *testing.T) {
 		byID[m["id"].(string)] = m
 	}
 
-	for _, id := range []string{"postgres", "mysql", "oracle"} {
+	for id, want := range map[string]int{"postgres": 5, "mysql": 4, "oracle": 4} {
 		eng := byID[id]
 		if eng == nil {
 			t.Fatalf("%s engine missing from %v", id, engines)
@@ -131,8 +131,8 @@ func TestListEnginesReportsTLSSpec(t *testing.T) {
 			t.Fatalf("expected %s connection_tls spec in %v", id, eng)
 		}
 		modes, ok := spec["modes"].([]any)
-		if !ok || len(modes) != 4 {
-			t.Fatalf("expected 4 TLS modes for %s, got %v", id, spec["modes"])
+		if !ok || len(modes) != want {
+			t.Fatalf("expected %d TLS modes for %s, got %v", want, id, spec["modes"])
 		}
 	}
 

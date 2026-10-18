@@ -15,7 +15,7 @@ func TestConnectionCRUD(t *testing.T) {
 	org, _ := db.InsertOrg(context.Background(), "conn-test-org", "Conn Test Org")
 	ws, _ := db.InsertWorkspace(context.Background(), &org.ID, "org", org.ID, "Main", "")
 
-	conn, err := db.InsertConnection(context.Background(), ws.ID, nil, "my-db", "postgres", "encrypted-dsn", "open")
+	conn, err := db.InsertConnection(context.Background(), ws.ID, nil, "my-db", "postgres", "open")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestConnectionCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	connInEnv, err := db.InsertConnection(context.Background(), ws.ID, &env.ID, "reporting-db", "postgres", "env-dsn", "open")
+	connInEnv, err := db.InsertConnection(context.Background(), ws.ID, &env.ID, "reporting-db", "postgres", "open")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +116,8 @@ func TestConnectionDefaultScopeRoundTrips(t *testing.T) {
 		metadata.ScopeSegment{Kind: "schema", Name: "reporting"},
 	)
 	conn, err := db.InsertConnectionWithScope(
-		ctx, ws.ID, nil, "analytics", "postgres", "encrypted", "open", initial, false, false,
-	)
+		ctx, ws.ID, nil, "analytics", "postgres", "open", initial, false, false)
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestConnectionShowAllDatabasesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "app"})
-	conn, err := db.InsertConnectionWithScope(ctx, ws.ID, nil, "c", "postgres", "dsn", "open", scope, false, true)
+	conn, err := db.InsertConnectionWithScope(ctx, ws.ID, nil, "c", "postgres", "open", scope, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +194,10 @@ func TestListConnections_SupportsSearchFilterSortAndPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := db.InsertConnection(context.Background(), ws.ID, &envA.ID, "Primary DB", "postgres", "dsn-a", "open"); err != nil {
+	if _, err := db.InsertConnection(context.Background(), ws.ID, &envA.ID, "Primary DB", "postgres", "open"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.InsertConnection(context.Background(), ws.ID, &envB.ID, "Replica DB", "mysql", "dsn-b", "restricted"); err != nil {
+	if _, err := db.InsertConnection(context.Background(), ws.ID, &envB.ID, "Replica DB", "mysql", "restricted"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -244,7 +244,7 @@ func TestInsertConnectionWithExecutor_RollsBackConnectionAndHierarchy(t *testing
 			var conn Connection
 			err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 				var err error
-				conn, err = db.InsertConnectionWithExecutor(ctx, tx, ws.ID, nil, "Rolled Back", "postgres", "dsn", "open")
+				conn, err = db.InsertConnectionWithExecutor(ctx, tx, ws.ID, nil, "Rolled Back", "postgres", "open")
 				if err != nil {
 					return err
 				}
@@ -279,7 +279,7 @@ func TestDeleteConnection_RemovesHierarchyAtomically(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conn, err := db.InsertConnection(ctx, ws.ID, nil, "Primary", "postgres", "dsn", "open")
+			conn, err := db.InsertConnection(ctx, ws.ID, nil, "Primary", "postgres", "open")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -53,18 +53,18 @@ type ListConnectionsParams struct {
 	PageSize      int
 }
 
-func (db *DB) InsertConnection(ctx context.Context, workspaceID int64, envID *int64, name, driver, dsnEncrypted, accessMode string) (Connection, error) {
-	return db.InsertConnectionWithScope(ctx, workspaceID, envID, name, driver, dsnEncrypted, accessMode, "", false, false)
+func (db *DB) InsertConnection(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string) (Connection, error) {
+	return db.InsertConnectionWithScope(ctx, workspaceID, envID, name, driver, accessMode, "", false, false)
 }
 
-func (db *DB) InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, dsnEncrypted, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
+func (db *DB) InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	var conn Connection
 	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		conn, err = db.InsertConnectionWithScopeAndExecutor(ctx, tx, workspaceID, envID, name, driver, dsnEncrypted, accessMode, defaultScope, showSystemSchemas, showAllDatabases)
+		conn, err = db.InsertConnectionWithScopeAndExecutor(ctx, tx, workspaceID, envID, name, driver, accessMode, defaultScope, showSystemSchemas, showAllDatabases)
 		return err
 	})
 	if err != nil {
@@ -75,11 +75,11 @@ func (db *DB) InsertConnectionWithScope(ctx context.Context, workspaceID int64, 
 
 // InsertConnectionWithExecutor inserts a connection and its hierarchy row using
 // exec so callers can compose connection creation in a larger transaction.
-func (db *DB) InsertConnectionWithExecutor(ctx context.Context, exec bun.IDB, workspaceID int64, envID *int64, name, driver, dsnEncrypted, accessMode string) (Connection, error) {
-	return db.InsertConnectionWithScopeAndExecutor(ctx, exec, workspaceID, envID, name, driver, dsnEncrypted, accessMode, "", false, false)
+func (db *DB) InsertConnectionWithExecutor(ctx context.Context, exec bun.IDB, workspaceID int64, envID *int64, name, driver, accessMode string) (Connection, error) {
+	return db.InsertConnectionWithScopeAndExecutor(ctx, exec, workspaceID, envID, name, driver, accessMode, "", false, false)
 }
 
-func (db *DB) InsertConnectionWithScopeAndExecutor(ctx context.Context, exec bun.IDB, workspaceID int64, envID *int64, name, driver, dsnEncrypted, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
+func (db *DB) InsertConnectionWithScopeAndExecutor(ctx context.Context, exec bun.IDB, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
 	resolvedEnvID := int64(0)
 	if envID == nil {
 		var err error
@@ -97,7 +97,6 @@ func (db *DB) InsertConnectionWithScopeAndExecutor(ctx context.Context, exec bun
 		Name:                 name,
 		Driver:               driver,
 		Params:               json.RawMessage(`{}`),
-		DSNEncrypted:         dsnEncrypted,
 		AccessMode:           accessMode,
 		SchemaSnapshotPolicy: SchemaSnapshotPolicyInherit,
 		ShowSystemSchemas:    showSystemSchemas,

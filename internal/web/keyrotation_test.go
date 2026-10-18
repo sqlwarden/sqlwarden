@@ -96,10 +96,11 @@ func seedLegacyRotationConnection(t *testing.T, app *application, driver, dsn st
 	if err != nil {
 		t.Fatal(err)
 	}
-	connection, err := testDB(app).InsertConnection(ctx, workspace.ID, &environment.ID, "legacy", driver, ciphertext, "open")
+	connection, err := testDB(app).InsertConnection(ctx, workspace.ID, &environment.ID, "legacy", driver, "open")
 	if err != nil {
 		t.Fatal(err)
 	}
+	setLegacyColumn(t, app, connection.ID, "dsn_encrypted", ciphertext)
 	return connection.ID
 }
 
@@ -129,10 +130,11 @@ func TestRotateEncryptionKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staleConn, err := testDB(app).InsertConnection(ctx, ws.ID, &env.ID, "stale", "postgres", staleCipher, "open")
+	staleConn, err := testDB(app).InsertConnection(ctx, ws.ID, &env.ID, "stale", "postgres", "open")
 	if err != nil {
 		t.Fatal(err)
 	}
+	setLegacyColumn(t, app, staleConn.ID, "dsn_encrypted", staleCipher)
 
 	// A legacy connection already sealed with the primary key still needs to be
 	// split into structured fields.
@@ -141,10 +143,11 @@ func TestRotateEncryptionKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	freshConn, err := testDB(app).InsertConnection(ctx, ws.ID, &env.ID, "fresh", "sqlite", freshCipher, "open")
+	freshConn, err := testDB(app).InsertConnection(ctx, ws.ID, &env.ID, "fresh", "sqlite", "open")
 	if err != nil {
 		t.Fatal(err)
 	}
+	setLegacyColumn(t, app, freshConn.ID, "dsn_encrypted", freshCipher)
 
 	// An application-encrypted file content row sealed with the retired key.
 	fileContent, storageKey := seedEncryptedFileContent(t, app, ws, oldKeyring, "select 1;")

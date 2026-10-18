@@ -20,7 +20,7 @@ func seedSchemaCacheConnection(t *testing.T, db *DB) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := db.InsertConnection(ctx, ws.ID, nil, "cache", "postgres", "dsn", "open")
+	conn, err := db.InsertConnection(ctx, ws.ID, nil, "cache", "postgres", "open")
 	if err != nil {
 		t.Fatal(err)
 	}

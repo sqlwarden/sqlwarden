@@ -40,21 +40,36 @@ func CountLegacy(ctx context.Context, store LegacyCounter) (int, error) {
 	return store.CountLegacyConnections(ctx)
 }
 
-// StartupStore is the metadata access the startup check needs.
-type StartupStore interface {
-	LegacyCounter
+// SchemaChecker reports whether the structured connection migration has been
+// applied.
+type SchemaChecker interface {
 	StructuredConnectionSchemaPresent(ctx context.Context) (bool, error)
 }
 
-// VerifyStartup fails when the schema predates structured connections or any
-// connection still uses the legacy format.
-func VerifyStartup(ctx context.Context, store StartupStore) error {
+// StartupStore is the metadata access the startup check needs.
+type StartupStore interface {
+	LegacyCounter
+	SchemaChecker
+}
+
+// VerifySchema fails with ErrSchemaOutdated when the schema predates
+// structured connections.
+func VerifySchema(ctx context.Context, store SchemaChecker) error {
 	present, err := store.StructuredConnectionSchemaPresent(ctx)
 	if err != nil {
 		return fmt.Errorf("credentials: check connection schema: %w", err)
 	}
 	if !present {
 		return ErrSchemaOutdated
+	}
+	return nil
+}
+
+// VerifyStartup fails when the schema predates structured connections or any
+// connection still uses the legacy format.
+func VerifyStartup(ctx context.Context, store StartupStore) error {
+	if err := VerifySchema(ctx, store); err != nil {
+		return err
 	}
 	count, err := CountLegacy(ctx, store)
 	if err != nil {

@@ -270,7 +270,7 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
-	InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, dsnEncrypted, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error)
+	InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error)
 	UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error
 	UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error
 	DeleteConnection(ctx context.Context, id int64) error
@@ -414,7 +414,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	if err != nil {
 		return ConnectionView{}, errors.New("catalog: encode connection parameters")
 	}
-	conn, err := s.deps.Store.InsertConnectionWithScope(ctx, ws.ID, in.EnvironmentID, in.Name, in.Driver, "", in.AccessMode, in.DefaultScope, showSystemSchemas, showAllDatabases)
+	conn, err := s.deps.Store.InsertConnectionWithScope(ctx, ws.ID, in.EnvironmentID, in.Name, in.Driver, in.AccessMode, in.DefaultScope, showSystemSchemas, showAllDatabases)
 	if err != nil {
 		return ConnectionView{}, err
 	}

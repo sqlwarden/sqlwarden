@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 )
 
@@ -88,4 +89,30 @@ func RejectUnsupportedDSNParameters(query url.Values, allowed ...string) error {
 	}
 	sort.Strings(unsupported)
 	return fmt.Errorf("unsupported connection string parameter %q", unsupported[0])
+}
+
+// FoldDSNParameters is RejectUnsupportedDSNParameters for drivers that match
+// connection string keys case-insensitively: it returns query with every key
+// passed through fold and rejects keys whose folded form is not allowed. Two
+// spellings of one key fail because the driver would pick between them
+// arbitrarily. Errors name a key and never a value.
+func FoldDSNParameters(query url.Values, fold func(string) string, allowed ...string) (url.Values, error) {
+	out := make(url.Values, len(query))
+	var unsupported []string
+	for key, values := range query {
+		folded := fold(key)
+		if !slices.Contains(allowed, folded) {
+			unsupported = append(unsupported, key)
+			continue
+		}
+		if _, exists := out[folded]; exists {
+			return nil, fmt.Errorf("connection string parameter %q is repeated", folded)
+		}
+		out[folded] = values
+	}
+	if len(unsupported) > 0 {
+		sort.Strings(unsupported)
+		return nil, fmt.Errorf("unsupported connection string parameter %q", unsupported[0])
+	}
+	return out, nil
 }

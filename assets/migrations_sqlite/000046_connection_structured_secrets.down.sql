@@ -1,3 +1,5 @@
+-- Not reversible: drops connection_secrets and params; converted connections lose their credentials.
+
 PRAGMA foreign_keys = OFF;
 
 DELETE FROM role_permissions

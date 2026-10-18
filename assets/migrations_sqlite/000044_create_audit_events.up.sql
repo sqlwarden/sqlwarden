@@ -1,8 +1,8 @@
 CREATE TABLE audit_events (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
-    occurred_at TEXT NOT NULL,
-    recorded_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+    occurred_at DATETIME NOT NULL,
+    recorded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     org_id INTEGER,
     subject_kind TEXT NOT NULL DEFAULT '',
     subject_id INTEGER,

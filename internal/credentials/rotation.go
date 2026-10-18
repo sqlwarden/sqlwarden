@@ -32,7 +32,11 @@ type RotationStore interface {
 		sources, ciphertexts map[string]string,
 		err error,
 	)
-	ReencryptConnectionSecrets(ctx context.Context, connectionID int64, names, ciphertexts, keyIDs []string) error
+	// ReencryptConnectionSecrets swaps each named stored secret from
+	// expected[i] to ciphertexts[i] and returns how many rows it swapped. A
+	// secret whose ciphertext no longer matches expected[i] was changed or
+	// cleared concurrently and is left untouched.
+	ReencryptConnectionSecrets(ctx context.Context, connectionID int64, names, expected, ciphertexts, keyIDs []string) (int, error)
 }
 
 // RotationKeyring is the application keyring Rotator opens and seals with.
@@ -52,8 +56,9 @@ type RotationReport struct {
 	// key.
 	Reencrypted int
 	// Skipped is the number of rows concurrently split by another runner,
-	// stored secrets already sealed with the primary key, and reference-sourced
-	// secrets that are not ours to rotate.
+	// stored secrets already sealed with the primary key, stored secrets
+	// changed or cleared while the run re-encrypted them, and
+	// reference-sourced secrets that are not ours to rotate.
 	Skipped int
 }
 
@@ -168,6 +173,7 @@ func (r *Rotator) reencrypt(ctx context.Context, id int64, report *RotationRepor
 	}
 	sort.Strings(names)
 	rotatedNames := make([]string, 0, len(names))
+	expected := make([]string, 0, len(names))
 	rotatedCiphertexts := make([]string, 0, len(names))
 	rotatedKeyIDs := make([]string, 0, len(names))
 	for _, name := range names {
@@ -186,15 +192,18 @@ func (r *Rotator) reencrypt(ctx context.Context, id int64, report *RotationRepor
 			return fmt.Errorf("credentials: seal secret %q for connection %d failed", name, id)
 		}
 		rotatedNames = append(rotatedNames, name)
+		expected = append(expected, ciphertext)
 		rotatedCiphertexts = append(rotatedCiphertexts, sealed)
 		rotatedKeyIDs = append(rotatedKeyIDs, r.keyring.PrimaryKeyID())
 	}
 	if len(rotatedNames) == 0 {
 		return nil
 	}
-	if err := r.store.ReencryptConnectionSecrets(ctx, id, rotatedNames, rotatedCiphertexts, rotatedKeyIDs); err != nil {
+	updated, err := r.store.ReencryptConnectionSecrets(ctx, id, rotatedNames, expected, rotatedCiphertexts, rotatedKeyIDs)
+	if err != nil {
 		return fmt.Errorf("credentials: store re-encrypted secrets for connection %d failed", id)
 	}
-	report.Reencrypted += len(rotatedNames)
+	report.Reencrypted += updated
+	report.Skipped += len(rotatedNames) - updated
 	return nil
 }
