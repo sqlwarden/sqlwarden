@@ -22,7 +22,7 @@ export function orgWorkspacePrivateFilesQueryOptions(
             query: { parent_id: parentId ?? undefined },
           },
         )
-        .then((res) => res.files),
+        .then((res) => res.items),
   })
 }
 
@@ -41,7 +41,7 @@ export function orgWorkspaceSharedFilesQueryOptions(
             query: { parent_id: parentId ?? undefined },
           },
         )
-        .then((res) => res.files),
+        .then((res) => res.items),
   })
 }
 
@@ -94,7 +94,7 @@ export function orgWorkspacePrivateRecentFilesQueryOptions(
             query: { limit },
           },
         )
-        .then((res) => res.files),
+        .then((res) => res.items),
   })
 }
 
@@ -113,7 +113,7 @@ export function orgWorkspaceSharedRecentFilesQueryOptions(
             query: { limit },
           },
         )
-        .then((res) => res.files),
+        .then((res) => res.items),
   })
 }
 

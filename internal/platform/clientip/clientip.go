@@ -52,6 +52,13 @@ func (r Resolver) Resolve(remoteAddr string, forwardedFor []string) netip.Addr {
 	return current
 }
 
+// PeerTrusted reports whether the direct peer is a trusted proxy, so the
+// forwarding headers it sets may be believed.
+func (r Resolver) PeerTrusted(remoteAddr string) bool {
+	peer := parseHost(remoteAddr)
+	return peer.IsValid() && r.isTrusted(peer)
+}
+
 func (r Resolver) isTrusted(addr netip.Addr) bool {
 	for _, p := range r.trusted {
 		if p.Contains(addr) {

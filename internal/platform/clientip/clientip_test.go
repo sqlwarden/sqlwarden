@@ -81,3 +81,19 @@ func TestResolveUnmapsForwardedHop(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestPeerTrusted(t *testing.T) {
+	r := New(mustPrefixes(t, "10.0.0.0/8"))
+	if !r.PeerTrusted("10.0.0.2:443") {
+		t.Fatal("trusted peer not recognized")
+	}
+	if r.PeerTrusted("203.0.113.9:5555") {
+		t.Fatal("untrusted peer recognized")
+	}
+	if r.PeerTrusted("garbage") {
+		t.Fatal("unparsable peer recognized")
+	}
+	if New(nil).PeerTrusted("10.0.0.2:443") {
+		t.Fatal("peer trusted without trusted proxies")
+	}
+}

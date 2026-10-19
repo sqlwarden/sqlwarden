@@ -51,7 +51,6 @@ var webAllowedImports = map[string]string{
 	"internal/credentials":            "SecretName for secret request bodies and the reveal route; no provider or secret value",
 	"internal/execution":              "session and cursor ids, result and limit types, and the failure types the error mapping classifies",
 	"internal/exportjob":              "export service",
-	"internal/exports":                "ErrByteLimitExceeded, mapped for synchronous exports",
 	"internal/files":                  "workspace file service and its types",
 	"internal/identity":               "identity service and the request authentication chain types",
 	"internal/jobs":                   "job service and its validation error",

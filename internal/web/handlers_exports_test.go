@@ -1,12 +1,14 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -347,5 +349,48 @@ func TestTestConnectionFailureDoesNotEchoCallerSecrets(t *testing.T) {
 		if strings.Contains(string(res.BodyBytes), secret) {
 			t.Fatalf("%s: response echoes the caller password: %s", name, res.BodyBytes)
 		}
+	}
+}
+
+func TestDownloadConnectionExportAbortsConnectionOnMidStreamFailure(t *testing.T) {
+	t.Parallel()
+	app, rt := newLifecycleApp(t, testAppOptions{})
+	account, tok, org := seedOrgOwner(t, app, uniqueEmail(t, "export-abort"), "Export Abort", "Export Abort Org")
+	ws := seedWorkspaceForAccount(t, app, org, account, "Export Abort WS", "")
+	envID := defaultEnvironmentID(t, app, ws.ID)
+	conn := insertStructuredConnection(t, app, ws.ID, &envID, "Export Abort Conn", "sqlite",
+		map[string]any{"path": filepath.Join(t.TempDir(), "export.db")})
+	testEnforcer(app).InvalidateAncestry("connection", conn.ID)
+	connURL := orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))
+	sessionID := connectCharacterizationSession(t, app, connURL, tok)
+
+	rt.streamFn = func(_ context.Context, w io.Writer) error {
+		if _, err := io.WriteString(w, "id\n1\n"); err != nil {
+			return err
+		}
+		return errors.New("target connection lost")
+	}
+
+	srv := httptest.NewServer(app.routes())
+	t.Cleanup(srv.Close)
+	body, err := json.Marshal(map[string]any{"sql": "SELECT 1 AS id", "filename": "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, srv.URL+connURL+"/exports/download", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Warden-Session", sessionID)
+
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if _, err := io.ReadAll(res.Body); err == nil {
+		t.Fatalf("status %d with a complete body, want the connection aborted", res.StatusCode)
 	}
 }

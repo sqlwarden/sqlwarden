@@ -164,7 +164,10 @@ func (app *application) refreshTokenCookie(r *http.Request, value string, maxAge
 }
 
 func (app *application) secureCookies(r *http.Request) bool {
-	if app.config.TLS.Enabled || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if app.config.TLS.Enabled || r.TLS != nil {
+		return true
+	}
+	if app.clientIPs.PeerTrusted(r.RemoteAddr) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		return true
 	}
 	settings, err := app.services.Settings.Instance(r.Context())

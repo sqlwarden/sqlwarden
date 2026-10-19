@@ -139,7 +139,6 @@ type TestInput struct {
 	SSHConfig                  *SSHConfig
 	Secrets                    map[credentials.SecretName]*string
 	ParentScope                metadata.ScopePath
-	Limits                     execution.Limits
 }
 
 type TestResult struct {
@@ -346,7 +345,10 @@ type Deps struct {
 	Logger       *slog.Logger
 	TargetPolicy TargetPolicy
 	Prober       execution.Prober
-	Revoker      SessionRevoker
+	// ProbeLimits bounds the result size of a connection test probe. When
+	// nil, probes run without limits.
+	ProbeLimits ProbeLimits
+	Revoker     SessionRevoker
 	// Schema, when set, is purged after an update that changes what the
 	// connection's schema reflects and after a delete.
 	Schema     SchemaCache
@@ -354,6 +356,11 @@ type Deps struct {
 	SpecLookup credentials.SpecLookup
 	// Requirer defaults to one built from Store and Policy.
 	Requirer *access.Requirer
+}
+
+// ProbeLimits resolves the result limits that apply in a workspace.
+type ProbeLimits interface {
+	ForWorkspace(ctx context.Context, ws access.Workspace) (execution.Limits, error)
 }
 
 type Service struct {
@@ -772,7 +779,7 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (
 }
 
 func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (TestResult, error) {
-	_, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
+	ws, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
 	if err != nil {
 		return TestResult{}, err
 	}
@@ -837,13 +844,20 @@ func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (T
 		return TestResult{}, errors.New("catalog: connection prober is not configured")
 	}
 
+	var limits execution.Limits
+	if s.deps.ProbeLimits != nil {
+		if limits, err = s.deps.ProbeLimits.ForWorkspace(ctx, ws); err != nil {
+			return TestResult{}, err
+		}
+	}
+
 	testCtx, cancel := context.WithTimeout(ctx, connectionTestTimeout)
 	defer cancel()
 	start := time.Now()
 	creds := credentials.Credentials{Driver: in.Driver, DSN: dsn, TLS: tlsToEngine(in.TLSConfig, plainSecrets), SSH: sshToEngine(in.SSHConfig, plainSecrets)}
 	scope := execution.Scope{OrgID: strconv.FormatInt(in.OrgID, 10), WorkspaceID: strconv.FormatInt(in.WorkspaceID, 10), AccountID: strconv.FormatInt(p.Subject.ID, 10)}
 	result := TestResult{OK: true}
-	err = s.deps.Prober.Probe(testCtx, scope, creds, in.Limits, func(inspector metadata.SchemaInspector) error {
+	err = s.deps.Prober.Probe(testCtx, scope, creds, limits, func(inspector metadata.SchemaInspector) error {
 		result.LatencyMS = time.Since(start).Milliseconds()
 		discovery, discoveryErr := schemaapp.DiscoverScopes(testCtx, inspector.Tree(), schemaapp.LiveFromInspector(inspector), in.ParentScope)
 		if discoveryErr != nil {

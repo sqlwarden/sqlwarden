@@ -307,7 +307,7 @@ export interface WorkspaceFile {
 }
 
 export interface WorkspaceFilesResponse {
-  files: WorkspaceFile[]
+  items: WorkspaceFile[]
 }
 
 export interface WorkspaceFilePathSegment {

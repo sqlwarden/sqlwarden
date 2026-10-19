@@ -207,6 +207,11 @@ func TestBuildProjectsEffectiveSettingsOntoServicePolicies(t *testing.T) {
 	exportPolicy, err := exportPolicies{settings: svc.Settings}.ForWorkspace(ctx, ws)
 	assert.Nil(t, err)
 	assert.Equal(t, exportPolicy.SyncMaxBytes, int64(512))
+
+	limits, err := probeLimits{settings: svc.Settings}.ForWorkspace(ctx, ws)
+	assert.Nil(t, err)
+	assert.Equal(t, limits.MaxRows, 25)
+	assert.Equal(t, limits.MaxBytes, instance.QueryMaxResultBytes)
 }
 
 func accountPrincipal(id int64) access.Principal {

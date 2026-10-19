@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -17,7 +18,7 @@ import (
 )
 
 type workspaceFilesResponse struct {
-	Files []files.File `json:"files"`
+	Files []files.File `json:"items"`
 }
 
 func (app *application) listPrivateWorkspaceFiles(w http.ResponseWriter, r *http.Request) {
@@ -349,6 +350,8 @@ func (app *application) getWorkspaceFileContent(w http.ResponseWriter, r *http.R
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": result.File.Name}))
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, result.Reader); err != nil {
 		app.reportServerError(r, err)
