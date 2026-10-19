@@ -22,7 +22,7 @@ export function useSessionSync(orgSlug: string, workspace: Workspace) {
   const sessionsQuery = useQuery({
     queryKey: queryKeys.workspaceSessions(orgSlug, workspace.id),
     queryFn: () =>
-      api.get<{ sessions: { connection_id: number; session_id: string }[] }>(
+      api.get<{ items: { connection_id: number; session_id: string }[] }>(
         `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/sessions`,
       ),
     staleTime: 0,
@@ -33,7 +33,7 @@ export function useSessionSync(orgSlug: string, workspace: Workspace) {
   useEffect(() => {
     if (!sessionsQuery.data || !connections.data) return
     const map: Record<number, string> = {}
-    for (const s of sessionsQuery.data.sessions) {
+    for (const s of sessionsQuery.data.items) {
       map[s.connection_id] = s.session_id
     }
     syncSessions(

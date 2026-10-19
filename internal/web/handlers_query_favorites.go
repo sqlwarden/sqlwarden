@@ -78,7 +78,7 @@ func (app *application) updateQueryFavorite(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	updated, err := app.queryService().UpdateFavorite(r.Context(), principal, query.UpdateFavoriteInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ID: id, FavoriteInput: query.FavoriteInput{Name: input.Name, SQL: input.SQL}})
+	updated, err := app.queryService().UpdateFavorite(r.Context(), principal, query.UpdateFavoriteInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ID: id, Name: input.Name, SQL: input.SQL})
 	if err != nil {
 		app.queryError(w, r, err)
 		return

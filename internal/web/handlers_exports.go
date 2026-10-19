@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/sqlwarden/internal/exportjob"
-	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/request"
 	"github.com/sqlwarden/internal/response"
 )
@@ -71,10 +70,10 @@ func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.
 			return
 		}
 		app.logWarn(r, "synchronous export failed", slog.Int64("connection_id", ref.ConnectionID), slog.String("session_id", string(sessionID)), slog.String("error", exportjob.ErrorCategory(err)))
-		if errors.Is(err, exports.ErrByteLimitExceeded) {
-			panic(http.ErrAbortHandler)
-		}
-		return
+		// The 200 status is already sent, so aborting the connection is the
+		// only way to keep a client from mistaking a truncated file for a
+		// complete one.
+		panic(http.ErrAbortHandler)
 	}
 	app.logInfo(r, "synchronous export completed", slog.Int64("connection_id", ref.ConnectionID), slog.String("session_id", string(sessionID)), slog.Int64("rows", result.Rows), slog.Int64("bytes", result.Bytes))
 }

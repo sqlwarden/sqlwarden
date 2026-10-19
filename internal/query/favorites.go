@@ -39,6 +39,17 @@ func (s *Service) validateFavoriteConnection(ctx context.Context, p access.Princ
 	return err
 }
 
+func (s *Service) requireBackendFavorites(ctx context.Context, ws access.Workspace) error {
+	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
+	if err != nil {
+		return err
+	}
+	if policy.FavoritesMode != modeBackend {
+		return &DisabledError{Message: messageFavoritesDisabled}
+	}
+	return nil
+}
+
 type ListFavoritesInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -77,12 +88,8 @@ func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, in Cre
 	if err := s.validateFavoriteConnection(ctx, p, orgID, ws.ID, in.ConnectionID); err != nil {
 		return database.QueryFavorite{}, err
 	}
-	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
-	if err != nil {
+	if err := s.requireBackendFavorites(ctx, ws); err != nil {
 		return database.QueryFavorite{}, err
-	}
-	if policy.FavoritesMode != modeBackend {
-		return database.QueryFavorite{}, &DisabledError{Message: messageFavoritesDisabled}
 	}
 	return s.deps.Store.CreateQueryFavorite(ctx, database.QueryFavorite{
 		WorkspaceID:  ws.ID,
@@ -93,11 +100,14 @@ func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, in Cre
 	})
 }
 
+// UpdateFavoriteInput renames or rewrites a favorite. The connection a
+// favorite was saved against is fixed at creation.
 type UpdateFavoriteInput struct {
 	OrgID       int64
 	WorkspaceID int64
 	ID          int64
-	FavoriteInput
+	Name        string
+	SQL         string
 }
 
 // UpdateFavorite changes one of the principal's own favorites. Another user's
@@ -114,7 +124,7 @@ func (s *Service) UpdateFavorite(ctx context.Context, p access.Principal, in Upd
 	if err := validateFavorite(in.Name, in.SQL); err != nil {
 		return database.QueryFavorite{}, err
 	}
-	if err := s.validateFavoriteConnection(ctx, p, orgID, ws.ID, in.ConnectionID); err != nil {
+	if err := s.requireBackendFavorites(ctx, ws); err != nil {
 		return database.QueryFavorite{}, err
 	}
 	updated, found, err := s.deps.Store.UpdateQueryFavorite(ctx, id, ws.ID, s.accountID(p), in.Name, in.SQL)

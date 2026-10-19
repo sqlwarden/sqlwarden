@@ -280,9 +280,7 @@ describe('WorkspaceIdeSurface responsive sidebar', () => {
       http.get('/api/v1/orgs/acme/workspaces/3/connections', () =>
         HttpResponse.json({ items: [], page: 1, page_size: 100, total: 0 }),
       ),
-      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () =>
-        HttpResponse.json({ sessions: [] }),
-      ),
+      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () => HttpResponse.json({ items: [] })),
       http.get('/api/v1/orgs/acme/workspaces/3/files/private/browser', () =>
         HttpResponse.json({ items: [], page: 1, page_size: 100, total: 0 }),
       ),

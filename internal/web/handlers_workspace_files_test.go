@@ -543,3 +543,17 @@ func TestWorkspaceDirectoryMovesTrackedDescendantsAndRejectsExternalDestination(
 	conflict := send(t, newAuthRequest(t, http.MethodPatch, folderURL, map[string]any{"name": "external"}, tok), app.routes())
 	assert.Equal(t, conflict.StatusCode, http.StatusConflict)
 }
+
+func TestWorkspaceFileContentIsServedAsAttachment(t *testing.T) {
+	app, org, ws, tok := setupWorkspaceOwner(t)
+	create := send(t, newAuthRequest(t, http.MethodPost, orgPrivateFilesURL(org.Slug, ws.ID), map[string]any{"name": "report.sql"}, tok), app.routes())
+	file := decodeWorkspaceFile(t, create)
+	contentURL := orgPrivateFilesURL(org.Slug, ws.ID) + "/" + strconv.FormatInt(file.ID, 10) + "/content"
+	put := send(t, newAuthContentRequest(t, http.MethodPut, contentURL, "<script>alert(1)</script>", tok, ""), app.routes())
+	assert.Equal(t, put.StatusCode, http.StatusOK)
+
+	res := send(t, newOrgRequest(t, http.MethodGet, contentURL, tok), app.routes())
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	assert.Equal(t, res.Header.Get("X-Content-Type-Options"), "nosniff")
+	assert.Equal(t, res.Header.Get("Content-Disposition"), `attachment; filename=report.sql`)
+}

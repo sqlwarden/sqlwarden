@@ -286,11 +286,6 @@ func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
 		app.badRequest(w, r, err)
 		return
 	}
-	settings, err := app.services.Settings.EffectiveForOrg(r.Context(), nil)
-	if err != nil {
-		app.serverError(w, r, err)
-		return
-	}
 	routeEnv := routeEnvironmentID(r)
 	result, err := app.catalogService().Test(r.Context(), principal, catalog.TestInput{
 		OrgID:                      contextGetPathIDs(r).OrgID,
@@ -304,7 +299,6 @@ func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
 		SSHConfig:                  input.SSHConfig,
 		Secrets:                    input.Secrets,
 		ParentScope:                input.ParentScope,
-		Limits:                     queryLimits(settings),
 	})
 	if err != nil {
 		app.catalogError(w, r, err)
@@ -461,7 +455,7 @@ func (app *application) listActiveSessions(w http.ResponseWriter, r *http.Reques
 		})
 	}
 
-	err = response.JSON(w, http.StatusOK, map[string]any{"sessions": result})
+	err = response.JSON(w, http.StatusOK, map[string]any{"items": result})
 	if err != nil {
 		app.serverError(w, r, err)
 	}

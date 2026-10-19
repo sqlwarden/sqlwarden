@@ -27,7 +27,7 @@ func TestFavoritesDenyBeforeStoreAccess(t *testing.T) {
 			p := principal(tt.p)
 			_, errList := svc.ListFavorites(ctx, p, ListFavoritesInput{OrgID: testOrg, WorkspaceID: tt.ws, Search: ""})
 			_, errCreate := svc.CreateFavorite(ctx, p, CreateFavoriteInput{OrgID: testOrg, WorkspaceID: tt.ws, FavoriteInput: in})
-			_, errUpdate := svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: tt.ws, ID: 1, FavoriteInput: in})
+			_, errUpdate := svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: tt.ws, ID: 1, Name: in.Name, SQL: in.SQL})
 			errDelete := svc.DeleteFavorite(ctx, p, DeleteFavoriteInput{OrgID: testOrg, WorkspaceID: tt.ws, ID: 1})
 			for op, err := range map[string]error{"list": errList, "create": errCreate, "update": errUpdate, "delete": errDelete} {
 				accesstest.AssertDenies(t, err, tt.want, op)
@@ -51,19 +51,23 @@ func TestFavoriteValidation(t *testing.T) {
 	}
 	_, err := svc.CreateFavorite(ctx, principal(userA), CreateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, FavoriteInput: FavoriteInput{}})
 	check(err)
-	_, err = svc.UpdateFavorite(ctx, principal(userA), UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: 1, FavoriteInput: FavoriteInput{}})
+	_, err = svc.UpdateFavorite(ctx, principal(userA), UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: 1})
 	check(err)
 	if store.calls != 0 {
 		t.Fatalf("store called %d times on invalid input", store.calls)
 	}
 }
 
-func TestCreateFavoriteDisabled(t *testing.T) {
+func TestFavoriteWritesDisabled(t *testing.T) {
 	svc, store, _ := newTestService(Policy{FavoritesMode: "local"})
-	_, err := svc.CreateFavorite(context.Background(), principal(userA), CreateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, FavoriteInput: FavoriteInput{Name: "n", SQL: "SELECT 1"}})
-	var disabled *DisabledError
-	if !errors.Is(err, ErrDisabled) || !errors.As(err, &disabled) || disabled.Message != "Query favorites are not enabled for this workspace." {
-		t.Fatalf("error = %v", err)
+	ctx := context.Background()
+	_, errCreate := svc.CreateFavorite(ctx, principal(userA), CreateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, FavoriteInput: FavoriteInput{Name: "n", SQL: "SELECT 1"}})
+	_, errUpdate := svc.UpdateFavorite(ctx, principal(userA), UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: 1, Name: "n", SQL: "SELECT 1"})
+	for op, err := range map[string]error{"create": errCreate, "update": errUpdate} {
+		var disabled *DisabledError
+		if !errors.Is(err, ErrDisabled) || !errors.As(err, &disabled) || disabled.Message != "Query favorites are not enabled for this workspace." {
+			t.Fatalf("%s error = %v", op, err)
+		}
 	}
 	if store.calls != 0 {
 		t.Fatal("store called while disabled")
@@ -79,7 +83,7 @@ func TestFavoriteCannotBeReachedThroughAnotherWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: otherWorkspace, ID: fav.ID, FavoriteInput: FavoriteInput{Name: "x", SQL: "SELECT 2"}})
+	_, err = svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: otherWorkspace, ID: fav.ID, Name: "x", SQL: "SELECT 2"})
 	accesstest.AssertNotFound(t, err, "update through other workspace")
 	accesstest.AssertNotFound(t, svc.DeleteFavorite(ctx, p, DeleteFavoriteInput{OrgID: testOrg, WorkspaceID: otherWorkspace, ID: fav.ID}), "delete through other workspace")
 	if len(store.favorites) != 1 || store.favorites[0].Name != "n" {
@@ -96,8 +100,6 @@ func TestFavoriteConnectionMustBelongToWorkspace(t *testing.T) {
 
 	_, err := svc.CreateFavorite(ctx, p, CreateFavoriteInput{OrgID: testOrg, WorkspaceID: otherWorkspace, FavoriteInput: FavoriteInput{Name: "n", SQL: "SELECT 1", ConnectionID: &foreign}})
 	assertConnectionFieldError(t, err, "create foreign workspace")
-	_, err = svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: otherWorkspace, ID: 1, FavoriteInput: FavoriteInput{Name: "n", SQL: "SELECT 1", ConnectionID: &foreign}})
-	assertConnectionFieldError(t, err, "update foreign workspace")
 	_, err = svc.CreateFavorite(ctx, p, CreateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, FavoriteInput: FavoriteInput{Name: "n", SQL: "SELECT 1", ConnectionID: &unknown}})
 	assertConnectionFieldError(t, err, "create unknown connection")
 	if len(store.favorites) != 0 {
@@ -109,8 +111,9 @@ func TestFavoriteConnectionMustBelongToWorkspace(t *testing.T) {
 	if err != nil || fav.ConnectionID == nil || *fav.ConnectionID != testConn {
 		t.Fatalf("create with workspace connection = %+v, %v", fav, err)
 	}
-	if _, err := svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID, FavoriteInput: FavoriteInput{Name: "m", SQL: "SELECT 2", ConnectionID: &valid}}); err != nil {
-		t.Fatalf("update with workspace connection: %v", err)
+	updated, err := svc.UpdateFavorite(ctx, p, UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID, Name: "m", SQL: "SELECT 2"})
+	if err != nil || updated.ConnectionID == nil || *updated.ConnectionID != testConn {
+		t.Fatalf("update kept connection = %+v, %v", updated, err)
 	}
 }
 
@@ -134,15 +137,15 @@ func TestFavoritesAreOwnerScoped(t *testing.T) {
 		t.Fatalf("favorite = %+v", fav)
 	}
 
-	update := FavoriteInput{Name: "x", SQL: "SELECT 2"}
-	_, err = svc.UpdateFavorite(ctx, principal(userB), UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID, FavoriteInput: update})
+	update := UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID, Name: "x", SQL: "SELECT 2"}
+	_, err = svc.UpdateFavorite(ctx, principal(userB), update)
 	accesstest.AssertNotFound(t, err, "user B update")
 	accesstest.AssertNotFound(t, svc.DeleteFavorite(ctx, principal(userB), DeleteFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID}), "user B delete")
 	list, err := svc.ListFavorites(ctx, principal(userB), ListFavoritesInput{OrgID: testOrg, WorkspaceID: testWorkspace, Search: ""})
 	if err != nil || len(list) != 0 {
 		t.Fatalf("user B list = %v, %v", list, err)
 	}
-	updated, err := svc.UpdateFavorite(ctx, principal(userA), UpdateFavoriteInput{OrgID: testOrg, WorkspaceID: testWorkspace, ID: fav.ID, FavoriteInput: update})
+	updated, err := svc.UpdateFavorite(ctx, principal(userA), update)
 	if err != nil || updated.Name != "x" {
 		t.Fatalf("owner update = %+v, %v", updated, err)
 	}

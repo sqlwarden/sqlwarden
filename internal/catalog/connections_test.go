@@ -174,7 +174,18 @@ type fakeTargetPolicy struct {
 
 type captureProber struct {
 	creds  credentials.Credentials
+	limits execution.Limits
 	probed bool
+}
+
+type fakeProbeLimits struct {
+	limits    execution.Limits
+	workspace access.Workspace
+}
+
+func (l *fakeProbeLimits) ForWorkspace(_ context.Context, ws access.Workspace) (execution.Limits, error) {
+	l.workspace = ws
+	return l.limits, nil
 }
 
 type fakeAncestry struct{ invalidated []int64 }
@@ -221,8 +232,8 @@ func (c *fakeSchemaCache) PurgeConnection(connectionID int64) {
 	c.purged = append(c.purged, connectionID)
 }
 
-func (p *captureProber) Probe(_ context.Context, _ execution.Scope, creds credentials.Credentials, _ execution.Limits, _ func(metadata.SchemaInspector) error) error {
-	p.creds, p.probed = creds, true
+func (p *captureProber) Probe(_ context.Context, _ execution.Scope, creds credentials.Credentials, limits execution.Limits, _ func(metadata.SchemaInspector) error) error {
+	p.creds, p.limits, p.probed = creds, limits, true
 	return execution.ErrSchemaUnsupported
 }
 
@@ -420,6 +431,23 @@ func TestTestConnectionIDLoadsMissingSecretsAfterAuthorization(t *testing.T) {
 }
 
 func connIDPtr(id int64) *int64 { return &id }
+
+func TestTestConnectionProbesWithWorkspaceLimits(t *testing.T) {
+	service, _, _, principal := catalogFixture()
+	prober := &captureProber{}
+	service.deps.Prober = prober
+	limits := &fakeProbeLimits{limits: execution.Limits{MaxRows: 7, MaxBytes: 4096}}
+	service.deps.ProbeLimits = limits
+	if _, err := service.Test(context.Background(), principal, TestInput{OrgID: 1, WorkspaceID: 10, Driver: "fake", Params: engine.Params{"host": "db"}}); err != nil {
+		t.Fatal(err)
+	}
+	if limits.workspace.ID != 10 {
+		t.Fatalf("limits resolved for workspace %d, want 10", limits.workspace.ID)
+	}
+	if prober.limits != limits.limits {
+		t.Fatalf("probe limits = %+v, want %+v", prober.limits, limits.limits)
+	}
+}
 
 func TestTestConnectionIDChangedTargetReusesStoredSecretForRevealingUser(t *testing.T) {
 	service, _, provider, principal := catalogFixture()

@@ -72,7 +72,7 @@ describe('useSessionSync', () => {
       http.get('/api/v1/orgs/acme/workspaces/3/connections', connectionsResponse),
       http.get('/api/v1/orgs/acme/workspaces/3/sessions', () =>
         HttpResponse.json({
-          sessions: [{ connection_id: 8, session_id: 'session-8' }],
+          items: [{ connection_id: 8, session_id: 'session-8' }],
         }),
       ),
     )
@@ -93,9 +93,7 @@ describe('useSessionSync', () => {
         await delay(80)
         return connectionsResponse()
       }),
-      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () =>
-        HttpResponse.json({ sessions: [] }),
-      ),
+      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () => HttpResponse.json({ items: [] })),
     )
 
     renderHook(() => useSessionSync('acme', workspace), { wrapper })

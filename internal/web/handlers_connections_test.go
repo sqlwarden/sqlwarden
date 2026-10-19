@@ -1802,7 +1802,7 @@ func TestListActiveSessions_Empty(t *testing.T) {
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
 	var payload struct {
-		Sessions []any `json:"sessions"`
+		Sessions []any `json:"items"`
 	}
 	decodeJSONResponse(t, res.BodyBytes, &payload)
 	assert.Equal(t, len(payload.Sessions), 0)
@@ -1835,7 +1835,7 @@ func TestListActiveSessions_ShowsSessionAfterConnect(t *testing.T) {
 			ConnectionID  float64 `json:"connection_id"`
 			SessionID     string  `json:"session_id"`
 			TunnelHealthy *bool   `json:"tunnel_healthy"`
-		} `json:"sessions"`
+		} `json:"items"`
 	}
 	decodeJSONResponse(t, listRes.BodyBytes, &payload)
 	assert.Equal(t, len(payload.Sessions), 1)
@@ -1876,7 +1876,7 @@ func TestListActiveSessions_ClearedAfterDisconnect(t *testing.T) {
 	assert.Equal(t, listRes.StatusCode, http.StatusOK)
 
 	var payload struct {
-		Sessions []any `json:"sessions"`
+		Sessions []any `json:"items"`
 	}
 	decodeJSONResponse(t, listRes.BodyBytes, &payload)
 	assert.Equal(t, len(payload.Sessions), 0)
@@ -1912,7 +1912,7 @@ func TestListActiveSessions_OnlyCurrentAccount(t *testing.T) {
 	// Member isn't a workspace member so they'll get 403; we just need to confirm isolation.
 	if listRes.StatusCode == http.StatusOK {
 		var payload struct {
-			Sessions []any `json:"sessions"`
+			Sessions []any `json:"items"`
 		}
 		decodeJSONResponse(t, listRes.BodyBytes, &payload)
 		assert.Equal(t, len(payload.Sessions), 0)
@@ -1947,7 +1947,7 @@ func TestListActiveSessions_OnlyCurrentWorkspace(t *testing.T) {
 	// ws2 belongs to a different owner so owner from ws1 gets 403; confirm empty on 200.
 	if listRes.StatusCode == http.StatusOK {
 		var payload struct {
-			Sessions []any `json:"sessions"`
+			Sessions []any `json:"items"`
 		}
 		decodeJSONResponse(t, listRes.BodyBytes, &payload)
 		assert.Equal(t, len(payload.Sessions), 0)
@@ -1991,7 +1991,7 @@ func TestListActiveSessions_MultipleConnections(t *testing.T) {
 	assert.Equal(t, listRes.StatusCode, http.StatusOK)
 
 	var payload struct {
-		Sessions []any `json:"sessions"`
+		Sessions []any `json:"items"`
 	}
 	decodeJSONResponse(t, listRes.BodyBytes, &payload)
 	assert.Equal(t, len(payload.Sessions), 2)

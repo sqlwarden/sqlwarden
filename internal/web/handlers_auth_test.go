@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
+	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/token"
 )
 
@@ -89,6 +91,7 @@ func TestRefreshTokenCookieSecurityPolicy(t *testing.T) {
 		tls            bool
 		requestTLS     bool
 		forwardedProto string
+		trustedProxy   bool
 		secure         bool
 	}{
 		{name: "local HTTP", baseURL: "http://localhost:6020", secure: false},
@@ -96,7 +99,8 @@ func TestRefreshTokenCookieSecurityPolicy(t *testing.T) {
 		{name: "mixed-case HTTPS", baseURL: "HTTPS://sqlwarden.example.com", secure: true},
 		{name: "built-in TLS", baseURL: "http://localhost:6020", tls: true, secure: true},
 		{name: "request TLS", baseURL: "http://localhost:6020", requestTLS: true, secure: true},
-		{name: "reverse proxy TLS", baseURL: "http://localhost:6020", forwardedProto: "https", secure: true},
+		{name: "reverse proxy TLS", baseURL: "http://localhost:6020", forwardedProto: "https", trustedProxy: true, secure: true},
+		{name: "forwarded proto from untrusted peer", baseURL: "http://localhost:6020", forwardedProto: "https", secure: false},
 	}
 
 	for _, tt := range tests {
@@ -117,6 +121,9 @@ func TestRefreshTokenCookieSecurityPolicy(t *testing.T) {
 			}
 			if tt.forwardedProto != "" {
 				r.Header.Set("X-Forwarded-Proto", tt.forwardedProto)
+			}
+			if tt.trustedProxy {
+				app.clientIPs = clientip.New([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")})
 			}
 			cookie := app.refreshTokenCookie(r, "token", 60)
 			assert.Equal(t, cookie.Secure, tt.secure)

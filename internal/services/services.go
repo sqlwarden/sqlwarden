@@ -277,6 +277,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Logger:       deps.Logger,
 		TargetPolicy: deps.TargetPolicy,
 		Prober:       deps.Runtime,
+		ProbeLimits:  probeLimits{settings: s.Settings},
 		Revoker:      revoker,
 		Schema:       infra.Navigator,
 	}
@@ -421,6 +422,18 @@ func (q queryPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (q
 		MaxBytes:         e.QueryMaxResultBytes,
 		CursorPageSize:   e.QueryCursorPageSize,
 	}, nil
+}
+
+// probeLimits projects each workspace's effective settings onto the result
+// limits of a connection test probe.
+type probeLimits struct{ settings *settings.Service }
+
+func (l probeLimits) ForWorkspace(ctx context.Context, ws access.Workspace) (execution.Limits, error) {
+	e, err := l.settings.EffectiveForWorkspace(ctx, ws)
+	if err != nil {
+		return execution.Limits{}, err
+	}
+	return execution.Limits{MaxRows: e.QueryMaxResultRows, MaxBytes: e.QueryMaxResultBytes}, nil
 }
 
 // accessTokenPolicy reads the access token lifetime from the instance-wide

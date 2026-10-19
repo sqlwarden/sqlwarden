@@ -39,7 +39,7 @@ describe('API query domains', () => {
     const get = vi
       .spyOn(api, 'get')
       .mockResolvedValueOnce({ id: 4 })
-      .mockResolvedValueOnce({ files: [] })
+      .mockResolvedValueOnce({ items: [] })
     await runQuery(orgWorkspaceQueryOptions('acme', 4))
     await runQuery(orgWorkspacePrivateFilesQueryOptions('acme', 4, 9))
     expect(get).toHaveBeenNthCalledWith(1, '/api/v1/orgs/acme/workspaces/4')

@@ -258,11 +258,11 @@ Shared query parameters:
 
 Resource-specific filters stay as flat query params, for example `driver`, `access_mode`, `role`, `slug`, or `name`.
 
-Small non-paginated list endpoints must still avoid top-level arrays. Workspace file list/recent endpoints return:
+Small non-paginated list endpoints must still avoid top-level arrays and use the same `items` key, for example workspace file list/recent, query favorites, and live sessions:
 
 ```json
 {
-  "files": []
+  "items": []
 }
 ```
 
