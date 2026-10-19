@@ -359,10 +359,6 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 	}
 	session, err := app.queryService().Connect(r.Context(), principal, connectionRef(r))
 	if err != nil {
-		if errors.Is(err, access.ErrForbidden) || errors.Is(err, access.ErrNotFound) {
-			app.serviceError(w, r, err)
-			return
-		}
 		if isTargetPolicyDenial(err) {
 			if isSQLiteTargetDisabled(err) {
 				app.logWarn(r, "sqlite target connection blocked", slog.String("operation", "connect"), slog.Int64("connection_id", ids.ConnectionID))
@@ -391,7 +387,7 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 			app.errorMessage(w, r, http.StatusUnprocessableEntity, message, nil)
 			return
 		}
-		app.serverError(w, r, err)
+		app.serviceError(w, r, err)
 		return
 	}
 

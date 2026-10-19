@@ -34,7 +34,7 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/exportjob` owns export requests, bounded downloads, and background export jobs; `internal/jobs.Service` owns user job list/get/events/cancel routes.
 - `internal/engine` contains external data-system integrations and capabilities; current engines support PostgreSQL, MySQL, and SQLite.
 - `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/filestore` implements content storage.
-- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, and a ratchet of 0 on any `.db` use in production `internal/web` code.
+- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code, no `slog.Default()` in components, no `internal/response` in services, `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
 - `deploy/experimental/helm` is an experimental, unpublished Helm chart (modes `all` and `split`; split requires PostgreSQL).
 - `frontend/` is the React app using TanStack Router, TanStack Query, Tailwind CSS, shadcn/ui, Base UI, CodeMirror, Zustand, IndexedDB, Y.js, and BroadcastChannel.
 
@@ -103,6 +103,7 @@ Configuration uses spf13/viper through `internal/config`.
 - The desktop profile requires SQLite and derives the default DB path from `desktop.app_dir`.
 - `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted when the client IP is resolved.
 - Desktop setup seeds a local org and normal RBAC policies. It is not an authz bypass.
+- PostgreSQL TLS modes are `disable`, `prefer`, `require`, `verify-ca`, and `verify-full`; only `prefer` keeps a plaintext fallback, and legacy `allow` maps to `prefer`.
 
 ## Backend Conventions
 
@@ -159,7 +160,8 @@ Configuration uses spf13/viper through `internal/config`.
 - Delete paths must invalidate ancestry cache when relevant.
 - Workspace creation must seed workspace builtin roles/policies.
 - Environment and connection policy bindings must verify the target resource belongs to the requested workspace.
-- Membership removals should revoke affected live DB sessions where implemented.
+- Access removals (org member removal and org delete, team member removal, workspace member and team removal, connection delete, forced connection update, org and workspace policy revocation) revoke affected live DB sessions through `revocation.Revoke` after the change commits. When revocation is still pending, the route answers `202` with `{"session_revocation":{"status":"pending"}}` instead of an empty 204.
+- A connection update that changes the target (params, TLS/SSH configuration, or any connection secret) while sessions are live is refused with `ErrActiveSessions` unless `force` is set; reuse this Force gate for any other edit that invalidates sessions.
 
 ## Auth And Session Notes
 
@@ -196,6 +198,7 @@ Current IDE uses:
 - Y.js and BroadcastChannel for same-browser cross-window sync.
 - Backend workspace file APIs for saved files.
 - Request cancellation for foreground query cancellation.
+- Statement-level cancel: a cancel (request abort or the owner-only `session/cancel` route) stops only the running statement and keeps the session and its transaction. Engines opt in through `cancel.StatementCanceler`; an engine without it discards the session.
 
 Saved files should be treated differently from console scratch state. Browser-local IDE state is acceptable for temporary console/tab layout behavior unless a backend persistence feature is explicitly requested.
 
