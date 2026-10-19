@@ -1160,6 +1160,8 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/architecture/bundle_test.go` (`TestWebImportsAreAllowListed`): production `internal/web` code may import only the packages in `webAllowedImports`, each with a reason. The test is strict in both directions: an unlisted import fails, a stale entry fails, and an entry that is on the deny-list fails.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each; production web never names `services.Infra`.
 - `internal/architecture/webdb_test.go`: any `.db` selector, on any receiver, in production `internal/web` code is ratcheted at an exact ceiling of 0: handlers reach metadata only through services.
+- `internal/architecture/logger_test.go`: production code outside `cmd/` and contract suites never calls `slog.Default()`; components use their injected logger or a discard logger.
+- `internal/architecture/conformance_test.go`: authorization services and `internal/services` never import `internal/response`; outside `internal/access` and `internal/edition`, `Can` is called only on the `Requirer`; in production web code only `sharedServiceError` matches `access.ErrForbidden` and `access.ErrNotFound`; a web handler that takes a principal calls `requestPrincipal` before `request.DecodeJSON` or `readListQuery`.
 
 Database tests use testcontainers where needed; Docker must be available locally.
 

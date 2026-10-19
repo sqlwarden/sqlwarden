@@ -305,7 +305,7 @@ func TestSessionQueryAndExecuteUpdateLastUsed(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	before := sess.lastUsed
+	before := sess.lastUsedAt()
 	if _, err := sess.Query(context.Background(), "SELECT 1"); err != nil {
 		t.Fatalf("query: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestSessionQueryAndExecuteUpdateLastUsed(t *testing.T) {
 	if execs != 1 {
 		t.Fatalf("expected 1 execute call, got %d", execs)
 	}
-	if !sess.lastUsed.After(before) {
+	if !sess.lastUsedAt().After(before) {
 		t.Fatal("expected lastUsed to be updated by query/execute")
 	}
 }

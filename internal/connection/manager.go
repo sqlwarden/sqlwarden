@@ -74,7 +74,7 @@ type Session struct {
 	tunnelHealth      atomic.Pointer[func() *bool] // SSH tunnel health probe; unset when the session has no tunnel; lock-free so listing never waits on a running statement
 	mu                sync.Mutex                   // serializes Query/Execute on this session
 	cursors           map[string]*QueryCursorHandle
-	lastUsed          time.Time
+	lastUsed          atomic.Int64 // unix nanoseconds; touched under mu by session methods and under the manager lock by Get, so it must be atomic
 	txMode            TxMode
 	pendingStatements []string
 	savepointSeq      int
@@ -255,7 +255,7 @@ func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 		}
 	}
 	s.txMode = mode
-	s.lastUsed = time.Now()
+	s.touch()
 	return nil
 }
 
@@ -278,7 +278,7 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 	// reporting a stale pending-statement count with no way to commit or roll
 	// back it away.
 	s.pendingStatements = nil
-	s.lastUsed = time.Now()
+	s.touch()
 	return err
 }
 
@@ -297,7 +297,7 @@ func (s *Session) RollbackTransaction(ctx context.Context) error {
 	// state is gone after this call regardless of error, so local bookkeeping
 	// must follow rather than leave a stale open/pending status behind.
 	s.pendingStatements = nil
-	s.lastUsed = time.Now()
+	s.touch()
 	return err
 }
 
@@ -328,7 +328,7 @@ func (s *Session) TransactionStatus() TransactionStatus {
 func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 	var rs *result.ResultSet
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
@@ -341,7 +341,7 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 	var rs *result.ResultSet
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
@@ -374,7 +374,7 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok || controller.InTransaction() {
@@ -423,7 +423,7 @@ func (s *Session) ExecuteExplainPlan(ctx context.Context, plan explain.Plan, opt
 func (s *Session) Execute(ctx context.Context, sql string, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 	var rs *result.ResultSet
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
@@ -436,7 +436,7 @@ func (s *Session) Execute(ctx context.Context, sql string, args ...any) (*result
 func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 	var rs *result.ResultSet
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		var innerErr error
@@ -455,7 +455,7 @@ func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts curso
 func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastUsed = time.Now()
+	s.touch()
 	executor, ok := s.Conn.(ddl.Executor)
 	if !ok {
 		return ddl.ErrUnsupported
@@ -494,7 +494,7 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, args ...any)
 		s.cursors = make(map[string]*QueryCursorHandle)
 	}
 	s.cursors[handle.ID] = handle
-	s.lastUsed = time.Now()
+	s.touch()
 
 	return handle, nil
 }
@@ -505,7 +505,7 @@ func (s *Session) CloseCursor(cursorID string) error {
 	if ok {
 		delete(s.cursors, cursorID)
 	}
-	s.lastUsed = time.Now()
+	s.touch()
 	s.mu.Unlock()
 
 	if !ok {
@@ -597,7 +597,7 @@ func (m *Manager) GetOrCreateWithMetadata(accountID, connID string, metadata Ses
 
 	key := fmt.Sprintf("%s:%s", accountID, connID)
 	if sess, ok := m.byKey[key]; ok {
-		sess.lastUsed = time.Now()
+		sess.touch()
 		// Identity fields are only back-filled, never rewritten, so readers
 		// holding the session after the manager lock is released never race a
 		// writer.
@@ -642,7 +642,7 @@ func (m *Manager) CreatePrivate(accountID, connID string, metadata SessionMetada
 }
 
 func newSession(accountID, connID string, metadata SessionMetadata, d engine.Driver, teardown func()) *Session {
-	return &Session{
+	s := &Session{
 		ID:           newULID(),
 		AccountID:    accountID,
 		ConnectionID: connID,
@@ -651,10 +651,15 @@ func newSession(accountID, connID string, metadata SessionMetadata, d engine.Dri
 		Driver:       metadata.Driver,
 		Conn:         d,
 		teardown:     teardown,
-		lastUsed:     time.Now(),
 		txMode:       TxModeAuto,
 	}
+	s.touch()
+	return s
 }
+
+func (s *Session) touch() { s.lastUsed.Store(time.Now().UnixNano()) }
+
+func (s *Session) lastUsedAt() time.Time { return time.Unix(0, s.lastUsed.Load()) }
 
 // unlinkLocked removes sess from both indexes. Must be called with m.mu held.
 func (m *Manager) unlinkLocked(sess *Session) {
@@ -720,7 +725,7 @@ func (s *Session) ref() SessionRef {
 		OrgID:         s.OrgID,
 		WorkspaceID:   s.WorkspaceID,
 		Driver:        s.Driver,
-		LastUsedAt:    s.lastUsed,
+		LastUsedAt:    s.lastUsedAt(),
 		TunnelHealthy: tunnelHealthy,
 	}
 }
@@ -747,7 +752,7 @@ func (m *Manager) Get(sessionID string) (*Session, bool) {
 	if !ok {
 		return nil, false
 	}
-	sess.lastUsed = time.Now()
+	sess.touch()
 	return sess, true
 }
 
@@ -899,7 +904,7 @@ func (m *Manager) reapIdle() {
 	connectionIDs := make(map[string]struct{})
 	now := time.Now()
 	for _, sess := range m.byID {
-		if now.Sub(sess.lastUsed) > m.idleTimeout {
+		if now.Sub(sess.lastUsedAt()) > m.idleTimeout {
 			sess.close()
 			m.unlinkLocked(sess)
 			connectionIDs[sess.ConnectionID] = struct{}{}
