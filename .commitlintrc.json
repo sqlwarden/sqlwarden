@@ -19,6 +19,7 @@
       ]
     ],
     "subject-case": [2, "never", ["upper-case"]],
+    "body-max-line-length": [0],
     "header-max-length": [2, "always", 250]
   }
 }
