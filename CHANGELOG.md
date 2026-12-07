@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.5](https://github.com/sqlwarden/sqlwarden/compare/v0.9.4...v0.9.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update Go dependencies to resolve security advisories in chi, opentelemetry, klauspost/compress, moby/go-archive, moby/sys/user and edwards25519 ([75c40e8](https://github.com/sqlwarden/sqlwarden/commit/75c40e87aa9e4a75eaa0ebe4c4c4d264337b9034))
+* update Go to 1.26.11 and resolve staticcheck finding ([de26882](https://github.com/sqlwarden/sqlwarden/commit/de268829ba21d13be2e4511fc81f8d59b4a4d831))
+
 ## [0.9.4](https://github.com/sqlwarden/sqlwarden/compare/v0.9.3...v0.9.4) (2026-10-02)
 
 
