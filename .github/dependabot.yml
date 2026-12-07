@@ -22,7 +22,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
     commit-message:
-      prefix: build
+      prefix: fix
       include: scope
     groups:
       go-security:
@@ -36,7 +36,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
     commit-message:
-      prefix: build
+      prefix: fix
       include: scope
     groups:
       frontend-security:
