@@ -4,6 +4,17 @@ SQLWarden uses Release Please for stable versioning and changelogs, GoReleaser
 for downloadable binaries, and a separate Docker workflow for multi-architecture
 images in GitHub Container Registry (GHCR).
 
+## Release token
+
+Release Please and the Release Candidate workflow use `RELEASE_PLEASE_TOKEN`.
+The token is stored only in the `release` environment, which accepts
+deployments from `main` and `release/**`. Workflows running from any other
+branch cannot read it. To rotate the token:
+
+```bash
+gh secret set RELEASE_PLEASE_TOKEN --env release
+```
+
 ## Stable releases
 
 1. Merge conventional commits into `main` (or a supported `release/**` branch).
