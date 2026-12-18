@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
@@ -68,6 +68,9 @@ function InvitationPage() {
   }
 
   const details = invitation.data
+  if (details.status === 'accepted') {
+    return <AcceptedInvitationRedirect details={details} />
+  }
   if (details.status === 'expired') {
     return (
       <InvitationShell
@@ -176,6 +179,16 @@ function InvitationPage() {
       </div>
     </main>
   )
+}
+
+function AcceptedInvitationRedirect({ details }: { details: OrganizationInvitationDetails }) {
+  const target = `/orgs/${details.organization.slug}`
+  useEffect(() => {
+    window.location.replace(
+      details.authenticated_as_invitee ? target : `/login?redirect=${encodeURIComponent(target)}`,
+    )
+  }, [details.authenticated_as_invitee, target])
+  return <InvitationShell title="Invitation already accepted" description="Redirecting…" />
 }
 
 function InvitationShell({ title, description }: { title: string; description?: string }) {

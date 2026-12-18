@@ -53,11 +53,21 @@ func (db *DB) InsertInstanceAdminWithExecutor(ctx context.Context, exec bun.IDB,
 	return err
 }
 
-func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) error {
+// RemoveInstanceAdmin reports whether the account was an instance admin and
+// has been removed.
+func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	removed := false
+	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		lock, err := db.writeLock()
+		if err != nil {
+			return err
+		}
+		if err := lock.InstanceAdmins(ctx, tx); err != nil {
+			return err
+		}
 		count, err := tx.NewSelect().Model((*InstanceAdmin)(nil)).Count(ctx)
 		if err != nil {
 			return err
@@ -66,11 +76,20 @@ func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) error {
 			return ErrLastInstanceAdmin
 		}
 
-		_, err = tx.NewDelete().Model((*InstanceAdmin)(nil)).
+		result, err := tx.NewDelete().Model((*InstanceAdmin)(nil)).
 			Where("account_id = ?", accountID).
 			Exec(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		removed = affected > 0
+		return nil
 	})
+	return removed, err
 }
 
 func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdminsParams) (pagination.Page[InstanceAdmin], error) {

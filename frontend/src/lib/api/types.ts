@@ -394,7 +394,7 @@ export interface OrganizationInvitationDetails {
   organization: Organization
   email: string
   expires_at: string
-  status: 'pending' | 'expired'
+  status: 'pending' | 'expired' | 'accepted'
   account_exists: boolean
   authenticated_as_invitee: boolean
 }

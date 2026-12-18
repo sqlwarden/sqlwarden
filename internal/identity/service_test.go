@@ -46,6 +46,7 @@ type fakeStore struct {
 	nextAccount  int64
 	nextID       int
 	insertErr    error
+	revokeErr    error
 	familyRevoke []string
 	admins       map[int64]bool
 	orgs         map[string]database.Organization
@@ -197,6 +198,9 @@ func (s *fakeStore) GetRefreshTokenByHash(_ context.Context, hash string) (datab
 }
 
 func (s *fakeStore) RevokeRefreshToken(_ context.Context, id string) error {
+	if s.revokeErr != nil {
+		return s.revokeErr
+	}
 	now := s.now()
 	for hash, rt := range s.tokens {
 		if rt.ID == id {
@@ -532,6 +536,22 @@ func TestLogoutRevokesTokenAndSession(t *testing.T) {
 	}
 	if out, err := h.svc.Logout(context.Background(), identity.LogoutInput{RefreshToken: "unknown"}); err != nil || out != (identity.LoggedOut{}) {
 		t.Fatalf("unknown logout = %+v, %v", out, err)
+	}
+}
+
+func TestLogoutRevokesSessionWhenTokenRevokeFails(t *testing.T) {
+	h := newHarness(t)
+	issued := h.login(t, "alice@example.com", alicePass)
+	h.store.revokeErr = errors.New("token store down")
+	out, err := h.svc.Logout(context.Background(), identity.LogoutInput{RefreshToken: issued.RefreshToken})
+	if !errors.Is(err, h.store.revokeErr) {
+		t.Fatalf("err = %v, want the token revoke failure", err)
+	}
+	if out.AuthSessionID != issued.AuthSessionID {
+		t.Fatalf("out = %+v", out)
+	}
+	if h.store.sessions[issued.AuthSessionID].RevocationReason != "logout" {
+		t.Fatal("logout left the auth session live after the token revoke failed")
 	}
 }
 

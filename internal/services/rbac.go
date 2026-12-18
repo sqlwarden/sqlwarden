@@ -24,11 +24,11 @@ func (s rbacStore) CreateRole(ctx context.Context, orgID int64, workspaceID *int
 	return s.enforcer.CreateRole(ctx, orgID, workspaceID, name, description, scopeType, permissions)
 }
 
-func (s rbacStore) UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, permissions []string) error {
+func (s rbacStore) UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string) error {
 	if s.enforcer == nil {
 		return errRBACEnforcerRequired
 	}
-	return s.enforcer.UpdateRole(ctx, roleID, orgID, name, description, permissions)
+	return s.enforcer.UpdateRole(ctx, roleID, orgID, name, description, expected, permissions)
 }
 
 func (s rbacStore) DeleteRole(ctx context.Context, roleID, orgID int64) error {
@@ -38,16 +38,20 @@ func (s rbacStore) DeleteRole(ctx context.Context, roleID, orgID int64) error {
 	return s.enforcer.DeleteRole(ctx, roleID, orgID)
 }
 
-func (s rbacStore) BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error {
+func (s rbacStore) BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
 	if s.enforcer == nil {
-		return errRBACEnforcerRequired
+		return false, errRBACEnforcerRequired
 	}
-	return s.enforcer.BindRole(ctx, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
+	return s.enforcer.GrantRole(ctx, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
 }
 
 func (s rbacStore) UnbindRole(ctx context.Context, bindingID, orgID int64) error {
 	if s.enforcer == nil {
 		return errRBACEnforcerRequired
 	}
-	return s.enforcer.UnbindRole(ctx, bindingID, orgID)
+	if err := s.UnbindRoleKeepingOrgOwner(ctx, bindingID, orgID); err != nil {
+		return err
+	}
+	s.enforcer.InvalidateOrgPolicy(orgID)
+	return nil
 }

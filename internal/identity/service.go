@@ -372,7 +372,8 @@ type LoggedOut struct {
 
 // Logout revokes the refresh token and its auth session. The refresh token is
 // the credential, so an unknown or empty token ends nothing and is not an
-// error.
+// error. Revoking the auth session is what ends access, so it is attempted
+// even when revoking the refresh token fails; both failures are returned.
 func (s *Service) Logout(ctx context.Context, in LogoutInput) (LoggedOut, error) {
 	if in.RefreshToken == "" {
 		return LoggedOut{}, nil
@@ -381,16 +382,16 @@ func (s *Service) Logout(ctx context.Context, in LogoutInput) (LoggedOut, error)
 	if err != nil || !found {
 		return LoggedOut{}, err
 	}
-	if err := s.store.RevokeRefreshToken(ctx, rt.ID); err != nil {
-		return LoggedOut{}, err
-	}
+	tokenErr := s.store.RevokeRefreshToken(ctx, rt.ID)
 	if rt.AuthSessionID == "" {
-		return LoggedOut{}, nil
+		return LoggedOut{}, tokenErr
 	}
-	if err := s.store.RevokeAuthSession(ctx, rt.AuthSessionID, &rt.AccountID, "logout"); err != nil {
-		return LoggedOut{}, err
+	sessionErr := s.store.RevokeAuthSession(ctx, rt.AuthSessionID, &rt.AccountID, "logout")
+	out := LoggedOut{AccountID: rt.AccountID, AuthSessionID: rt.AuthSessionID}
+	if sessionErr != nil {
+		out = LoggedOut{}
 	}
-	return LoggedOut{AccountID: rt.AccountID, AuthSessionID: rt.AuthSessionID}, nil
+	return out, errors.Join(tokenErr, sessionErr)
 }
 
 // emitSignIn records a sign-in event on a best-effort basis; an audit outage

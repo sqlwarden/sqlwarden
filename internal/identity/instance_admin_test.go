@@ -25,12 +25,15 @@ func (s *fakeStore) InsertInstanceAdmin(_ context.Context, accountID int64) erro
 	return nil
 }
 
-func (s *fakeStore) RemoveInstanceAdmin(_ context.Context, accountID int64) error {
+func (s *fakeStore) RemoveInstanceAdmin(_ context.Context, accountID int64) (bool, error) {
 	if len(s.admins) <= 1 {
-		return database.ErrLastInstanceAdmin
+		return false, database.ErrLastInstanceAdmin
+	}
+	if !s.admins[accountID] {
+		return false, nil
 	}
 	delete(s.admins, accountID)
-	return nil
+	return true, nil
 }
 
 func (s *fakeStore) ListOrganizationsPage(_ context.Context, params database.ListOrganizationsParams) (pagination.Page[database.OrganizationListItem], error) {
@@ -117,6 +120,20 @@ func TestInstanceAdminAddAndRemove(t *testing.T) {
 	}
 	if len(h.events) != 2 || h.events[0].Action != identity.ActionInstanceAdminAdded || h.events[1].Action != identity.ActionInstanceAdminRemoved ||
 		h.events[1].ResourceID != "2" || h.events[1].Actor.SubjectID == nil || *h.events[1].Actor.SubjectID != alice {
+		t.Fatalf("events = %+v", h.events)
+	}
+}
+
+func TestRemovingNonAdminIsNotAudited(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.svc.AddInstanceAdmin(context.Background(), admin(alice), identity.AddInstanceAdminInput{Email: "bob@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	h.events = nil
+	if err := h.svc.RemoveInstanceAdmin(context.Background(), admin(alice), identity.RemoveInstanceAdminInput{AccountID: 999}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.events) != 0 {
 		t.Fatalf("events = %+v", h.events)
 	}
 }

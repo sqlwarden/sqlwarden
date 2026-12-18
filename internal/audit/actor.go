@@ -22,6 +22,20 @@ func ActorFromPrincipal(p access.Principal) Actor {
 	return a
 }
 
+// WithRequestMetadata returns metadata plus the principal's client_ip when the
+// request carried one. The input map is not modified.
+func WithRequestMetadata(p access.Principal, metadata map[string]string) map[string]string {
+	if !p.Request.ClientIP.IsValid() {
+		return metadata
+	}
+	out := make(map[string]string, len(metadata)+1)
+	for k, v := range metadata {
+		out[k] = v
+	}
+	out["client_ip"] = p.Request.ClientIP.String()
+	return out
+}
+
 // AnonymousActor records an attempt that did not establish a subject.
 func AnonymousActor(method string) Actor {
 	return Actor{AuthMethod: method}

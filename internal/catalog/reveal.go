@@ -79,7 +79,7 @@ func (s *Service) emitSecretRevealedAudit(ctx context.Context, p access.Principa
 		Resource:   "connection",
 		ResourceID: strconv.FormatInt(ref.ConnectionID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata:   metadata,
+		Metadata:   audit.WithRequestMetadata(p, metadata),
 	})
 }
 

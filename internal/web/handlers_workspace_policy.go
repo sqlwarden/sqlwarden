@@ -131,7 +131,7 @@ func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Reque
 	}
 	ids := contextGetPathIDs(r)
 
-	role, err := app.services.RBAC.UpdateWorkspaceRole(r.Context(), principal, rbac.UpdateWorkspaceRoleInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RoleID: roleID, UpdateRoleInput: rbac.UpdateRoleInput{
+	role, status, err := app.services.RBAC.UpdateWorkspaceRole(r.Context(), principal, rbac.UpdateWorkspaceRoleInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RoleID: roleID, UpdateRoleInput: rbac.UpdateRoleInput{
 		Name:        input.Name,
 		Description: input.Description,
 		Permissions: input.Permissions,
@@ -140,10 +140,8 @@ func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Reque
 		app.rbacError(w, r, err)
 		return
 	}
-	app.logInfo(r, "workspace role updated", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("role_id", role.ID), slog.Int("permission_count", len(input.Permissions)))
-	if err := response.JSON(w, http.StatusOK, role); err != nil {
-		app.serverError(w, r, err)
-	}
+	app.logInfo(r, "workspace role updated", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("role_id", role.ID), slog.Int("permission_count", len(input.Permissions)), slog.Int("sessions_revoked", status.Revoked))
+	app.writeChangedWithRevocation(w, r, role, status.Pending)
 }
 
 func (app *application) deleteWorkspaceRole(w http.ResponseWriter, r *http.Request) {

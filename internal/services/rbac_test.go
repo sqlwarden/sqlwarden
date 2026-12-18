@@ -186,7 +186,7 @@ func TestRBACBuiltinRoleIsImmutable(t *testing.T) {
 	svc, deps, org, owner, _ := seedRBACOrg(t)
 	ctx := context.Background()
 	adminRoleID := builtinOrgRoleIDs(t, deps, org.ID)[access.BuiltinOrgAdminRole]
-	_, err := svc.RBAC.UpdateRole(ctx, accountPrincipal(owner.ID), rbac.UpdateRoleInput{OrgID: org.ID, RoleID: adminRoleID, Name: "Renamed"})
+	_, _, err := svc.RBAC.UpdateRole(ctx, accountPrincipal(owner.ID), rbac.UpdateRoleInput{OrgID: org.ID, RoleID: adminRoleID, Name: "Renamed"})
 	assert.ErrorIs(t, err, rbac.ErrBuiltinRole)
 	assert.ErrorIs(t, svc.RBAC.DeleteRole(ctx, accountPrincipal(owner.ID), rbac.DeleteRoleInput{OrgID: org.ID, RoleID: adminRoleID}), rbac.ErrBuiltinRole)
 }

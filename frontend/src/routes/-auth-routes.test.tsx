@@ -265,6 +265,26 @@ describe('authentication route behavior', () => {
     )
   })
 
+  it('treats an already accepted invitation as done instead of unavailable', async () => {
+    server.use(
+      http.get('/api/v1/invitations/accepted-token', () =>
+        HttpResponse.json({
+          organization: { id: 4, slug: 'acme', name: 'Acme', created_at: '', updated_at: '' },
+          email: 'invitee@example.com',
+          expires_at: '2026-08-11T00:00:00Z',
+          status: 'accepted',
+          account_exists: true,
+          authenticated_as_invitee: false,
+        }),
+      ),
+    )
+
+    renderRoute('/invitations/accepted-token')
+
+    expect(await screen.findByText('Invitation already accepted')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in to accept' })).not.toBeInTheDocument()
+  })
+
   it('shows account creation fields for a new invited email', async () => {
     server.use(
       http.get('/api/v1/invitations/new-token', () =>

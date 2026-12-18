@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -111,6 +112,16 @@ func (f *fakeWorkspaceStore) UpdateEnvironment(_ context.Context, id int64, name
 	f.store.environments[id] = env
 	return nil
 }
+func (f *fakeWorkspaceStore) ListConnectionIDsInWorkspace(_ context.Context, workspaceID int64, _ *int64) ([]int64, error) {
+	var ids []int64
+	for _, conn := range f.store.connections {
+		if conn.WorkspaceID == workspaceID {
+			ids = append(ids, conn.ID)
+		}
+	}
+	return ids, nil
+}
+
 func (f *fakeWorkspaceStore) ListConnectionIDsByEnvironment(_ context.Context, environmentID int64) ([]int64, error) {
 	return f.envConnections[environmentID], nil
 }
@@ -138,7 +149,10 @@ func (f *fakeWorkspaceStore) ListWorkspaceMembersPage(_ context.Context, params 
 func (f *fakeWorkspaceStore) ListWorkspaceEffectiveMembersPage(_ context.Context, _ int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error) {
 	return pagination.Page[database.WorkspaceEffectiveMemberListItem]{Items: []database.WorkspaceEffectiveMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
 }
-func (f *fakeWorkspaceStore) AddWorkspaceMember(_ context.Context, workspaceID, accountID int64, createdBy *int64) error {
+func (f *fakeWorkspaceStore) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error {
+	if member, _ := f.store.IsOrgMember(ctx, orgID, accountID); !member {
+		return database.ErrNotOrgMember
+	}
 	f.members[[2]int64{workspaceID, accountID}] = true
 	f.addMemberCreator = createdBy
 	return nil
@@ -228,7 +242,8 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return s.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(orgID, workspaceID, UpdateWorkspaceInput{Name: "x"}))
 		},
 		"delete workspace": func(s *Service, p access.Principal) error {
-			return s.DeleteWorkspace(ctx, p, DeleteWorkspaceInput{OrgID: orgID, WorkspaceID: workspaceID})
+			_, err := s.DeleteWorkspace(ctx, p, DeleteWorkspaceInput{OrgID: orgID, WorkspaceID: workspaceID})
+			return err
 		},
 		"list environments": func(s *Service, p access.Principal) error {
 			_, err := s.ListEnvironments(ctx, p, ListEnvironmentsInput{OrgID: orgID, WorkspaceID: workspaceID, Query: ListQuery{Page: 1, PageSize: 25}})
@@ -484,7 +499,7 @@ func TestWorkspaceAuditFailureDoesNotFailChange(t *testing.T) {
 	if _, err := f.service.CreateWorkspace(context.Background(), f.principal, func() CreateWorkspaceInput { in := CreateWorkspaceInput{Name: "Engineering"}; in.OrgID = 1; return in }()); err != nil {
 		t.Fatalf("CreateWorkspace error = %v", err)
 	}
-	if err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
+	if _, err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
 		t.Fatalf("DeleteWorkspace error = %v", err)
 	}
 }
@@ -502,9 +517,21 @@ func TestUpdateWorkspaceRejectsImmutableFields(t *testing.T) {
 	}
 }
 
+func TestDeleteWorkspaceRevokesConnectionSessions(t *testing.T) {
+	f := workspaceFixture()
+	f.revoker.pending = true
+	status, err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.revoker.revokedIDs, []string{"30"}) || !status.Pending {
+		t.Fatalf("revoked ids = %v status=%+v", f.revoker.revokedIDs, status)
+	}
+}
+
 func TestDeleteWorkspaceInvalidatesAncestryAndAudits(t *testing.T) {
 	f := workspaceFixture()
-	if err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
+	if _, err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.workspaces.deleted) != 1 || len(f.ancestry.invalidated) != 1 || f.ancestry.invalidated[0] != 10 {

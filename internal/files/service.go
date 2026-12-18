@@ -702,11 +702,11 @@ func (s *Service) auditDeleted(ctx context.Context, p access.Principal, scope tr
 		Resource:   "workspace_file",
 		ResourceID: strconv.FormatInt(file.ID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata: map[string]string{
+		Metadata: audit.WithRequestMetadata(p, map[string]string{
 			"workspace_id": strconv.FormatInt(scope.Workspace.ID, 10),
 			"visibility":   file.Visibility,
 			"object_type":  file.ObjectType,
-		},
+		}),
 	})
 	if err != nil && s.logger != nil {
 		s.logger.WarnContext(ctx, "workspace file delete audit failed", slog.Int64("file_id", file.ID), slog.Any("error", err))

@@ -38,6 +38,9 @@ func (s orgStore) CreateOwnedOrg(ctx context.Context, slug, name string, ownerAc
 
 func (s orgStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error {
 	return s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := s.LockOrgOwners(ctx, tx, orgID); err != nil {
+			return err
+		}
 		if len(replacedRoleIDs) > 0 {
 			if _, err := tx.NewDelete().
 				Model((*database.RoleBinding)(nil)).
@@ -57,8 +60,10 @@ func (s orgStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accoun
 			CreatedBy:    &grantorID,
 			CreatedAt:    time.Now(),
 		}
-		_, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx)
-		return err
+		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
+			return err
+		}
+		return s.RequireOrgOwner(ctx, tx, orgID)
 	})
 }
 

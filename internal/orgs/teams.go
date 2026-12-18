@@ -141,23 +141,34 @@ type DeleteTeamInput struct {
 	Slug  string
 }
 
-// DeleteTeam deletes the team together with the role bindings granted to it.
-func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteTeamInput) (Team, error) {
+// DeleteTeam deletes the team together with the role bindings granted to it,
+// and closes the organization sessions of its members. The returned status
+// reports that revocation.
+func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteTeamInput) (Team, revocation.Status, error) {
 	orgID := in.OrgID
 	slug := in.Slug
 
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return Team{}, err
+		return Team{}, revocation.Status{}, err
 	}
 	team, err := s.loadTeam(ctx, orgID, slug)
 	if err != nil {
-		return Team{}, err
+		return Team{}, revocation.Status{}, err
+	}
+	members, err := s.teams.ListTeamMemberAccountIDs(ctx, team.ID)
+	if err != nil {
+		return Team{}, revocation.Status{}, err
 	}
 	if err := s.teams.DeleteTeam(ctx, team.ID, orgID); err != nil {
-		return Team{}, err
+		return Team{}, revocation.Status{}, err
 	}
 	s.invalidateOrgPolicy(orgID)
-	return team, nil
+	targets := make([]revocation.Target, 0, len(members))
+	for _, accountID := range members {
+		targets = append(targets, revocation.OrgAccount(orgID, accountID))
+	}
+	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
+	return team, status, nil
 }
 
 type ListTeamMembersInput struct {

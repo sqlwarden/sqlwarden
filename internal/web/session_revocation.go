@@ -15,6 +15,20 @@ type sessionRevocationBody struct {
 	Status string `json:"status"`
 }
 
+// writeChangedWithRevocation answers a committed change whose response
+// carries body. A pending revocation answers 202 with the same body, so
+// clients that read the body see no change.
+func (app *application) writeChangedWithRevocation(w http.ResponseWriter, r *http.Request, body any, revocationPending bool) {
+	code := http.StatusOK
+	if revocationPending {
+		app.logWarn(r, "session revocation pending after access change")
+		code = http.StatusAccepted
+	}
+	if err := response.JSON(w, code, body); err != nil {
+		app.serverError(w, r, err)
+	}
+}
+
 // writeAccessRemoved answers a committed change that revoked live sessions.
 // A complete revocation keeps the empty 204 response, so existing clients see
 // no change; a pending one answers 202 with

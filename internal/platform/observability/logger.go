@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,6 +37,27 @@ func NewLogger(format string, out io.Writer) (*slog.Logger, error) {
 type runtimeLevelHandler struct {
 	slog.Handler
 	level *slog.LevelVar
+}
+
+// Handle adds the request correlation ID carried by ctx, so logs written below
+// the HTTP layer can be joined with the request's access and error logs. A
+// record that already carries a "request" group (the web layer's own logs)
+// is left as is.
+func (h *runtimeLevelHandler) Handle(ctx context.Context, record slog.Record) error {
+	if requestID := RequestID(ctx); requestID != "" && !hasAttr(record, "request") {
+		record = record.Clone()
+		record.AddAttrs(slog.Group("request", slog.String("id", requestID)))
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+func hasAttr(record slog.Record, key string) bool {
+	found := false
+	record.Attrs(func(attr slog.Attr) bool {
+		found = attr.Key == key
+		return !found
+	})
+	return found
 }
 
 func (h *runtimeLevelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

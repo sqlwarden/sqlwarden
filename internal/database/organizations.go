@@ -295,8 +295,19 @@ func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error
 
 // RemoveOrgMemberAccess removes an account from an organization and atomically
 // clears derived memberships, direct account policy bindings, and org sessions.
+// It returns ErrLastOrgOwner instead of removing the organization's last owner.
 func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := db.LockOrgOwners(ctx, tx, orgID); err != nil {
+			return err
+		}
+		// The membership row goes first: its row lock makes a concurrent
+		// AddOrgWorkspaceMember either finish before the derived rows below
+		// are deleted or see the membership gone.
+		if _, err := tx.NewDelete().Model((*OrgMember)(nil)).
+			Where("org_id = ? AND account_id = ?", orgID, accountID).Exec(ctx); err != nil {
+			return err
+		}
 		if _, err := tx.NewDelete().Model((*WorkspaceMember)(nil)).
 			Where("account_id = ?", accountID).
 			Where("workspace_id IN (SELECT id FROM workspaces WHERE owner_type = 'org' AND owner_id = ?)", orgID).
@@ -317,11 +328,6 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 			return err
 		}
 
-		if _, err := tx.NewDelete().Model((*OrgMember)(nil)).
-			Where("org_id = ? AND account_id = ?", orgID, accountID).Exec(ctx); err != nil {
-			return err
-		}
-
 		_, err := tx.NewUpdate().
 			Model((*OrgAccessSession)(nil)).
 			Set("revoked_at = ?", time.Now()).
@@ -329,7 +335,10 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 			Set("revocation_reason = ?", reason).
 			Where("org_id = ? AND account_id = ? AND revoked_at IS NULL", orgID, accountID).
 			Exec(ctx)
-		return err
+		if err != nil {
+			return err
+		}
+		return db.RequireOrgOwner(ctx, tx, orgID)
 	})
 }
 

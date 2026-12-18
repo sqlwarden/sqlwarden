@@ -2,6 +2,7 @@ package orgs
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -114,17 +115,9 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return revocation.Status{}, err
 	}
-	lastOwner, err := s.isLastOwner(ctx, orgID, accountID)
-	if err != nil {
-		return revocation.Status{}, err
-	}
-	if lastOwner {
-		return revocation.Status{}, ErrLastOwner
-	}
-
 	actorID := p.Subject.ID
 	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, &actorID, MemberRemovalReason); err != nil {
-		return revocation.Status{}, err
+		return revocation.Status{}, lastOwnerError(err)
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
 	s.invalidatePrincipals(orgID, accountID)
@@ -142,13 +135,16 @@ type UpdateMemberRoleInput struct {
 // The caller must be able to transfer ownership, and granting a role with
 // owner-level permissions requires the caller to hold each of them. The last
 // owner cannot be demoted.
-func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) error {
+//
+// Sessions of a member who loses permissions are closed; the returned status
+// reports that revocation.
+func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
 	role := in.Role
 
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	fields := map[string]string{}
 	if role == "" {
@@ -158,22 +154,12 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 		addField(fields, "role", "Role must be Owner, Administrator, or Baseline Access.")
 	}
 	if len(fields) != 0 {
-		return &ValidationError{Fields: fields}
-	}
-
-	if role != access.BuiltinOrgOwnerRole {
-		lastOwner, err := s.isLastOwner(ctx, orgID, accountID)
-		if err != nil {
-			return err
-		}
-		if lastOwner {
-			return ErrLastOwner
-		}
+		return revocation.Status{}, &ValidationError{Fields: fields}
 	}
 
 	roles, err := s.store.ListOrgRoles(ctx, orgID)
 	if err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	var target database.Role
 	var replaced []int64
@@ -187,24 +173,51 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 		}
 	}
 	if target.ID == 0 {
-		return ErrNotFound
+		return revocation.Status{}, ErrNotFound
 	}
 	for _, permission := range rbac.PrivilegedPermissions(target) {
 		if err := s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission); err != nil {
-			return err
+			return revocation.Status{}, err
 		}
 	}
-	if err := s.requireMember(ctx, orgID, accountID); err != nil {
-		return err
+	member, found, err := s.store.GetOrgMember(ctx, orgID, accountID)
+	if err != nil {
+		return revocation.Status{}, err
+	}
+	if !found {
+		return revocation.Status{}, ErrNotFound
+	}
+	losesAccess := true
+	for _, r := range roles {
+		if r.IsBuiltin && r.Name == member.Role {
+			losesAccess = !containsAll(target.Permissions, r.Permissions)
+		}
 	}
 
 	if err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID); err != nil {
-		return err
+		return revocation.Status{}, lastOwnerError(err)
 	}
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
+	var status revocation.Status
+	if losesAccess {
+		status = revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
+	}
 	s.emit(ctx, p, orgID, ActionMemberRoleChanged, "account", accountID, map[string]string{"role_id": strconv.FormatInt(target.ID, 10)})
-	return nil
+	return status, nil
+}
+
+func containsAll(have, want []string) bool {
+	set := make(map[string]bool, len(have))
+	for _, p := range have {
+		set[p] = true
+	}
+	for _, p := range want {
+		if !set[p] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) error {
@@ -218,28 +231,10 @@ func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) err
 	return nil
 }
 
-// isLastOwner reports whether accountID is the organization's only owner.
-func (s *Service) isLastOwner(ctx context.Context, orgID, accountID int64) (bool, error) {
-	roles, err := s.store.ListOrgRoles(ctx, orgID)
-	if err != nil {
-		return false, err
+// lastOwnerError reports the store's last-owner refusal as ErrLastOwner.
+func lastOwnerError(err error) error {
+	if errors.Is(err, database.ErrLastOrgOwner) {
+		return ErrLastOwner
 	}
-	var ownerRoleID int64
-	for _, r := range roles {
-		if r.Name == access.BuiltinOrgOwnerRole && r.IsBuiltin {
-			ownerRoleID = r.ID
-			break
-		}
-	}
-	if ownerRoleID == 0 {
-		return false, nil
-	}
-	n, err := s.store.CountRoleBinding(ctx, orgID, ownerRoleID, "org", orgID)
-	if err != nil {
-		return false, err
-	}
-	if n > 1 {
-		return false, nil
-	}
-	return s.store.AccountHasRoleBinding(ctx, orgID, ownerRoleID, accountID, "org", orgID)
+	return err
 }

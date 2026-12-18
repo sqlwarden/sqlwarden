@@ -190,7 +190,7 @@ func (app *application) acceptOrganizationInvitation(w http.ResponseWriter, r *h
 		status = http.StatusCreated
 		app.logInfo(r, "invited account created", slog.Int64("account_id", accepted.Account.ID), slog.Int64("org_id", accepted.Organization.ID), slog.String("auth_session_id", issued.AuthSessionID))
 	}
-	app.logInfo(r, "organization invitation accepted", slog.Int64("account_id", accepted.Account.ID), slog.Int64("org_id", accepted.Organization.ID))
+	app.logInfo(r, "organization invitation accepted", slog.Int64("account_id", accepted.Account.ID), slog.Int64("org_id", accepted.Organization.ID), slog.Bool("already_accepted", accepted.AlreadyAccepted))
 	if err := response.JSON(w, status, result); err != nil {
 		app.serverError(w, r, err)
 	}

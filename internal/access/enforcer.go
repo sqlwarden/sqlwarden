@@ -422,13 +422,13 @@ func (e *Enforcer) SeedOrgWithExecutor(ctx context.Context, exec bun.IDB, orgID,
 		}
 
 		if roleName == BuiltinOrgOwnerRole {
-			err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeAccount, ownerAccountID, "org", orgID, ownerAccountID)
+			_, err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeAccount, ownerAccountID, "org", orgID, ownerAccountID)
 			if err != nil {
 				return fmt.Errorf("bind owner role: %w", err)
 			}
 		}
 		if roleName == BuiltinOrgMemberRole {
-			err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeOrgMembers, orgID, "org", orgID, ownerAccountID)
+			_, err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeOrgMembers, orgID, "org", orgID, ownerAccountID)
 			if err != nil {
 				return fmt.Errorf("bind org member role: %w", err)
 			}
@@ -467,13 +467,13 @@ func (e *Enforcer) SeedWorkspaceWithExecutor(ctx context.Context, exec bun.IDB, 
 		}
 
 		if roleName == BuiltinWorkspaceAdminRole {
-			err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeAccount, creatorAccountID, "workspace", workspaceID, creatorAccountID)
+			_, err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeAccount, creatorAccountID, "workspace", workspaceID, creatorAccountID)
 			if err != nil {
 				return fmt.Errorf("bind %s role: %w", BuiltinWorkspaceAdminRole, err)
 			}
 		}
 		if roleName == BuiltinWorkspaceMemberRole {
-			err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeWorkspaceMembers, workspaceID, "workspace", workspaceID, creatorAccountID)
+			_, err = e.bindRoleByIDWithExecutor(ctx, exec, orgID, roleID, SubjectTypeWorkspaceMembers, workspaceID, "workspace", workspaceID, creatorAccountID)
 			if err != nil {
 				return fmt.Errorf("bind workspace member role: %w", err)
 			}
@@ -555,8 +555,18 @@ func (e *Enforcer) insertRolePermissionsWithExecutor(ctx context.Context, exec b
 // UpdateRole renames, redescribes, and/or replaces the permission set of a custom
 // role. Scope type and workspace assignment are fixed at creation and cannot be
 // changed here, so permissions are validated against the role's existing scope.
-func (e *Enforcer) UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, permissions []string) error {
+func (e *Enforcer) UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string) error {
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Writing the role row first takes its row lock, so the permission
+		// read below sees any update that committed before this one and a
+		// concurrent update waits for this one.
+		if _, err := tx.NewUpdate().
+			TableExpr("roles").
+			Set("updated_at = ?", time.Now()).
+			Where("id = ? AND org_id = ?", roleID, orgID).
+			Exec(ctx); err != nil {
+			return err
+		}
 		var role struct {
 			ScopeType string `bun:"scope_type"`
 			IsBuiltin bool   `bun:"is_builtin"`
@@ -580,6 +590,15 @@ func (e *Enforcer) UpdateRole(ctx context.Context, roleID, orgID int64, name, de
 			if !ValidForScope(p, role.ScopeType) {
 				return fmt.Errorf("%w: permission %q is not valid for scope %q", ErrInvalidScopePermission, p, role.ScopeType)
 			}
+		}
+
+		var stored []string
+		if err := tx.NewSelect().TableExpr("role_permissions").Column("permission").
+			Where("role_id = ?", roleID).Scan(ctx, &stored); err != nil {
+			return err
+		}
+		if !samePermissionSet(stored, expected) {
+			return ErrRoleChanged
 		}
 
 		_, err = tx.NewUpdate().
@@ -607,6 +626,21 @@ func (e *Enforcer) UpdateRole(ctx context.Context, roleID, orgID int64, name, de
 
 	e.cache.InvalidateOrgPolicy(orgID)
 	return nil
+}
+
+func samePermissionSet(a, b []string) bool {
+	set := make(map[string]bool, len(a))
+	for _, p := range a {
+		set[p] = true
+	}
+	other := make(map[string]bool, len(b))
+	for _, p := range b {
+		if !set[p] {
+			return false
+		}
+		other[p] = true
+	}
+	return len(other) == len(set)
 }
 
 // DeleteRole deletes an unbound custom role. Policy bindings must be explicitly
@@ -655,12 +689,21 @@ func (e *Enforcer) DeleteRole(ctx context.Context, roleID, orgID int64) error {
 
 // BindRole assigns a role to a subject at a specific resource.
 func (e *Enforcer) BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error {
-	err := e.bindRoleByID(ctx, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
+	_, err := e.GrantRole(ctx, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
+	return err
+}
+
+// GrantRole assigns a role to a subject at a specific resource and reports
+// whether a new binding was created; an existing identical binding is kept.
+func (e *Enforcer) GrantRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
+	created, err := e.bindRoleByIDWithExecutor(ctx, e.db, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
 	if err != nil {
-		return err
+		return false, err
 	}
-	e.cache.InvalidateOrgPolicy(orgID)
-	return nil
+	if created {
+		e.cache.InvalidateOrgPolicy(orgID)
+	}
+	return created, nil
 }
 
 // UnbindRole removes a role binding by binding ID.
@@ -724,12 +767,9 @@ func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, org
 	return id, nil
 }
 
-// bindRoleByID inserts a role_bindings row.
-func (e *Enforcer) bindRoleByID(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error {
-	return e.bindRoleByIDWithExecutor(ctx, e.db, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
-}
-
-func (e *Enforcer) bindRoleByIDWithExecutor(ctx context.Context, exec bun.IDB, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error {
+// bindRoleByIDWithExecutor inserts a role_bindings row and reports whether
+// it was new.
+func (e *Enforcer) bindRoleByIDWithExecutor(ctx context.Context, exec bun.IDB, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
 	rbm := map[string]interface{}{
 		"org_id":        orgID,
 		"role_id":       roleID,
@@ -739,12 +779,19 @@ func (e *Enforcer) bindRoleByIDWithExecutor(ctx context.Context, exec bun.IDB, o
 		"resource_id":   resourceID,
 		"created_by":    grantedBy,
 	}
-	_, err := exec.NewInsert().
+	result, err := exec.NewInsert().
 		TableExpr("role_bindings").
 		Model(&rbm).
 		Ignore().
 		Exec(ctx)
-	return err
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
 }
 
 // InvalidatePrincipals invalidates the principal cache for an account.

@@ -121,7 +121,7 @@ func (s *fakeStore) CreateRole(_ context.Context, orgID int64, workspaceID *int6
 	return s.nextRole, nil
 }
 
-func (s *fakeStore) UpdateRole(_ context.Context, roleID, orgID int64, name, _ string, permissions []string) error {
+func (s *fakeStore) UpdateRole(_ context.Context, roleID, orgID int64, name, _ string, _, permissions []string) error {
 	if s.updateErr != nil {
 		return s.updateErr
 	}
@@ -164,6 +164,16 @@ func (s *fakeStore) ListOrgPoliciesPage(_ context.Context, params database.ListO
 	return pagination.Page[database.WorkspacePolicyListItem]{Items: []database.WorkspacePolicyListItem{{ResourceID: params.OrgID}}}, nil
 }
 
+func (s *fakeStore) ListRoleBindingsForRole(_ context.Context, orgID, roleID int64) ([]database.RoleBinding, error) {
+	var out []database.RoleBinding
+	for _, b := range s.bindings {
+		if b.OrgID == orgID && b.RoleID == roleID {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeStore) GetRoleBinding(_ context.Context, id, orgID int64) (database.RoleBinding, bool, error) {
 	b, ok := s.bindings[id]
 	if !ok || b.OrgID != orgID {
@@ -176,22 +186,30 @@ func (s *fakeStore) GetPolicyBindingItem(_ context.Context, orgID int64, b datab
 	return database.WorkspacePolicyListItem{BindingID: b.ID, ResourceID: orgID}, nil
 }
 
-func (s *fakeStore) CountRoleBindings(_ context.Context, orgID, roleID int64, resourceType string, resourceID int64) (int, error) {
-	count := 0
-	for _, b := range s.bindings {
-		if b.OrgID == orgID && b.RoleID == roleID && b.ResourceType == resourceType && b.ResourceID == resourceID {
-			count++
+func (s *fakeStore) BindRole(_ context.Context, _, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
+	for _, b := range s.bound {
+		if b.roleID == roleID && b.subjectType == subjectType && b.subjectID == subjectID && b.resourceType == resourceType && b.resourceID == resourceID {
+			return false, nil
 		}
 	}
-	return count, nil
-}
-
-func (s *fakeStore) BindRole(_ context.Context, _, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error {
 	s.bound = append(s.bound, bindCall{roleID: roleID, subjectType: subjectType, subjectID: subjectID, resourceType: resourceType, resourceID: resourceID, grantedBy: grantedBy})
-	return nil
+	return true, nil
 }
 
-func (s *fakeStore) UnbindRole(_ context.Context, bindingID, _ int64) error {
+// UnbindRole mirrors the store's in-transaction guard that refuses removing
+// the organization's last account owner binding.
+func (s *fakeStore) UnbindRole(_ context.Context, bindingID, orgID int64) error {
+	if b := s.bindings[bindingID]; b.RoleID == ownerRoleID && b.SubjectType == access.SubjectTypeAccount {
+		owners := 0
+		for _, other := range s.bindings {
+			if other.OrgID == orgID && other.RoleID == ownerRoleID && other.SubjectType == access.SubjectTypeAccount && other.ResourceType == "org" {
+				owners++
+			}
+		}
+		if owners <= 1 {
+			return database.ErrLastOrgOwner
+		}
+	}
 	delete(s.bindings, bindingID)
 	s.unbound = append(s.unbound, bindingID)
 	return nil
@@ -428,7 +446,7 @@ func methodCases() []methodCase {
 			return accesstest.Err(h.svc.CreateRole(ctx, p, createRoleInputFor(org, rbac.CreateRoleInput{Name: "New", Permissions: []string{access.PermOrgRead}})))
 		}},
 		{"UpdateRole", access.PermPolicyModify, func(h *harness, p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.UpdateRole(ctx, p, updateRoleInputFor(org, customRoleID, rbac.UpdateRoleInput{Name: "Renamed"})))
+			return accesstest.Err2(h.svc.UpdateRole(ctx, p, updateRoleInputFor(org, customRoleID, rbac.UpdateRoleInput{Name: "Renamed"})))
 		}},
 		{"DeleteRole", access.PermPolicyModify, func(h *harness, p access.Principal, org int64) error {
 			return h.svc.DeleteRole(ctx, p, rbac.DeleteRoleInput{OrgID: org, RoleID: unboundRoleID})
@@ -476,7 +494,7 @@ func TestDenyMatrix(t *testing.T) {
 func TestBuiltinRolesAreImmutable(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	_, err := h.svc.UpdateRole(ctx, account(actorID), updateRoleInputFor(testOrg, adminRoleID, rbac.UpdateRoleInput{Name: "Renamed"}))
+	_, _, err := h.svc.UpdateRole(ctx, account(actorID), updateRoleInputFor(testOrg, adminRoleID, rbac.UpdateRoleInput{Name: "Renamed"}))
 	if !errors.Is(err, rbac.ErrBuiltinRole) {
 		t.Fatalf("UpdateRole builtin error = %v, want ErrBuiltinRole", err)
 	}
@@ -550,7 +568,7 @@ func TestStorePermissionErrorsBecomeValidation(t *testing.T) {
 		if !errors.As(err, &validation) || validation.Fields["permissions"] != want {
 			t.Fatalf("CreateRole %v: error = %v", storeErr, err)
 		}
-		_, err = h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "R"}))
+		_, _, err = h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "R"}))
 		if !errors.As(err, &validation) || validation.Fields["permissions"] != want {
 			t.Fatalf("UpdateRole %v: error = %v", storeErr, err)
 		}
@@ -559,15 +577,50 @@ func TestStorePermissionErrorsBecomeValidation(t *testing.T) {
 
 func TestUpdateRoleValidation(t *testing.T) {
 	h := newHarness(t)
-	_, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{}))
+	_, _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{}))
 	var validation *rbac.ValidationError
 	if !errors.As(err, &validation) || validation.Fields["name"] != "Name is required." {
 		t.Fatalf("error = %v", err)
 	}
 	h.store.updateErr = errors.New("UNIQUE constraint failed: roles.org_id, roles.name")
-	_, err = h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Dup"}))
+	_, _, err = h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Dup"}))
 	if !errors.As(err, &validation) || validation.Fields["name"] != "A role with this name already exists in this organization." {
 		t.Fatalf("duplicate error = %v", err)
+	}
+}
+
+func TestUpdateRoleConcurrentChangeIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.store.updateErr = access.ErrRoleChanged
+	_, _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "R"}))
+	if !errors.Is(err, rbac.ErrRoleChanged) {
+		t.Fatalf("error = %v, want ErrRoleChanged", err)
+	}
+	if len(h.events) != 0 {
+		t.Fatalf("refused update audited: %v", h.actions())
+	}
+}
+
+func TestUpdateRoleRevokesSessionsOnlyWhenPermissionsShrink(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	in := rbac.UpdateRoleInput{Name: "Custom", Permissions: []string{access.PermPolicyRead, access.PermOrgRead}}
+	if _, status, err := h.svc.UpdateRole(ctx, account(actorID), updateRoleInputFor(testOrg, customRoleID, in)); err != nil || status.Revoked != 0 {
+		t.Fatalf("grow: status=%+v err=%v", status, err)
+	}
+	if len(h.revoker.org) != 0 {
+		t.Fatalf("adding a permission revoked sessions: %v", h.revoker.org)
+	}
+
+	h.revoker.pending = true
+	in.Permissions = []string{access.PermOrgRead}
+	_, status, err := h.svc.UpdateRole(ctx, account(actorID), updateRoleInputFor(testOrg, customRoleID, in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d/%d", testOrg, readerID)
+	if !slices.Equal(h.revoker.org, []string{want}) || !status.Pending {
+		t.Fatalf("shrink revoked=%v status=%+v", h.revoker.org, status)
 	}
 }
 
@@ -601,7 +654,7 @@ func TestForeignRolesAndBindingsAreNotFound(t *testing.T) {
 	ctx := context.Background()
 	p := account(actorID)
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetRole(ctx, p, rbac.GetRoleInput{OrgID: testOrg, RoleID: foreignRoleID})), "GetRole foreign")
-	accesstest.AssertNotFound(t, accesstest.Err(h.svc.UpdateRole(ctx, p, updateRoleInputFor(testOrg, foreignRoleID, rbac.UpdateRoleInput{Name: "X"}))), "UpdateRole foreign")
+	accesstest.AssertNotFound(t, accesstest.Err2(h.svc.UpdateRole(ctx, p, updateRoleInputFor(testOrg, foreignRoleID, rbac.UpdateRoleInput{Name: "X"}))), "UpdateRole foreign")
 	accesstest.AssertNotFound(t, h.svc.DeleteRole(ctx, p, rbac.DeleteRoleInput{OrgID: testOrg, RoleID: foreignRoleID}), "DeleteRole foreign")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetPolicy(ctx, p, rbac.GetPolicyInput{OrgID: testOrg, BindingID: foreignBindingID})), "GetPolicy foreign")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetPolicy(ctx, p, rbac.GetPolicyInput{OrgID: testOrg, BindingID: wsBindingID})), "GetPolicy workspace binding")
@@ -723,7 +776,7 @@ func TestUpdateRoleAddingPrivilegedPermissionRequiresActorToHoldIt(t *testing.T)
 			ctx := context.Background()
 			h.policy.set(readerID, access.PermPolicyModify)
 			in := rbac.UpdateRoleInput{Name: "Custom", Permissions: []string{access.PermPolicyRead, permission}}
-			_, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, customRoleID, in))
+			_, _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, customRoleID, in))
 			var refusal *rbac.RefusalError
 			if !errors.Is(err, rbac.ErrPrivilegedPolicy) || !errors.As(err, &refusal) || refusal.Role.ID != customRoleID {
 				t.Fatalf("error = %v, want privileged refusal", err)
@@ -734,7 +787,7 @@ func TestUpdateRoleAddingPrivilegedPermissionRequiresActorToHoldIt(t *testing.T)
 			}
 
 			h.policy.set(readerID, access.PermPolicyModify, permission)
-			if _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, customRoleID, in)); err != nil {
+			if _, _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, customRoleID, in)); err != nil {
 				t.Fatalf("UpdateRole holding %s: %v", permission, err)
 			}
 			if !slices.Equal(h.store.roles[customRoleID].Permissions, in.Permissions) {
@@ -744,11 +797,34 @@ func TestUpdateRoleAddingPrivilegedPermissionRequiresActorToHoldIt(t *testing.T)
 	}
 }
 
+func TestCreateRoleWithPrivilegedPermissionRequiresActorToHoldIt(t *testing.T) {
+	for _, permission := range []string{access.PermOrgDelete, access.PermOrgTransferOwnership} {
+		t.Run(permission, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			h.policy.set(readerID, access.PermPolicyModify)
+			in := rbac.CreateRoleInput{OrgID: testOrg, Name: "Escalated", Permissions: []string{access.PermOrgRead, permission}}
+			_, err := h.svc.CreateRole(ctx, account(readerID), in)
+			if !errors.Is(err, rbac.ErrPrivilegedRole) || !errors.Is(err, rbac.ErrPrivilegedPolicy) {
+				t.Fatalf("error = %v, want privileged role refusal", err)
+			}
+			if len(h.events) != 0 {
+				t.Fatalf("refused create audited: %v", h.actions())
+			}
+
+			h.policy.set(readerID, access.PermPolicyModify, permission)
+			if _, err := h.svc.CreateRole(ctx, account(readerID), in); err != nil {
+				t.Fatalf("CreateRole holding %s: %v", permission, err)
+			}
+		})
+	}
+}
+
 func TestUpdateRoleKeepingPrivilegedPermissionIsNotRechecked(t *testing.T) {
 	h := newHarness(t)
 	h.policy.set(readerID, access.PermPolicyModify)
 	in := rbac.UpdateRoleInput{Name: "Renamed", Permissions: []string{access.PermOrgDelete, access.PermOrgRead}}
-	if _, err := h.svc.UpdateRole(context.Background(), account(readerID), updateRoleInputFor(testOrg, privRoleID, in)); err != nil {
+	if _, _, err := h.svc.UpdateRole(context.Background(), account(readerID), updateRoleInputFor(testOrg, privRoleID, in)); err != nil {
 		t.Fatalf("UpdateRole keeping org:delete: %v", err)
 	}
 	if !slices.Equal(h.store.updated, []int64{privRoleID}) {
@@ -761,7 +837,7 @@ func TestUpdateRoleRemovingPrivilegedPermissionRequiresActorToHoldIt(t *testing.
 	ctx := context.Background()
 	h.policy.set(readerID, access.PermPolicyModify, access.PermOrgTransferOwnership)
 	in := rbac.UpdateRoleInput{Name: "Deleter", Permissions: []string{access.PermOrgRead}}
-	_, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, privRoleID, in))
+	_, _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, privRoleID, in))
 	if !errors.Is(err, rbac.ErrPrivilegedPolicy) {
 		t.Fatalf("error = %v, want ErrPrivilegedPolicy", err)
 	}
@@ -770,7 +846,7 @@ func TestUpdateRoleRemovingPrivilegedPermissionRequiresActorToHoldIt(t *testing.
 	}
 
 	h.policy.set(readerID, access.PermPolicyModify, access.PermOrgDelete)
-	if _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, privRoleID, in)); err != nil {
+	if _, _, err := h.svc.UpdateRole(ctx, account(readerID), updateRoleInputFor(testOrg, privRoleID, in)); err != nil {
 		t.Fatalf("UpdateRole holding org:delete: %v", err)
 	}
 }
@@ -778,7 +854,7 @@ func TestUpdateRoleRemovingPrivilegedPermissionRequiresActorToHoldIt(t *testing.
 func TestUpdateRoleValidatesScopeBeforePrivilegeCheck(t *testing.T) {
 	h := newHarness(t)
 	h.policy.set(readerID, access.PermPolicyModify)
-	_, err := h.svc.UpdateRole(context.Background(), account(readerID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Custom", Permissions: []string{access.PermOrgDelete, "bogus:perm"}}))
+	_, _, err := h.svc.UpdateRole(context.Background(), account(readerID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Custom", Permissions: []string{access.PermOrgDelete, "bogus:perm"}}))
 	var validation *rbac.ValidationError
 	if !errors.As(err, &validation) || validation.Fields["permissions"] != "Permissions include a permission that is not valid for this scope." {
 		t.Fatalf("error = %v, want permissions validation", err)
@@ -790,7 +866,7 @@ func TestUpdateRoleValidatesScopeBeforePrivilegeCheck(t *testing.T) {
 
 func TestUpdateRoleAudits(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Renamed"})); err != nil {
+	if _, _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Renamed"})); err != nil {
 		t.Fatalf("UpdateRole: %v", err)
 	}
 	if !slices.Equal(h.actions(), []string{rbac.ActionRoleUpdated}) || h.events[0].Resource != "role" || h.events[0].ResourceID != "103" || len(h.events[0].Metadata) != 0 {
@@ -798,7 +874,7 @@ func TestUpdateRoleAudits(t *testing.T) {
 	}
 
 	h.auditErr = errors.New("audit down")
-	if _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Again"})); err != nil {
+	if _, _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{Name: "Again"})); err != nil {
 		t.Fatalf("UpdateRole with failing audit: %v", err)
 	}
 }
@@ -818,6 +894,20 @@ func TestRevokeLastOwnerIsRefused(t *testing.T) {
 	h.store.bindings[300] = database.RoleBinding{ID: 300, OrgID: testOrg, RoleID: ownerRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID, ResourceType: "org", ResourceID: testOrg}
 	if _, _, err := h.svc.RevokePolicy(ctx, account(actorID), rbac.RevokePolicyInput{OrgID: testOrg, BindingID: ownerBindingID}); err != nil {
 		t.Fatalf("revoke with a second owner: %v", err)
+	}
+}
+
+func TestRepeatGrantPolicyIsNotAuditedTwice(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	in := grantPolicyInputFor(testOrg, rbac.GrantPolicyInput{RoleID: customRoleID, SubjectType: access.SubjectTypeTeam, SubjectID: teamID})
+	for range 2 {
+		if err := h.svc.GrantPolicy(ctx, account(actorID), in); err != nil {
+			t.Fatalf("GrantPolicy: %v", err)
+		}
+	}
+	if len(h.store.bound) != 1 || !slices.Equal(h.actions(), []string{rbac.ActionPolicyGranted}) {
+		t.Fatalf("bound = %+v, events = %v", h.store.bound, h.actions())
 	}
 }
 

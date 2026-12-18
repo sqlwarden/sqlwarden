@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Org is the organization resource fact the Requirer needs.
@@ -63,9 +64,11 @@ type ConnRef struct {
 // and OrgBinding, so a credential never exceeds its subject. Every denial is
 // reported to the DenialRecorder.
 type Requirer struct {
-	dir     Directory
-	policy  PolicyEvaluator
-	denials DenialRecorder
+	dir      Directory
+	policy   PolicyEvaluator
+	denials  DenialRecorder
+	sessions OrgSessions
+	clock    func() time.Time
 }
 
 // RequirerOption configures a Requirer built by NewRequirer.
@@ -82,6 +85,13 @@ func NewRequirer(dir Directory, policy PolicyEvaluator, opts ...RequirerOption) 
 		opt(r)
 	}
 	return r
+}
+
+func (r *Requirer) now() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
 }
 
 func (r *Requirer) deny(ctx context.Context, err error, d Denial) error {
@@ -108,6 +118,14 @@ func (r *Requirer) member(ctx context.Context, p Principal, orgID int64) error {
 	if !ok {
 		denial.Reason = DenyReasonNotOrgMember
 		return r.deny(ctx, ErrNotFound, denial)
+	}
+	reason, err := r.orgSession(ctx, p, orgID)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		denial.Reason = reason
+		return r.deny(ctx, &OrgSessionRejectedError{Reason: reason}, denial)
 	}
 	return nil
 }

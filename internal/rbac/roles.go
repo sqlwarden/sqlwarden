@@ -8,6 +8,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Role is a builtin or custom role with its permissions.
@@ -73,7 +74,8 @@ type CreateRoleInput struct {
 }
 
 // CreateRole creates a custom organization role. The scope and every
-// permission are validated before anything is written.
+// permission are validated before anything is written, and an owner-level
+// permission requires the caller to hold it.
 func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateRoleInput) (Role, error) {
 	orgID := in.OrgID
 
@@ -100,6 +102,10 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateR
 	}
 	if len(fields) != 0 {
 		return Role{}, &ValidationError{Fields: fields}
+	}
+	requested := Role{Name: in.Name, ScopeType: in.ScopeType, Permissions: in.Permissions}
+	if !s.holdsPrivileged(ctx, p, orgID, requested) {
+		return Role{}, &RefusalError{Err: ErrPrivilegedRole, Role: requested}
 	}
 
 	roleID, err := s.store.CreateRole(ctx, orgID, nil, in.Name, in.Description, in.ScopeType, in.Permissions)
@@ -144,39 +150,46 @@ type UpdateRoleInput struct {
 // UpdateRole replaces a custom role's name, description, and permissions.
 // Builtin roles are immutable and report ErrBuiltinRole. Adding or removing
 // an owner-level permission requires the caller to hold it.
-func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateRoleInput) (Role, error) {
+func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateRoleInput) (Role, revocation.Status, error) {
 	orgID := in.OrgID
 	roleID := in.RoleID
 
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermPolicyModify); err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	if in.Name == "" {
-		return Role{}, &ValidationError{Fields: map[string]string{"name": "Name is required."}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": "Name is required."}}
 	}
 	current, err := s.loadRole(ctx, orgID, roleID)
 	if err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	if err := s.checkRoleUpdate(ctx, p, orgID, current, in.Permissions); err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
-	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, in.Permissions)
+	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, current.Permissions, in.Permissions)
 	switch {
 	case err == nil:
+	case errors.Is(err, access.ErrRoleChanged):
+		return Role{}, revocation.Status{}, ErrRoleChanged
 	case errors.Is(err, access.ErrBuiltinRole):
-		return Role{}, ErrBuiltinRole
+		return Role{}, revocation.Status{}, ErrBuiltinRole
 	case errors.Is(err, access.ErrRoleNotFound):
-		return Role{}, ErrNotFound
+		return Role{}, revocation.Status{}, ErrNotFound
 	case isPermissionError(err):
-		return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 	case isUniqueViolation(err):
-		return Role{}, &ValidationError{Fields: map[string]string{"name": "A role with this name already exists in this organization."}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": "A role with this name already exists in this organization."}}
 	default:
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionRoleUpdated, "role", roleID, nil)
-	return s.loadRole(ctx, orgID, roleID)
+	var status revocation.Status
+	if losesPermissions(current.Permissions, in.Permissions) {
+		status = s.revokeRoleSessions(ctx, orgID, roleID)
+	}
+	role, err := s.loadRole(ctx, orgID, roleID)
+	return role, status, err
 }
 
 // checkRoleUpdate refuses an update of current to permissions when current is
@@ -193,7 +206,7 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 		}
 	}
 	if !s.holdsPrivilegedChange(ctx, p, orgID, current, permissions) {
-		return &RefusalError{Err: ErrPrivilegedPolicy, Role: current}
+		return &RefusalError{Err: ErrPrivilegedRole, Role: current}
 	}
 	return nil
 }

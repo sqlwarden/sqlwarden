@@ -12,14 +12,23 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // Workspace is an organization workspace as the service returns it.
 type Workspace = database.Workspace
 
 const (
-	ActionWorkspaceCreated = "workspace.created"
-	ActionWorkspaceDeleted = "workspace.deleted"
+	ActionWorkspaceCreated       = "workspace.created"
+	ActionWorkspaceUpdated       = "workspace.updated"
+	ActionWorkspaceDeleted       = "workspace.deleted"
+	ActionWorkspaceMemberAdded   = "workspace.member_added"
+	ActionWorkspaceMemberRemoved = "workspace.member_removed"
+	ActionWorkspaceTeamAdded     = "workspace.team_added"
+	ActionWorkspaceTeamRemoved   = "workspace.team_removed"
+	ActionEnvironmentCreated     = "environment.created"
+	ActionEnvironmentUpdated     = "environment.updated"
+	ActionEnvironmentDeleted     = "environment.deleted"
 )
 
 // WorkspaceStore is the workspace, environment, and workspace membership
@@ -41,6 +50,9 @@ type WorkspaceStore interface {
 	InsertEnvironment(ctx context.Context, workspaceID int64, name, description string) (database.Environment, error)
 	UpdateEnvironment(ctx context.Context, id int64, name, description string) error
 	ListConnectionIDsByEnvironment(ctx context.Context, environmentID int64) ([]int64, error)
+	// ListConnectionIDsInWorkspace narrows to one environment when
+	// environmentID is set.
+	ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int64, environmentID *int64) ([]int64, error)
 	ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64) ([]database.Connection, error)
 	// DeleteEnvironment refuses an environment that still holds connections
 	// with database.ErrEnvironmentHasConnections.
@@ -48,7 +60,7 @@ type WorkspaceStore interface {
 
 	ListWorkspaceMembersPage(ctx context.Context, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceMemberListItem], error)
 	ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error)
-	AddWorkspaceMember(ctx context.Context, workspaceID, accountID int64, createdBy *int64) error
+	AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error
 	RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) error
 	ListWorkspaceTeamsPage(ctx context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error)
 	GetTeamByID(ctx context.Context, id int64) (database.Team, bool, error)
@@ -202,7 +214,11 @@ func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in Up
 	if len(fields) != 0 {
 		return &ValidationError{Fields: fields}
 	}
-	return s.deps.Workspaces.UpdateWorkspace(ctx, workspaceID, in.Name, in.Description)
+	if err := s.deps.Workspaces.UpdateWorkspace(ctx, workspaceID, in.Name, in.Description); err != nil {
+		return err
+	}
+	s.emitWorkspaceEvent(ctx, p, orgID, ActionWorkspaceUpdated, workspaceID)
+	return nil
 }
 
 type DeleteWorkspaceInput struct {
@@ -210,27 +226,52 @@ type DeleteWorkspaceInput struct {
 	WorkspaceID int64
 }
 
-// DeleteWorkspace deletes the workspace and everything it owns.
-func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, in DeleteWorkspaceInput) error {
+// DeleteWorkspace deletes the workspace and everything it owns, and closes
+// every live session on its connections. The returned status reports that
+// revocation.
+func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, in DeleteWorkspaceInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
 
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermWsDelete); err != nil {
-		return err
+		return revocation.Status{}, err
+	}
+	connections, err := s.deps.Workspaces.ListConnectionIDsInWorkspace(ctx, workspaceID, nil)
+	if err != nil {
+		return revocation.Status{}, err
 	}
 	if err := s.deps.Workspaces.DeleteWorkspace(ctx, workspaceID); err != nil {
-		return err
+		return revocation.Status{}, err
 	}
 	if s.deps.Ancestry != nil {
 		s.deps.Ancestry.InvalidateAncestry("workspace", workspaceID)
 	}
+	targets := make([]revocation.Target, 0, len(connections))
+	for _, id := range connections {
+		targets = append(targets, revocation.Connection(id))
+	}
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, targets...)
 	s.emitWorkspaceEvent(ctx, p, orgID, ActionWorkspaceDeleted, workspaceID)
-	return nil
+	return status, nil
 }
 
 // emitWorkspaceEvent records a success event on a best-effort basis; a failed
 // audit write must not undo or fail a change that already committed.
 func (s *Service) emitWorkspaceEvent(ctx context.Context, p access.Principal, orgID int64, action string, workspaceID int64) {
+	s.emitCatalogEvent(ctx, p, orgID, action, "workspace", workspaceID, nil)
+}
+
+// emitWorkspaceChange records a change inside the workspace, such as a
+// membership or environment change, with the workspace id in its metadata.
+func (s *Service) emitWorkspaceChange(ctx context.Context, p access.Principal, orgID, workspaceID int64, action, resource string, resourceID int64, metadata map[string]string) {
+	meta := map[string]string{"workspace_id": strconv.FormatInt(workspaceID, 10)}
+	for k, v := range metadata {
+		meta[k] = v
+	}
+	s.emitCatalogEvent(ctx, p, orgID, action, resource, resourceID, meta)
+}
+
+func (s *Service) emitCatalogEvent(ctx context.Context, p access.Principal, orgID int64, action, resource string, resourceID int64, metadata map[string]string) {
 	if s.deps.Audit == nil {
 		return
 	}
@@ -238,12 +279,13 @@ func (s *Service) emitWorkspaceEvent(ctx context.Context, p access.Principal, or
 		OrgID:      &orgID,
 		Actor:      audit.ActorFromPrincipal(p),
 		Action:     action,
-		Resource:   "workspace",
-		ResourceID: strconv.FormatInt(workspaceID, 10),
+		Resource:   resource,
+		ResourceID: strconv.FormatInt(resourceID, 10),
 		Outcome:    audit.OutcomeSuccess,
+		Metadata:   audit.WithRequestMetadata(p, metadata),
 	})
 	if err != nil {
-		s.deps.Logger.WarnContext(ctx, "workspace audit failed", slog.String("action", action), slog.Int64("org_id", orgID), slog.Int64("workspace_id", workspaceID), slog.Any("error", err))
+		s.deps.Logger.WarnContext(ctx, "catalog audit failed", slog.String("action", action), slog.Int64("org_id", orgID), slog.String("resource", resource), slog.Int64("resource_id", resourceID), slog.Any("error", err))
 	}
 }
 

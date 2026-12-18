@@ -26,8 +26,6 @@ type Store interface {
 	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error
 
 	ListOrgRoles(ctx context.Context, orgID int64) ([]database.Role, error)
-	CountRoleBinding(ctx context.Context, orgID, roleID int64, resourceType string, resourceID int64) (int, error)
-	AccountHasRoleBinding(ctx context.Context, orgID, roleID, accountID int64, resourceType string, resourceID int64) (bool, error)
 	// ReplaceOrgMemberBuiltinRole removes the account's org bindings to
 	// replacedRoleIDs and binds roleID in one transaction.
 	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error
@@ -46,6 +44,7 @@ type TeamStore interface {
 	AddTeamMember(ctx context.Context, teamID, accountID int64) error
 	RemoveTeamMember(ctx context.Context, teamID, accountID int64) error
 	ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error)
+	ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error)
 }
 
 // SessionRevoker closes live sessions after access changed. Implementations

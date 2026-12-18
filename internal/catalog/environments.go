@@ -66,6 +66,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, in 
 		}
 		return Environment{}, err
 	}
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionEnvironmentCreated, "environment", env.ID, nil)
 	return env, nil
 }
 
@@ -136,6 +137,7 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in 
 		}
 		return err
 	}
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionEnvironmentUpdated, "environment", environmentID, nil)
 	return nil
 }
 
@@ -175,6 +177,7 @@ func (s *Service) DeleteEnvironment(ctx context.Context, p access.Principal, in 
 			s.deps.Ancestry.InvalidateAncestry("connection", id)
 		}
 	}
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionEnvironmentDeleted, "environment", environmentID, nil)
 	return len(connectionIDs), nil
 }
 
