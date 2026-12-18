@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strconv"
-	"sync"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -27,11 +26,8 @@ type policyCharacterizationIDs struct {
 	wsSubjectBinding int64
 }
 
-var policyCharacterizationRegistry sync.Map
-
 func policyIDs(f *accessCharacterizationFixture) policyCharacterizationIDs {
-	ids, _ := policyCharacterizationRegistry.Load(f)
-	return ids.(policyCharacterizationIDs)
+	return f.policy
 }
 
 func queryInt64(t *testing.T, f *accessCharacterizationFixture, query string, args ...any) int64 {
@@ -83,7 +79,7 @@ func newPolicyCharacterizationFixture(t *testing.T) *accessCharacterizationFixtu
 	}
 	ids.wsTargetBinding = queryInt64(t, f, "SELECT id FROM role_bindings WHERE org_id = ? AND role_id = ? AND subject_id = ?", f.org.ID, ids.wsInUseRole, f.target.ID)
 
-	policyCharacterizationRegistry.Store(f, ids)
+	f.policy = ids
 	return f
 }
 
