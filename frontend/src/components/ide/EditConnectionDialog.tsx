@@ -1,4 +1,5 @@
 import type { Connection } from '#/lib/api/types'
+import { Alert, AlertDescription, AlertTitle } from '#/components/ui/alert'
 import { Button } from '#/components/ui/button'
 import {
   Dialog,
@@ -62,6 +63,17 @@ export function EditConnectionDialog({
 
         <form onSubmit={handleSubmit} className="flex flex-col">
           <div className="flex max-h-[min(680px,calc(100svh-10rem))] flex-col gap-4 overflow-y-auto px-1 pb-1 -mx-1">
+            {connection?.needs_reentry ? (
+              <Alert className="border-warning/40">
+                <AlertTitle className="text-warning">
+                  Enter this connection's settings again
+                </AlertTitle>
+                <AlertDescription>
+                  It was saved in an older format that could not be upgraded. Fill in the host,
+                  credentials, and other settings, then save to use it again.
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
               <DriverBadge driver={form.driver.id} size="md" className="size-8 shrink-0" />
               <div className="min-w-0 flex-1">

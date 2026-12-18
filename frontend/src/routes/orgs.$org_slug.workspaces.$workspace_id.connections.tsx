@@ -38,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from '#/components/ui/table'
+import { ConnectionNeedsReentryBadge } from '#/components/ide/ConnectionNeedsReentryBadge'
 import { DriverBadge } from '#/components/ide/DriverBadge'
 import { EditConnectionDialog } from '#/components/ide/EditConnectionDialog'
 import { PaginationFooter } from '#/components/PaginationFooter'
@@ -291,7 +292,10 @@ export function ConnectionRow({
             <DriverBadge driver={connection.driver} size="sm" />
           </div>
           <div className="min-w-0">
-            <div className="truncate font-medium text-foreground">{connection.name}</div>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium text-foreground">{connection.name}</span>
+              {connection.needs_reentry ? <ConnectionNeedsReentryBadge /> : null}
+            </div>
             <div className="truncate text-muted-foreground">Connection</div>
           </div>
         </div>

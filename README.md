@@ -215,7 +215,6 @@ Before production use:
 
 - Replace `COOKIE_SECRET_KEY`, `JWT_SECRET_KEY`, and `ENCRYPTION_KEY`.
 - Use HTTPS through a reverse proxy or built-in TLS.
-- Review whether personal spaces should be enabled.
 - Review whether SQLite target connections should be enabled.
 - Use PostgreSQL for the application database when SQLite is not appropriate for the deployment size or operating model.
 
@@ -228,6 +227,8 @@ Contribution proposals and issue discussions are welcome. See [CONTRIBUTING.md](
 ## Releases
 
 The project uses conventional commits, Release Please, and GoReleaser. Stable releases and manually initiated release candidates publish server binaries and container images from version tags. Release candidates use version-specific `-rc.N` tags and never update the `latest` container tag.
+
+Before upgrading an existing installation from v0.9.5, read [docs/upgrading.md](docs/upgrading.md).
 
 Use squash or rebase workflows that keep `main` linear and preserve clear conventional commit messages for user-facing changes.
 

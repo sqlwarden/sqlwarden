@@ -42,14 +42,14 @@ type structuredStore struct {
 func (s *structuredStore) LoadConnectionCredentials(_ context.Context, orgID, workspaceID, connectionID int64) (
 	driver, defaultScope string,
 	params, tlsConfig, sshConfig json.RawMessage,
-	found bool,
+	needsReentry, found bool,
 	err error,
 ) {
 	row, ok := s.rows[connectionID]
 	if !ok || orgID != structuredOrgID || workspaceID != structuredWorkspaceID {
-		return "", "", nil, nil, nil, false, nil
+		return "", "", nil, nil, nil, false, false, nil
 	}
-	return row.driver, "", row.params, nil, row.sshConfig, true, nil
+	return row.driver, "", row.params, nil, row.sshConfig, false, true, nil
 }
 
 func (s *structuredStore) ListConnectionSecretValues(_ context.Context, connectionID int64) (sources, ciphertexts map[string]string, err error) {

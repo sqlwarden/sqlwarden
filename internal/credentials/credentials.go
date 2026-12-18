@@ -14,6 +14,11 @@ import (
 // workspace or organization does not own the connection.
 var ErrNotFound = errors.New("credentials: connection not found")
 
+// ErrNeedsReentry reports a connection still stored in the legacy format
+// because startup conversion could not read it. It cannot be resolved until
+// its settings are entered again.
+var ErrNeedsReentry = errors.New("credentials: connection settings must be re-entered")
+
 // ErrSerialization is returned when Credentials is marshaled; secrets must
 // never enter transport payloads.
 var ErrSerialization = errors.New("credentials: refusing to serialize credentials")

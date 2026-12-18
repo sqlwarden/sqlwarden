@@ -30,6 +30,7 @@ type storedConnection struct {
 	params       json.RawMessage
 	tlsConfig    json.RawMessage
 	sshConfig    json.RawMessage
+	needsReentry bool
 }
 
 func (p *EncryptedColumnProvider) load(ctx context.Context, ref ConnectionRef) (storedConnection, error) {
@@ -40,7 +41,7 @@ func (p *EncryptedColumnProvider) load(ctx context.Context, ref ConnectionRef) (
 		return storedConnection{}, ErrNotFound
 	}
 
-	driver, defaultScope, params, tlsConfig, sshConfig, found, err := p.store.LoadConnectionCredentials(
+	driver, defaultScope, params, tlsConfig, sshConfig, needsReentry, found, err := p.store.LoadConnectionCredentials(
 		ctx, orgID, workspaceID, connectionID,
 	)
 	if err != nil {
@@ -56,6 +57,7 @@ func (p *EncryptedColumnProvider) load(ctx context.Context, ref ConnectionRef) (
 		params:       params,
 		tlsConfig:    tlsConfig,
 		sshConfig:    sshConfig,
+		needsReentry: needsReentry,
 	}, nil
 }
 
@@ -103,6 +105,9 @@ func (p *EncryptedColumnProvider) Resolve(ctx context.Context, ref ConnectionRef
 	conn, err := p.load(ctx, ref)
 	if err != nil {
 		return Credentials{}, err
+	}
+	if conn.needsReentry {
+		return Credentials{}, fmt.Errorf("connection %d: %w", conn.id, ErrNeedsReentry)
 	}
 
 	var params engine.Params

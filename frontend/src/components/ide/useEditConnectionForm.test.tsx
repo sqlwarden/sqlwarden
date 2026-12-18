@@ -22,6 +22,7 @@ const connection: Connection = {
   access_mode: 'open',
   show_system_schemas: false,
   show_all_databases: true,
+  needs_reentry: false,
   created_at: '',
   updated_at: '',
 }
@@ -53,6 +54,7 @@ function stubEngine(overrides: Record<string, unknown> = {}) {
         capabilities: {},
         supports_system_objects: false,
         show_all_databases: false,
+        needs_reentry: false,
         ...overrides,
       }),
     ),

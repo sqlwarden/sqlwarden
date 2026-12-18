@@ -55,7 +55,7 @@ type Store interface {
 	LoadConnectionCredentials(ctx context.Context, orgID, workspaceID, connectionID int64) (
 		driver, defaultScope string,
 		params, tlsConfig, sshConfig json.RawMessage,
-		found bool,
+		needsReentry, found bool,
 		err error,
 	)
 	ListConnectionSecretValues(ctx context.Context, connectionID int64) (

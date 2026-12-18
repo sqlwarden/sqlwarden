@@ -501,7 +501,7 @@ func TestRotatorSkipsSecretsChangedDuringRotation(t *testing.T) {
 	}
 }
 
-func TestRotatorParseFailureStopsAndNamesConnection(t *testing.T) {
+func TestRotatorParseFailureLeavesRowForReentryAndContinues(t *testing.T) {
 	ctx := context.Background()
 	kr := mustKeyring(t, "k")
 	store := &failingSplitStore{fakeRotationStore: newFakeRotationStore()}
@@ -513,30 +513,21 @@ func TestRotatorParseFailureStopsAndNamesConnection(t *testing.T) {
 	store.rows[3] = &fakeLegacyRow{driver: "mysql", dsn: good3}
 
 	rep, err := NewRotator(store, kr, engine.ConnectionSpecFor).Run(ctx)
-	if !errors.Is(err, ErrLegacyParse) {
-		t.Fatalf("error = %v, want ErrLegacyParse", err)
+	if err != nil {
+		t.Fatalf("an unparseable row must not fail rotation: %v", err)
 	}
-	if !strings.Contains(err.Error(), "connection 2") {
-		t.Fatalf("error %q does not name connection 2", err)
+	if rep.Split != 2 || rep.NeedsReentry != 1 || store.splits != 2 {
+		t.Fatalf("report = %+v, splits = %d; want 2 split and 1 needing re-entry", rep, store.splits)
 	}
-	if strings.Contains(err.Error(), "SUPERSECRETPW") {
-		t.Fatalf("error leaks the DSN: %q", err)
-	}
-	if rep.Split != 1 || store.splits != 1 {
-		t.Fatalf("report = %+v, splits = %d; only the earlier row should commit", rep, store.splits)
-	}
-	if !store.rows[1].structured || store.rows[1].dsn != "" {
-		t.Fatal("earlier connection was not committed")
+	if !store.rows[1].structured || !store.rows[3].structured {
+		t.Fatal("convertible connections were not committed")
 	}
 	if store.rows[2].structured || store.rows[2].dsn != bad || len(store.secrets[2]) != 0 {
-		t.Fatal("failing connection was modified")
-	}
-	if store.rows[3].structured || store.rows[3].dsn != good3 {
-		t.Fatal("later connection was processed after the failure")
+		t.Fatal("unconvertible connection was modified")
 	}
 }
 
-func TestRotatorUnknownDriverAndUndecryptableRowsFailWithID(t *testing.T) {
+func TestConvertLegacyReportsUnconvertibleRowsByID(t *testing.T) {
 	kr := mustKeyring(t, "k")
 	other := mustKeyring(t, "unrelated")
 	cases := map[string]*fakeLegacyRow{
@@ -547,33 +538,56 @@ func TestRotatorUnknownDriverAndUndecryptableRowsFailWithID(t *testing.T) {
 	for name, row := range cases {
 		store := newFakeRotationStore()
 		store.rows[7] = row
-		_, err := NewRotator(store, kr, engine.ConnectionSpecFor).Run(context.Background())
-		if !errors.Is(err, ErrLegacyParse) || !strings.Contains(err.Error(), "connection 7") {
-			t.Errorf("%s: error = %v", name, err)
+		rep, err := NewRotator(store, kr, engine.ConnectionSpecFor).ConvertLegacy(context.Background())
+		if err != nil || len(rep.NeedsReentry) != 1 || rep.NeedsReentry[0] != 7 || rep.Converted != 0 {
+			t.Errorf("%s: report = %+v, error = %v", name, rep, err)
+		}
+		if row.structured {
+			t.Errorf("%s: unconvertible row was modified", name)
 		}
 	}
 }
 
-type fakeStartupStore struct {
-	present bool
-	count   int
-}
-
-func (s fakeStartupStore) StructuredConnectionSchemaPresent(context.Context) (bool, error) {
-	return s.present, nil
-}
-func (s fakeStartupStore) CountLegacyConnections(context.Context) (int, error) { return s.count, nil }
-
-func TestVerifyStartup(t *testing.T) {
+func TestConvertLegacyConvertsOnceThePreviousKeyIsConfigured(t *testing.T) {
 	ctx := context.Background()
-	if err := VerifyStartup(ctx, fakeStartupStore{present: true}); err != nil {
-		t.Fatalf("clean database: %v", err)
+	old := mustKeyring(t, "old-key")
+	store := newFakeRotationStore()
+	store.rows[1] = &fakeLegacyRow{driver: "postgres", dsn: seal(t, old, engineFixtures[0].dsn)}
+
+	rep, err := NewRotator(store, mustKeyring(t, "new-key"), engine.ConnectionSpecFor).ConvertLegacy(ctx)
+	if err != nil || len(rep.NeedsReentry) != 1 {
+		t.Fatalf("without the old key: report = %+v, error = %v", rep, err)
 	}
-	if err := VerifyStartup(ctx, fakeStartupStore{present: false, count: 3}); !errors.Is(err, ErrSchemaOutdated) {
-		t.Fatalf("outdated schema: %v", err)
+	rep, err = NewRotator(store, mustKeyring(t, "new-key", "old-key"), engine.ConnectionSpecFor).ConvertLegacy(ctx)
+	if err != nil || rep.Converted != 1 || len(rep.NeedsReentry) != 0 || !store.rows[1].structured {
+		t.Fatalf("with the old key: report = %+v, error = %v", rep, err)
 	}
-	err := VerifyStartup(ctx, fakeStartupStore{present: true, count: 3})
-	if err == nil || err.Error() != "3 connections use the legacy format. Run sqlwarden rotate-keys." {
-		t.Fatalf("legacy rows: %v", err)
+}
+
+type failingLoadStore struct {
+	*fakeRotationStore
+	failID int64
+}
+
+func (s *failingLoadStore) GetLegacyConnection(ctx context.Context, id int64) (string, string, string, string, bool, bool, bool, bool, error) {
+	if id == s.failID {
+		return "", "", "", "", false, false, false, false, errors.New("database is locked")
+	}
+	return s.fakeRotationStore.GetLegacyConnection(ctx, id)
+}
+
+func TestConvertLegacyStopsOnStoreFailure(t *testing.T) {
+	kr := mustKeyring(t, "k")
+	store := &failingLoadStore{fakeRotationStore: newFakeRotationStore(), failID: 2}
+	store.rows[1] = &fakeLegacyRow{driver: "postgres", dsn: seal(t, kr, engineFixtures[0].dsn)}
+	store.rows[2] = &fakeLegacyRow{driver: "postgres", dsn: seal(t, kr, engineFixtures[0].dsn)}
+	store.rows[3] = &fakeLegacyRow{driver: "postgres", dsn: seal(t, kr, engineFixtures[0].dsn)}
+
+	rep, err := NewRotator(store, kr, engine.ConnectionSpecFor).ConvertLegacy(context.Background())
+	if err == nil || errors.Is(err, ErrLegacyParse) {
+		t.Fatalf("error = %v, want a store failure", err)
+	}
+	if rep.Converted != 1 || store.rows[3].structured {
+		t.Fatalf("report = %+v; the pass must stop at the failing row", rep)
 	}
 }

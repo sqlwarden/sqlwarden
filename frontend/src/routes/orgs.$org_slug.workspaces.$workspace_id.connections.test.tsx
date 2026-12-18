@@ -37,11 +37,12 @@ const connection: Connection = {
   access_mode: 'open',
   show_system_schemas: false,
   show_all_databases: false,
+  needs_reentry: false,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 }
 
-function renderRow() {
+function renderRow(row: Connection = connection) {
   const queryClient = createTestQueryClient()
 
   return render(
@@ -49,7 +50,7 @@ function renderRow() {
       <Table>
         <TableBody>
           <ConnectionRow
-            connection={connection}
+            connection={row}
             environmentName="Production"
             orgSlug="acme"
             workspaceId="3"
@@ -104,5 +105,13 @@ describe('ConnectionRow mobile actions column', () => {
     const link = Array.from(allAnchors).find((a) => a.textContent?.includes('Open in Editor'))
     const cell = link?.closest('td')
     expect(cell).toHaveClass('sticky', 'right-0')
+  })
+})
+
+describe('ConnectionRow needs re-entry', () => {
+  it('flags a connection whose settings must be entered again', () => {
+    expect(renderRow().queryByText('Needs re-entry')).toBeNull()
+    const { getByText } = renderRow({ ...connection, needs_reentry: true })
+    expect(getByText('Needs re-entry')).toBeInTheDocument()
   })
 })

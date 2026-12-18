@@ -20,7 +20,7 @@ type connectionCharacterizationFixture struct {
 	workspace       database.Workspace
 	environmentID   int64
 	environmentConn database.Connection
-	personalConn    database.Connection
+	workspaceConn   database.Connection
 }
 
 type connectionCharacterizationRoute struct {
@@ -97,26 +97,26 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "personal space create", method: http.MethodPost,
+		name: "workspace-level create", method: http.MethodPost,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
 			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections", orgSlug, f.workspace.ID)
 		},
 		body: map[string]any{
-			"name": "Personal Created", "driver": "sqlite", "params": map[string]any{"path": ":memory:"},
+			"name": "Workspace Created", "driver": "sqlite", "params": map[string]any{"path": ":memory:"},
 		},
 		wantAllowedStatus: http.StatusCreated, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "personal space get", method: http.MethodGet,
+		name: "workspace-level get", method: http.MethodGet,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.personalConn.ID)
+			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.workspaceConn.ID)
 		},
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusNotFound, wantMemberErrorCode: apiErrorNotFound,
 	},
 	{
-		name: "personal space list", method: http.MethodGet,
+		name: "workspace-level list", method: http.MethodGet,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
 			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections", orgSlug, f.workspace.ID)
@@ -124,16 +124,16 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusOK,
 	},
 	{
-		name: "personal space update", method: http.MethodPatch,
+		name: "workspace-level update", method: http.MethodPatch,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.personalConn.ID)
+			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.workspaceConn.ID)
 		},
-		body:              map[string]any{"name": "Personal Updated"},
+		body:              map[string]any{"name": "Workspace Updated"},
 		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "personal space test", method: http.MethodPost,
+		name: "workspace-level test", method: http.MethodPost,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/test",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
 			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/test", orgSlug, f.workspace.ID)
@@ -142,18 +142,18 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "personal space connect", method: http.MethodPost,
+		name: "workspace-level connect", method: http.MethodPost,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}/connect",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d/connect", orgSlug, f.workspace.ID, f.personalConn.ID)
+			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d/connect", orgSlug, f.workspace.ID, f.workspaceConn.ID)
 		},
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "personal space delete", method: http.MethodDelete,
+		name: "workspace-level delete", method: http.MethodDelete,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.personalConn.ID)
+			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.workspaceConn.ID)
 		},
 		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
@@ -211,11 +211,11 @@ func newConnectionCharacterizationFixture(t *testing.T) connectionCharacterizati
 	foreignOrg := seedOrganizationForAccount(t, app, owner, "Foreign Characterization Organization")
 
 	environmentConn := insertStructuredConnection(t, app, workspace.ID, &environmentID, "Environment Characterization", "sqlite", map[string]any{"path": ":memory:"})
-	personalConn := insertStructuredConnection(t, app, workspace.ID, nil, "Personal Characterization", "sqlite", map[string]any{"path": ":memory:"})
+	workspaceConn := insertStructuredConnection(t, app, workspace.ID, nil, "Workspace Characterization", "sqlite", map[string]any{"path": ":memory:"})
 
 	return connectionCharacterizationFixture{
 		app: app, ownerToken: ownerToken, memberToken: memberToken, nonMemberToken: nonMemberToken,
 		org: org, foreignOrg: foreignOrg, workspace: workspace, environmentID: environmentID,
-		environmentConn: environmentConn, personalConn: personalConn,
+		environmentConn: environmentConn, workspaceConn: workspaceConn,
 	}
 }

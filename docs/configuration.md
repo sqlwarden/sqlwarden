@@ -6,35 +6,36 @@ SQLWarden separates deployment-managed bootstrap configuration from database-bac
 
 Bootstrap configuration is read from defaults, config files, environment variables, and CLI flags. It is validated before listeners and workers start, and changes require a restart. Runtime settings are stored in the application database and changed through the administration API. They are read directly from the database for each request or background operation.
 
-Bootstrap loading is implemented in `internal/web/config.go`. Runtime ownership and inheritance are implemented by the runtime settings service and typed database models.
+Bootstrap loading is implemented in `internal/config`. Runtime ownership and inheritance are implemented by the runtime settings service and typed database models.
 
 ## Configuration Lifecycle
 
 The following settings remain bootstrap-only:
 
-- HTTP listener, deployment mode, access mode, and log format.
+- HTTP listener, product profile, process kinds, trusted proxies, shutdown timeout, and log format.
 - Application database driver, DSN, and startup migration behavior.
 - Cookie, JWT-signing, and encryption keys.
 - TLS certificate configuration.
 - File-storage mode, active backend, backend definitions, and filesystem roots.
-- Desktop backend topology.
+- Desktop application directory and backend selection.
+- Secrets directory.
 
 Changing a bootstrap setting requires a restart. Changing the application DSN selects another SQLWarden instance database; changing storage configuration does not move stored files. Secret rotation must use the documented key/session rotation behavior. SQLWarden does not perform these migrations automatically.
 
 The following settings are database-backed at runtime:
 
-- Instance identity, public URL, support email, and personal spaces.
+- Instance name, description, public URL, and support email.
 - SQLite target connection policy (local file and in-memory sources).
 - JWT access-token lifetime and session revocation.
 - Interactive query and export limits.
-- Schema snapshot freshness.
 - File revision policy.
+- Query history and favorites policy.
 - Error-notification recipient.
-- Log level and application database query tracing.
+- Log level, access logs, and application database query tracing.
 - Job worker count, polling, claim lease, and completed-job retention.
 - SMTP enablement, connection details, sender, and encrypted password.
 
-Query/export limits, snapshot freshness, and file revision policy have nullable organization overrides. An organization may only tighten the instance policy: lower limits, a longer snapshot interval, or fewer revisions. Personal workspaces use instance settings.
+Query/export limits, file revision policy, and query history and favorites policy have nullable organization overrides. An organization may only tighten the instance policy: lower limits, fewer revisions or history entries, or a feature turned off. It cannot enable a feature the instance has disabled.
 
 Operational settings are applied immediately on the process that accepts the update and are reconciled by every other replica from the shared application database.
 
@@ -44,8 +45,9 @@ Configuration is applied in this order:
 
 1. Built-in defaults.
 2. `sqlwarden.*` and `.sqlwarden.*` files from the current directory or `./config`.
-3. Environment variables.
-4. CLI flags.
+3. Mounted secret files, read from the path in `<ENV>_FILE` or, when `secrets.dir` is set, from `<secrets.dir>/<key>` with dots and dashes in the key replaced by underscores.
+4. Environment variables (non-empty).
+5. CLI flags.
 
 You can pass an explicit config file:
 
@@ -55,7 +57,7 @@ sqlwarden --config /etc/sqlwarden/sqlwarden.yaml
 
 Supported config file formats are YAML, JSON, and TOML.
 
-Environment variables use uppercase snake case. Nested config keys replace dots with underscores. For example, `db.dsn` becomes `DB_DSN`.
+Environment variables use uppercase snake case. Nested config keys replace dots with underscores. For example, `db.dsn` becomes `DB_DSN`. List values such as `process_kinds` are comma-separated.
 
 CLI flags use kebab case. For example, `db.dsn` becomes `--db-dsn`.
 
@@ -64,6 +66,8 @@ To print available flags:
 ```sh
 sqlwarden --help
 ```
+
+The binary has three subcommands: `serve`, `migrate`, and `rotate-keys`. `serve` is the default: running `sqlwarden` with no arguments, or with flags first, serves. A subcommand may lead the arguments (`sqlwarden migrate --config x.yaml`) or follow the flags (`sqlwarden --config x.yaml migrate`). `migrate` applies database migrations and exits. `sqlwarden --version` prints the version.
 
 ## Minimal Config File
 
@@ -119,6 +123,25 @@ The default image runs as the `sqlwarden` user. The volume path above persists t
 | --- | --- | --- | --- | --- |
 | `base_url` | `BASE_URL` | `--base-url` | `http://localhost:6020` | Initial public URL used when bootstrapping database-backed instance settings. |
 | `http_port` | `HTTP_PORT` | `--http-port` | `6020` | HTTP server port. |
+| `profile` | `PROFILE` | `--profile` | `server` | Product profile. Supported values: `server`, `desktop`. |
+| `process_kinds` | `PROCESS_KINDS` | `--process-kinds` | `all` | Comma-separated runtime responsibilities of this process. Supported values: `all`, `api`, `jobs`. `all` cannot be combined with other kinds. |
+| `server.trusted_proxies` | `SERVER_TRUSTED_PROXIES` | `--server-trusted-proxies` | Empty | Comma-separated CIDRs or IPs whose `X-Forwarded-For` header is trusted when resolving the client IP. |
+| `shutdown_timeout` | `SHUTDOWN_TIMEOUT` | `--shutdown-timeout` | `30s` | Maximum time graceful shutdown may take after a termination signal. Must be greater than zero. |
+| `secrets.dir` | `SECRETS_DIR` | `--secrets-dir` | Empty | Directory of mounted secret files, one file per configuration key. |
+
+### Profiles And Process Kinds
+
+The `server` profile is the multi-user deployment. The `desktop` profile is single-machine: it requires `db.driver` `sqlite`, `process_kinds` `all`, and `db.automigrate` `true`.
+
+`all` runs the API and background jobs in one process. `api` serves HTTP without job workers, and `jobs` runs job workers without the API. Processes that select `api` or `jobs` require `db.automigrate` `false`; run `sqlwarden migrate` once before starting them. A SQLite application database requires `process_kinds` `all`.
+
+Desktop settings:
+
+| Config key | Environment | CLI flag | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `desktop.app_dir` | `DESKTOP_APP_DIR` | `--desktop-app-dir` | Empty | Desktop data directory. When `db.dsn` is left at its default, the database is `<app_dir>/sqlwarden.db`. |
+| `desktop.active_backend` | `DESKTOP_ACTIVE_BACKEND` | `--desktop-active-backend` | `local` | Backend selected at startup. Must reference a configured backend. |
+| `desktop.allow_user_backends` | `DESKTOP_ALLOW_USER_BACKENDS` | `--desktop-allow-user-backends` | `true` | Allows desktop users to add backend definitions. |
 
 ## Logging
 
@@ -141,7 +164,8 @@ Server logs do not include request bodies, authorization headers, DSNs, SQL text
 | --- | --- | --- | --- | --- |
 | `db.driver` | `DB_DRIVER` | `--db-driver` | `sqlite` | Application database driver. Supported values: `sqlite`, `postgres`. |
 | `db.dsn` | `DB_DSN` | `--db-dsn` | `~/.sqlwarden/sqlwarden.db` | SQLite path or PostgreSQL DSN. `~` is expanded for SQLite. |
-| `db.automigrate` | `DB_AUTOMIGRATE` | `--db-automigrate` | `true` | Runs embedded migrations at startup. |
+| `db.automigrate` | `DB_AUTOMIGRATE` | `--db-automigrate` | `true` | Runs embedded migrations at startup. Must be `false` when `process_kinds` selects `api` or `jobs`. |
+| `db.migration_timeout` | `DB_MIGRATION_TIMEOUT` | `--db-migration-timeout` | `5m` | Maximum time to wait for the migration lock. A migration that holds the lock runs to completion. |
 
 PostgreSQL DSNs are passed without a `postgres://` prefix in the existing compose setup:
 
@@ -179,9 +203,9 @@ For actors who cannot reveal secrets, any canonical target change requires every
 
 ### Rotating Encryption Keys And Upgrading Connections
 
-`sqlwarden rotate-keys` re-encrypts stored connection secrets, file content, and the SMTP password with the primary `encryption.key`. To rotate, set the new key as `encryption.key`, list the old key in `encryption.previous_keys`, run `sqlwarden rotate-keys`, then remove the retired key. The command is idempotent.
+`sqlwarden rotate-keys` re-encrypts stored connection secrets, file content, and the SMTP password with the primary `encryption.key`. It runs with the deployment's config and database and needs no sign-in. To rotate, set the new key as `encryption.key`, list the old key in `encryption.previous_keys`, run `sqlwarden rotate-keys`, then remove the retired key. The command is idempotent.
 
-`rotate-keys` also converts connections stored in the legacy single-DSN format to the structured format. Upgrade in this order: run `sqlwarden migrate`, run `sqlwarden rotate-keys`, then start the server. While any legacy connection remains, the server refuses to start with `N connections use the legacy format. Run sqlwarden rotate-keys.` If a legacy DSN cannot be converted, the command stops and names the connection id; edit that row's structured columns manually or delete the connection, then rerun `rotate-keys`. The decryption keys that sealed the legacy data must still be configured when `rotate-keys` runs.
+Connections stored in the legacy single-DSN format are converted to the structured format automatically each time `serve` starts; `rotate-keys` runs the same conversion. A connection that cannot be converted, for example because the key that sealed it is no longer configured, does not block startup: it is logged by id, marked "Needs re-entry" in the UI, and refuses to connect until its settings are entered again. Adding the missing key to `encryption.previous_keys` converts it on the next start.
 
 ## Interactive Queries
 
@@ -208,7 +232,7 @@ Export limits are runtime settings managed at instance or organization scope thr
 
 Worker count, polling interval, claim lease, and completed-job retention are instance runtime settings. Updates restart only the in-process job runner; the API process stays available.
 
-Jobs are persisted in the application database. Workers always run inside the API process and use database claim leases so a future separate worker binary can use the same job table safely. Job scheduling is best effort: due jobs run when a worker is available, with higher-priority due jobs claimed before lower-priority due jobs. Internal maintenance such as stale file-content cleanup uses this framework.
+Jobs are persisted in the application database. Workers run in every process whose `process_kinds` selects `all` or `jobs`, and use database claim leases so several processes can share the job table safely. Job scheduling is best effort: due jobs run when a worker is available, with higher-priority due jobs claimed before lower-priority due jobs. Internal maintenance such as stale file-content cleanup uses this framework.
 
 Maintenance jobs that must have only one active instance use a database-enforced singleton key, so multiple API processes can safely race to schedule the same maintenance work in distributed deployments.
 
@@ -231,8 +255,10 @@ Many deployments should terminate TLS at a reverse proxy. Built-in TLS is availa
 | Config key | Environment | CLI flag | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `files.root_dir` | `FILES_ROOT_DIR` | `--files-root-dir` | `~/.sqlwarden/files` | Filesystem root directory for file content. `~` is expanded. |
+| `files.storage_mode` | `FILES_STORAGE_MODE` | `--files-storage-mode` | `object` | Workspace file storage mode. Supported values: `file`, `object`. |
+| `files.active_storage_backend` | `FILES_ACTIVE_STORAGE_BACKEND` | `--files-active-storage-backend` | `local` | Backend ID used for new file content. Required in `object` mode and must name a configured backend. |
 
-The server stores workspace file content on the local filesystem by default. Revision policy is a database-backed runtime setting. The storage implementation has internal backend plumbing for future expansion.
+The server stores workspace file content on the local filesystem. The only configurable backend is the filesystem backend `local`, rooted at `files.root_dir`. Revision policy is a database-backed runtime setting.
 
 ## Target SQLite Connections
 

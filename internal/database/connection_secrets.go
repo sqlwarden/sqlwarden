@@ -26,7 +26,7 @@ type ConnectionSecret struct {
 func (db *DB) LoadConnectionCredentials(ctx context.Context, orgID, workspaceID, connectionID int64) (
 	driver, defaultScope string,
 	params, tlsConfig, sshConfig json.RawMessage,
-	found bool,
+	needsReentry, found bool,
 	err error,
 ) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
@@ -40,12 +40,12 @@ func (db *DB) LoadConnectionCredentials(ctx context.Context, orgID, workspaceID,
 		Where("w.org_id = ?", orgID).
 		Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil, nil, nil, false, nil
+		return "", "", nil, nil, nil, false, false, nil
 	}
 	if err != nil {
-		return "", "", nil, nil, nil, false, err
+		return "", "", nil, nil, nil, false, false, err
 	}
-	return conn.Driver, string(conn.DefaultScope), conn.Params, conn.TLSConfig, conn.SSHConfig, true, nil
+	return conn.Driver, string(conn.DefaultScope), conn.Params, conn.TLSConfig, conn.SSHConfig, conn.HasLegacyColumns(), true, nil
 }
 
 func (db *DB) ListConnectionSecrets(ctx context.Context, connID int64) ([]ConnectionSecret, error) {

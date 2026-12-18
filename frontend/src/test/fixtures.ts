@@ -49,6 +49,7 @@ export function connectionDetailFixture(
     access_mode: 'open',
     show_system_schemas: false,
     show_all_databases: false,
+    needs_reentry: false,
     created_at: now,
     updated_at: now,
     params: { host: 'db.example.test', port: '5432', database: 'analytics', username: 'reader' },

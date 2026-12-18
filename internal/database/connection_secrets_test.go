@@ -349,6 +349,10 @@ func TestConnectionStructuredFieldsAndLegacyCount(t *testing.T) {
 			if count != 1 {
 				t.Fatalf("legacy count = %d, want 1", count)
 			}
+			legacy, found, err := db.GetConnection(ctx, conn.ID)
+			if err != nil || !found || !legacy.NeedsReentry {
+				t.Fatalf("legacy GetConnection: needs_reentry=%v found=%v err=%v", legacy.NeedsReentry, found, err)
+			}
 
 			params := json.RawMessage(`{"host":"localhost","port":"5432"}`)
 			tlsConfig := json.RawMessage(`{"mode":"require"}`)
@@ -356,18 +360,13 @@ func TestConnectionStructuredFieldsAndLegacyCount(t *testing.T) {
 			if err := db.UpdateConnectionStructured(ctx, conn.ID, params, tlsConfig, sshConfig); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.NewUpdate().Model((*Connection)(nil)).
-				Set("dsn_encrypted = NULL").
-				Set("tls_config_encrypted = NULL").
-				Set("ssh_config_encrypted = NULL").
-				Where("id = ?", conn.ID).
-				Exec(ctx); err != nil {
+			if err := db.ClearLegacyConnectionColumns(ctx, conn.ID); err != nil {
 				t.Fatal(err)
 			}
 
 			stored, found, err := db.GetConnection(ctx, conn.ID)
-			if err != nil || !found {
-				t.Fatalf("GetConnection: found=%v err=%v", found, err)
+			if err != nil || !found || stored.NeedsReentry || stored.HasLegacyColumns() {
+				t.Fatalf("GetConnection: needs_reentry=%v found=%v err=%v", stored.NeedsReentry, found, err)
 			}
 			assertJSONEqual(t, stored.Params, params)
 			assertJSONEqual(t, stored.TLSConfig, tlsConfig)
@@ -612,7 +611,7 @@ func TestLoadConnectionCredentialsScoping(t *testing.T) {
 			}
 			orgID := *ws.OrgID
 
-			gotDriver, _, params, _, _, found, err := db.LoadConnectionCredentials(ctx, orgID, ws.ID, conn.ID)
+			gotDriver, _, params, _, _, _, found, err := db.LoadConnectionCredentials(ctx, orgID, ws.ID, conn.ID)
 			if err != nil || !found || gotDriver != "postgres" {
 				t.Fatalf("matching ids: driver=%q found=%v err=%v", gotDriver, found, err)
 			}
@@ -648,7 +647,7 @@ func TestLoadConnectionCredentialsScoping(t *testing.T) {
 				"unknown":           {orgID, ws.ID, conn.ID + 1000},
 				"nil org workspace": {orgID, personalWS.ID, personalConn.ID},
 			} {
-				_, _, _, _, _, found, err := db.LoadConnectionCredentials(ctx, ids[0], ids[1], ids[2])
+				_, _, _, _, _, _, found, err := db.LoadConnectionCredentials(ctx, ids[0], ids[1], ids[2])
 				if err != nil || found {
 					t.Fatalf("%s: found=%v err=%v", name, found, err)
 				}

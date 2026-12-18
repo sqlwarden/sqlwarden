@@ -88,6 +88,12 @@ func (s *fakeStore) UpdateConnectionStructured(_ context.Context, id int64, para
 	s.connections[id] = conn
 	return nil
 }
+func (s *fakeStore) ClearLegacyConnectionColumns(_ context.Context, id int64) error {
+	conn := s.connections[id]
+	conn.DSNEncrypted, conn.TLSConfigEncrypted, conn.SSHConfigEncrypted = "", "", ""
+	s.connections[id] = conn
+	return nil
+}
 func (s *fakeStore) DeleteConnection(_ context.Context, id int64) error {
 	delete(s.connections, id)
 	return nil
@@ -336,6 +342,39 @@ func TestUpdateSecretsKeepClearAndReplacePerName(t *testing.T) {
 				t.Fatalf("set calls = %v, want [%q]", calls, replacement)
 			}
 		})
+	}
+}
+
+func TestUpdateWithParamsClearsLegacyColumnsOfConnectionNeedingReentry(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	conn := store.connections[30]
+	conn.DSNEncrypted = "legacy-dsn"
+	store.connections[30] = conn
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+
+	view, err := service.Get(context.Background(), principal, ref)
+	if err != nil || !view.NeedsReentry {
+		t.Fatalf("Get: needs_reentry = %v, error = %v; want true", view.NeedsReentry, err)
+	}
+	newName := "renamed"
+	if _, err := service.Update(context.Background(), principal, UpdateInput{Ref: ref, Name: &newName}); err != nil {
+		t.Fatalf("name-only Update: %v", err)
+	}
+	if !store.connections[30].HasLegacyColumns() {
+		t.Fatal("an update without connection settings cleared the legacy columns")
+	}
+	password := "pw"
+	if _, err := service.Update(context.Background(), principal, UpdateInput{
+		Ref: ref, Params: engine.Params{"host": "db"}, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &password},
+	}); err != nil {
+		t.Fatalf("re-entry Update: %v", err)
+	}
+	if store.connections[30].HasLegacyColumns() {
+		t.Fatal("re-entered connection still carries legacy columns")
+	}
+	view, err = service.Get(context.Background(), principal, ref)
+	if err != nil || view.NeedsReentry {
+		t.Fatalf("Get after re-entry: needs_reentry = %v, error = %v; want false", view.NeedsReentry, err)
 	}
 }
 

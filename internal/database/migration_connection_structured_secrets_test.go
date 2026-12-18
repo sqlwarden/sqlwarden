@@ -138,7 +138,7 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	migrateSQLiteSteps(t, path, -1)
+	migrateSQLiteToVersion(t, path, 45)
 
 	db, err = New("sqlite", path, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
@@ -166,16 +166,6 @@ func migrateSQLiteToVersion(t *testing.T, path string, version uint) {
 	t.Helper()
 	migrator := newSQLiteTestMigrator(t, path)
 	if err := migrator.Migrate(version); err != nil {
-		closeTestMigrator(t, migrator)
-		t.Fatal(err)
-	}
-	closeTestMigrator(t, migrator)
-}
-
-func migrateSQLiteSteps(t *testing.T, path string, steps int) {
-	t.Helper()
-	migrator := newSQLiteTestMigrator(t, path)
-	if err := migrator.Steps(steps); err != nil {
 		closeTestMigrator(t, migrator)
 		t.Fatal(err)
 	}

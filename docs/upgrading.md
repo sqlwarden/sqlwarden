@@ -1,0 +1,93 @@
+# Upgrading From v0.9.5
+
+This guide covers what changes for operators and API clients when you move a v0.9.5 installation to this release. Back up the metadata database and the file storage directory before you start. The database migrations are not reversible without data loss.
+
+## Before You Upgrade
+
+1. Stop every v0.9.5 process that uses the metadata database.
+2. Back up the metadata database (the SQLite file, or a PostgreSQL dump) and the file storage root (`files.root_dir`, default `~/.sqlwarden/files`).
+3. Keep the same `ENCRYPTION_KEY`, `JWT_SECRET_KEY`, and `COOKIE_SECRET_KEY` values. Connection secrets are encrypted with `ENCRYPTION_KEY`; a different key makes every stored connection unreadable. To change the key, upgrade first, then follow the key rotation steps below.
+
+## Binary And Entrypoint
+
+- The server binary is now `sqlwarden`, built from `./cmd/sqlwarden`. It replaces the v0.9.5 `./cmd/api` binary. The Docker image runs `./sqlwarden`.
+- Running `sqlwarden` with no subcommand, or with flags only, starts the server, as before. Existing flags and environment variables keep working.
+- New subcommands:
+  - `sqlwarden serve` starts the server explicitly.
+  - `sqlwarden migrate` applies database migrations and exits.
+  - `sqlwarden rotate-keys` re-encrypts stored secrets with the current encryption key.
+- See [configuration.md](configuration.md) for new settings such as `process_kinds`, `server.trusted_proxies`, `shutdown_timeout`, `db.migration_timeout`, and mounted secret files.
+
+## Database Migrations
+
+With `db.automigrate` true (the default), the server applies migrations 000043 through 000047 at startup. To run them as a separate step, set `db.automigrate=false` and run `sqlwarden migrate` before you start the server.
+
+| Migration | Effect |
+| --- | --- |
+| 000043 | Drop the personal spaces instance setting. |
+| 000044 | Create the audit event table. |
+| 000045 | Record the sign-in method on auth sessions. |
+| 000046 | Add structured connection parameters, TLS and SSH configuration, and individually encrypted secrets. Legacy DSN columns are kept until each row is converted. |
+| 000047 | Delete personal spaces and all of their data. |
+
+## Connections
+
+v0.9.5 stored each connection as a DSN string. This release stores structured parameters and separate encrypted secrets.
+
+- On each `serve` start, legacy connections are converted automatically. Every connection string the v0.9.5 connection form could produce converts without change.
+- A connection that cannot be converted is not deleted and does not block startup. It is flagged **needs re-entry**: the connections page shows a badge, and connecting to it returns `409` with error code `connection_needs_reentry`. Edit the connection and enter its details again to clear the flag. Strings that fall into this group include:
+  - DSNs with options the connection form does not model (for example, arbitrary query parameters);
+  - PostgreSQL Unix socket and multi-host DSNs;
+  - SQLite paths containing `?`.
+- The startup log reports how many connections were converted and lists the ids of connections that need re-entry. It never logs connection strings or secrets. If you rotated the encryption key out before upgrading, set the old key in `ENCRYPTION_PREVIOUS_KEYS` so those rows can be decrypted and converted.
+- PostgreSQL TLS modes are `disable`, `prefer`, `require`, `verify-ca`, and `verify-full`. The legacy `allow` mode maps to `prefer`.
+
+## Personal Spaces Removed
+
+Personal spaces are gone. Every workspace now belongs to an organization.
+
+- Migration 000047 deletes every personal-space workspace with its environments, connections, saved files, query history, favorites, roles, and jobs. Move anything you need into an organization workspace while still on v0.9.5.
+- The `/api/v1/me/workspaces` routes are removed. `GET /api/v1/me` remains.
+- File content blobs stored under the `personal/` prefix of the file storage root are not deleted. After you confirm nothing there is needed, you can remove them.
+
+## API Changes
+
+### Connections
+
+- Create and update bodies take `params`, `tls_config`, `ssh_config`, and `secrets` instead of `dsn`. They also accept `access_mode`, `default_scope`, `show_system_schemas`, and `show_all_databases`; update also accepts `schema_snapshot_policy` and `force`.
+- `GET /api/v1/engines/{driver}/connection-fields` describes the parameters and secrets each driver accepts.
+- The `/dsn`, `/tls`, and `/ssh` connection sub-routes are removed.
+- `POST .../secrets/{name}/reveal` returns one stored secret value. Reveal is authorized and audited.
+- An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
+
+### Other Routes
+
+- `POST .../session/cancel` cancels the statement that is running. The session and its open transaction are kept.
+- `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
+- Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
+
+### Authorization Responses
+
+- Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
+- Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when live database sessions are still being revoked.
+
+## Encryption Key Rotation
+
+1. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old key.
+2. Run `sqlwarden rotate-keys`. It re-encrypts every stored secret with the new key and converts any remaining legacy connections.
+3. After the command reports success, remove the old key from `ENCRYPTION_PREVIOUS_KEYS`.
+
+`POST /api/v1/instance/encryption/rotate` does the same rotation for an instance admin while the server runs.
+
+## Deployment Topology
+
+- `process_kinds` selects what a process runs: `all` (default), or `api` and `jobs` as separate processes. Split topologies require PostgreSQL and `db.automigrate=false`; run `sqlwarden migrate` once per release.
+- An experimental Helm chart lives in `deploy/experimental/helm`. It is not published and its values may change.
+
+## Verify The Upgrade
+
+After the server starts:
+
+1. Sign in with an existing account.
+2. Open each organization workspace and confirm that connections, saved files, and role assignments are present.
+3. Connect to a few connections. Re-enter any connection flagged **needs re-entry**.

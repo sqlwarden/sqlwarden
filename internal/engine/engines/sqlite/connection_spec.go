@@ -29,7 +29,7 @@ func (*sqliteDriver) BuildDSN(params engine.Params, _ engine.Secrets) (string, e
 }
 
 func (*sqliteDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
-	u, err := url.Parse(dsn)
+	u, err := url.Parse(escapeBarePercents(dsn))
 	if err != nil || u.Scheme != "file" || u.Host != "" {
 		return nil, nil, errors.New("invalid sqlite connection string")
 	}
@@ -47,4 +47,23 @@ func (*sqliteDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error)
 		return nil, nil, errors.New("invalid sqlite connection string")
 	}
 	return engine.Params{"path": path}, engine.Secrets{}, nil
+}
+
+// escapeBarePercents escapes each "%" that does not start a two-digit hex
+// escape. SQLite's URI parser keeps such a "%" literally, so a path like
+// "/data/100%.db" names that file, while net/url rejects it.
+func escapeBarePercents(dsn string) string {
+	var b strings.Builder
+	for i := 0; i < len(dsn); i++ {
+		if dsn[i] == '%' && !(i+2 < len(dsn) && isHex(dsn[i+1]) && isHex(dsn[i+2])) {
+			b.WriteString("%25")
+			continue
+		}
+		b.WriteByte(dsn[i])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }

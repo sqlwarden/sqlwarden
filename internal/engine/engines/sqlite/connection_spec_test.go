@@ -94,3 +94,26 @@ func TestConnectionSpecRejectsLegacyDSNOptions(t *testing.T) {
 		t.Error("ParseDSN error echoed a connection value")
 	}
 }
+
+func TestConnectionSpecParsesBarePercentLiterally(t *testing.T) {
+	spec, ok := engine.ConnectionSpecFor("sqlite")
+	if !ok {
+		t.Fatal("sqlite ConnectionSpec not found")
+	}
+	for _, tc := range []struct{ dsn, path string }{
+		{"file:/tmp/100%.db", "/tmp/100%.db"},
+		{"file:/tmp/50%zz.db", "/tmp/50%zz.db"},
+		{"file:/tmp/data.db%", "/tmp/data.db%"},
+		{"file:/tmp/a%2", "/tmp/a%2"},
+		{"file:/tmp/a%20b.db", "/tmp/a b.db"},
+	} {
+		params, _, err := spec.ParseDSN(tc.dsn)
+		if err != nil {
+			t.Errorf("ParseDSN(%q): %v", tc.dsn, err)
+			continue
+		}
+		if got := params["path"]; got != tc.path {
+			t.Errorf("ParseDSN(%q) path = %q, want %q", tc.dsn, got, tc.path)
+		}
+	}
+}

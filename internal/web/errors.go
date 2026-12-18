@@ -29,6 +29,7 @@ const (
 	apiErrorInternalServer             = "internal_server_error"
 	apiErrorSettingsUnavailable        = "settings_unavailable"
 	apiErrorConnectionTestFailed       = "connection_test_failed"
+	apiErrorConnectionNeedsReentry     = "connection_needs_reentry"
 )
 
 func (app *application) reportServerError(r *http.Request, err error) {

@@ -62,7 +62,7 @@ func TestRotateDeniesNonAdminBeforeAnyStage(t *testing.T) {
 
 func TestRotateRunsEachStageOnceForInstanceAdmin(t *testing.T) {
 	f := &fakeStages{
-		conn:  credentials.RotationReport{Split: 1, Reencrypted: 2, Skipped: 3},
+		conn:  credentials.RotationReport{Split: 1, NeedsReentry: 6, Reencrypted: 2, Skipped: 3},
 		files: [2]int{4, 5},
 		smtp:  [2]bool{true, true},
 	}
@@ -72,7 +72,7 @@ func TestRotateRunsEachStageOnceForInstanceAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Report{
-		ConnectionsSplit: 1, ConnectionSecretsRotated: 2, ConnectionSecretsSkipped: 3,
+		ConnectionsSplit: 1, ConnectionsNeedReentry: 6, ConnectionSecretsRotated: 2, ConnectionSecretsSkipped: 3,
 		FileContentsScanned: 4, FileContentsRotated: 5,
 		SMTPPasswordsScanned: 1, SMTPPasswordsRotated: 1,
 	}
@@ -134,7 +134,7 @@ func (r *recordingAudit) Write(_ context.Context, event audit.Event) error {
 
 func TestRotateEmitsOneAuditEventWithReportCounts(t *testing.T) {
 	f := &fakeStages{
-		conn:  credentials.RotationReport{Split: 1, Reencrypted: 2, Skipped: 3},
+		conn:  credentials.RotationReport{Split: 1, NeedsReentry: 6, Reencrypted: 2, Skipped: 3},
 		files: [2]int{4, 5},
 		smtp:  [2]bool{true, true},
 	}
@@ -149,7 +149,7 @@ func TestRotateEmitsOneAuditEventWithReportCounts(t *testing.T) {
 	}
 	event := recorder.events[0]
 	want := map[string]string{
-		"connections_split": "1", "connection_secrets_rotated": "2", "connection_secrets_skipped": "3",
+		"connections_split": "1", "connections_need_reentry": "6", "connection_secrets_rotated": "2", "connection_secrets_skipped": "3",
 		"file_contents_scanned": "4", "file_contents_rotated": "5",
 		"smtp_passwords_scanned": "1", "smtp_passwords_rotated": "1",
 	}

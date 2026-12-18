@@ -140,6 +140,7 @@ func rotateKeys(ctx context.Context, built *app.Application, logger *slog.Logger
 	}
 	logger.Info("encryption key rotation complete",
 		"connections_split", report.ConnectionsSplit,
+		"connections_need_reentry", report.ConnectionsNeedReentry,
 		"connection_secrets_rotated", report.ConnectionSecretsRotated,
 		"connection_secrets_skipped", report.ConnectionSecretsSkipped,
 		"file_contents_scanned", report.FileContentsScanned,

@@ -36,6 +36,7 @@ const mockConnection = {
   access_mode: 'open' as const,
   show_system_schemas: false,
   show_all_databases: false,
+  needs_reentry: false,
   created_at: '',
   updated_at: '',
 }

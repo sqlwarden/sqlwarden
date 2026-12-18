@@ -2149,6 +2149,39 @@ func TestConnectRedactsResolvedSecretsFromError(t *testing.T) {
 	}
 }
 
+func TestConnectionNeedingReentryIsFlaggedRefusedAndRecoveredByEdit(t *testing.T) {
+	t.Parallel()
+	app, org, ws, tok := setupWorkspaceOwner(t)
+	envID := defaultEnvironmentID(t, app, ws.ID)
+	create := send(t, newAuthRequest(t, http.MethodPost,
+		orgEnvConnectionsURL(org.Slug, ws.ID, envID),
+		map[string]any{"name": "Legacy", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
+	assert.Equal(t, create.StatusCode, http.StatusCreated)
+	connID := fmt.Sprintf("%v", create.BodyFields["id"])
+	if _, err := testDB(app).NewUpdate().Model((*database.Connection)(nil)).
+		Set("dsn_encrypted = ?", "unreadable").Where("id = ?", create.BodyFields["id"]).Exec(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	get := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	assert.Equal(t, get.StatusCode, http.StatusOK)
+	assert.Equal(t, get.BodyFields["needs_reentry"], true)
+
+	connect := send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connect.StatusCode, http.StatusConflict)
+	assert.Equal(t, connect.ErrorCode(), apiErrorConnectionNeedsReentry)
+
+	edit := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+		map[string]any{"params": map[string]any{"path": ":memory:"}}, tok), app.routes())
+	if edit.StatusCode != http.StatusOK && edit.StatusCode != http.StatusNoContent {
+		t.Fatalf("edit status = %d: %s", edit.StatusCode, edit.BodyBytes)
+	}
+	get = send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	assert.Equal(t, get.BodyFields["needs_reentry"], false)
+	connect = send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connect.StatusCode, http.StatusOK)
+}
+
 // ── disconnect tests ────────────────────────────────────────────────────────
 
 func TestDisconnectFromDatabase_HappyPath(t *testing.T) {

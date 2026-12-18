@@ -34,3 +34,8 @@ export function errorMessage(error: unknown, fallback: string) {
 export function isSessionRequired(error: unknown) {
   return isApiError(error) && error.status === 409 && error.code === 'session_required'
 }
+
+/** True when the connection was saved in an older format and must be edited before it can connect. */
+export function isConnectionNeedsReentry(error: unknown) {
+  return isApiError(error) && error.status === 409 && error.code === 'connection_needs_reentry'
+}
