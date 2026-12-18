@@ -297,7 +297,7 @@ func (s *Service) emitRequested(ctx context.Context, p access.Principal, orgID, 
 		Resource:   "connection",
 		ResourceID: strconv.FormatInt(connectionID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata:   metadata,
+		Metadata:   audit.WithRequestMetadata(p, metadata),
 	})
 	if err != nil {
 		s.deps.Logger.WarnContext(ctx, "export audit event failed", slog.Int64("connection_id", connectionID), slog.Any("error", err))

@@ -86,7 +86,7 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []string{access.BuiltinOrgAdminRole, access.BuiltinOrgMemberRole} {
 		h := newHarness(t)
-		err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: role})
+		_, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: role})
 		if !errors.Is(err, orgs.ErrLastOwner) {
 			t.Fatalf("demote last owner to %s = %v, want ErrLastOwner", role, err)
 		}
@@ -96,7 +96,7 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
 		t.Fatalf("keeping the last owner an owner = %v", err)
 	}
 }
@@ -104,22 +104,43 @@ func TestUpdateMemberRoleProtectsLastOwner(t *testing.T) {
 func TestUpdateMemberRoleRequiresPrivilegedPermissionsToGrantOwner(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	accesstest.AssertForbidden(t, h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}), "grant owner without org:delete")
+	accesstest.AssertForbidden(t, accesstest.Err(h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole})), "grant owner without org:delete")
 	if len(h.store.replaced) != 0 {
 		t.Fatal("denied grant replaced a role")
 	}
 
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
 		t.Fatalf("owner grants owner = %v", err)
 	}
-	if err := h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
 		t.Fatalf("grant admin with org:transfer_ownership = %v", err)
+	}
+}
+
+func TestUpdateMemberRoleRevokesSessionsOnlyOnDemotion(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	status, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.revoker.calls) != 0 || status.Revoked != 0 {
+		t.Fatalf("promotion revoked sessions: calls=%v status=%+v", h.revoker.calls, status)
+	}
+
+	h.revoker.pending = true
+	status, err = h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !status.Pending {
+		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, status)
 	}
 }
 
 func TestUpdateMemberRoleReplacesEveryBuiltinRole(t *testing.T) {
 	h := newHarness(t)
-	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
+	if _, err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.store.replaced) != 1 {
@@ -143,7 +164,7 @@ func TestUpdateMemberRoleReplacesEveryBuiltinRole(t *testing.T) {
 func TestUpdateMemberRoleFailureLeavesNoPartialEffects(t *testing.T) {
 	h := newHarness(t)
 	h.store.replaceErr = errors.New("insert failed")
-	if err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err == nil {
+	if _, err := h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err == nil {
 		t.Fatal("expected replacement failure")
 	}
 	if len(h.cache.orgs)+len(h.cache.principals)+len(h.events) != 0 {
@@ -155,10 +176,10 @@ func TestUpdateMemberRoleValidation(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	var v *orgs.ValidationError
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: ""}); !errors.As(err, &v) || v.Fields["role"] != "Role is required." {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: ""}); !errors.As(err, &v) || v.Fields["role"] != "Role is required." {
 		t.Fatalf("empty role = %v", err)
 	}
-	if err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: "Custom"}); !errors.As(err, &v) || v.Fields["role"] != "Role must be Owner, Administrator, or Baseline Access." {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: "Custom"}); !errors.As(err, &v) || v.Fields["role"] != "Role must be Owner, Administrator, or Baseline Access." {
 		t.Fatalf("custom role = %v", err)
 	}
 }
@@ -168,7 +189,7 @@ func TestMemberTargetsOutsideTheOrgAreNotFound(t *testing.T) {
 	h := newHarness(t)
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetMember(ctx, account(readerID), orgs.GetMemberInput{OrgID: testOrg, AccountID: nonMemberID})), "GetMember")
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.ListMemberTeams(ctx, account(readerID), orgs.ListMemberTeamsInput{OrgID: testOrg, AccountID: nonMemberID, Params: database.ListTeamsParams{}})), "ListMemberTeams")
-	accesstest.AssertNotFound(t, h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: nonMemberID, Role: access.BuiltinOrgAdminRole}), "UpdateMemberRole")
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: nonMemberID, Role: access.BuiltinOrgAdminRole})), "UpdateMemberRole")
 }
 
 func TestListMembersScopesToOrgAndValidatesRole(t *testing.T) {

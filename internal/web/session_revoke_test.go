@@ -203,6 +203,32 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 			},
 		},
 		{
+			name: "workspace delete",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				connID := createSQLiteConnection(t, app, org, ws, defaultEnvironmentID(t, app, ws.ID), tok)
+				res := send(t, newAuthRequest(t, http.MethodDelete, fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d", org.Slug, ws.ID), nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+			},
+		},
+		{
+			name: "team delete",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				team := addTeam(t, app, org, ws, member)
+				res := send(t, newAuthRequest(t, http.MethodDelete, fmt.Sprintf("/api/v1/orgs/%s/teams/%s", org.Slug, team.Slug), nil, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeOrgAccount, OrgID: strconv.FormatInt(org.ID, 10), AccountID: strconv.FormatInt(member.ID, 10)}}
+			},
+		},
+		{
+			name: "connection restricted",
+			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
+				envID := defaultEnvironmentID(t, app, ws.ID)
+				connID := createSQLiteConnection(t, app, org, ws, envID, tok)
+				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+					map[string]any{"name": "Revoked", "access_mode": "restricted"}, tok), app.routes())
+				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
+			},
+		},
+		{
 			name: "org delete",
 			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				connID := createSQLiteConnection(t, app, org, ws, defaultEnvironmentID(t, app, ws.ID), tok)

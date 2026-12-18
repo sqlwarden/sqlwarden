@@ -53,7 +53,13 @@ func TestOrganizationInvitationExistingAccountLifecycle(t *testing.T) {
 	if err != nil || !member {
 		t.Fatalf("accepted invitee should be a member: member=%v err=%v", member, err)
 	}
-	assert.Equal(t, send(t, newTestRequest(t, http.MethodGet, "/api/v1/invitations/"+plain, nil), app.routes()).StatusCode, http.StatusNotFound)
+	reopened := send(t, newTestRequest(t, http.MethodGet, "/api/v1/invitations/"+plain, nil), app.routes())
+	assert.Equal(t, reopened.StatusCode, http.StatusOK)
+	assert.Equal(t, reopened.BodyFields["status"], "accepted")
+	retried := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/invitations/"+plain+"/accept", map[string]any{}, inviteeToken), app.routes())
+	assert.Equal(t, retried.StatusCode, http.StatusOK)
+	anonymousRetry := send(t, newTestRequest(t, http.MethodPost, "/api/v1/invitations/"+plain+"/accept", map[string]any{}), app.routes())
+	assert.Equal(t, anonymousRetry.StatusCode, http.StatusUnauthorized)
 }
 
 func TestOrganizationInvitationCreatesAccountAndSession(t *testing.T) {

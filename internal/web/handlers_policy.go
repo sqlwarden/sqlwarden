@@ -22,12 +22,16 @@ func (app *application) rbacError(w http.ResponseWriter, r *http.Request, err er
 		v := validator.Validator{}
 		v.AddError("Cannot revoke the last owner policy of an organization.")
 		app.failedValidation(w, r, v)
+	case errors.Is(err, rbac.ErrPrivilegedRole):
+		app.errorMessage(w, r, http.StatusForbidden, "Only users who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.", nil)
 	case errors.Is(err, rbac.ErrPrivilegedPolicy):
 		app.errorMessage(w, r, http.StatusForbidden, "Only users who already have organization deletion or ownership transfer permission can manage policies that grant those permissions.", nil)
 	case errors.Is(err, rbac.ErrBuiltinRole):
 		app.notPermitted(w, r)
 	case errors.Is(err, rbac.ErrRoleInUse):
 		app.roleInUse(w, r, err)
+	case errors.Is(err, rbac.ErrRoleChanged):
+		app.errorMessage(w, r, http.StatusConflict, "The role was changed by someone else. Reload it and try again.", nil)
 	default:
 		app.serviceError(w, r, err)
 	}
@@ -98,6 +102,9 @@ func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: input.WorkspaceID,
 		Permissions: input.Permissions,
 	})
+	if errors.Is(err, rbac.ErrPrivilegedRole) {
+		app.logWarn(r, "protected organization role create blocked", slog.Int("permission_count", len(input.Permissions)))
+	}
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -152,7 +159,7 @@ func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	role, err := app.services.RBAC.UpdateRole(r.Context(), principal, rbac.UpdateRoleInput{
+	role, status, err := app.services.RBAC.UpdateRole(r.Context(), principal, rbac.UpdateRoleInput{
 		OrgID: contextGetPathIDs(r).OrgID, RoleID: roleID,
 		Name:        input.Name,
 		Description: input.Description,
@@ -166,10 +173,8 @@ func (app *application) updateRole(w http.ResponseWriter, r *http.Request) {
 		app.rbacError(w, r, err)
 		return
 	}
-	app.logInfo(r, "organization role updated", slog.Int64("role_id", role.ID), slog.Int("permission_count", len(input.Permissions)))
-	if err := response.JSON(w, http.StatusOK, role); err != nil {
-		app.serverError(w, r, err)
-	}
+	app.logInfo(r, "organization role updated", slog.Int64("role_id", role.ID), slog.Int("permission_count", len(input.Permissions)), slog.Int("sessions_revoked", status.Revoked))
+	app.writeChangedWithRevocation(w, r, role, status.Pending)
 }
 
 func (app *application) deleteRole(w http.ResponseWriter, r *http.Request) {

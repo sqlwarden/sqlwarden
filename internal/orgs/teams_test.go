@@ -103,6 +103,14 @@ func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, teamID, accountID in
 	return nil
 }
 
+func (s *fakeTeamStore) ListTeamMemberAccountIDs(_ context.Context, teamID int64) ([]int64, error) {
+	var ids []int64
+	for id := range s.members[teamID] {
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 func (s *fakeTeamStore) ListWorkspaceIDsForTeam(_ context.Context, teamID int64) ([]int64, error) {
 	return s.workspaceIDs[teamID], nil
 }
@@ -124,7 +132,7 @@ func teamCalls(h *harness, slug string) map[string]func(access.Principal, int64)
 			return accesstest.Err(h.svc.UpdateTeam(ctx, p, updateTeamInputFor(org, slug, orgs.UpdateTeamInput{Name: "Renamed"})))
 		},
 		"DeleteTeam": func(p access.Principal, org int64) error {
-			return accesstest.Err(h.svc.DeleteTeam(ctx, p, orgs.DeleteTeamInput{OrgID: org, Slug: slug}))
+			return accesstest.Err2(h.svc.DeleteTeam(ctx, p, orgs.DeleteTeamInput{OrgID: org, Slug: slug}))
 		},
 		"ListTeamMembers": func(p access.Principal, org int64) error {
 			return accesstest.Err(h.svc.ListTeamMembers(ctx, p, orgs.ListTeamMembersInput{OrgID: org, Slug: slug, Params: database.ListTeamMembersParams{}}))
@@ -271,7 +279,7 @@ func TestUpdateTeamRejectsImmutableFields(t *testing.T) {
 
 func TestDeleteTeamInvalidatesOrgPolicy(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.svc.DeleteTeam(context.Background(), account(writerID), orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"}); err != nil {
+	if _, _, err := h.svc.DeleteTeam(context.Background(), account(writerID), orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.teams.deleted) != 1 || h.teams.deleted[0] != coreTeamID {
@@ -279,6 +287,17 @@ func TestDeleteTeamInvalidatesOrgPolicy(t *testing.T) {
 	}
 	if len(h.cache.orgs) != 1 || h.cache.orgs[0] != testOrg {
 		t.Fatalf("invalidated orgs = %v", h.cache.orgs)
+	}
+}
+
+func TestDeleteTeamRevokesMemberSessions(t *testing.T) {
+	h := newHarness(t)
+	_, status, err := h.svc.DeleteTeam(context.Background(), account(writerID), orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Revoked != 1 || len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} {
+		t.Fatalf("revoke calls = %v status=%+v", h.revoker.calls, status)
 	}
 }
 

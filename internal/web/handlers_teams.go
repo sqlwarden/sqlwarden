@@ -121,13 +121,13 @@ func (app *application) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug")})
+	team, status, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug")})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
 	}
-	app.logInfo(r, "team deleted", slog.Int64("org_id", ids.OrgID), slog.Int64("team_id", team.ID), slog.String("team_slug", team.Slug))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "team deleted", slog.Int64("org_id", ids.OrgID), slog.Int64("team_id", team.ID), slog.String("team_slug", team.Slug), slog.Int("sessions_revoked", status.Revoked))
+	app.writeAccessRemoved(w, r, status.Pending)
 }
 
 func (app *application) listTeamMembers(w http.ResponseWriter, r *http.Request) {

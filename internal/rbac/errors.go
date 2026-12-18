@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/sqlwarden/internal/access"
@@ -22,9 +23,15 @@ var (
 	// permissions the caller does not hold, or a role update that adds or
 	// removes such a permission.
 	ErrPrivilegedPolicy = errors.New("rbac: privileged policy requires the caller to hold its permissions")
+	// ErrPrivilegedRole is the ErrPrivilegedPolicy refusal of a role create or
+	// update; it matches ErrPrivilegedPolicy too.
+	ErrPrivilegedRole = fmt.Errorf("%w: role", ErrPrivilegedPolicy)
 	// ErrLastOwner reports a revoke that would leave the organization without
 	// an owner binding.
 	ErrLastOwner = errors.New("rbac: organization must keep an owner")
+	// ErrRoleChanged reports a role update refused because another update
+	// changed the role's permissions after this one read them.
+	ErrRoleChanged = access.ErrRoleChanged
 )
 
 // ValidationError carries field validation messages. The only caller-supplied

@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 
@@ -146,8 +147,12 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantP
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
 	}
-	if err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, "org", orgID, p.Subject.ID); err != nil {
+	created, err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, "org", orgID, p.Subject.ID)
+	if err != nil {
 		return err
+	}
+	if !created {
+		return nil
 	}
 	s.emit(ctx, p, orgID, ActionPolicyGranted, "role", role.ID, map[string]string{
 		"subject_type":  in.SubjectType,
@@ -185,16 +190,10 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in Revok
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 	}
-	if isOrgOwnerRole(role) {
-		count, err := s.store.CountRoleBindings(ctx, orgID, role.ID, "org", orgID)
-		if err != nil {
-			return Binding{}, revocation.Status{}, err
-		}
-		if count <= 1 {
+	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
+		if errors.Is(err, database.ErrLastOrgOwner) {
 			return Binding{}, revocation.Status{}, &RefusalError{Err: ErrLastOwner, Role: role, Binding: binding}
 		}
-	}
-	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
 		return Binding{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionPolicyRevoked, "role_binding", binding.ID, map[string]string{

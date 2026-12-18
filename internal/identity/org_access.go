@@ -58,10 +58,14 @@ func (s *Service) EnterOrg(ctx context.Context, p access.Principal, in EnterOrgI
 	if !found {
 		return OrgEntry{}, ErrNotFound
 	}
+	accountID := p.Subject.ID
 	if _, err := s.requirer.Org(ctx, p, org.ID); err != nil {
+		var rejected *access.OrgSessionRejectedError
+		if errors.As(err, &rejected) {
+			return OrgEntry{}, &OrgAccessRejection{Reason: rejected.Reason, AccountID: accountID, OrgID: org.ID, AuthSessionID: in.AuthSessionID}
+		}
 		return OrgEntry{}, err
 	}
-	accountID := p.Subject.ID
 	entry := OrgEntry{ID: org.ID, Slug: org.Slug}
 	if !in.RevocationEnabled {
 		return entry, nil
@@ -76,14 +80,9 @@ func (s *Service) EnterOrg(ctx context.Context, p access.Principal, in EnterOrgI
 	if err != nil {
 		return OrgEntry{}, err
 	}
-	reason := ""
-	switch {
-	case !found:
-		reason = "org_access_session_not_found"
-	case session.RevokedAt != nil:
-		reason = "org_access_session_revoked"
-	case s.now().After(session.ExpiresAt):
-		reason = "org_access_session_expired"
+	reason := access.OrgSessionNotFound
+	if found {
+		reason = access.OrgSessionRejection(access.OrgSession{RevokedAt: session.RevokedAt, ExpiresAt: session.ExpiresAt}, s.now())
 	}
 	if reason != "" {
 		return OrgEntry{}, &OrgAccessRejection{Reason: reason, AccountID: accountID, OrgID: org.ID, AuthSessionID: in.AuthSessionID}

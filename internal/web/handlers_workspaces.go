@@ -127,11 +127,12 @@ func (app *application) deleteWorkspace(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ids := contextGetPathIDs(r)
-	if err := app.services.Catalog.DeleteWorkspace(r.Context(), principal, catalog.DeleteWorkspaceInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID}); err != nil {
+	status, err := app.services.Catalog.DeleteWorkspace(r.Context(), principal, catalog.DeleteWorkspaceInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID})
+	if err != nil {
 		app.catalogError(w, r, err)
 		return
 	}
 
-	app.logInfo(r, "workspace deleted", slog.Int64("workspace_id", ids.WorkspaceID))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "workspace deleted", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int("sessions_revoked", status.Revoked))
+	app.writeAccessRemoved(w, r, status.Pending)
 }

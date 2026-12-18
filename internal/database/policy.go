@@ -113,6 +113,18 @@ func (db *DB) GetRoleBinding(ctx context.Context, id, orgID int64) (RoleBinding,
 	return rb, true, nil
 }
 
+// ListRoleBindingsForRole returns every binding of the role in the org.
+func (db *DB) ListRoleBindingsForRole(ctx context.Context, orgID, roleID int64) ([]RoleBinding, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var rbs []RoleBinding
+	if err := db.NewSelect().Model(&rbs).Where("org_id = ? AND role_id = ?", orgID, roleID).Scan(ctx); err != nil {
+		return nil, err
+	}
+	return rbs, nil
+}
+
 func (db *DB) listOrgPolicies(ctx context.Context, orgID int64) ([]RoleBinding, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

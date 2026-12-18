@@ -2,6 +2,7 @@ package access_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -461,6 +462,34 @@ func TestCreateRoleInvalidPermissionForScope(t *testing.T) {
 	}
 }
 
+func TestUpdateRoleRefusesStaleExpectedPermissions(t *testing.T) {
+	e, db := newTestEnforcer(t)
+	orgID, _ := seedOrg(t, db, e, "role-stale")
+	ctx := context.Background()
+
+	id, err := e.CreateRole(ctx, orgID, nil, "editor", "", "workspace", []string{access.PermWsRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := []string{access.PermWsRead}
+	if err := e.UpdateRole(ctx, id, orgID, "editor", "", current, []string{access.PermWsRead, access.PermWsWrite}); err != nil {
+		t.Fatalf("UpdateRole: %v", err)
+	}
+	err = e.UpdateRole(ctx, id, orgID, "editor", "", current, []string{access.PermWsRead})
+	if !errors.Is(err, access.ErrRoleChanged) {
+		t.Fatalf("expected ErrRoleChanged, got %v", err)
+	}
+
+	var stored []string
+	if err := db.NewSelect().TableExpr("role_permissions").Column("permission").
+		Where("role_id = ?", id).Order("permission").Scan(ctx, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 2 {
+		t.Fatalf("expected the refused update to roll back, got %v", stored)
+	}
+}
+
 // TestDeleteRoleRemovesBindings verifies DeleteRole returns error for builtin roles.
 func TestDeleteBuiltinRoleRejected(t *testing.T) {
 	e, db := newTestEnforcer(t)
@@ -523,6 +552,36 @@ func TestCacheInvalidationOnRoleChange(t *testing.T) {
 	// After BindRole (which calls InvalidateOrgPolicy), Can should re-evaluate.
 	if !e.Can(ctx, member.ID, orgID, "org", "org", orgID, "org:invite") {
 		t.Error("member should have org:invite after admin role binding")
+	}
+}
+
+func TestGrantRoleReportsWhetherBindingIsNew(t *testing.T) {
+	e, db := newTestEnforcer(t)
+	orgID, ownerID := seedOrg(t, db, e, "grant-repeat")
+	ctx := context.Background()
+
+	member, err := db.InsertAccount(ctx, "grant-repeat@example.com", "GrantRepeat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AddOrgMember(ctx, orgID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	roles, err := db.ListRoles(ctx, orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adminRoleID int64
+	for _, r := range roles {
+		if r.Name == access.BuiltinOrgAdminRole && r.IsBuiltin {
+			adminRoleID = r.ID
+		}
+	}
+	for i, want := range []bool{true, false} {
+		created, err := e.GrantRole(ctx, orgID, adminRoleID, "account", member.ID, "org", orgID, ownerID)
+		if err != nil || created != want {
+			t.Fatalf("grant %d = %v, %v; want %v", i, created, err, want)
+		}
 	}
 }
 

@@ -14,8 +14,8 @@ type Store interface {
 	ListInstanceAdminsPage(ctx context.Context, params database.ListInstanceAdminsParams) (pagination.Page[database.InstanceAdmin], error)
 	InsertInstanceAdmin(ctx context.Context, accountID int64) error
 	// RemoveInstanceAdmin returns database.ErrLastInstanceAdmin instead of
-	// removing the only remaining admin.
-	RemoveInstanceAdmin(ctx context.Context, accountID int64) error
+	// removing the only remaining admin, and reports whether a row was removed.
+	RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, error)
 
 	ListOrganizationsPage(ctx context.Context, params database.ListOrganizationsParams) (pagination.Page[database.OrganizationListItem], error)
 	GetOrgBySlug(ctx context.Context, slug string) (database.Organization, bool, error)

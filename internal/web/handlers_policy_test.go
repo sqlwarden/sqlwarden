@@ -766,6 +766,35 @@ func TestGrantOrgPolicy_AdminCannotBindOwnerOrProtectedOrgRoles(t *testing.T) {
 	assert.Equal(t, testEnforcer(app).Can(context.Background(), admin.ID, org.ID, "org", "org", org.ID, access.PermOrgTransferOwnership), false)
 }
 
+func TestCreateRole_AdminCannotCreateRoleWithProtectedPermission(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+
+	_, ownerTok, _, adminTok, org := seedOrgAdministratorForPolicyTest(t, app)
+	rolesPath := "/api/v1/orgs/" + org.Slug + "/roles"
+
+	for _, permission := range []string{access.PermOrgDelete, access.PermOrgTransferOwnership} {
+		t.Run(permission, func(t *testing.T) {
+			res := send(t, newAuthRequest(t, http.MethodPost, rolesPath, map[string]any{
+				"name":        "escalate-" + permission,
+				"permissions": []string{access.PermOrgWrite, permission},
+			}, adminTok), app.routes())
+			assert.Equal(t, res.StatusCode, http.StatusForbidden)
+			assert.Equal(t, res.BodyFields["error"].(map[string]any)["message"].(string), "Only users who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.")
+		})
+	}
+
+	ordinary := send(t, newAuthRequest(t, http.MethodPost, rolesPath, map[string]any{
+		"name": "writer", "permissions": []string{access.PermOrgWrite},
+	}, adminTok), app.routes())
+	assert.Equal(t, ordinary.StatusCode, http.StatusCreated)
+
+	owner := send(t, newAuthRequest(t, http.MethodPost, rolesPath, map[string]any{
+		"name": "deleter", "permissions": []string{access.PermOrgDelete},
+	}, ownerTok), app.routes())
+	assert.Equal(t, owner.StatusCode, http.StatusCreated)
+}
+
 func TestUpdateRole_AdminCannotAddProtectedPermissionToBoundRole(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)

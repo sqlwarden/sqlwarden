@@ -682,8 +682,12 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		}
 		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
 	}
+	// Restricting an open connection withdraws access from every workspace
+	// member who is not a connection member, so its sessions are closed and
+	// members reconnect.
+	restricted := conn.AccessMode != "restricted" && nextAccessMode == "restricted"
 	var status revocation.Status
-	if dropSessions {
+	if dropSessions || restricted {
 		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
 	}
 	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
@@ -744,7 +748,7 @@ func (s *Service) emitConnectionEvent(ctx context.Context, p access.Principal, o
 		Resource:   "connection",
 		ResourceID: strconv.FormatInt(conn.ID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata:   meta,
+		Metadata:   audit.WithRequestMetadata(p, meta),
 	})
 	if err != nil {
 		s.deps.Logger.WarnContext(ctx, "connection audit failed", "action", action, "org_id", orgID, "connection_id", conn.ID, "error", err)

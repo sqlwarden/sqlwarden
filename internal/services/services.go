@@ -185,7 +185,8 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	mailer := settings.NewLiveMailer()
 	jobStore := jobs.NewStore(deps.DB)
 	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
-		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)))
+		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)),
+		access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
 	s := &Services{
 		Mailer:         mailer,
 		Authentication: identity.NewAuthentication(deps.DB),

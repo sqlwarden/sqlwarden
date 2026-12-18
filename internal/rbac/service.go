@@ -74,7 +74,7 @@ func (s *Service) emit(ctx context.Context, p access.Principal, orgID int64, act
 		Resource:   resource,
 		ResourceID: strconv.FormatInt(resourceID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata:   metadata,
+		Metadata:   audit.WithRequestMetadata(p, metadata),
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "rbac audit failed", slog.String("action", action), slog.Int64("org_id", orgID), slog.Any("error", err))

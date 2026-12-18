@@ -88,7 +88,7 @@ func TestCatalogCreateWorkspaceWritesHierarchyAndSeedsRoles(t *testing.T) {
 	}
 	assert.Equal(t, hierarchyRows(t, deps, "environment", env.ID, "workspace", ws.ID), 1)
 
-	if err := svc.Catalog.DeleteWorkspace(ctx, accountPrincipal(owner.ID), catalog.DeleteWorkspaceInput{OrgID: org.ID, WorkspaceID: ws.ID}); err != nil {
+	if _, err := svc.Catalog.DeleteWorkspace(ctx, accountPrincipal(owner.ID), catalog.DeleteWorkspaceInput{OrgID: org.ID, WorkspaceID: ws.ID}); err != nil {
 		t.Fatal(err)
 	}
 	assert.Equal(t, hierarchyRows(t, deps, "workspace", ws.ID, "org", org.ID), 0)

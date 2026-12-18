@@ -84,8 +84,13 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal("expected related accounts to be loaded")
 			}
 
-			if err := db.RemoveInstanceAdmin(ctx, first.id); err != nil {
-				t.Fatal(err)
+			removed, err := db.RemoveInstanceAdmin(ctx, 999999)
+			if err != nil || removed {
+				t.Fatalf("non-admin removed = %v, %v", removed, err)
+			}
+			removed, err = db.RemoveInstanceAdmin(ctx, first.id)
+			if err != nil || !removed {
+				t.Fatalf("removed = %v, %v", removed, err)
 			}
 
 			isAdmin, err = db.IsInstanceAdmin(ctx, first.id)
@@ -110,7 +115,7 @@ func TestRemoveInstanceAdminRejectsLastAdmin(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err := db.RemoveInstanceAdmin(ctx, admin.id)
+			_, err := db.RemoveInstanceAdmin(ctx, admin.id)
 			if !errors.Is(err, ErrLastInstanceAdmin) {
 				t.Fatalf("expected ErrLastInstanceAdmin, got %v", err)
 			}

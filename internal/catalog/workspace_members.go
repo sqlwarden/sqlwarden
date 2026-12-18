@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"errors"
+	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -80,18 +82,15 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, in
 	if accountID <= 0 {
 		return validationError("account_id", "Account is required.")
 	}
-	isMember, err := s.deps.Store.IsOrgMember(ctx, orgID, accountID)
-	if err != nil {
-		return err
-	}
-	if !isMember {
-		return ErrNotFound
-	}
 	actorID := p.Subject.ID
-	if err := s.deps.Workspaces.AddWorkspaceMember(ctx, workspaceID, accountID, &actorID); err != nil {
+	if err := s.deps.Workspaces.AddOrgWorkspaceMember(ctx, orgID, workspaceID, accountID, &actorID); err != nil {
+		if errors.Is(err, database.ErrNotOrgMember) {
+			return ErrNotFound
+		}
 		return err
 	}
 	s.invalidatePrincipals(orgID, accountID)
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceMemberAdded, "workspace", workspaceID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	return nil
 }
 
@@ -116,6 +115,7 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	}
 	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.WorkspaceAccount(workspaceID, accountID))
 	s.invalidatePrincipals(orgID, accountID)
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceMemberRemoved, "workspace", workspaceID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	return status, nil
 }
 
@@ -179,6 +179,7 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in A
 	for _, accountID := range accountIDs {
 		s.invalidatePrincipals(orgID, accountID)
 	}
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceTeamAdded, "workspace", workspaceID, map[string]string{"team_id": strconv.FormatInt(teamID, 10)})
 	return len(accountIDs), nil
 }
 
@@ -212,6 +213,7 @@ func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, i
 	for _, accountID := range accountIDs {
 		s.invalidatePrincipals(orgID, accountID)
 	}
+	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceTeamRemoved, "workspace", workspaceID, map[string]string{"team_id": strconv.FormatInt(teamID, 10)})
 	return len(accountIDs), status, nil
 }
 

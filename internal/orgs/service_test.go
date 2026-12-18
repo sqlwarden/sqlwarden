@@ -124,14 +124,27 @@ func (s *fakeStore) GetOrgMember(_ context.Context, orgID, accountID int64) (dat
 	if orgID != testOrg || !s.members[accountID] {
 		return database.OrgMemberListItem{}, false, nil
 	}
-	return database.OrgMemberListItem{OrgID: orgID, AccountID: accountID}, true, nil
+	role := access.BuiltinOrgMemberRole
+	if s.owners[accountID] {
+		role = access.BuiltinOrgOwnerRole
+	}
+	return database.OrgMemberListItem{OrgID: orgID, AccountID: accountID, Role: role}, true, nil
 }
 
 func (s *fakeStore) ListAccountTeamsPage(_ context.Context, params database.ListTeamsParams, _ int64) (pagination.Page[database.Team], error) {
 	return pagination.Page[database.Team]{Items: []database.Team{{OrgID: params.OrgID}}}, nil
 }
 
+// leavesNoOwner mirrors the store's in-transaction guard: the write is
+// refused when accountID is the only owner and would stop being one.
+func (s *fakeStore) leavesNoOwner(accountID int64) bool {
+	return s.owners[accountID] && len(s.owners) == 1
+}
+
 func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, revokedBy *int64, _ string) error {
+	if s.leavesNoOwner(accountID) {
+		return database.ErrLastOrgOwner
+	}
 	s.removed = append(s.removed, accountID)
 	s.removedRevokedBy = revokedBy
 	delete(s.members, accountID)
@@ -141,27 +154,19 @@ func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID 
 
 func (s *fakeStore) ListOrgRoles(context.Context, int64) ([]database.Role, error) {
 	return []database.Role{
-		{ID: ownerRoleID, Name: access.BuiltinOrgOwnerRole, IsBuiltin: true, ScopeType: "org"},
-		{ID: adminRoleID, Name: access.BuiltinOrgAdminRole, IsBuiltin: true, ScopeType: "org"},
-		{ID: memberRoleID, Name: access.BuiltinOrgMemberRole, IsBuiltin: true, ScopeType: "org"},
+		{ID: ownerRoleID, Name: access.BuiltinOrgOwnerRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead, access.PermOrgWrite, access.PermOrgDelete}},
+		{ID: adminRoleID, Name: access.BuiltinOrgAdminRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead, access.PermOrgWrite}},
+		{ID: memberRoleID, Name: access.BuiltinOrgMemberRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead}},
 		{ID: customRoleID, Name: "Custom", ScopeType: "org"},
 	}, nil
-}
-
-func (s *fakeStore) CountRoleBinding(_ context.Context, _, roleID int64, _ string, _ int64) (int, error) {
-	if roleID != ownerRoleID {
-		return 0, nil
-	}
-	return len(s.owners), nil
-}
-
-func (s *fakeStore) AccountHasRoleBinding(_ context.Context, _, roleID, accountID int64, _ string, _ int64) (bool, error) {
-	return roleID == ownerRoleID && s.owners[accountID], nil
 }
 
 func (s *fakeStore) ReplaceOrgMemberBuiltinRole(_ context.Context, _, accountID, roleID int64, replaced []int64, _ int64) error {
 	if s.replaceErr != nil {
 		return s.replaceErr
+	}
+	if roleID != ownerRoleID && s.leavesNoOwner(accountID) {
+		return database.ErrLastOrgOwner
 	}
 	s.replaced = append(s.replaced, replaceCall{accountID: accountID, roleID: roleID, replacedRoleIDs: replaced})
 	delete(s.owners, accountID)
@@ -343,7 +348,7 @@ func orgCalls(h *harness) map[string]func(access.Principal, int64) error {
 			return err
 		},
 		"UpdateMemberRole": func(p access.Principal, org int64) error {
-			return h.svc.UpdateMemberRole(ctx, p, orgs.UpdateMemberRoleInput{OrgID: org, AccountID: readerID, Role: access.BuiltinOrgAdminRole})
+			return accesstest.Err(h.svc.UpdateMemberRole(ctx, p, orgs.UpdateMemberRoleInput{OrgID: org, AccountID: readerID, Role: access.BuiltinOrgAdminRole}))
 		},
 	}
 }

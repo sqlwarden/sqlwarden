@@ -18,6 +18,7 @@ import (
 const (
 	inviteeID       int64 = 30
 	inactiveID      int64 = 31
+	doneID          int64 = 32
 	pendingExisting       = "inv-existing"
 	pendingNew            = "inv-new"
 	expiredInvite         = "inv-expired"
@@ -83,6 +84,7 @@ func newFakeInvitationStore() *fakeInvitationStore {
 			readerID:   {ID: readerID, Email: "reader@example.com", Name: "Reader", IsActive: true},
 			inviteeID:  {ID: inviteeID, Email: "invitee@example.com", Name: "Invitee", IsActive: true},
 			inactiveID: {ID: inactiveID, Email: "inactive@example.com", Name: "Inactive"},
+			doneID:     {ID: doneID, Email: "done@example.com", Name: "Done", IsActive: true},
 		},
 		deliveries: map[string]string{},
 	}
@@ -360,11 +362,13 @@ func TestRevokeInvitation(t *testing.T) {
 func TestGetInvitation(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	for _, tok := range []string{"unknown", "tok-" + acceptedInvite} {
-		accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetInvitation(ctx, tok, 0)), tok)
+	accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetInvitation(ctx, "unknown", 0)), "unknown")
+	view, err := h.svc.GetInvitation(ctx, "tok-"+acceptedInvite, doneID)
+	if err != nil || view.Status != "accepted" || !view.AuthenticatedAsInvitee {
+		t.Fatalf("accepted view = %+v, %v", view, err)
 	}
 
-	view, err := h.svc.GetInvitation(ctx, "tok-"+pendingExisting, inviteeID)
+	view, err = h.svc.GetInvitation(ctx, "tok-"+pendingExisting, inviteeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +389,7 @@ func TestAcceptInvitationRejectsBeforeReadingInput(t *testing.T) {
 	h := newHarness(t)
 	cases := map[string]error{
 		"unknown":               orgs.ErrNotFound,
-		"tok-" + acceptedInvite: orgs.ErrNotFound,
+		"tok-" + acceptedInvite: orgs.ErrAuthenticationRequired,
 		"tok-" + expiredInvite:  orgs.ErrInvitationExpired,
 	}
 	for tok, want := range cases {
@@ -496,5 +500,28 @@ func TestAcceptInvitationStoreConflicts(t *testing.T) {
 	}
 	if len(h.cache.principals) != 0 || len(h.events) != 0 {
 		t.Fatal("a failed acceptance invalidated policy or audited")
+	}
+}
+
+func TestAcceptInvitationRetryIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	read := false
+	accepted, err := h.svc.AcceptInvitation(ctx, "tok-"+acceptedInvite, doneID, func() (orgs.AcceptInvitationInput, error) { read = true; return noInput() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !accepted.AlreadyAccepted || accepted.Created || accepted.Account.ID != doneID || accepted.Organization.ID != testOrg || read {
+		t.Fatalf("accepted = %+v read = %v", accepted, read)
+	}
+	if h.invites.writes() != 0 || len(h.events) != 0 || len(h.cache.principals) != 0 {
+		t.Fatal("a repeated acceptance changed state or audited")
+	}
+
+	for name, viewer := range map[string]int64{"anonymous": 0, "other account": readerID} {
+		_, err := h.svc.AcceptInvitation(ctx, "tok-"+acceptedInvite, viewer, noInput)
+		if !errors.Is(err, orgs.ErrAuthenticationRequired) {
+			t.Fatalf("%s: err = %v, want sign-in", name, err)
+		}
 	}
 }

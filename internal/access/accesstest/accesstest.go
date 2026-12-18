@@ -12,6 +12,9 @@ import (
 // passed straight to an assertion.
 func Err[T any](_ T, err error) error { return err }
 
+// Err2 discards the values of a three-result service call.
+func Err2[T, U any](_ T, _ U, err error) error { return err }
+
 // AssertForbidden fails unless err wraps access.ErrForbidden, the outcome for a
 // caller who may not touch the resource's scope at all.
 func AssertForbidden(t testing.TB, err error, what string) {

@@ -18,7 +18,7 @@ import (
 const (
 	ActionInstanceAdminAdded   = "instance_admin.added"
 	ActionInstanceAdminRemoved = "instance_admin.removed"
-	ActionInstanceAccountAdded = "instance_account.created"
+	ActionInstanceAccountAdded = "instance_account.added"
 )
 
 // ErrLastInstanceAdmin rejects removing the only remaining instance admin,
@@ -169,11 +169,15 @@ func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, i
 	if err := requireInstanceAdmin(p); err != nil {
 		return err
 	}
-	if err := s.store.RemoveInstanceAdmin(ctx, accountID); err != nil {
+	removed, err := s.store.RemoveInstanceAdmin(ctx, accountID)
+	if err != nil {
 		if errors.Is(err, database.ErrLastInstanceAdmin) {
 			return ErrLastInstanceAdmin
 		}
 		return err
+	}
+	if !removed {
+		return nil
 	}
 	s.emitInstance(ctx, p, ActionInstanceAdminRemoved, accountID)
 	return nil
@@ -188,6 +192,7 @@ func (s *Service) emitInstance(ctx context.Context, p access.Principal, action s
 		Resource:   "account",
 		ResourceID: strconv.FormatInt(accountID, 10),
 		Outcome:    audit.OutcomeSuccess,
+		Metadata:   audit.WithRequestMetadata(p, nil),
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "audit write failed", slog.String("action", action), slog.Any("error", err))

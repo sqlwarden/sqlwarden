@@ -763,9 +763,12 @@ Session revocation runs through the services (`orgs`, `catalog`, `rbac`) using
 `revocation.Revoke` in `internal/revocation` over the one `queuedRevoker` built
 in `internal/services`. It is called only after the access change has committed
 in the database, with the caller's cancellation detached. Every access-removal
-path revokes: org member removal and org delete, team member removal, workspace
-member and team removal, connection delete, a forced connection update, and
-org and workspace policy revocation. A revoked policy binding closes the
+path revokes: org member removal and org delete, team member removal and team
+delete, a member role change that drops permissions, workspace member and team
+removal, workspace delete, connection delete, a forced connection update, a
+connection change from `open` to `restricted`, an update that drops permissions
+from a role (every binding of the role), and org and workspace policy
+revocation. A revoked policy binding closes the
 subject's sessions in the binding's scope (the org for an org binding, else the
 binding's workspace; a team's members individually); a group subject
 (`org_members`, `workspace_members`) closes every session on the connections
@@ -778,6 +781,7 @@ attempts. The service returns a `revocation.Status`; when any revocation is
 pending (queued for retry, or failed with no retry queued, which is logged at
 Error), the route answers `202 Accepted` with
 `{"session_revocation":{"status":"pending"}}` instead of the usual empty `204`.
+A role update keeps its role body and answers `202` instead of `200`.
 Retries only help when the jobs worker shares the API process, because sessions
 are process-local; a split API/jobs deployment needs a cross-process runtime
 (SQLW-164). See Process Kinds And Runtime.
@@ -1366,7 +1370,10 @@ Authorization moved from route middleware into services. Valid requests behave a
 - A lost transaction returns 410 with its own message instead of the expired-session message, and the `session_lost` failure code no longer exists.
 - `GET /api/setup/status` includes `profile`.
 - Workspace resolution requires `owner_type = "org"`.
-- New audit events: `org.created`, `org.updated`, `org.deleted`, `org.member_removed`, `org.member_role_changed`, `invitation.created`, `invitation.accepted`, `workspace.created`, `workspace.deleted`, `role.created`, `role.updated`, `role.deleted`, `policy.granted`, `policy.revoked`, `instance_admin.added`, `instance_admin.removed`, and `instance_account.created`.
+- New audit events: `org.created`, `org.updated`, `org.deleted`, `org.member_removed`, `org.member_role_changed`, `invitation.created`, `invitation.accepted`, `workspace.created`, `workspace.updated`, `workspace.deleted`, `workspace.member_added`, `workspace.member_removed`, `workspace.team_added`, `workspace.team_removed`, `environment.created`, `environment.updated`, `environment.deleted`, `role.created`, `role.updated`, `role.deleted`, `policy.granted`, `policy.revoked`, `instance_admin.added`, `instance_admin.removed`, and `instance_account.added`. `policy.granted` and `instance_admin.removed` are recorded only when a binding or admin row actually changed, so an idempotent repeat adds no event. Principal-driven events carry the request's `client_ip` in their metadata when one is known.
+- Accepting an already accepted invitation is idempotent: the invitee gets `200` with the organization and no second `invitation.accepted` event; anyone else gets `401`. `GET` on an accepted invitation reports `status: "accepted"` instead of `404`.
+- Creating a custom role that includes `org:delete` or `org:transfer_ownership` requires the actor to already hold that permission (`403`), matching role updates and policy grants.
+- Process log records carry `request.id` from the context when the record has no request group, so service-layer logs correlate with the HTTP request.
 
 ### Known Open Items
 

@@ -253,7 +253,7 @@ func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	err = app.services.Orgs.UpdateMemberRole(r.Context(), principal, orgs.UpdateMemberRoleInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID, Role: input.Role})
+	status, err := app.services.Orgs.UpdateMemberRole(r.Context(), principal, orgs.UpdateMemberRoleInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID, Role: input.Role})
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner demotion blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug), slog.String("requested_role", input.Role))
 	}
@@ -261,8 +261,8 @@ func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Reque
 		app.orgError(w, r, err, "Cannot demote the last owner of an organization.")
 		return
 	}
-	app.logInfo(r, "organization member builtin role updated", slog.Int64("target_account_id", accountID), slog.String("role", input.Role))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "organization member builtin role updated", slog.Int64("target_account_id", accountID), slog.String("role", input.Role), slog.Int("sessions_revoked", status.Revoked))
+	app.writeAccessRemoved(w, r, status.Pending)
 }
 
 // memberRoleValidation reports an invalid role with the messages the service

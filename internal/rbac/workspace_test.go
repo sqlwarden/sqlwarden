@@ -117,7 +117,7 @@ func workspaceCases() []workspaceCase {
 			return accesstest.Err(h.svc.CreateWorkspaceRole(ctx, p, createWorkspaceRoleInputFor(org, ws, rbac.CreateWorkspaceRoleInput{Name: "New", Permissions: []string{access.PermWsRead}})))
 		}},
 		{"UpdateWorkspaceRole", access.PermPolicyModify, func(h *harness, p access.Principal, org, ws int64) error {
-			return accesstest.Err(h.svc.UpdateWorkspaceRole(ctx, p, updateWorkspaceRoleInputFor(org, ws, wsRoleID, rbac.UpdateRoleInput{Name: "Renamed"})))
+			return accesstest.Err2(h.svc.UpdateWorkspaceRole(ctx, p, updateWorkspaceRoleInputFor(org, ws, wsRoleID, rbac.UpdateRoleInput{Name: "Renamed"})))
 		}},
 		{"DeleteWorkspaceRole", access.PermPolicyModify, func(h *harness, p access.Principal, org, ws int64) error {
 			return h.svc.DeleteWorkspaceRole(ctx, p, rbac.DeleteWorkspaceRoleInput{OrgID: org, WorkspaceID: ws, RoleID: wsUnboundRoleID})
@@ -181,7 +181,7 @@ func TestWorkspaceRolesOfOtherScopesAreNotFound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
 			accesstest.AssertNotFound(t, accesstest.Err(h.svc.GetWorkspaceRole(ctx, p, rbac.GetWorkspaceRoleInput{OrgID: testOrg, WorkspaceID: testWS, RoleID: roleID})), "get")
-			accesstest.AssertNotFound(t, accesstest.Err(h.svc.UpdateWorkspaceRole(ctx, p, updateWorkspaceRoleInputFor(testOrg, testWS, roleID, rbac.UpdateRoleInput{Name: "X"}))), "update")
+			accesstest.AssertNotFound(t, accesstest.Err2(h.svc.UpdateWorkspaceRole(ctx, p, updateWorkspaceRoleInputFor(testOrg, testWS, roleID, rbac.UpdateRoleInput{Name: "X"}))), "update")
 			accesstest.AssertNotFound(t, h.svc.DeleteWorkspaceRole(ctx, p, rbac.DeleteWorkspaceRoleInput{OrgID: testOrg, WorkspaceID: testWS, RoleID: roleID}), "delete")
 			if len(h.store.updated) != 0 || len(h.store.deleted) != 0 || len(h.events) != 0 {
 				t.Fatalf("role outside workspace changed: updated=%v deleted=%v", h.store.updated, h.store.deleted)
@@ -193,7 +193,7 @@ func TestWorkspaceRolesOfOtherScopesAreNotFound(t *testing.T) {
 func TestWorkspaceBuiltinRolesAreImmutable(t *testing.T) {
 	h := newWorkspaceHarness(t)
 	ctx := context.Background()
-	_, err := h.svc.UpdateWorkspaceRole(ctx, account(actorID), updateWorkspaceRoleInputFor(testOrg, testWS, wsBuiltinRoleID, rbac.UpdateRoleInput{Name: "Renamed"}))
+	_, _, err := h.svc.UpdateWorkspaceRole(ctx, account(actorID), updateWorkspaceRoleInputFor(testOrg, testWS, wsBuiltinRoleID, rbac.UpdateRoleInput{Name: "Renamed"}))
 	if !errors.Is(err, rbac.ErrBuiltinRole) {
 		t.Fatalf("UpdateWorkspaceRole builtin error = %v, want ErrBuiltinRole", err)
 	}
@@ -211,14 +211,14 @@ func TestUpdateWorkspaceRolePrivilegedPermissions(t *testing.T) {
 	h.policy.set(readerID)
 	h.policy.setWorkspace(readerID, access.PermPolicyModify)
 
-	_, err := h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsRoleID, rbac.UpdateRoleInput{Name: "Workspace", Permissions: []string{access.PermOrgDelete}}))
+	_, _, err := h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsRoleID, rbac.UpdateRoleInput{Name: "Workspace", Permissions: []string{access.PermOrgDelete}}))
 	var validation *rbac.ValidationError
 	if !errors.As(err, &validation) || validation.Fields["permissions"] == "" {
 		t.Fatalf("adding org:delete error = %v, want permissions validation", err)
 	}
 
 	in := rbac.UpdateRoleInput{Name: "WsDeleter", Permissions: []string{access.PermWsRead}}
-	_, err = h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsPrivRoleID, in))
+	_, _, err = h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsPrivRoleID, in))
 	if !errors.Is(err, rbac.ErrPrivilegedPolicy) {
 		t.Fatalf("removing org:delete error = %v, want ErrPrivilegedPolicy", err)
 	}
@@ -227,7 +227,7 @@ func TestUpdateWorkspaceRolePrivilegedPermissions(t *testing.T) {
 	}
 
 	h.policy.set(readerID, access.PermOrgDelete)
-	if _, err := h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsPrivRoleID, in)); err != nil {
+	if _, _, err := h.svc.UpdateWorkspaceRole(ctx, account(readerID), updateWorkspaceRoleInputFor(testOrg, testWS, wsPrivRoleID, in)); err != nil {
 		t.Fatalf("removing org:delete while holding it: %v", err)
 	}
 	if !slices.Equal(h.actions(), []string{rbac.ActionRoleUpdated}) || h.events[0].Metadata["workspace_id"] != "9" {
@@ -347,6 +347,19 @@ func TestGrantWorkspacePolicyResourceMustBelongToWorkspace(t *testing.T) {
 				t.Fatalf("event = %+v", e)
 			}
 		})
+	}
+}
+
+func TestRepeatGrantWorkspacePolicyIsNotAuditedTwice(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	in := grantWorkspacePolicyInputFor(testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID})
+	for range 2 {
+		if _, err := h.svc.GrantWorkspacePolicy(context.Background(), account(actorID), in); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+	}
+	if len(h.store.bound) != 1 || len(h.events) != 1 {
+		t.Fatalf("bound = %+v, events = %+v", h.store.bound, h.events)
 	}
 }
 

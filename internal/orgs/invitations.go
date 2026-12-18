@@ -132,6 +132,9 @@ type AcceptedInvitation struct {
 	Organization Org
 	Account      database.Account
 	Created      bool
+	// AlreadyAccepted reports a retry by the invitee of an invitation that
+	// was accepted earlier; nothing changed.
+	AlreadyAccepted bool
 }
 
 type ListInvitationsInput struct {
@@ -282,7 +285,10 @@ func (s *Service) GetInvitation(ctx context.Context, plainToken string, viewerAc
 		return InvitationView{}, err
 	}
 	status := "pending"
-	if !time.Now().Before(invitation.ExpiresAt) {
+	switch {
+	case invitation.AcceptedAt != nil:
+		status = "accepted"
+	case !time.Now().Before(invitation.ExpiresAt):
 		status = "expired"
 	}
 	account, exists, err := s.invitations.GetAccountByEmail(ctx, invitation.Email)
@@ -305,10 +311,18 @@ func (s *Service) GetInvitation(ctx context.Context, plainToken string, viewerAc
 // without one must be anonymous, and the account is created from the input.
 // readInput is called only after the token is known to be acceptable, and its
 // error is returned unchanged.
+//
+// Accepting is idempotent: a step after the accept (such as starting the new
+// account's session) can fail, so the invitee retrying an accepted invitation
+// gets AlreadyAccepted. Anyone else gets ErrAuthenticationRequired so they
+// sign in as the invitee.
 func (s *Service) AcceptInvitation(ctx context.Context, plainToken string, viewerAccountID int64, readInput func() (AcceptInvitationInput, error)) (AcceptedInvitation, error) {
 	invitation, org, err := s.resolveInvitation(ctx, plainToken)
 	if err != nil {
 		return AcceptedInvitation{}, err
+	}
+	if invitation.AcceptedAt != nil {
+		return s.alreadyAccepted(ctx, invitation, org, viewerAccountID)
 	}
 	if !time.Now().Before(invitation.ExpiresAt) {
 		return AcceptedInvitation{}, ErrInvitationExpired
@@ -368,6 +382,20 @@ func (s *Service) AcceptInvitation(ctx context.Context, plainToken string, viewe
 	return AcceptedInvitation{Organization: org, Account: account, Created: newAccount != nil}, nil
 }
 
+func (s *Service) alreadyAccepted(ctx context.Context, invitation Invitation, org Org, viewerAccountID int64) (AcceptedInvitation, error) {
+	if viewerAccountID == 0 {
+		return AcceptedInvitation{}, ErrAuthenticationRequired
+	}
+	account, exists, err := s.invitations.GetAccountByEmail(ctx, invitation.Email)
+	if err != nil {
+		return AcceptedInvitation{}, err
+	}
+	if !exists || account.ID != viewerAccountID || !account.IsActive {
+		return AcceptedInvitation{}, ErrAuthenticationRequired
+	}
+	return AcceptedInvitation{Organization: org, Account: account, AlreadyAccepted: true}, nil
+}
+
 func (s *Service) requireInvitations(ctx context.Context, p access.Principal, orgID int64) error {
 	if !s.invitationsEnabled() {
 		return ErrNotFound
@@ -380,8 +408,8 @@ func (s *Service) invitationsEnabled() bool {
 	return s.invitationPolicy != nil && s.invitationPolicy.Enabled()
 }
 
-// resolveInvitation finds the pending or expired invitation a token
-// identifies. Unknown, accepted, and revoked invitations are ErrNotFound.
+// resolveInvitation finds the pending, expired, or accepted invitation a
+// token identifies. Unknown and revoked invitations are ErrNotFound.
 func (s *Service) resolveInvitation(ctx context.Context, plainToken string) (Invitation, Org, error) {
 	if !s.invitationsEnabled() {
 		return Invitation{}, Org{}, ErrNotFound
@@ -390,7 +418,7 @@ func (s *Service) resolveInvitation(ctx context.Context, plainToken string) (Inv
 	if err != nil {
 		return Invitation{}, Org{}, err
 	}
-	if !found || invitation.AcceptedAt != nil || invitation.RevokedAt != nil {
+	if !found || invitation.RevokedAt != nil {
 		return Invitation{}, Org{}, ErrNotFound
 	}
 	org, err := s.loadOrg(ctx, invitation.OrgID)

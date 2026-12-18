@@ -314,7 +314,7 @@ func (s *Service) emitID(ctx context.Context, p access.Principal, orgID int64, a
 		Resource:   resource,
 		ResourceID: resourceID,
 		Outcome:    audit.OutcomeSuccess,
-		Metadata:   metadata,
+		Metadata:   audit.WithRequestMetadata(p, metadata),
 	})
 	if err != nil {
 		s.logger.WarnContext(ctx, "organization audit failed", slog.String("action", action), slog.Int64("org_id", orgID), slog.Any("error", err))

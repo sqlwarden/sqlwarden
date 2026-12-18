@@ -227,11 +227,11 @@ func (s *Service) emitExecuted(ctx context.Context, p access.Principal, ref acce
 		Resource:   "connection",
 		ResourceID: strconv.FormatInt(conn.ID, 10),
 		Outcome:    audit.OutcomeSuccess,
-		Metadata: map[string]string{
+		Metadata: audit.WithRequestMetadata(p, map[string]string{
 			"workspace_id": strconv.FormatInt(ref.WorkspaceID, 10),
 			"driver":       conn.Driver,
 			"kind":         string(kind),
-		},
+		}),
 	})
 	if err != nil {
 		s.deps.Logger.WarnContext(ctx, "query audit event failed",

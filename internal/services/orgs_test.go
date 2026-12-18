@@ -139,8 +139,10 @@ func TestOrgsUpdateMemberRoleReplacesBuiltinRole(t *testing.T) {
 	}
 	ids := builtinOrgRoleIDs(t, deps, org.ID)
 
-	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgAdminRole}))
-	assert.Nil(t, svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgOwnerRole}))
+	_, err = svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgAdminRole})
+	assert.Nil(t, err)
+	_, err = svc.Orgs.UpdateMemberRole(ctx, accountPrincipal(owner.ID), orgs.UpdateMemberRoleInput{OrgID: org.ID, AccountID: member.ID, Role: access.BuiltinOrgOwnerRole})
+	assert.Nil(t, err)
 
 	for name, want := range map[string]bool{
 		access.BuiltinOrgAdminRole: false,

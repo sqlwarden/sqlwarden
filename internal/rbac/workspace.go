@@ -145,40 +145,47 @@ type UpdateWorkspaceRoleInput struct {
 
 // UpdateWorkspaceRole replaces the name, description, and permissions of a
 // custom role owned by the workspace. Builtin roles report ErrBuiltinRole.
-func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, in UpdateWorkspaceRoleInput) (Role, error) {
+func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, in UpdateWorkspaceRoleInput) (Role, revocation.Status, error) {
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
 	roleID := in.RoleID
 
 	if err := s.requireWorkspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	if in.Name == "" {
-		return Role{}, &ValidationError{Fields: map[string]string{"name": "Name is required."}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": "Name is required."}}
 	}
 	current, err := s.loadWorkspaceRole(ctx, orgID, workspaceID, roleID)
 	if err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	if err := s.checkRoleUpdate(ctx, p, orgID, current, in.Permissions); err != nil {
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
-	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, in.Permissions)
+	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, current.Permissions, in.Permissions)
 	switch {
 	case err == nil:
+	case errors.Is(err, access.ErrRoleChanged):
+		return Role{}, revocation.Status{}, ErrRoleChanged
 	case errors.Is(err, access.ErrBuiltinRole):
-		return Role{}, ErrBuiltinRole
+		return Role{}, revocation.Status{}, ErrBuiltinRole
 	case errors.Is(err, access.ErrRoleNotFound):
-		return Role{}, ErrNotFound
+		return Role{}, revocation.Status{}, ErrNotFound
 	case isPermissionError(err):
-		return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 	case isUniqueViolation(err):
-		return Role{}, &ValidationError{Fields: map[string]string{"name": duplicateWorkspaceRoleMessage}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": duplicateWorkspaceRoleMessage}}
 	default:
-		return Role{}, err
+		return Role{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionRoleUpdated, "role", roleID, map[string]string{"workspace_id": strconv.FormatInt(workspaceID, 10)})
-	return s.loadRole(ctx, orgID, roleID)
+	var status revocation.Status
+	if losesPermissions(current.Permissions, in.Permissions) {
+		status = s.revokeRoleSessions(ctx, orgID, roleID)
+	}
+	role, err := s.loadRole(ctx, orgID, roleID)
+	return role, status, err
 }
 
 type DeleteWorkspaceRoleInput struct {
@@ -365,8 +372,12 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return 0, &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
 	}
-	if err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, in.ResourceType, resourceID, p.Subject.ID); err != nil {
+	created, err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, in.ResourceType, resourceID, p.Subject.ID)
+	if err != nil {
 		return 0, err
+	}
+	if !created {
+		return resourceID, nil
 	}
 	s.emit(ctx, p, orgID, ActionPolicyGranted, "role", role.ID, map[string]string{
 		"workspace_id":  strconv.FormatInt(workspaceID, 10),

@@ -19,7 +19,7 @@ type Store interface {
 	CreateRole(ctx context.Context, orgID int64, workspaceID *int64, name, description, scopeType string, permissions []string) (int64, error)
 	// UpdateRole replaces a custom role's name, description, and permissions.
 	// It reports access.ErrRoleNotFound and access.ErrBuiltinRole.
-	UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, permissions []string) error
+	UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string) error
 	// DeleteRole deletes an unbound custom role. It reports
 	// access.ErrRoleNotFound, access.ErrBuiltinRole, and
 	// access.RoleInUseError.
@@ -31,11 +31,11 @@ type Store interface {
 	ListWorkspacePoliciesPage(ctx context.Context, params database.ListWorkspacePoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
 	GetRoleBinding(ctx context.Context, id, orgID int64) (database.RoleBinding, bool, error)
 	GetPolicyBindingItem(ctx context.Context, orgID int64, binding database.RoleBinding) (database.WorkspacePolicyListItem, error)
-	CountRoleBindings(ctx context.Context, orgID, roleID int64, resourceType string, resourceID int64) (int, error)
 	// BindRole binds the role to the subject on the resource. Binding the
 	// same role, subject, and resource again succeeds without a second row.
-	BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) error
+	BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (created bool, err error)
 	UnbindRole(ctx context.Context, bindingID, orgID int64) error
+	ListRoleBindingsForRole(ctx context.Context, orgID, roleID int64) ([]database.RoleBinding, error)
 
 	GetAccount(ctx context.Context, id int64) (database.Account, bool, error)
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)

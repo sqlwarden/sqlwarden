@@ -432,6 +432,30 @@ func TestUpdateActiveSessionsRequireForceAndRevokeAfterChange(t *testing.T) {
 	}
 }
 
+func TestRestrictingOpenConnectionRevokesSessions(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	conn := store.connections[30]
+	conn.AccessMode = "open"
+	store.connections[30] = conn
+	revoker := &fakeRevoker{}
+	service.deps.Revoker = revoker
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+
+	restricted, open := "restricted", "open"
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{AccessMode: &restricted})); err != nil {
+		t.Fatalf("restrict: %v", err)
+	}
+	if revoker.revoked != 1 || revoker.revokedIDs[0] != "30" {
+		t.Fatalf("restrict revoked=%d ids=%v", revoker.revoked, revoker.revokedIDs)
+	}
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{AccessMode: &open})); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if revoker.revoked != 1 {
+		t.Fatalf("opening a connection revoked sessions: %d", revoker.revoked)
+	}
+}
+
 func TestTestConnectionIDAuthorizesBeforeLoadingSecrets(t *testing.T) {
 	service, _, provider, principal := catalogFixture()
 	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true}}

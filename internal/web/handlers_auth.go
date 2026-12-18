@@ -141,8 +141,9 @@ func (app *application) logoutAccount(w http.ResponseWriter, r *http.Request) {
 		// surfaced, so the client is never left holding the token.
 		out, err := app.services.Identity.Logout(r.Context(), identity.LogoutInput{RefreshToken: cookie.Value})
 		if err != nil {
-			app.logWarn(r, "logout revocation failed", slog.Any("error", err))
-		} else if out.AuthSessionID != "" {
+			app.logWarn(r, "logout revocation failed", slog.String("auth_session_id", out.AuthSessionID), slog.Any("error", err))
+		}
+		if out.AuthSessionID != "" {
 			app.logInfo(r, "account logged out", slog.Int64("account_id", out.AccountID), slog.String("auth_session_id", out.AuthSessionID))
 		}
 	}

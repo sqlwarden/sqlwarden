@@ -2,12 +2,14 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/uptrace/bun"
 )
 
 type WorkspaceMember struct {
@@ -86,6 +88,36 @@ func (db *DB) AddWorkspaceMember(ctx context.Context, workspaceID, accountID int
 	member := WorkspaceMember{WorkspaceID: workspaceID, AccountID: accountID, CreatedBy: createdBy, CreatedAt: time.Now()}
 	_, err := db.NewInsert().Model(&member).Ignore().Exec(ctx)
 	return err
+}
+
+// ErrNotOrgMember reports a write that requires an organization member for an
+// account outside the organization.
+var ErrNotOrgMember = errors.New("account is not an organization member")
+
+// AddOrgWorkspaceMember adds accountID to an organization workspace when it is
+// a member of orgID, and returns ErrNotOrgMember otherwise. The membership
+// check and the insert share a transaction that keeps a concurrent
+// organization removal from leaving the workspace membership behind.
+func (db *DB) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	lock, err := db.writeLock()
+	if err != nil {
+		return err
+	}
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		member, err := lock.OrgMember(ctx, tx, orgID, accountID)
+		if err != nil {
+			return err
+		}
+		if !member {
+			return ErrNotOrgMember
+		}
+		row := WorkspaceMember{WorkspaceID: workspaceID, AccountID: accountID, CreatedBy: createdBy, CreatedAt: time.Now()}
+		_, err = tx.NewInsert().Model(&row).Ignore().Exec(ctx)
+		return err
+	})
 }
 
 func (db *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) error {

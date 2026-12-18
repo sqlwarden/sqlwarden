@@ -227,6 +227,7 @@ func (s *Service) emit(ctx context.Context, p access.Principal, orgID *int64, ac
 	if len(changed) > 0 {
 		event.Metadata = map[string]string{"changed": strings.Join(changed, ",")}
 	}
+	event.Metadata = audit.WithRequestMetadata(p, event.Metadata)
 	if err := audit.Emit(ctx, s.audit, event); err != nil {
 		s.logger.WarnContext(ctx, "settings audit failed", slog.String("action", action), slog.Any("error", err))
 	}

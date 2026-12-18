@@ -11,16 +11,19 @@ import (
 // driver. Supporting a new driver means adding one entry to lockDrivers.
 type driverLocks struct {
 	setup     SetupLock
+	write     WriteLock
 	migration func(*sql.DB) MigrationLock
 }
 
 var lockDrivers = map[string]driverLocks{
 	"postgres": {
 		setup:     postgresSetupLock{},
+		write:     postgresWriteLock{},
 		migration: func(db *sql.DB) MigrationLock { return &postgresMigrationLock{db: db} },
 	},
 	"sqlite": {
 		setup:     sqliteSetupLock{},
+		write:     sqliteWriteLock{},
 		migration: func(*sql.DB) MigrationLock { return sqliteMigrationLock{} },
 	},
 }
