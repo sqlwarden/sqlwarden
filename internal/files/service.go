@@ -914,7 +914,7 @@ func (s *Service) authorizedFile(ctx context.Context, scope treeScope, permissio
 	if !found || file.WorkspaceID != scope.Workspace.ID || file.Visibility != scope.Visibility {
 		return database.WorkspaceFile{}, ErrNotFound
 	}
-	if file.Visibility == database.FileVisibilityPrivate && scope.Workspace.OwnerType == "org" {
+	if file.Visibility == database.FileVisibilityPrivate {
 		member, err := s.db.IsEffectiveWorkspaceMember(ctx, scope.OrgID, scope.Workspace.ID, scope.AccountID)
 		if err != nil {
 			return database.WorkspaceFile{}, err
@@ -1132,12 +1132,7 @@ func (p workspaceDirectoryPlanner) ContentKey(ctx context.Context, svc *Service,
 	if err != nil {
 		return "", err
 	}
-	var segments []string
-	if scope.Workspace.OwnerType == "space" {
-		segments = []string{"personal", strconv.FormatInt(scope.Workspace.OwnerID, 10), "workspaces", workspaceStorageSegment(scope.Workspace)}
-	} else {
-		segments = []string{"organizations", scope.OrgSlug, "workspaces", workspaceStorageSegment(scope.Workspace)}
-	}
+	segments := []string{"organizations", scope.OrgSlug, "workspaces", workspaceStorageSegment(scope.Workspace)}
 	if file.Visibility == database.FileVisibilityPrivate {
 		segments = append(segments, "my-files", strconv.FormatInt(*file.OwnerAccountID, 10))
 	} else {

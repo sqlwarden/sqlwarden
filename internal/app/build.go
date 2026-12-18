@@ -151,13 +151,7 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	if opts.Command == CommandMigrate {
 		return application, nil
 	}
-	// rotate-keys runs the legacy split, so it tolerates legacy rows but not a
-	// schema that predates the structured columns it writes.
-	verify := func(ctx context.Context) error { return credentials.VerifyStartup(ctx, db) }
-	if opts.Command == CommandRotateKeys {
-		verify = func(ctx context.Context) error { return credentials.VerifySchema(ctx, db) }
-	}
-	if err := verify(ctx); err != nil {
+	if err := credentials.VerifySchema(ctx, db); err != nil {
 		logger.Error(err.Error())
 		return fail(err)
 	}
@@ -184,6 +178,9 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 	keyring, err := encrypt.NewKeyring(cfg.Encryption.Key, cfg.Encryption.PreviousKeys...)
 	if err != nil {
 		return fail(fmt.Errorf("encryption keyring init: %w", err))
+	}
+	if opts.Command == CommandServe {
+		convertLegacyConnections(ctx, logger, credentials.NewRotator(db, keyring, engine.ConnectionSpecFor))
 	}
 
 	targetPolicy := settings.NewTargetPolicy(db)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
+	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/exportjob"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/identity"
@@ -37,15 +38,18 @@ func (app *application) serviceError(w http.ResponseWriter, r *http.Request, err
 	}
 }
 
-// sharedServiceError writes the response for authorization and validation
-// failures that every service reports the same way, and reports whether it
-// handled err.
+// sharedServiceError writes the response for authorization, validation and
+// connection re-entry failures that every service reports the same way, and
+// reports whether it handled err.
 func (app *application) sharedServiceError(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
 	case errors.Is(err, access.ErrNotFound):
 		app.notFound(w, r)
 	case errors.Is(err, access.ErrForbidden):
 		app.notPermitted(w, r)
+	case errors.Is(err, credentials.ErrNeedsReentry):
+		app.logInfo(r, "connection needs re-entry")
+		app.apiError(w, r, http.StatusConflict, apiErrorConnectionNeedsReentry, "This connection was saved in an older format that could not be upgraded. Edit the connection and enter its settings again.", response.APIError{}, nil)
 	default:
 		fields, ok := validationFields(err)
 		if !ok {

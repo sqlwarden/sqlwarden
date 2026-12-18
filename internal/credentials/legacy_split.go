@@ -18,38 +18,14 @@ var ErrLegacyParse = errors.New("credentials: legacy connection could not be con
 // connection migration.
 var ErrSchemaOutdated = errors.New("credentials: database schema predates structured connections; run migrate first")
 
-// LegacyConnectionsError reports connections still stored in the legacy
-// format.
-type LegacyConnectionsError struct{ Count int }
-
-func (e *LegacyConnectionsError) Error() string {
-	return fmt.Sprintf("%d connections use the legacy format. Run sqlwarden rotate-keys.", e.Count)
-}
-
 func legacyParseError(connectionID int64) error {
 	return fmt.Errorf("connection %d: %w", connectionID, ErrLegacyParse)
-}
-
-// LegacyCounter counts connection rows that still use the legacy columns.
-type LegacyCounter interface {
-	CountLegacyConnections(ctx context.Context) (int, error)
-}
-
-// CountLegacy returns the number of connections stored in the legacy format.
-func CountLegacy(ctx context.Context, store LegacyCounter) (int, error) {
-	return store.CountLegacyConnections(ctx)
 }
 
 // SchemaChecker reports whether the structured connection migration has been
 // applied.
 type SchemaChecker interface {
 	StructuredConnectionSchemaPresent(ctx context.Context) (bool, error)
-}
-
-// StartupStore is the metadata access the startup check needs.
-type StartupStore interface {
-	LegacyCounter
-	SchemaChecker
 }
 
 // VerifySchema fails with ErrSchemaOutdated when the schema predates
@@ -61,22 +37,6 @@ func VerifySchema(ctx context.Context, store SchemaChecker) error {
 	}
 	if !present {
 		return ErrSchemaOutdated
-	}
-	return nil
-}
-
-// VerifyStartup fails when the schema predates structured connections or any
-// connection still uses the legacy format.
-func VerifyStartup(ctx context.Context, store StartupStore) error {
-	if err := VerifySchema(ctx, store); err != nil {
-		return err
-	}
-	count, err := CountLegacy(ctx, store)
-	if err != nil {
-		return fmt.Errorf("credentials: count legacy connections: %w", err)
-	}
-	if count > 0 {
-		return &LegacyConnectionsError{Count: count}
 	}
 	return nil
 }

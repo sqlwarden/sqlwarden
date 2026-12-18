@@ -12,6 +12,7 @@ function connection(id: number, environmentId: number): Connection {
     access_mode: 'open',
     show_system_schemas: false,
     show_all_databases: false,
+    needs_reentry: false,
     created_at: '',
     updated_at: '',
   }

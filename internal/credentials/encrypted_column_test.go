@@ -38,6 +38,7 @@ type columnRecord struct {
 	params       json.RawMessage
 	tlsConfig    json.RawMessage
 	sshConfig    json.RawMessage
+	needsReentry bool
 }
 
 type secretRecord struct {
@@ -57,17 +58,17 @@ type memoryColumnStore struct {
 func (s *memoryColumnStore) LoadConnectionCredentials(_ context.Context, orgID, workspaceID, connectionID int64) (
 	driver, defaultScope string,
 	params, tlsConfig, sshConfig json.RawMessage,
-	found bool,
+	needsReentry, found bool,
 	err error,
 ) {
 	if s.loadErr != nil {
-		return "", "", nil, nil, nil, false, s.loadErr
+		return "", "", nil, nil, nil, false, false, s.loadErr
 	}
 	record, ok := s.connections[connectionID]
 	if !ok || record.orgID != orgID || record.workspaceID != workspaceID {
-		return "", "", nil, nil, nil, false, nil
+		return "", "", nil, nil, nil, false, false, nil
 	}
-	return record.driver, record.defaultScope, record.params, record.tlsConfig, record.sshConfig, true, nil
+	return record.driver, record.defaultScope, record.params, record.tlsConfig, record.sshConfig, record.needsReentry, true, nil
 }
 
 func (s *memoryColumnStore) ListConnectionSecretValues(_ context.Context, connectionID int64) (
@@ -272,6 +273,18 @@ func TestEncryptedColumnProviderResolveRejectsReferenceSecret(t *testing.T) {
 	text := err.Error()
 	if !strings.Contains(text, "connection 34") || !strings.Contains(text, `"password"`) || strings.Contains(text, columnReference) {
 		t.Fatalf("unexpected error text: %v", err)
+	}
+}
+
+func TestEncryptedColumnProviderResolveRefusesConnectionNeedingReentry(t *testing.T) {
+	provider, store, fixture := newColumnFixture()
+	record := store.connections[columnConnectionID]
+	record.needsReentry = true
+	store.connections[columnConnectionID] = record
+
+	_, err := provider.Resolve(context.Background(), fixture.Ref)
+	if !errors.Is(err, credentials.ErrNeedsReentry) || !strings.Contains(err.Error(), "connection 31") {
+		t.Fatalf("Resolve error = %v, want ErrNeedsReentry naming the connection", err)
 	}
 }
 

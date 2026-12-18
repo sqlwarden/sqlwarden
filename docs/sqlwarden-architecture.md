@@ -396,10 +396,7 @@ organization -> workspace -> environment -> connection
 
 `resource_hierarchy` is the source of truth for parent/child ancestry used by RBAC inheritance and discovery. Resource creation helpers must populate hierarchy rows.
 
-Workspace ownership has two modes:
-
-- Org-owned workspace: `org_id = organizations.id`, `owner_type = "org"`, `owner_id = organizations.id`.
-- Legacy personal-space workspace (unreachable through the API): `org_id = NULL`, `owner_type = "space"`, `owner_id = accounts.id`.
+Every workspace is org-owned: `org_id = organizations.id`, `owner_type = "org"`, `owner_id = organizations.id`.
 
 Connections are strict leaves under environments. They should not be modeled as dual-parent resources even though the connection row stores both `workspace_id` and `environment_id`; RBAC ancestry is connection -> environment -> workspace -> org.
 
@@ -513,7 +510,7 @@ Can(ctx, account_id, org_id, owner_type, resource_type, resource_id, permission)
 
 Evaluation flow:
 
-- If `owner_type` is not `org`, grant nothing. No API route reaches space- or account-owned resources. Existing space rows remain in the database and are unreachable.
+- If `owner_type` is not `org`, grant nothing. No API route reaches resources with any other owner type.
 - Resolve principals for the account: direct account principal, org teams, `org_members` when applicable, and `workspace_members` when applicable.
 - Resolve ancestry for the target resource from `resource_hierarchy`: target resource, parent resources, and the owning org.
 - Load org policy from the process-local cache.
@@ -644,7 +641,7 @@ PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future w
 
 ## Personal Spaces
 
-Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.
+Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs stored under the `personal/` prefix of the file store are not deleted and can be removed by the operator. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.
 
 ## Workspace Membership
 
@@ -851,7 +848,7 @@ A `connections` row stores structured, non-secret settings in JSON columns:
 
 Secret values live one per row in `connection_secrets`, keyed by `(connection_id, name)` with `source`, `value_encrypted`, `key_id`, and `updated_at`. Rows cascade with the connection. The stable secret names are `password`, `ssh_password`, `ssh_private_key`, `ssh_passphrase`, and `tls_client_key`. `source` is `stored` for values SQLWarden encrypts itself and `reference` for values a provider manages elsewhere.
 
-The legacy `dsn_encrypted` column is nullable and remains only so `rotate-keys` can split pre-structured rows into the structured form. After the split, the legacy columns are cleared and nothing reads them.
+The legacy `dsn_encrypted`, `tls_config_encrypted`, and `ssh_config_encrypted` columns are nullable and remain only so startup conversion can split pre-structured rows into the structured form. After the split, the legacy columns are cleared. Outside conversion, their presence only marks a row as needing re-entry; their values are never read.
 
 ### Engine Connection Specs
 
@@ -904,13 +901,18 @@ For actors who cannot reveal, any canonical target change requires re-entry or a
 
 ### Upgrade And Rotation
 
-Rows created before structured storage must be converted before the server starts:
+Rows created before structured storage are converted automatically. No manual step is needed beyond the schema migration (`automigrate` or `sqlwarden migrate`).
 
-1. Run `sqlwarden migrate` to add the structured columns and `connection_secrets`.
-2. Run `sqlwarden rotate-keys`. It decrypts each legacy row with the keyring, splits it into `params`, `tls_config`, `ssh_config`, and sealed secrets, writes them in one transaction per connection, and clears the legacy columns. It then re-seals stored secrets, file content, and the SMTP password that are not sealed with the primary key. Each re-sealed secret is written only if its ciphertext is unchanged since it was read; a secret deleted, replaced, or switched to a reference during the run is counted as skipped. The command is idempotent and does not run the legacy-row startup check, but it refuses to run on a schema that predates structured storage and asks for `migrate` first. If a legacy DSN cannot be converted, the command stops and names the connection id; edit that row's structured columns manually or delete the connection, then rerun `rotate-keys`.
-3. Start the server.
+Every `serve` start runs `credentials.Rotator.ConvertLegacy` after the keyring is built. It decrypts each legacy row with the keyring, splits it into `params`, `tls_config`, `ssh_config`, and sealed secrets, writes them in one transaction per connection, and clears the legacy columns. The split is guarded per row, so processes that start together convert each row once; a row another process converted first is counted as skipped. Conversion never blocks startup:
 
-Startup verifies the schema and counts legacy rows. If the schema predates structured storage, the server refuses to start with `database schema predates structured connections; run migrate first`. If any legacy row remains, it refuses to start with `N connections use the legacy format. Run sqlwarden rotate-keys.` A row that cannot be converted fails the command with only the connection id in the error; earlier connections stay converted.
+- A row that cannot be decrypted or parsed (`credentials.ErrLegacyParse`) is left unchanged and logged at warn level by id only. It is retried on every start, so configuring a missing key in `encryption.previous_keys` converts it on the next start.
+- A store or sealing failure stops the pass, is logged at error level, and the server starts anyway; the remaining rows are retried on the next start.
+
+A row that still carries legacy columns after startup needs re-entry. `database.Connection.NeedsReentry` is derived when the row is scanned, catalog responses expose it as `needs_reentry`, and the UI marks the connection and prompts for its settings in the edit dialog. `EncryptedColumnProvider.Resolve` refuses such a row with `credentials.ErrNeedsReentry`, which `sharedServiceError` maps to `409 connection_needs_reentry`. A catalog update that supplies `params` writes the structured columns and secrets, then clears the legacy columns, which makes the connection usable again.
+
+If the schema predates structured storage, `serve` and `rotate-keys` refuse to start with `database schema predates structured connections; run migrate first`.
+
+`sqlwarden rotate-keys` runs the same conversion first and reports `connections_need_reentry` alongside its other counts. It then re-seals stored secrets, file content, and the SMTP password that are not sealed with the primary key. Each re-sealed secret is written only if its ciphertext is unchanged since it was read; a secret deleted, replaced, or switched to a reference during the run is counted as skipped. The command is idempotent.
 
 ## Query Result Exports
 
@@ -1225,6 +1227,86 @@ Important open gaps:
 
 SQLWarden is primarily self-hosted. Any future hosted/cloud offering needs stronger controls around SSRF, target network egress, tenant isolation, audit integrity, and managed identity lifecycle before it is safe.
 
+## Distributed Target Architecture
+
+This section describes the target state, not current behavior. The current build supports one `all` process, or an `api` plus `jobs` split that shares a database and a file volume. The parts below are the steps toward horizontally scaled replicas.
+
+### Topology
+
+| Process kind | Holds | Scales by |
+| --- | --- | --- |
+| `api` | Nothing durable. Authenticates, authorizes, and calls services. | Replicas behind a load balancer. |
+| `jobs` | Claimed job leases. | Replicas. Claims are lease-based and singleton keys are database-enforced. |
+| `connector` (future) | Live target database sessions. Implements the execution `Runtime` behind the `executiontest` contract suite. | Replicas. Each session is pinned to one connector. |
+| `realtime` (future) | Collaboration WebSockets and in-memory document state. | Replicas. Each document is routed to one replica. |
+
+Desktop and single-node servers keep running every kind in one process with in-memory implementations of every port below. Adding a distributed implementation never changes service code.
+
+Shared state:
+
+- PostgreSQL: metadata, small hot transactional state (job queue, session directory, collaboration update log).
+- Object storage: large blobs (file content, exports, collaboration snapshots when large).
+- Invalidation bus: cache invalidation and cross-replica notifications.
+
+### Invalidation Bus
+
+The `Invalidator` port keeps its in-process `Memory` bus for single-process deployments. The first distributed transport is PostgreSQL `LISTEN/NOTIFY`, so a split deployment needs no extra infrastructure. A Redis transport is an option for later.
+
+- Notifications carry topic and key only, never payloads or secrets. `NOTIFY` payloads are limited to 8000 bytes.
+- `NOTIFY` is not durable. A replica that reconnects to the bus must drop its caches for every subscribed topic. The TTL ceiling on each subscription remains the bound on staleness.
+- Session revocation reaches the replica that holds the session through the bus (or through direct routing to its connector), which closes the split-deployment gap where a `jobs` process retries `session_revoke` without holding the session.
+
+### Session Directory
+
+A session directory maps a live session id to the connector that holds it. It is runtime data, but PostgreSQL is acceptable if the write rate stays low. The port is `SessionDirectory`. The `Memory` implementation serves desktop and single-node deployments; the PostgreSQL implementation serves distributed deployments.
+
+Rules that keep the directory cheap and correct:
+
+- The session id embeds the connector id. Routing a request needs no directory lookup; the directory is used only for listing, ownership checks, and revocation fan-out.
+- Rows are written only on session open and close. Last-used timestamps and idle tracking stay in connector memory.
+- Each connector heartbeats a row of its own. When a connector misses its heartbeat lease, its session rows are deleted, because its live connections are gone.
+- The table is `UNLOGGED`. After a PostgreSQL crash it is empty, which is correct, because no session survives a connector restart.
+- Revocation queries the directory by account, org, workspace, or connection and sends a revoke to each owning connector.
+
+### File Storage
+
+Content storage is behind `filestore.Store` (`Put`, `Get`, `Delete`). Metadata (tree, visibility, content rows, hashes, versions) stays in the metadata database. Today the only implementation is the filesystem store; split deployments share one read-write volume (Helm `storage.existingClaim`).
+
+Target:
+
+- Add an S3-compatible `Store` implementation. The filesystem store remains the default for desktop and single node.
+- Export output keeps flowing through the files service into the private Exports folder, so exports land in the same store. Large downloads can use presigned URLs from the object store after the service authorizes the request.
+- The content reap job deletes unreferenced objects. It must tolerate objects that a writer has put but not yet committed (grace period by object age).
+
+#### Concurrent Writes
+
+Current behavior across replicas is not safe:
+
+- `files.Service.WriteContent` serializes writers with a process-local workspace lock. That lock does not cover other replicas.
+- The `ExpectedHash` precondition is checked against content read from the store, outside the database transaction. Two replicas with the same expected hash can both pass the check.
+- `SaveWorkspaceFileContent` does not compare the current content id. The later commit wins and the earlier write is lost without an error.
+- Storage keys are not unique per write. Non-versioned files reuse one key (`.../current` or the visible path), and versioned files compute `version+1` before the transaction, so two writers can put the same key. The bytes in the store and the hash and size in the database can then come from different writers.
+- `workspace_file_contents(file_id, version)` has an index but no unique constraint, so two writers can insert the same version.
+
+Required before more than one replica writes files:
+
+1. Compare and swap in the database transaction: lock the file row (`SELECT ... FOR UPDATE` on PostgreSQL) or update with `WHERE id = ? AND current_content_id = ?`, and check `ExpectedHash` against the hash in the current content row, not against the store. A lost race returns `ErrStaleContent`.
+2. A unique storage key for every write (content-addressed by hash, or a random suffix). A put can then never overwrite bytes that another row references, and an uncommitted put leaves only an orphan for the reap job.
+3. A unique constraint on `workspace_file_contents(file_id, version)`.
+4. Remove the process-local workspace lock from correctness. It can stay as an optimization for one process. Tree operations that need it (moves, renames, relocations) use a database row lock or a PostgreSQL advisory lock keyed by workspace.
+
+### Collaboration (CRDT)
+
+Real-time collaborative editing of workspace files uses Y.js, which the frontend already uses for cross-window sync.
+
+- The `realtime` process kind holds the WebSockets. It authorizes on join through the files service, and it closes connections when the bus reports a revoked session or a permission change for the document.
+- Each document is routed to one `realtime` replica (consistent hash on document id). That replica holds the in-memory document, so updates fan out locally. If routing is not available, replicas relay updates through the bus with a pointer to the update row, never the update itself, because of the `NOTIFY` size limit.
+- Storage: every Y.js update appends to an update log table in PostgreSQL. Compaction periodically merges the log into a snapshot (stored in PostgreSQL, or in object storage when large) and deletes the merged updates.
+- The saved file is a materialized text view. Save and periodic checkpoints write the document text through the files service, so normal file reads, history versions, and the concurrent-write rules above all stay in effect.
+- Server-side merge and compaction need a Y.js implementation in Go. `reearth/ygo` is a candidate pure-Go implementation; its maturity and wire compatibility with the frontend Y.js version must be verified first. Fallbacks are `yrs` (the Rust implementation) through WebAssembly with `wazero`, or a relay-only server that stores updates without merging and lets a client compact.
+
+Collaboration state goes in PostgreSQL because updates are small, frequent, and need ordering in a transaction. Object storage is for large immutable blobs: file content, exports, and large snapshots.
+
 ## Desktop/Wails Direction
 
 Future Wails support should reuse `internal/web` instead of importing `cmd/sqlwarden`.
@@ -1259,7 +1341,7 @@ Frontend editions use the `@edition` import alias. `bun run build` resolves it t
 
 Likely future enterprise-only features:
 
-- SAML/OIDC/LDAP SSO.
+- SAML/LDAP SSO. OIDC SSO is planned for the community edition.
 - SCIM provisioning.
 - SIEM forwarding.
 - Advanced compliance packaging.

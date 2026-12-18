@@ -3,6 +3,7 @@ package credentials
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -52,6 +53,9 @@ type RotationReport struct {
 	// Split is the number of legacy connections converted to the structured
 	// format.
 	Split int
+	// NeedsReentry is the number of legacy connections that could not be
+	// decrypted or parsed and were left unchanged.
+	NeedsReentry int
 	// Reencrypted is the number of stored secrets re-sealed with the primary
 	// key.
 	Reencrypted int
@@ -75,10 +79,23 @@ func NewRotator(store RotationStore, keyring RotationKeyring, specs SpecLookup) 
 	return &Rotator{store: store, keyring: keyring, specs: specs}
 }
 
-// Run splits legacy rows, then re-encrypts stored secrets that are not sealed
-// with the primary key. It is idempotent.
-func (r *Rotator) Run(ctx context.Context) (RotationReport, error) {
-	var report RotationReport
+// ConversionReport counts legacy conversion outcomes. It never carries values.
+type ConversionReport struct {
+	// Converted is the number of rows split into the structured format.
+	Converted int
+	// Skipped is the number of rows another process converted first.
+	Skipped int
+	// NeedsReentry lists, in id order, the rows that could not be decrypted
+	// or parsed. They are left unchanged so a later pass with the right key
+	// can still convert them.
+	NeedsReentry []int64
+}
+
+// ConvertLegacy converts every legacy connection row it can. A row that cannot
+// be decrypted or parsed never stops the pass; store and sealing failures do.
+// It is idempotent and safe to run from several processes at once.
+func (r *Rotator) ConvertLegacy(ctx context.Context) (ConversionReport, error) {
+	var report ConversionReport
 
 	ids, err := r.store.ListLegacyConnectionIDs(ctx)
 	if err != nil {
@@ -86,14 +103,31 @@ func (r *Rotator) Run(ctx context.Context) (RotationReport, error) {
 	}
 	for _, id := range ids {
 		split, err := r.split(ctx, id)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrLegacyParse):
+			report.NeedsReentry = append(report.NeedsReentry, id)
+		case err != nil:
 			return report, err
-		}
-		if split {
-			report.Split++
-		} else {
+		case split:
+			report.Converted++
+		default:
 			report.Skipped++
 		}
+	}
+	return report, nil
+}
+
+// Run converts legacy rows, then re-encrypts stored secrets that are not
+// sealed with the primary key. It is idempotent.
+func (r *Rotator) Run(ctx context.Context) (RotationReport, error) {
+	var report RotationReport
+
+	converted, err := r.ConvertLegacy(ctx)
+	report.Split = converted.Converted
+	report.Skipped = converted.Skipped
+	report.NeedsReentry = len(converted.NeedsReentry)
+	if err != nil {
+		return report, err
 	}
 
 	secretIDs, err := r.store.ListConnectionIDsWithSecrets(ctx)

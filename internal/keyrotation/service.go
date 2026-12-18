@@ -17,6 +17,7 @@ const ActionKeysRotated = "encryption_keys.rotated"
 // Report summarizes a rotation pass. It carries counts only, never values.
 type Report struct {
 	ConnectionsSplit         int `json:"connections_split"`
+	ConnectionsNeedReentry   int `json:"connections_need_reentry"`
 	ConnectionSecretsRotated int `json:"connection_secrets_rotated"`
 	ConnectionSecretsSkipped int `json:"connection_secrets_skipped"`
 	FileContentsScanned      int `json:"file_contents_scanned"`
@@ -114,6 +115,7 @@ func (s *Service) emitRotation(ctx context.Context, p access.Principal, report R
 		Outcome:  audit.OutcomeSuccess,
 		Metadata: map[string]string{
 			"connections_split":          strconv.Itoa(report.ConnectionsSplit),
+			"connections_need_reentry":   strconv.Itoa(report.ConnectionsNeedReentry),
 			"connection_secrets_rotated": strconv.Itoa(report.ConnectionSecretsRotated),
 			"connection_secrets_skipped": strconv.Itoa(report.ConnectionSecretsSkipped),
 			"file_contents_scanned":      strconv.Itoa(report.FileContentsScanned),
@@ -138,6 +140,7 @@ func (s *Service) rotate(ctx context.Context, _ Options) (Report, error) {
 
 	rotated, err := s.connections.Run(ctx)
 	report.ConnectionsSplit = rotated.Split
+	report.ConnectionsNeedReentry = rotated.NeedsReentry
 	report.ConnectionSecretsRotated = rotated.Reencrypted
 	report.ConnectionSecretsSkipped = rotated.Skipped
 	if err != nil {
@@ -168,6 +171,7 @@ func (s *Service) rotate(ctx context.Context, _ Options) (Report, error) {
 
 	s.logger.InfoContext(ctx, "encryption key rotation complete",
 		slog.Int("connections_split", report.ConnectionsSplit),
+		slog.Int("connections_need_reentry", report.ConnectionsNeedReentry),
 		slog.Int("connection_secrets_rotated", report.ConnectionSecretsRotated),
 		slog.Int("connection_secrets_skipped", report.ConnectionSecretsSkipped),
 		slog.Int("file_contents_scanned", report.FileContentsScanned),

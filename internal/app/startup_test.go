@@ -11,6 +11,7 @@ import (
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/encrypt"
 )
 
 func seedLegacyConnections(t *testing.T, cfg config.Config, count int) {
@@ -45,7 +46,7 @@ func buildOnce(t *testing.T, cfg config.Config, cmd Command) (*Application, erro
 	return Build(context.Background(), Options{Config: cfg, Logger: discardLogger(), Command: cmd, Edition: testEdition()})
 }
 
-func TestStartupRefusesLegacyConnections(t *testing.T) {
+func TestStartupConvertsLegacyConnectionsWithoutBlocking(t *testing.T) {
 	cfg := testConfig(t)
 	first, err := buildOnce(t, cfg, CommandMigrate)
 	if err != nil {
@@ -53,27 +54,50 @@ func TestStartupRefusesLegacyConnections(t *testing.T) {
 	}
 	_ = first.Close(context.Background())
 	seedLegacyConnections(t, cfg, 2)
+	keyring, err := encrypt.NewKeyring(cfg.Encryption.Key, cfg.Encryption.PreviousKeys...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := keyring.Encrypt("postgres://app:SUPERSECRETPW@db.internal:5432/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLegacyDSN(t, cfg, 30, sealed)
 
 	var logs bytes.Buffer
-	_, err = Build(context.Background(), Options{
+	built, err := Build(context.Background(), Options{
 		Config: cfg, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Command: CommandServe, Edition: testEdition(),
 	})
-	var legacy *credentials.LegacyConnectionsError
-	if !errors.As(err, &legacy) || legacy.Count != 2 {
-		t.Fatalf("Build error = %v, want 2 legacy connections", err)
+	if err != nil {
+		t.Fatalf("startup must not fail on legacy connections: %v", err)
 	}
-	if want := "2 connections use the legacy format. Run sqlwarden rotate-keys."; err.Error() != want {
-		t.Fatalf("message = %q, want %q", err.Error(), want)
+	_ = built.Close(context.Background())
+
+	db, err := database.New(cfg.DB.Driver, cfg.DB.DSN, discardLogger())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(logs.String(), err.Error()) || !strings.Contains(logs.String(), "level=ERROR") {
-		t.Fatalf("startup error was not logged at error level: %s", logs.String())
+	defer db.Close()
+	ids, err := db.ListLegacyConnectionIDs(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if openDatabases.Load() != 0 {
-		t.Fatalf("%d databases left open after startup check failed", openDatabases.Load())
+	if len(ids) != 1 || ids[0] != 31 {
+		t.Fatalf("legacy connections after startup = %v, want only the unreadable row 31", ids)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "legacy connections converted") || !strings.Contains(out, "converted=1") {
+		t.Fatalf("conversion was not logged: %s", out)
+	}
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "connection_ids=[31]") {
+		t.Fatalf("unconvertible connection was not reported: %s", out)
+	}
+	if strings.Contains(out, "SUPERSECRETPW") {
+		t.Fatal("startup logs leak a DSN")
 	}
 }
 
-func TestStartupCheckSkippedByMigrateAndRotateKeys(t *testing.T) {
+func TestMigrateAndRotateKeysDoNotConvertAtStartup(t *testing.T) {
 	cfg := testConfig(t)
 	first, err := buildOnce(t, cfg, CommandMigrate)
 	if err != nil {
@@ -88,6 +112,18 @@ func TestStartupCheckSkippedByMigrateAndRotateKeys(t *testing.T) {
 			t.Fatalf("command %d: %v", cmd, err)
 		}
 		_ = built.Close(context.Background())
+	}
+}
+
+func setLegacyDSN(t *testing.T, cfg config.Config, id int64, ciphertext string) {
+	t.Helper()
+	db, err := database.New(cfg.DB.Driver, cfg.DB.DSN, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), `UPDATE connections SET dsn_encrypted = ? WHERE id = ?`, ciphertext, id); err != nil {
+		t.Fatal(err)
 	}
 }
 

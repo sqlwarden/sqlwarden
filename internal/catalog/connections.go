@@ -91,6 +91,7 @@ type ConnectionView struct {
 	DefaultScope         metadata.ScopePath                    `json:"default_scope,omitempty"`
 	ShowSystemSchemas    bool                                  `json:"show_system_schemas"`
 	ShowAllDatabases     bool                                  `json:"show_all_databases"`
+	NeedsReentry         bool                                  `json:"needs_reentry"`
 	CreatedAt            time.Time                             `json:"created_at"`
 	UpdatedAt            time.Time                             `json:"updated_at"`
 }
@@ -300,6 +301,7 @@ type Store interface {
 	InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error)
 	UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error
 	UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error
+	ClearLegacyConnectionColumns(ctx context.Context, id int64) error
 	DeleteConnection(ctx context.Context, id int64) error
 	DeleteSchemaCache(ctx context.Context, connectionID int64) error
 }
@@ -671,6 +673,14 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	if err := s.applySecretsWithRollback(ctx, credentialsRef(ref), in.Secrets); err != nil {
 		restoreColumns()
 		return none, err
+	}
+	// A row startup could not convert keeps its legacy columns until the
+	// connection settings are supplied again; only then is it usable.
+	if conn.HasLegacyColumns() && in.Params != nil {
+		if err := s.deps.Store.ClearLegacyConnectionColumns(ctx, conn.ID); err != nil {
+			return none, err
+		}
+		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
 	}
 	var status revocation.Status
 	if dropSessions {
@@ -1311,7 +1321,7 @@ func (s *Service) connectionView(ctx context.Context, p access.Principal, ref Co
 		Name: conn.Name, Driver: conn.Driver, Params: params, TLSConfig: tlsConfig, SSHConfig: sshConfig,
 		Secrets: secretViews, AccessMode: conn.AccessMode, SchemaSnapshotPolicy: conn.SchemaSnapshotPolicy,
 		DefaultScope: conn.DefaultScope, ShowSystemSchemas: conn.ShowSystemSchemas, ShowAllDatabases: conn.ShowAllDatabases,
-		CreatedAt: conn.CreatedAt, UpdatedAt: conn.UpdatedAt,
+		NeedsReentry: conn.HasLegacyColumns(), CreatedAt: conn.CreatedAt, UpdatedAt: conn.UpdatedAt,
 	}, nil
 }
 

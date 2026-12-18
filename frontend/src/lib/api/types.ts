@@ -178,6 +178,8 @@ export interface Connection {
   schema_snapshot_policy?: 'inherit' | 'disabled'
   show_system_schemas: boolean
   show_all_databases: boolean
+  /** Saved in an older format that could not be upgraded; it cannot connect until its settings are entered again. */
+  needs_reentry: boolean
   created_at: string
   updated_at: string
 }

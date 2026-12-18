@@ -34,6 +34,23 @@ type Connection struct {
 	DefaultScope         metadata.ScopePath `bun:",notnull,default:''" json:"default_scope,omitempty"`
 	CreatedAt            time.Time          `bun:",notnull"          json:"created_at"`
 	UpdatedAt            time.Time          `bun:",notnull"          json:"updated_at"`
+	// NeedsReentry reports a row that still carries legacy encrypted columns
+	// after startup conversion. It is derived on scan, never stored.
+	NeedsReentry bool `bun:"-" json:"needs_reentry"`
+}
+
+var _ bun.AfterScanRowHook = (*Connection)(nil)
+
+// AfterScanRow derives NeedsReentry from the legacy columns, matching
+// legacyConnectionWhere.
+func (c *Connection) AfterScanRow(context.Context) error {
+	c.NeedsReentry = c.HasLegacyColumns()
+	return nil
+}
+
+// HasLegacyColumns reports whether any legacy encrypted column is non-empty.
+func (c Connection) HasLegacyColumns() bool {
+	return c.DSNEncrypted != "" || c.TLSConfigEncrypted != "" || c.SSHConfigEncrypted != ""
 }
 
 const (
@@ -167,8 +184,7 @@ func (db *DB) UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, 
 }
 
 // SchemaSnapshotsEnabled resolves the organization policy and connection
-// override. Personal-space connections have no organization and default to
-// enabled unless the connection explicitly disables snapshots.
+// override.
 func (db *DB) SchemaSnapshotsEnabled(ctx context.Context, connectionID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -182,7 +198,7 @@ func (db *DB) SchemaSnapshotsEnabled(ctx context.Context, connectionID int64) (b
 		ColumnExpr("c.schema_snapshot_policy").
 		ColumnExpr("o.schema_snapshots_enabled").
 		Join("JOIN workspaces AS w ON w.id = c.workspace_id").
-		Join("LEFT JOIN organizations AS o ON o.id = w.org_id").
+		Join("JOIN organizations AS o ON o.id = w.org_id").
 		Where("c.id = ?", connectionID).
 		Scan(ctx, &row)
 	if err != nil {
@@ -240,6 +256,21 @@ func rawJSONValue(value json.RawMessage) any {
 		return nil
 	}
 	return string(value)
+}
+
+// ClearLegacyConnectionColumns drops the legacy encrypted columns of a
+// connection whose structured configuration was re-entered.
+func (db *DB) ClearLegacyConnectionColumns(ctx context.Context, id int64) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	_, err := db.NewUpdate().Model((*Connection)(nil)).
+		Set("dsn_encrypted = NULL").
+		Set("tls_config_encrypted = NULL").
+		Set("ssh_config_encrypted = NULL").
+		Where("id = ?", id).
+		Exec(ctx)
+	return err
 }
 
 func (db *DB) CountLegacyConnections(ctx context.Context) (int, error) {

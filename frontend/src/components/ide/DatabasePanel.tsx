@@ -63,6 +63,7 @@ import {
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
 import { Tip } from './schema-diagram/Tip'
+import { ConnectionNeedsReentryBadge } from './ConnectionNeedsReentryBadge'
 import { Input } from '#/components/ui/input'
 import { Label } from '#/components/ui/label'
 import { Textarea } from '#/components/ui/textarea'
@@ -1039,6 +1040,7 @@ export function ConnectionRow({
               <span className="truncate" title={connection.name}>
                 {connection.name}
               </span>
+              {connection.needs_reentry ? <ConnectionNeedsReentryBadge /> : null}
             </span>
           ) : (
             <button
@@ -1053,6 +1055,7 @@ export function ConnectionRow({
               <span className="truncate" title={connection.name}>
                 {connection.name}
               </span>
+              {connection.needs_reentry ? <ConnectionNeedsReentryBadge /> : null}
             </button>
           )}
 
