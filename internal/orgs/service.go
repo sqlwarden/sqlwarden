@@ -105,7 +105,7 @@ type CreateOrgInput struct {
 // Create creates an organization owned by the calling account. Only instance
 // admins may create organizations.
 func (s *Service) Create(ctx context.Context, p access.Principal, in CreateOrgInput) (Org, error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return Org{}, err
 	}
 
@@ -135,7 +135,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateOrgIn
 
 	org, err := s.store.CreateOwnedOrg(ctx, slug, name, p.Subject.ID)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			if explicitSlug != "" {
 				return Org{}, &ValidationError{Fields: map[string]string{"slug": "An organization with this slug already exists."}}
 			}
@@ -275,15 +275,6 @@ func (s *Service) purgeSchemaCaches(ctx context.Context, orgID int64) error {
 		for _, fn := range observers {
 			fn(conn.ID)
 		}
-	}
-	return nil
-}
-
-// requireInstanceAdmin admits account principals the authentication chain
-// flagged as instance admins.
-func requireInstanceAdmin(p access.Principal) error {
-	if p.Subject.Kind != access.SubjectAccount || !p.InstanceAdmin {
-		return ErrForbidden
 	}
 	return nil
 }

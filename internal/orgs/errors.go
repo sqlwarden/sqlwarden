@@ -2,10 +2,8 @@ package orgs
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/sqlwarden/internal/access"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 var (
@@ -25,19 +23,3 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string { return ErrValidation.Error() }
 func (e *ValidationError) Unwrap() error { return ErrValidation }
-
-func isUniqueViolation(err error) bool {
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
-}
-
-func isForeignKeyViolation(err error) bool {
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23503"
-	}
-	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
-}

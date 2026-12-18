@@ -89,7 +89,8 @@ func (app *application) listWorkspaceQueryHistory(w http.ResponseWriter, r *http
 		connectionID = &id
 	}
 
-	result, err := app.queryService().ListWorkspaceHistory(r.Context(), principal, query.ListWorkspaceHistoryInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ConnectionID: connectionID, Query: query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize}})
+	ids := contextGetPathIDs(r)
+	result, err := app.queryService().ListWorkspaceHistory(r.Context(), principal, query.ListWorkspaceHistoryInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, ConnectionID: connectionID, Query: query.ListQuery{Search: q.Search, Page: q.Page, PageSize: q.PageSize}})
 	if err != nil {
 		app.queryError(w, r, err)
 		return

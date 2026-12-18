@@ -178,7 +178,7 @@ func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateR
 		return Role{}, revocation.Status{}, ErrNotFound
 	case isPermissionError(err):
 		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
-	case isUniqueViolation(err):
+	case database.IsUniqueViolation(err):
 		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": "A role with this name already exists in this organization."}}
 	default:
 		return Role{}, revocation.Status{}, err

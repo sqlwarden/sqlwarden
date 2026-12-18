@@ -61,7 +61,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, in 
 	}
 	env, err := s.deps.Workspaces.InsertEnvironment(ctx, workspaceID, in.Name, in.Description)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return Environment{}, duplicateEnvironmentName()
 		}
 		return Environment{}, err
@@ -132,7 +132,7 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in 
 		return &ValidationError{Fields: fields}
 	}
 	if err := s.deps.Workspaces.UpdateEnvironment(ctx, environmentID, in.Name, in.Description); err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return duplicateEnvironmentName()
 		}
 		return err

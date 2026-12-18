@@ -19,7 +19,8 @@ func (app *application) listWorkspaceJobs(w http.ResponseWriter, r *http.Request
 		return
 	}
 	query := r.URL.Query()
-	result, err := app.jobService().List(r.Context(), principal, jobs.ListInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RawPage: query.Get("page"), RawPageSize: query.Get("page_size")})
+	ids := contextGetPathIDs(r)
+	result, err := app.jobService().List(r.Context(), principal, jobs.ListInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, RawPage: query.Get("page"), RawPageSize: query.Get("page_size")})
 	if err != nil {
 		app.jobError(w, r, err)
 		return
@@ -34,7 +35,8 @@ func (app *application) getWorkspaceJob(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	job, err := app.jobService().Get(r.Context(), principal, jobs.GetInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, JobID: chi.URLParam(r, "job_id")})
+	ids := contextGetPathIDs(r)
+	job, err := app.jobService().Get(r.Context(), principal, jobs.GetInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, JobID: chi.URLParam(r, "job_id")})
 	if err != nil {
 		app.serviceError(w, r, err)
 		return
@@ -50,8 +52,9 @@ func (app *application) listWorkspaceJobEvents(w http.ResponseWriter, r *http.Re
 		return
 	}
 	query := r.URL.Query()
+	ids := contextGetPathIDs(r)
 	events, err := app.jobService().Events(r.Context(), principal, jobs.EventsInput{
-		OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID,
+		OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID,
 		JobID: chi.URLParam(r, "job_id"), AfterID: query.Get("after_id"), RawPageSize: query.Get("page_size"),
 	})
 	if err != nil {
@@ -68,7 +71,8 @@ func (app *application) cancelWorkspaceJob(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	job, err := app.jobService().RequestCancel(r.Context(), principal, jobs.RequestCancelInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, JobID: chi.URLParam(r, "job_id")})
+	ids := contextGetPathIDs(r)
+	job, err := app.jobService().RequestCancel(r.Context(), principal, jobs.RequestCancelInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, JobID: chi.URLParam(r, "job_id")})
 	if err != nil {
 		app.serviceError(w, r, err)
 		return

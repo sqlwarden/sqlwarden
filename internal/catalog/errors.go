@@ -2,11 +2,9 @@ package catalog
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 var (
@@ -43,12 +41,4 @@ func (e *ValidationError) Unwrap() error { return ErrValidation }
 
 func validationError(field, message string) error {
 	return &ValidationError{Fields: map[string]string{field: message}}
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

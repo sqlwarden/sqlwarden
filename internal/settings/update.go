@@ -152,7 +152,7 @@ type OrgUpdate struct {
 
 // GetInstance returns the instance settings to an instance admin.
 func (s *Service) GetInstance(ctx context.Context, p access.Principal) (Instance, error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return Instance{}, err
 	}
 	return s.Instance(ctx)
@@ -161,7 +161,7 @@ func (s *Service) GetInstance(ctx context.Context, p access.Principal) (Instance
 // UpdateInstance validates and stores an instance admin's changes, then
 // publishes the change on the instance settings topic.
 func (s *Service) UpdateInstance(ctx context.Context, p access.Principal, in UpdateInstanceInput) (Instance, error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return Instance{}, err
 	}
 	var v validator.Validator

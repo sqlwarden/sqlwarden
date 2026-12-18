@@ -17,7 +17,8 @@ func (app *application) listQueryFavorites(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	favorites, err := app.queryService().ListFavorites(r.Context(), principal, query.ListFavoritesInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Search: r.URL.Query().Get("q")})
+	ids := contextGetPathIDs(r)
+	favorites, err := app.queryService().ListFavorites(r.Context(), principal, query.ListFavoritesInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Search: r.URL.Query().Get("q")})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -43,7 +44,8 @@ func (app *application) createQueryFavorite(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	favorite, err := app.queryService().CreateFavorite(r.Context(), principal, query.CreateFavoriteInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, FavoriteInput: query.FavoriteInput{
+	ids := contextGetPathIDs(r)
+	favorite, err := app.queryService().CreateFavorite(r.Context(), principal, query.CreateFavoriteInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, FavoriteInput: query.FavoriteInput{
 		Name:         input.Name,
 		SQL:          input.SQL,
 		ConnectionID: input.ConnectionID,
@@ -78,7 +80,8 @@ func (app *application) updateQueryFavorite(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	updated, err := app.queryService().UpdateFavorite(r.Context(), principal, query.UpdateFavoriteInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ID: id, Name: input.Name, SQL: input.SQL})
+	ids := contextGetPathIDs(r)
+	updated, err := app.queryService().UpdateFavorite(r.Context(), principal, query.UpdateFavoriteInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, ID: id, Name: input.Name, SQL: input.SQL})
 	if err != nil {
 		app.queryError(w, r, err)
 		return
@@ -100,7 +103,8 @@ func (app *application) deleteQueryFavorite(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	if err := app.queryService().DeleteFavorite(r.Context(), principal, query.DeleteFavoriteInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, ID: id}); err != nil {
+	ids := contextGetPathIDs(r)
+	if err := app.queryService().DeleteFavorite(r.Context(), principal, query.DeleteFavoriteInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, ID: id}); err != nil {
 		app.queryError(w, r, err)
 		return
 	}

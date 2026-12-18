@@ -20,7 +20,7 @@ func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, 
 	accountID := in.AccountID
 	page := in.Page
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.AuthSession]{}, err
 	}
 	if _, err := s.loadAccount(ctx, accountID); err != nil {
@@ -40,7 +40,7 @@ func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal,
 	accountID := in.AccountID
 	sessionID := in.SessionID
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return err
 	}
 	return s.revokeSession(ctx, accountID, sessionID, p.Subject.ID, "instance_admin_revoked")
@@ -55,7 +55,7 @@ type RevokeInstanceSessionsInput struct {
 func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal, in RevokeInstanceSessionsInput) error {
 	accountID := in.AccountID
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return err
 	}
 	if _, err := s.loadAccount(ctx, accountID); err != nil {
@@ -121,16 +121,6 @@ func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Pri
 	revokedBy := p.Subject.ID
 	if err := s.store.RevokeOrgAccessSession(ctx, session.ID, orgID, &revokedBy, "org_admin_revoked"); err != nil {
 		return err
-	}
-	return nil
-}
-
-func requireInstanceAdmin(p access.Principal) error {
-	if err := requireAccount(p); err != nil {
-		return err
-	}
-	if !p.InstanceAdmin {
-		return ErrForbidden
 	}
 	return nil
 }

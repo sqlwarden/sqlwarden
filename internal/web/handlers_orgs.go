@@ -59,7 +59,7 @@ func (app *application) updateOrg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updated, err := app.services.Orgs.Update(r.Context(), principal, orgs.UpdateInput{OrgID: contextGetPathIDs(r).OrgID, UpdateOrgInput: orgs.UpdateOrgInput{
+	updated, err := app.services.Orgs.Update(r.Context(), principal, orgs.UpdateInput{OrgID: ids.OrgID, UpdateOrgInput: orgs.UpdateOrgInput{
 		Name:                        input.Name,
 		SchemaSnapshotsEnabled:      input.SchemaSnapshotsEnabled,
 		AllowConnectionSecretReveal: input.AllowConnectionSecretReveal,
@@ -80,7 +80,7 @@ func (app *application) deleteOrg(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	revoked, err := app.services.Orgs.Delete(r.Context(), principal, orgs.DeleteInput{OrgID: contextGetPathIDs(r).OrgID})
+	revoked, err := app.services.Orgs.Delete(r.Context(), principal, orgs.DeleteInput{OrgID: ids.OrgID})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -218,7 +218,7 @@ func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	revoked, err := app.services.Orgs.RemoveMember(r.Context(), principal, orgs.RemoveMemberInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID})
+	revoked, err := app.services.Orgs.RemoveMember(r.Context(), principal, orgs.RemoveMemberInput{OrgID: ids.OrgID, AccountID: accountID})
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner removal blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug))
 	}
@@ -253,7 +253,7 @@ func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	status, err := app.services.Orgs.UpdateMemberRole(r.Context(), principal, orgs.UpdateMemberRoleInput{OrgID: contextGetPathIDs(r).OrgID, AccountID: accountID, Role: input.Role})
+	status, err := app.services.Orgs.UpdateMemberRole(r.Context(), principal, orgs.UpdateMemberRoleInput{OrgID: ids.OrgID, AccountID: accountID, Role: input.Role})
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner demotion blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug), slog.String("requested_role", input.Role))
 	}

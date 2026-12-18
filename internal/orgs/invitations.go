@@ -207,7 +207,7 @@ func (s *Service) CreateInvitation(ctx context.Context, p access.Principal, in C
 	}
 	invitation, err := s.invitations.InsertOrganizationInvitation(ctx, orgID, email, hash, p.Subject.ID, time.Now().Add(InvitationTTL))
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return IssuedInvitation{}, &ValidationError{Fields: map[string]string{"email": "A pending invitation already exists for this email."}}
 		}
 		return IssuedInvitation{}, err
@@ -368,7 +368,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, plainToken string, viewe
 
 	joined, err := s.invitations.AcceptOrganizationInvitation(ctx, invitation, account.ID, newAccount)
 	if err != nil {
-		if newAccount != nil && isUniqueViolation(err) {
+		if newAccount != nil && database.IsUniqueViolation(err) {
 			return AcceptedInvitation{}, ErrInvitationAccountExists
 		}
 		return AcceptedInvitation{}, err

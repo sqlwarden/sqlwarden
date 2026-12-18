@@ -402,9 +402,10 @@ func (app *application) workspaceFileRequest(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return access.Principal{}, files.Scope{}, false
 	}
+	ids := contextGetPathIDs(r)
 	return principal, files.Scope{
-		OrgID:       contextGetPathIDs(r).OrgID,
-		WorkspaceID: contextGetPathIDs(r).WorkspaceID,
+		OrgID:       ids.OrgID,
+		WorkspaceID: ids.WorkspaceID,
 		Visibility:  visibility,
 	}, true
 }

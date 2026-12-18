@@ -15,7 +15,6 @@ import (
 	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/jobs"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 const progressEveryRows int64 = 10000
@@ -187,7 +186,7 @@ func (s *Service) createFile(ctx context.Context, service FileWriter, principal 
 		if err == nil {
 			return file, nil
 		}
-		if !isUniqueViolation(err) {
+		if !database.IsUniqueViolation(err) {
 			return database.WorkspaceFile{}, err
 		}
 	}
@@ -215,7 +214,7 @@ func ensureExportsFolder(ctx context.Context, principal access.Principal, servic
 	if err == nil {
 		return folder, nil
 	}
-	if isUniqueViolation(err) {
+	if database.IsUniqueViolation(err) {
 		children, listErr := service.List(ctx, principal, files.ListInput{Scope: scope})
 		if listErr != nil {
 			return database.WorkspaceFile{}, listErr
@@ -225,17 +224,4 @@ func ensureExportsFolder(ctx context.Context, principal access.Principal, servic
 		}
 	}
 	return database.WorkspaceFile{}, err
-}
-
-// isUniqueViolation reports a unique-constraint failure from either the
-// PostgreSQL or SQLite driver.
-func isUniqueViolation(err error) bool {
-	if err == nil {
-		return false
-	}
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -15,7 +14,6 @@ import (
 	"github.com/sqlwarden/internal/password"
 	"github.com/sqlwarden/internal/token"
 	"github.com/sqlwarden/internal/validator"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 // RefreshTokenTTL is the lifetime of an auth session and each refresh token
@@ -178,7 +176,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (database.Acco
 	}
 	account, err := s.store.InsertAccount(ctx, in.Email, in.Name, &hashed)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return database.Account{}, emailTaken
 		}
 		return database.Account{}, err
@@ -416,12 +414,4 @@ func requireAccount(p access.Principal) error {
 		return ErrForbidden
 	}
 	return nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

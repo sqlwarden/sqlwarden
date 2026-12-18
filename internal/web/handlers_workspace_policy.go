@@ -33,8 +33,9 @@ func (app *application) listWorkspaceRoles(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	ids := contextGetPathIDs(r)
 	roles, err := app.services.RBAC.ListWorkspaceRoles(r.Context(), principal, rbac.ListWorkspaceRolesInput{
-		OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID,
+		OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID,
 		Builtin:  r.URL.Query().Get("builtin"),
 		Name:     r.URL.Query().Get("name"),
 		Search:   q.Search,
@@ -70,7 +71,7 @@ func (app *application) createWorkspaceRole(w http.ResponseWriter, r *http.Reque
 	ids := contextGetPathIDs(r)
 
 	role, err := app.services.RBAC.CreateWorkspaceRole(r.Context(), principal, rbac.CreateWorkspaceRoleInput{
-		OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID,
+		OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID,
 		Name:        input.Name,
 		Description: input.Description,
 		ScopeType:   input.ScopeType,
@@ -96,7 +97,8 @@ func (app *application) getWorkspaceRole(w http.ResponseWriter, r *http.Request)
 		app.notFound(w, r)
 		return
 	}
-	role, err := app.services.RBAC.GetWorkspaceRole(r.Context(), principal, rbac.GetWorkspaceRoleInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RoleID: roleID})
+	ids := contextGetPathIDs(r)
+	role, err := app.services.RBAC.GetWorkspaceRole(r.Context(), principal, rbac.GetWorkspaceRoleInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, RoleID: roleID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -131,7 +133,7 @@ func (app *application) updateWorkspaceRole(w http.ResponseWriter, r *http.Reque
 	}
 	ids := contextGetPathIDs(r)
 
-	role, status, err := app.services.RBAC.UpdateWorkspaceRole(r.Context(), principal, rbac.UpdateWorkspaceRoleInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RoleID: roleID, UpdateRoleInput: rbac.UpdateRoleInput{
+	role, status, err := app.services.RBAC.UpdateWorkspaceRole(r.Context(), principal, rbac.UpdateWorkspaceRoleInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, RoleID: roleID, UpdateRoleInput: rbac.UpdateRoleInput{
 		Name:        input.Name,
 		Description: input.Description,
 		Permissions: input.Permissions,
@@ -155,7 +157,7 @@ func (app *application) deleteWorkspaceRole(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ids := contextGetPathIDs(r)
-	if err := app.services.RBAC.DeleteWorkspaceRole(r.Context(), principal, rbac.DeleteWorkspaceRoleInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, RoleID: roleID}); err != nil {
+	if err := app.services.RBAC.DeleteWorkspaceRole(r.Context(), principal, rbac.DeleteWorkspaceRoleInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, RoleID: roleID}); err != nil {
 		app.rbacError(w, r, err)
 		return
 	}
@@ -168,7 +170,8 @@ func (app *application) listWorkspacePermissions(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	catalog, err := app.services.RBAC.ListWorkspacePermissions(r.Context(), principal, rbac.ListWorkspacePermissionsInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID})
+	ids := contextGetPathIDs(r)
+	catalog, err := app.services.RBAC.ListWorkspacePermissions(r.Context(), principal, rbac.ListWorkspacePermissionsInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -218,7 +221,8 @@ func (app *application) listWorkspacePolicies(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	result, err := app.services.RBAC.ListWorkspacePolicies(r.Context(), principal, rbac.ListWorkspacePoliciesInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: rbac.ListWorkspacePoliciesParams{
+	ids := contextGetPathIDs(r)
+	result, err := app.services.RBAC.ListWorkspacePolicies(r.Context(), principal, rbac.ListWorkspacePoliciesInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Params: rbac.ListWorkspacePoliciesParams{
 		Search:       q.Search,
 		SubjectID:    subjectID,
 		SubjectType:  strings.TrimSpace(r.URL.Query().Get("subject_type")),
@@ -249,7 +253,8 @@ func (app *application) getWorkspacePolicy(w http.ResponseWriter, r *http.Reques
 		app.notFound(w, r)
 		return
 	}
-	item, err := app.services.RBAC.GetWorkspacePolicy(r.Context(), principal, rbac.GetWorkspacePolicyInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, BindingID: bindingID})
+	ids := contextGetPathIDs(r)
+	item, err := app.services.RBAC.GetWorkspacePolicy(r.Context(), principal, rbac.GetWorkspacePolicyInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, BindingID: bindingID})
 	if err != nil {
 		app.rbacError(w, r, err)
 		return
@@ -278,7 +283,7 @@ func (app *application) grantWorkspacePolicy(w http.ResponseWriter, r *http.Requ
 	ids := contextGetPathIDs(r)
 
 	resourceID, err := app.services.RBAC.GrantWorkspacePolicy(r.Context(), principal, rbac.GrantWorkspacePolicyInput{
-		OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID,
+		OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID,
 		RoleID:       input.RoleID,
 		SubjectType:  input.SubjectType,
 		SubjectID:    input.SubjectID,
@@ -313,7 +318,7 @@ func (app *application) revokeWorkspacePolicy(w http.ResponseWriter, r *http.Req
 	}
 	ids := contextGetPathIDs(r)
 
-	rb, revoked, err := app.services.RBAC.RevokeWorkspacePolicy(r.Context(), principal, rbac.RevokeWorkspacePolicyInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, BindingID: bindingID})
+	rb, revoked, err := app.services.RBAC.RevokeWorkspacePolicy(r.Context(), principal, rbac.RevokeWorkspacePolicyInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, BindingID: bindingID})
 	var refusal *rbac.RefusalError
 	if errors.As(err, &refusal) {
 		app.logWarn(r, "protected workspace policy revoke blocked", slog.Int64("workspace_id", ids.WorkspaceID), slog.Int64("binding_id", bindingID), slog.Int64("role_id", refusal.Role.ID), slog.String("subject_type", refusal.Binding.SubjectType), slog.Int64("subject_id", refusal.Binding.SubjectID))

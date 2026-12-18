@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"errors"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine"
@@ -12,7 +11,7 @@ import (
 )
 
 // ErrUnknownEngine reports an engine or driver id with no registered engine.
-var ErrUnknownEngine = errors.New("catalog: unknown engine")
+var ErrUnknownEngine = engine.ErrUnknownEngine
 
 // Params are a connection's driver-specific parameters.
 type Params = engine.Params

@@ -130,7 +130,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput, attrs access.Request
 		Auth: database.SessionAuth{Method: plan.Method, Assurance: string(access.AAL1)},
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return SetupResult{}, &ValidationError{Fields: map[string]string{"email": "An account or organization with these details already exists."}}
 		}
 		return SetupResult{}, err

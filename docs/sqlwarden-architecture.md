@@ -566,7 +566,7 @@ Workspace resolution requires the workspace to have `owner_type = "org"` and to 
 
 ### Authorization Service Contract
 
-Every exported method on the `Service` type of `query`, `catalog`, `files`, `exportjob`, `jobs`, `settings`, `orgs`, `rbac`, `identity`, and `keyrotation` takes `context.Context` and `access.Principal` as its first two parameters. The exemptions are listed with reasons in `authzExemptMethods` (`internal/architecture/authz_contract_test.go`):
+Every exported method on the `Service` type of `query`, `catalog`, `files`, `exportjob`, `jobs`, `settings`, `orgs`, `rbac`, `identity`, and `keyrotation` takes `context.Context` and `access.Principal` as its first two parameters. The exemptions are listed with reasons in `authzExemptMethods` (`internal/architecture/authz_contract_test.go`), keyed by package and `Receiver.Method`:
 
 - `files`: `ReapContentDeletionsOnce`, `RunContentDeletionReaper` (background reapers).
 - `exportjob`: `RunJob` (derives the owner principal from the stored job input).
@@ -574,9 +574,11 @@ Every exported method on the `Service` type of `query`, `catalog`, `files`, `exp
 - `identity`: `Register`, `Login`, `Refresh`, `Logout`, `SignInEnabled`, `StartSession`, `Setup`, `SetupStatus` (the caller has no account or the submitted credential authenticates it).
 - `orgs`: `OnSchemaCachePurged` (startup wiring), `GetInvitation`, `AcceptInvitation` (the invitation token is the credential).
 
+Other exported receivers in these packages (operator adapters such as `files.ContentRotator` and `settings.SMTPRotation`) are outside the contract: `internal/web` receives only the `Service` types pinned in `bundle_test.go`, so they are reachable only from the composition root.
+
 Authorization service packages may not import `internal/web`, `internal/app`, or `internal/profile`; `internal/services` may not import them either.
 
-`Principal.InstanceAdmin` is set by the identity chain on every authenticated request from a stored lookup. Services that require instance-admin status read the flag and do not query it.
+`Principal.InstanceAdmin` is set by the identity chain on every authenticated request from a stored lookup. Services that require instance-admin status check it through `access.RequireInstanceAdmin` (an account subject with the flag set) and do not query it.
 
 ### Key Rotation
 
