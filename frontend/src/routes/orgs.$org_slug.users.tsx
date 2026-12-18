@@ -16,17 +16,15 @@ import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import { useSetupStatus } from '#/hooks/use-setup-status'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgInvitationsQueryOptions,
   orgMembersQueryOptions,
+  inviteOrgUser,
+  resendOrgInvitation,
+  revokeOrgInvitation,
 } from '#/lib/api/query'
-import type {
-  OrganizationInvitation,
-  OrganizationInvitationMutationResponse,
-  OrgMember,
-} from '#/lib/api/types'
+import type { OrganizationInvitation, OrgMember } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
 import { UserAvatar } from '#/components/UserAvatar'
 import { SectionTabNav } from '#/components/SectionTabNav'
@@ -123,10 +121,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
   }, [effectivePermissions.error])
 
   const inviteUser = useMutation({
-    mutationFn: async () =>
-      api.post<OrganizationInvitationMutationResponse>(`/api/v1/orgs/${orgSlug}/invitations`, {
-        email: inviteEmail.trim(),
-      }),
+    mutationFn: async () => inviteOrgUser(orgSlug, inviteEmail.trim()),
     onSuccess: async (payload) => {
       setInviteURL(payload.invite_url)
       toast.success(payload.delivery_status === 'sent' ? 'Invitation sent' : 'Invitation created')
@@ -416,10 +411,7 @@ function PendingInvitations({
 }) {
   const queryClient = useQueryClient()
   const resend = useMutation({
-    mutationFn: (id: string) =>
-      api.post<OrganizationInvitationMutationResponse>(
-        `/api/v1/orgs/${orgSlug}/invitations/${id}/resend`,
-      ),
+    mutationFn: (id: string) => resendOrgInvitation(orgSlug, id),
     onSuccess: async (payload) => {
       if (payload.delivery_status !== 'sent') {
         copyText(payload.invite_url)
@@ -432,7 +424,7 @@ function PendingInvitations({
     onError: (error) => toast.error(errorMessage(error, 'Failed to resend invitation')),
   })
   const revoke = useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/api/v1/orgs/${orgSlug}/invitations/${id}`),
+    mutationFn: (id: string) => revokeOrgInvitation(orgSlug, id),
     onSuccess: async () => {
       toast.success('Invitation revoked')
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgInvitationsScope(orgSlug) })

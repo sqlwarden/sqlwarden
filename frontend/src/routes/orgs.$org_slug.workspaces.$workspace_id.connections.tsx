@@ -6,13 +6,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import { queryKeys } from '#/lib/api/query-keys'
 import {
   orgEffectivePermissionsQueryOptions,
   orgEnvironmentsQueryOptions,
   orgWorkspaceConnectionsQueryOptions,
+  deleteWorkspaceConnection,
 } from '#/lib/api/query'
 import type { Connection } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
@@ -107,9 +107,7 @@ function WorkspaceConnectionsPage() {
 
   const deleteConnection = useMutation({
     mutationFn: async (connectionId: number) =>
-      api.delete<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections/${connectionId}`,
-      ),
+      deleteWorkspaceConnection(orgSlug, workspaceId, connectionId),
     onSuccess: async () => {
       toast.success('Connection deleted')
       await queryClient.invalidateQueries({

@@ -5,11 +5,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useSetupStatus } from '#/hooks/use-setup-status'
 import { isApiError } from '#/lib/api/errors'
-import { api } from '#/lib/api/client'
-import type { SetupResponse } from '#/lib/api/types'
 import { clearAccessToken, setAccessToken } from '#/lib/auth/access-token'
 import { buildSetupPayload } from '#/lib/setup/setup-payload'
-import { queryKeys } from '#/lib/api/query'
+import { queryKeys, completeSetup } from '#/lib/api/query'
 import { MAX_SLUG_LENGTH, slugify } from '#/lib/strings'
 import { cn } from '#/lib/utils'
 import { AmbientBackground } from '#/components/auth/AmbientBackground'
@@ -50,8 +48,7 @@ function SetupPage() {
 
   const mutation = useMutation({
     mutationFn: async () =>
-      api.post<SetupResponse>(
-        '/api/setup',
+      completeSetup(
         buildSetupPayload(
           {
             name: values.name.trim(),
@@ -62,7 +59,6 @@ function SetupPage() {
           },
           requiresInput,
         ),
-        { skipAuth: true },
       ),
     onSuccess: async (payload) => {
       if (requiresInput) {

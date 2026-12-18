@@ -9,7 +9,6 @@ import { Link, Outlet, createFileRoute, useNavigate, useRouterState } from '@tan
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
@@ -17,6 +16,8 @@ import {
   orgTeamsQueryOptions,
   orgRolesQueryOptions,
   orgPoliciesQueryOptions,
+  createOrgPolicy,
+  deleteOrgPolicy,
 } from '#/lib/api/query'
 import type { OrgMember, PolicyBinding, Role, Team } from '#/lib/api/types'
 import { hasPermission, permission, protectedOrgPolicyMessage } from '#/lib/permissions'
@@ -186,7 +187,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
       } else {
         body.subject_id = Number(subjectId)
       }
-      return api.post<PolicyBinding>(`/api/v1/orgs/${orgSlug}/policies`, body)
+      return createOrgPolicy(orgSlug, body)
     },
     onSuccess: async () => {
       setIsCreating(false)
@@ -222,8 +223,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
   })
 
   const revokePolicy = useMutation({
-    mutationFn: async (bindingId: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/policies/${bindingId}`),
+    mutationFn: async (bindingId: number) => deleteOrgPolicy(orgSlug, bindingId),
     onSuccess: async () => {
       toast.success('Policy binding revoked')
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgPoliciesScope(orgSlug) })

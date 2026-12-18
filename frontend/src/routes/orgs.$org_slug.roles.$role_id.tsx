@@ -7,13 +7,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
   orgRoleQueryOptions,
+  deleteOrgRole,
+  updateOrgRole,
 } from '#/lib/api/query'
-import type { PermissionDefinition, Role } from '#/lib/api/types'
+import type { PermissionDefinition } from '#/lib/api/types'
 import {
   hasPermission,
   permission,
@@ -130,7 +131,7 @@ function OrganizationRoleContextPage() {
   }, [permissionsCatalog.error])
 
   const deleteRole = useMutation({
-    mutationFn: async () => api.delete<void>(`/api/v1/orgs/${orgSlug}/roles/${roleId}`),
+    mutationFn: async () => deleteOrgRole(orgSlug, roleId),
     onSuccess: async () => {
       toast.success('Role deleted')
       await Promise.all([
@@ -146,7 +147,7 @@ function OrganizationRoleContextPage() {
 
   const updateRole = useMutation({
     mutationFn: async () =>
-      api.patch<Role>(`/api/v1/orgs/${orgSlug}/roles/${roleId}`, {
+      updateOrgRole(orgSlug, roleId, {
         name: editName.trim(),
         description: editDescription.trim(),
         permissions: Array.from(editPermissions),

@@ -7,7 +7,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
@@ -15,6 +14,7 @@ import {
   orgPolicyQueryOptions,
   orgRoleQueryOptions,
   orgTeamMembersQueryOptions,
+  deleteOrgPolicy,
 } from '#/lib/api/query'
 import type { PermissionDefinition, TeamMember } from '#/lib/api/types'
 import {
@@ -118,7 +118,7 @@ function PolicyContextPage() {
   }, [effectivePermissions.error])
 
   const revokePolicy = useMutation({
-    mutationFn: async () => api.delete<void>(`/api/v1/orgs/${orgSlug}/policies/${bindingId}`),
+    mutationFn: async () => deleteOrgPolicy(orgSlug, bindingId),
     onSuccess: async () => {
       toast.success('Policy binding revoked')
       await Promise.all([

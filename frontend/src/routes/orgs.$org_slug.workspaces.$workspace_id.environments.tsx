@@ -7,9 +7,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { orgEffectivePermissionsQueryOptions, orgEnvironmentsQueryOptions } from '#/lib/api/query'
+import {
+  orgEffectivePermissionsQueryOptions,
+  orgEnvironmentsQueryOptions,
+  createWorkspaceEnvironment,
+  updateWorkspaceEnvironment,
+  deleteWorkspaceEnvironment,
+} from '#/lib/api/query'
 import type { Environment } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
 import { useListPageState } from '#/hooks/use-list-page-state'
@@ -127,7 +132,7 @@ function WorkspaceEnvironmentsPage() {
 
   const createEnvironment = useMutation({
     mutationFn: async () =>
-      api.post<Environment>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/environments`, {
+      createWorkspaceEnvironment(orgSlug, workspaceId, {
         name: createValues.name.trim(),
         description: createValues.description.trim(),
       }),
@@ -155,13 +160,10 @@ function WorkspaceEnvironmentsPage() {
   const updateEnvironment = useMutation({
     mutationFn: async () => {
       if (!editingEnvironment) return
-      return api.patch<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/environments/${editingEnvironment.id}`,
-        {
-          name: editValues.name.trim(),
-          description: editValues.description.trim(),
-        },
-      )
+      return updateWorkspaceEnvironment(orgSlug, workspaceId, editingEnvironment.id, {
+        name: editValues.name.trim(),
+        description: editValues.description.trim(),
+      })
     },
     onSuccess: async () => {
       setEditingEnvironment(null)
@@ -186,9 +188,7 @@ function WorkspaceEnvironmentsPage() {
 
   const deleteEnvironment = useMutation({
     mutationFn: async (environmentId: number) =>
-      api.delete<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/environments/${environmentId}`,
-      ),
+      deleteWorkspaceEnvironment(orgSlug, workspaceId, environmentId),
     onSuccess: async () => {
       toast.success('Environment deleted')
       await queryClient.invalidateQueries({

@@ -5,10 +5,14 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { orgEffectivePermissionsQueryOptions, orgQueryOptions, queryKeys } from '#/lib/api/query'
-import type { Organization } from '#/lib/api/types'
+import {
+  orgEffectivePermissionsQueryOptions,
+  orgQueryOptions,
+  queryKeys,
+  updateOrganization,
+  deleteOrganization,
+} from '#/lib/api/query'
 import { hasPermission, permission } from '#/lib/permissions'
 import {
   AlertDialog,
@@ -95,7 +99,7 @@ function OrganizationGeneralSettingsPage() {
 
   const updateOrg = useMutation({
     mutationFn: async () =>
-      api.patch<Organization>(`/api/v1/orgs/${orgSlug}`, {
+      updateOrganization(orgSlug, {
         name: name.trim(),
         schema_snapshots_enabled: schemaSnapshotsEnabled,
         allow_connection_secret_reveal: allowSecretReveal,
@@ -122,7 +126,7 @@ function OrganizationGeneralSettingsPage() {
   })
 
   const deleteOrg = useMutation({
-    mutationFn: async () => api.delete<void>(`/api/v1/orgs/${orgSlug}`),
+    mutationFn: async () => deleteOrganization(orgSlug),
     onSuccess: async () => {
       toast.success('Organization deleted')
       queryClient.removeQueries({ queryKey: queryKeys.org(orgSlug) })

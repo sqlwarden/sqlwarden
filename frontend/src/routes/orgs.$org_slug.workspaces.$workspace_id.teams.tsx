@@ -9,11 +9,12 @@ import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgTeamsQueryOptions,
   orgWorkspaceTeamsQueryOptions,
+  addWorkspaceTeam,
+  removeWorkspaceTeam,
 } from '#/lib/api/query'
 import type { Team, WorkspaceTeam } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
@@ -130,10 +131,7 @@ function WorkspaceTeamsPage() {
   }, [canModifyTeams, isAddingTeam, orgTeams.error])
 
   const addTeam = useMutation({
-    mutationFn: async (teamId: number) =>
-      api.post<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/teams`, {
-        team_id: teamId,
-      }),
+    mutationFn: async (teamId: number) => addWorkspaceTeam(orgSlug, workspaceId, teamId),
     onSuccess: async () => {
       toast.success('Team added')
       await queryClient.invalidateQueries({
@@ -146,8 +144,7 @@ function WorkspaceTeamsPage() {
   })
 
   const removeTeam = useMutation({
-    mutationFn: async (teamId: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/teams/${teamId}`),
+    mutationFn: async (teamId: number) => removeWorkspaceTeam(orgSlug, workspaceId, teamId),
     onSuccess: async () => {
       toast.success('Team removed')
       await queryClient.invalidateQueries({

@@ -7,10 +7,10 @@ import { toast } from 'sonner'
 import { useBrand } from '#/lib/brand/brand'
 import { useSetupStatus } from '#/hooks/use-setup-status'
 import { useSession } from '#/hooks/use-session'
-import { api } from '#/lib/api/client'
 import {
   accountOrganizationsQueryOptions,
   orgEffectivePermissionsQueryOptions,
+  logoutSession,
 } from '#/lib/api/query'
 import { hasAnyPermission, permission } from '#/lib/permissions'
 import { Button } from '#/components/ui/button'
@@ -274,7 +274,7 @@ function LandingUserMenu({ session }: { session: SessionResponse }) {
   )
 
   const logout = useMutation({
-    mutationFn: async () => api.post<void>('/api/v1/auth/logout'),
+    mutationFn: async () => logoutSession(),
     onSettled: async () => {
       clearAccessToken()
       clearAuthScopedQueryCache(queryClient)

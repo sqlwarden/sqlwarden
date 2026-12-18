@@ -4,10 +4,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useSession } from '#/hooks/use-session'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { queryKeys } from '#/lib/api/query'
-import type { Account } from '#/lib/api/types'
+import { queryKeys, updateAccountProfile, updateAccountPassword } from '#/lib/api/query'
 import { Button } from '#/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#/components/ui/card'
 import { FormField as Field } from '#/components/ui/field'
@@ -51,7 +49,7 @@ function SettingsAccountPage() {
   }, [account])
 
   const updateProfile = useMutation({
-    mutationFn: async () => api.patch<Account>('/api/v1/account', { name: name.trim() }),
+    mutationFn: async () => updateAccountProfile({ name: name.trim() }),
     onSuccess: async () => {
       setProfileErrors({})
       toast.success('Profile updated')
@@ -68,7 +66,7 @@ function SettingsAccountPage() {
 
   const updatePassword = useMutation({
     mutationFn: async () =>
-      api.patch<void>('/api/v1/account/password', {
+      updateAccountPassword({
         current_password: passwordValues.currentPassword,
         new_password: passwordValues.newPassword,
       }),

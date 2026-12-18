@@ -31,7 +31,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import { api } from '#/lib/api/client'
 import type { NavigatorItem, ObjectDetail, ObjectRef, Workspace } from '#/lib/api/types'
 import { scopeLabel } from '#/lib/api/scope'
 import {
@@ -39,6 +38,7 @@ import {
   orgConnectionRelationshipsQueryOptions,
   schemaNodesQueryOptions,
   schemaTreeQueryOptions,
+  connectToConnection,
 } from '#/lib/api/query'
 import { refOfPath } from '../navigator/model'
 import { diagramFolders } from './capability'
@@ -770,9 +770,7 @@ function DiagramCanvas({
     if (!connectionId) return
     setConnectionStatus(connectionId, 'connecting')
     try {
-      const data = await api.post<{ session_id: string }>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/connections/${connectionId}/connect`,
-      )
+      const data = await connectToConnection(orgSlug, workspace.id, connectionId)
       setSession(connectionId, data.session_id)
     } catch {
       /* surfaced by the next fetch */

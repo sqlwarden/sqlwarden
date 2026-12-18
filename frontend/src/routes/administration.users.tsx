@@ -7,10 +7,8 @@ import { Icon } from '#/lib/icons'
 import { createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { instanceAccountsQueryOptions } from '#/lib/api/query'
-import type { Account } from '#/lib/api/types'
+import { instanceAccountsQueryOptions, createInstanceAccount } from '#/lib/api/query'
 import { Badge } from '#/components/ui/badge'
 import { Button } from '#/components/ui/button'
 import { Card, CardContent } from '#/components/ui/card'
@@ -91,7 +89,7 @@ function SettingsUsersPage() {
 
   const createUser = useMutation({
     mutationFn: async () =>
-      api.post<Account>('/api/v1/instance/accounts', {
+      createInstanceAccount({
         name: values.name.trim(),
         email: values.email.trim(),
         password: values.password,

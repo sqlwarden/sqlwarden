@@ -5,9 +5,13 @@ import { Icon } from '#/lib/icons'
 import { createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { instanceAdminsQueryOptions, queryKeys } from '#/lib/api/query'
+import {
+  instanceAdminsQueryOptions,
+  queryKeys,
+  addInstanceAdmin,
+  removeInstanceAdmin,
+} from '#/lib/api/query'
 import { Button } from '#/components/ui/button'
 import { Card, CardContent } from '#/components/ui/card'
 import {
@@ -68,8 +72,7 @@ function SettingsAdministratorsPage() {
   const pageCount = total > 0 ? Math.ceil(total / pageSize) : 1
 
   const addAdministrator = useMutation({
-    mutationFn: async (value: string) =>
-      api.post<void>('/api/v1/instance/admins', { email: value }),
+    mutationFn: async (value: string) => addInstanceAdmin(value),
     onSuccess: async () => {
       setIsCreating(false)
       setEmail('')
@@ -88,8 +91,7 @@ function SettingsAdministratorsPage() {
   })
 
   const removeAdministrator = useMutation({
-    mutationFn: async (accountId: number) =>
-      api.delete<void>(`/api/v1/instance/admins/${accountId}`),
+    mutationFn: async (accountId: number) => removeInstanceAdmin(accountId),
     onSuccess: async () => {
       toast.success('Administrator removed')
       await Promise.all([

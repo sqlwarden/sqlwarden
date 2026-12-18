@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { orgRuntimeSettingsQueryOptions } from '#/lib/api/query'
+import { orgRuntimeSettingsQueryOptions, logoutSession } from '#/lib/api/query'
 import { useBrand } from '#/lib/brand/brand'
 import { Icon, type AppIcon } from '#/lib/icons'
 import { cn } from '#/lib/utils'
@@ -16,7 +16,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import { api } from '#/lib/api/client'
 import { clearAccessToken } from '#/lib/auth/access-token'
 import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
 import type { SessionResponse, Workspace } from '#/lib/api/types'
@@ -212,7 +211,7 @@ function RailPreferencesAndAvatar({
   const queryClient = useQueryClient()
 
   const logout = useMutation({
-    mutationFn: async () => api.post<void>('/api/v1/auth/logout'),
+    mutationFn: async () => logoutSession(),
     onSettled: async () => {
       clearAccessToken()
       clearAuthScopedQueryCache(queryClient)

@@ -1,7 +1,7 @@
+import { connectToConnection, disconnectFromConnection } from '#/lib/api/query'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import * as Y from 'yjs'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import { errorMessage } from '#/lib/api/errors'
 import { queryKeys } from '#/lib/api/query-keys'
 import { invalidateConnectionSchemaQueries } from '#/lib/api/queries/database'
@@ -22,9 +22,7 @@ export function useConnectionActions(orgSlug: string, workspace: Workspace) {
 
   const connectMutation = useMutation({
     mutationFn: ({ connection }: { connection: Connection; openConsole: boolean }) =>
-      api.post<{ session_id: string; reused: boolean }>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/connections/${connection.id}/connect`,
-      ),
+      connectToConnection(orgSlug, workspace.id, connection.id),
     onMutate: ({ connection }) => setConnectionStatus(connection.id, 'connecting'),
     onSuccess: (data, { connection, openConsole: shouldOpenConsole }) => {
       setConnectionStatus(connection.id, null)
@@ -42,10 +40,7 @@ export function useConnectionActions(orgSlug: string, workspace: Workspace) {
 
   const disconnectMutation = useMutation({
     mutationFn: ({ connection, sessionId }: { connection: Connection; sessionId: string }) =>
-      api.delete(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/connections/${connection.id}/session`,
-        { headers: { 'X-Warden-Session': sessionId } },
-      ),
+      disconnectFromConnection(orgSlug, workspace.id, connection.id, sessionId),
     onSuccess: (_, { connection }) => {
       clearSession(connection.id)
       clearTransactionState(connection.id)

@@ -8,7 +8,6 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
@@ -19,6 +18,8 @@ import {
   orgWorkspaceConnectionsQueryOptions,
   orgWorkspacePoliciesQueryOptions,
   orgWorkspaceRolesQueryOptions,
+  createWorkspacePolicy,
+  deleteWorkspacePolicy,
 } from '#/lib/api/query'
 import type {
   Connection,
@@ -207,7 +208,7 @@ function WorkspacePoliciesPage() {
       if (resourceType !== 'workspace') {
         body.resource_id = Number(resourceId)
       }
-      return api.post<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/policies`, body)
+      return createWorkspacePolicy(orgSlug, workspaceId, body)
     },
     onSuccess: async () => {
       setIsCreating(false)
@@ -239,8 +240,7 @@ function WorkspacePoliciesPage() {
   })
 
   const revokePolicy = useMutation({
-    mutationFn: async (bindingId: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/policies/${bindingId}`),
+    mutationFn: async (bindingId: number) => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
     onSuccess: async () => {
       toast.success('Policy binding revoked')
       await queryClient.invalidateQueries({

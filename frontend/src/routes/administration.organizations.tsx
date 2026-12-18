@@ -5,9 +5,12 @@ import { Icon } from '#/lib/icons'
 import { createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { instanceOrganizationsQueryOptions, queryKeys } from '#/lib/api/query'
+import {
+  instanceOrganizationsQueryOptions,
+  queryKeys,
+  createInstanceOrganization,
+} from '#/lib/api/query'
 import { Button } from '#/components/ui/button'
 import { Card, CardContent } from '#/components/ui/card'
 import {
@@ -86,13 +89,10 @@ function SettingsOrganizationsPage() {
 
   const createOrganization = useMutation({
     mutationFn: async (name: string) =>
-      api.post<{ id: number; slug: string; name: string; created_at: string; updated_at: string }>(
-        '/api/v1/orgs',
-        {
-          name,
-          slug: newOrganizationSlug.trim(),
-        },
-      ),
+      createInstanceOrganization({
+        name,
+        slug: newOrganizationSlug.trim(),
+      }),
     onSuccess: async () => {
       setIsCreating(false)
       setNewOrganizationName('')

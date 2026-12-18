@@ -9,12 +9,14 @@ import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgMembersQueryOptions,
   orgTeamMembersQueryOptions,
   orgTeamQueryOptions,
+  addOrgTeamMember,
+  removeOrgTeamMember,
+  updateOrgTeam,
 } from '#/lib/api/query'
 import type { OrgMember, TeamMember } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
@@ -151,10 +153,7 @@ function OrganizationTeamContextPage() {
   }, [canReadTeam, orgMembers.error])
 
   const addMember = useMutation({
-    mutationFn: async (accountID: number) =>
-      api.post<void>(`/api/v1/orgs/${orgSlug}/teams/${teamSlug}/members`, {
-        account_id: accountID,
-      }),
+    mutationFn: async (accountID: number) => addOrgTeamMember(orgSlug, teamSlug, accountID),
     onSuccess: async (_, accountID) => {
       toast.success('Done')
       await Promise.all([
@@ -172,8 +171,7 @@ function OrganizationTeamContextPage() {
   })
 
   const removeMember = useMutation({
-    mutationFn: async (accountID: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/teams/${teamSlug}/members/${accountID}`),
+    mutationFn: async (accountID: number) => removeOrgTeamMember(orgSlug, teamSlug, accountID),
     onSuccess: async (_, accountID) => {
       toast.success('Done')
       await Promise.all([
@@ -192,7 +190,7 @@ function OrganizationTeamContextPage() {
 
   const updateTeam = useMutation({
     mutationFn: async () =>
-      api.patch<void>(`/api/v1/orgs/${orgSlug}/teams/${teamSlug}`, {
+      updateOrgTeam(orgSlug, teamSlug, {
         name: editName.trim(),
       }),
     onSuccess: async () => {

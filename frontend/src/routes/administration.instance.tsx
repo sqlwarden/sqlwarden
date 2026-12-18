@@ -3,11 +3,11 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import {
   instanceConfigurationQueryOptions,
   instanceSettingsQueryOptions,
   queryKeys,
+  updateInstanceSettings,
 } from '#/lib/api/query'
 import type {
   InstanceConfiguration,
@@ -221,11 +221,7 @@ function SettingsInstancePage() {
   }, [settings.error])
 
   const updateSettings = useMutation({
-    mutationFn: async () =>
-      api.patch<InstanceSettings>(
-        '/api/v1/instance/settings',
-        buildSettingsPatch(form, smtpPasswordAction),
-      ),
+    mutationFn: async () => updateInstanceSettings(buildSettingsPatch(form, smtpPasswordAction)),
     onSuccess: async (updated) => {
       setFieldErrors({})
       setForm(updated)

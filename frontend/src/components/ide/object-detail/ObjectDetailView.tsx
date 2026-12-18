@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Icon } from '#/lib/icons'
 import { cn } from '#/lib/utils'
-import { api } from '#/lib/api/client'
 import type { Connection, ObjectRef, Workspace } from '#/lib/api/types'
 import { scopeLabel } from '#/lib/api/scope'
 import {
@@ -10,6 +9,7 @@ import {
   objectRefPath,
   orgConnectionObjectQueryOptions,
   schemaTreeQueryOptions,
+  connectToConnection,
 } from '#/lib/api/query'
 import { dialectFor } from '../sqlDialect'
 import { useIde, type EditorTab } from '../useIdeStore'
@@ -108,9 +108,7 @@ export function ObjectDetailView({
   async function reconnect() {
     setConnectionStatus(connectionId!, 'connecting')
     try {
-      const data = await api.post<{ session_id: string }>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/connections/${connectionId}/connect`,
-      )
+      const data = await connectToConnection(orgSlug, workspace.id, connectionId!)
       setSession(connectionId!, data.session_id)
       void invalidateConnectionSchemaQueries(queryClient, orgSlug, workspace.id, connectionId!)
     } catch {

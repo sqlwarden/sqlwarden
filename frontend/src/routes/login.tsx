@@ -1,3 +1,4 @@
+import { loginWithPassword } from '#/lib/api/query'
 import { errorMessage } from '#/lib/api/errors'
 import { useEffect, useState } from 'react'
 import { Navigate, createFileRoute, useNavigate } from '@tanstack/react-router'
@@ -5,8 +6,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useSetupStatus } from '#/hooks/use-setup-status'
 import { useSession } from '#/hooks/use-session'
-import { api } from '#/lib/api/client'
-import type { AccessTokenResponse } from '#/lib/api/types'
 import { isApiError } from '#/lib/api/errors'
 import { getAccessToken, setAccessToken } from '#/lib/auth/access-token'
 import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
@@ -40,14 +39,10 @@ function LoginPage() {
 
   const mutation = useMutation({
     mutationFn: async () =>
-      api.post<AccessTokenResponse>(
-        '/api/v1/auth/login',
-        {
-          email: values.email.trim(),
-          password: values.password,
-        },
-        { skipAuth: true },
-      ),
+      loginWithPassword({
+        email: values.email.trim(),
+        password: values.password,
+      }),
     onSuccess: async (payload) => {
       clearAuthScopedQueryCache(queryClient)
       setAccessToken(payload.access_token)

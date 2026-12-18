@@ -1,13 +1,9 @@
+import { invitationQueryOptions, acceptInvitation } from '#/lib/api/query'
 import { useEffect, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '#/lib/api/client'
 import { errorMessage, isApiError } from '#/lib/api/errors'
-import { queryKeys } from '#/lib/api/query-keys'
-import type {
-  AcceptOrganizationInvitationResponse,
-  OrganizationInvitationDetails,
-} from '#/lib/api/types'
+import type { OrganizationInvitationDetails } from '#/lib/api/types'
 import { getAccessToken, setAccessToken } from '#/lib/auth/access-token'
 import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
 import { useSession } from '#/hooks/use-session'
@@ -27,11 +23,7 @@ function InvitationPage() {
   const queryClient = useQueryClient()
   const [values, setValues] = useState({ name: '', password: '' })
   const session = useSession(Boolean(getAccessToken()))
-  const invitation = useQuery({
-    queryKey: queryKeys.invitation(token),
-    queryFn: () => api.get<OrganizationInvitationDetails>(`/api/v1/invitations/${token}`),
-    retry: false,
-  })
+  const invitation = useQuery(invitationQueryOptions(token))
   usePageTitle(
     invitation.data?.organization.name
       ? `${invitation.data.organization.name} invitation`
@@ -39,7 +31,7 @@ function InvitationPage() {
   )
   const accept = useMutation({
     mutationFn: () =>
-      api.post<AcceptOrganizationInvitationResponse>(`/api/v1/invitations/${token}/accept`, {
+      acceptInvitation(token, {
         name: values.name.trim(),
         password: values.password,
       }),

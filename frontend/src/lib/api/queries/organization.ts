@@ -5,7 +5,9 @@ import type {
   ListQuery,
   Organization,
   OrganizationInvitation,
+  OrganizationInvitationMutationResponse,
   OrganizationRuntimeSettings,
+  OrganizationRuntimeSettingsPatch,
   OrgMember,
   Paginated,
   PermissionsCatalog,
@@ -177,4 +179,96 @@ export function orgPoliciesQueryOptions(slug: string, query?: ListQuery) {
     queryFn: () => api.get<Paginated<PolicyBinding>>(`/api/v1/orgs/${slug}/policies`, { query }),
     placeholderData: keepPreviousData,
   })
+}
+
+export function updateOrganization(
+  slug: string,
+  body: {
+    name: string
+    schema_snapshots_enabled: boolean
+    allow_connection_secret_reveal: boolean
+  },
+) {
+  return api.patch<Organization>(`/api/v1/orgs/${slug}`, body)
+}
+
+export function deleteOrganization(slug: string) {
+  return api.delete<void>(`/api/v1/orgs/${slug}`)
+}
+
+export function updateOrgRuntimeSettings(slug: string, patch: OrganizationRuntimeSettingsPatch) {
+  return api.patch<OrganizationRuntimeSettings>(`/api/v1/orgs/${slug}/runtime-settings`, patch)
+}
+
+export function clearOrgQueryHistory(slug: string) {
+  return api.delete(`/api/v1/orgs/${slug}/query-history`)
+}
+
+export function clearOrgQueryFavorites(slug: string) {
+  return api.delete(`/api/v1/orgs/${slug}/query-favorites`)
+}
+
+export function createOrgTeam(slug: string, body: { name: string; slug: string }) {
+  return api.post<Team>(`/api/v1/orgs/${slug}/teams`, body)
+}
+
+export function updateOrgTeam(slug: string, teamSlug: string, body: { name: string }) {
+  return api.patch<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}`, body)
+}
+
+export function addOrgTeamMember(slug: string, teamSlug: string, accountId: number) {
+  return api.post<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}/members`, {
+    account_id: accountId,
+  })
+}
+
+export function removeOrgTeamMember(slug: string, teamSlug: string, accountId: string | number) {
+  return api.delete<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}/members/${accountId}`)
+}
+
+export function updateOrgMemberRole(slug: string, accountId: string | number, role: string) {
+  return api.patch<void>(`/api/v1/orgs/${slug}/members/${accountId}`, { role })
+}
+
+export function inviteOrgUser(slug: string, email: string) {
+  return api.post<OrganizationInvitationMutationResponse>(`/api/v1/orgs/${slug}/invitations`, {
+    email,
+  })
+}
+
+export function resendOrgInvitation(slug: string, invitationId: string) {
+  return api.post<OrganizationInvitationMutationResponse>(
+    `/api/v1/orgs/${slug}/invitations/${invitationId}/resend`,
+  )
+}
+
+export function revokeOrgInvitation(slug: string, invitationId: string) {
+  return api.delete<void>(`/api/v1/orgs/${slug}/invitations/${invitationId}`)
+}
+
+export function createOrgRole(
+  slug: string,
+  body: { name: string; description: string; scope_type: string; permissions: string[] },
+) {
+  return api.post<Role>(`/api/v1/orgs/${slug}/roles`, body)
+}
+
+export function updateOrgRole(
+  slug: string,
+  roleId: string | number,
+  body: { name: string; description: string; permissions: string[] },
+) {
+  return api.patch<Role>(`/api/v1/orgs/${slug}/roles/${roleId}`, body)
+}
+
+export function deleteOrgRole(slug: string, roleId: string | number) {
+  return api.delete<void>(`/api/v1/orgs/${slug}/roles/${roleId}`)
+}
+
+export function createOrgPolicy(slug: string, body: Record<string, unknown>) {
+  return api.post<PolicyBinding>(`/api/v1/orgs/${slug}/policies`, body)
+}
+
+export function deleteOrgPolicy(slug: string, bindingId: string | number) {
+  return api.delete<void>(`/api/v1/orgs/${slug}/policies/${bindingId}`)
 }

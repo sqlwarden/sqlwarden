@@ -8,10 +8,12 @@ import { Link, Outlet, createFileRoute, useNavigate, useRouterState } from '@tan
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { orgEffectivePermissionsQueryOptions, orgWorkspacesQueryOptions } from '#/lib/api/query'
-import type { Workspace } from '#/lib/api/types'
+import {
+  orgEffectivePermissionsQueryOptions,
+  orgWorkspacesQueryOptions,
+  createOrgWorkspace,
+} from '#/lib/api/query'
 import { hasPermission, permission } from '#/lib/permissions'
 import { Button } from '#/components/ui/button'
 import { Card, CardContent } from '#/components/ui/card'
@@ -100,7 +102,7 @@ function OrganizationWorkspacesPage({ orgSlug }: { orgSlug: string }) {
 
   const createWorkspace = useMutation({
     mutationFn: async () =>
-      api.post<Workspace>(`/api/v1/orgs/${orgSlug}/workspaces`, {
+      createOrgWorkspace(orgSlug, {
         name: newWorkspaceName.trim(),
         description: newWorkspaceDescription.trim(),
       }),
