@@ -1,3 +1,4 @@
+import { StandardSQL } from '@codemirror/lang-sql'
 import sqlserverIcon from '#/assets/drivers/sqlserver.svg'
 import { sqlserverDriver } from '../connection-drivers/sqlserver'
 import { sqlServerHooks } from '../object-detail/drivers/sqlserver'
@@ -10,6 +11,7 @@ export const sqlServerEngine: FrontendEngine = {
   label: 'SQL Server',
   brand: { icon: sqlserverIcon, description: 'Microsoft SQL Server database' },
   dialect: sqlServerDialect,
+  editorDialect: StandardSQL,
   objectDetail: sqlServerHooks,
   diagram: {},
   connection: sqlserverDriver,

@@ -30,7 +30,10 @@ describe('SQL completion', () => {
     expect(dialectForDriver('postgres')).toBe(PostgreSQL)
     expect(dialectForDriver('mysql')).toBe(MySQL)
     expect(dialectForDriver('sqlite')).toBe(SQLite)
+    expect(dialectForDriver('postgresql')).toBe(PostgreSQL)
+    expect(dialectForDriver('mariadb')).toBe(MySQL)
     expect(dialectForDriver()).toBe(StandardSQL)
+    expect(() => dialectForDriver('unknown-db')).toThrow()
   })
 
   it('maps server suggestions to their semantic kind and sends UTF-16 cursor offsets', async () => {

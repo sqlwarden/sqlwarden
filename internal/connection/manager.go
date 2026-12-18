@@ -396,27 +396,65 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 func (s *Session) ExecuteExplainPlan(ctx context.Context, plan explain.Plan, opts cursor.ScanOptions) (*result.ResultSet, error) {
 	var rs *result.ResultSet
 	err := s.RunPinned(ctx, func(pinned engine.Driver) error {
-		for _, stmt := range plan.Setup {
-			if _, err := pinned.Execute(ctx, stmt); err != nil {
-				return err
-			}
-		}
-		var err error
-		stmtCtx, finish := s.beginStatement(ctx)
-		if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
-			rs, err = driver.QueryWithOptions(stmtCtx, plan.Statement, opts)
-		} else {
-			rs, err = pinned.Query(stmtCtx, plan.Statement)
-		}
-		err = finish(err)
-		for _, stmt := range plan.Teardown {
-			if _, tErr := pinned.Execute(ctx, stmt); err == nil && tErr != nil {
-				err = tErr
-			}
+		recoverTo := s.openExplainSavepoint(ctx, pinned)
+		err := s.runExplainPlan(ctx, pinned, plan, opts, &rs)
+		if err != nil && recoverTo != nil {
+			recoverTo()
 		}
 		return err
 	})
 	return rs, err
+}
+
+func (s *Session) runExplainPlan(ctx context.Context, pinned engine.Driver, plan explain.Plan, opts cursor.ScanOptions, rs **result.ResultSet) error {
+	for _, stmt := range plan.Setup {
+		if _, err := pinned.Execute(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	var err error
+	stmtCtx, finish := s.beginStatement(ctx)
+	if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
+		*rs, err = driver.QueryWithOptions(stmtCtx, plan.Statement, opts)
+	} else {
+		*rs, err = pinned.Query(stmtCtx, plan.Statement)
+	}
+	err = finish(err)
+	for _, stmt := range plan.Teardown {
+		if _, tErr := pinned.Execute(ctx, stmt); err == nil && tErr != nil {
+			err = tErr
+		}
+	}
+	return err
+}
+
+// openExplainSavepoint protects a user's open transaction from a failed or
+// cancelled explain: engines such as PostgreSQL abort the whole transaction
+// on a statement error. It returns nil when no savepoint applies (no open
+// transaction, or no savepoint support); otherwise the returned function rolls
+// back to the savepoint on a context detached from the request.
+func (s *Session) openExplainSavepoint(ctx context.Context, pinned engine.Driver) func() {
+	controller, ok := pinned.(transaction.Controller)
+	if !ok || !controller.InTransaction() {
+		return nil
+	}
+	savepoints, ok := pinned.(transaction.SavepointController)
+	if !ok {
+		return nil
+	}
+	s.savepointSeq++
+	name := transaction.NewSavepointName(s.savepointSeq)
+	if err := savepoints.Savepoint(ctx, name); err != nil {
+		return nil
+	}
+	return func() {
+		rctx, cancelRecovery := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+		defer cancelRecovery()
+		if err := savepoints.RollbackToSavepoint(rctx, name); err != nil {
+			_ = controller.Rollback(rctx)
+			s.pendingStatements = nil
+		}
+	}
 }
 
 // Execute executes a statement on the session, serialized via the session mutex.

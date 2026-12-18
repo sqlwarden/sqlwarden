@@ -1,3 +1,4 @@
+import { SQLite } from '@codemirror/lang-sql'
 import sqliteIcon from '#/assets/drivers/sqlite.svg'
 import { sqliteDriver } from '../connection-drivers/sqlite'
 import { sqliteHooks } from '../object-detail/drivers/sqlite'
@@ -10,6 +11,7 @@ export const sqliteEngine: FrontendEngine = {
   driverAliases: ['sqlite3'],
   brand: { icon: sqliteIcon, description: 'Embedded relational database' },
   dialect: sqliteDialect,
+  editorDialect: SQLite,
   objectDetail: sqliteHooks,
   diagram: {},
   connection: sqliteDriver,

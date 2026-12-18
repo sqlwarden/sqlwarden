@@ -1,3 +1,4 @@
+import { MySQL, PostgreSQL, SQLite } from '@codemirror/lang-sql'
 import { describe, expect, it } from 'vitest'
 import {
   backendEngineId,
@@ -62,6 +63,15 @@ describe('frontend engine registry', () => {
       expect(engine.objectDetail).toBeDefined()
       expect(engine.diagram).toBeDefined()
     }
+  })
+
+  it('every engine supplies a CodeMirror editor dialect', () => {
+    for (const engine of frontendEngines) {
+      expect(engine.editorDialect, engine.id).toBeDefined()
+    }
+    expect(getFrontendEngine('postgres').editorDialect).toBe(PostgreSQL)
+    expect(getFrontendEngine('mariadb').editorDialect).toBe(MySQL)
+    expect(getFrontendEngine('sqlite').editorDialect).toBe(SQLite)
   })
 
   it('network engines declare a tls spec, sqlite does not', () => {
