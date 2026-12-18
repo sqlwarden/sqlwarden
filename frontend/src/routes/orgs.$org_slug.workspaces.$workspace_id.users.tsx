@@ -9,12 +9,13 @@ import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgMembersQueryOptions,
   orgWorkspaceEffectiveMembersQueryOptions,
   orgWorkspaceMembersQueryOptions,
+  addWorkspaceUser,
+  removeWorkspaceUser,
 } from '#/lib/api/query'
 import type {
   OrgMember,
@@ -146,10 +147,7 @@ function WorkspaceUsersPage() {
   }, [canModifyUsers, isAddingUser, orgMembers.error])
 
   const addUser = useMutation({
-    mutationFn: async (accountId: number) =>
-      api.post<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/users`, {
-        account_id: accountId,
-      }),
+    mutationFn: async (accountId: number) => addWorkspaceUser(orgSlug, workspaceId, accountId),
     onSuccess: async () => {
       toast.success('User added')
       await invalidateWorkspaceUserQueries(queryClient, orgSlug, workspaceId)
@@ -160,8 +158,7 @@ function WorkspaceUsersPage() {
   })
 
   const removeUser = useMutation({
-    mutationFn: async (accountId: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/users/${accountId}`),
+    mutationFn: async (accountId: number) => removeWorkspaceUser(orgSlug, workspaceId, accountId),
     onSuccess: async () => {
       toast.success('User removed')
       await invalidateWorkspaceUserQueries(queryClient, orgSlug, workspaceId)

@@ -11,8 +11,11 @@ import {
   orgEffectivePermissionsQueryOptions,
   orgEnvironmentsQueryOptions,
   allOrgWorkspaceConnectionsQueryOptions,
+  createWorkspaceEnvironment,
+  updateWorkspaceEnvironment,
+  deleteWorkspaceEnvironment,
+  deleteWorkspaceConnection,
 } from '#/lib/api/query'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import type { Connection, Environment, Workspace } from '#/lib/api/types'
 import { cn } from '#/lib/utils'
@@ -203,7 +206,7 @@ export function DatabasePanel({
 
   const createEnvironment = useMutation({
     mutationFn: async () =>
-      api.post<Environment>(`/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/environments`, {
+      createWorkspaceEnvironment(orgSlug, workspace.id, {
         name: envName.trim(),
         description: envDescription.trim(),
       }),
@@ -226,13 +229,10 @@ export function DatabasePanel({
 
   const renameEnvironment = useMutation({
     mutationFn: ({ environment, name }: { environment: Environment; name: string }) =>
-      api.patch<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/environments/${environment.id}`,
-        {
-          name,
-          description: environment.description ?? '',
-        },
-      ),
+      updateWorkspaceEnvironment(orgSlug, workspace.id, environment.id, {
+        name,
+        description: environment.description ?? '',
+      }),
     onSuccess: async () => {
       setRenamingEnvironment(null)
       setRenameName('')
@@ -253,9 +253,7 @@ export function DatabasePanel({
 
   const deleteEnvironment = useMutation({
     mutationFn: (environment: Environment) =>
-      api.delete<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/environments/${environment.id}`,
-      ),
+      deleteWorkspaceEnvironment(orgSlug, workspace.id, environment.id),
     onSuccess: async (_, environment) => {
       setDeletingEnvironment(null)
       setEnvFilter((current) => (current === environment.id ? 'all' : current))
@@ -953,10 +951,7 @@ export function ConnectionRow({
     [connectionId, onFilteringChange],
   )
   const deleteConnection = useMutation({
-    mutationFn: () =>
-      api.delete<void>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${connection.workspace_id}/connections/${connection.id}`,
-      ),
+    mutationFn: () => deleteWorkspaceConnection(orgSlug, connection.workspace_id, connection.id),
     onSuccess: async () => {
       setDeleteOpen(false)
       toast.success('Connection deleted')

@@ -15,12 +15,13 @@ import {
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
   orgWorkspaceRolesQueryOptions,
+  createWorkspaceRole,
+  deleteWorkspaceRole,
 } from '#/lib/api/query'
 import type { Role, RoleScope } from '#/lib/api/types'
 import {
@@ -177,7 +178,7 @@ function WorkspaceRolesPage({ orgSlug, workspaceId }: { orgSlug: string; workspa
 
   const createRole = useMutation({
     mutationFn: async () =>
-      api.post<Role>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/roles`, {
+      createWorkspaceRole(orgSlug, workspaceId, {
         name: roleName.trim(),
         description: description.trim(),
         scope_type: scopeType,
@@ -213,8 +214,7 @@ function WorkspaceRolesPage({ orgSlug, workspaceId }: { orgSlug: string; workspa
   })
 
   const deleteRole = useMutation({
-    mutationFn: async (roleId: number) =>
-      api.delete<void>(`/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/roles/${roleId}`),
+    mutationFn: async (roleId: number) => deleteWorkspaceRole(orgSlug, workspaceId, roleId),
     onSuccess: async () => {
       toast.success('Role deleted')
       await queryClient.invalidateQueries({

@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '#/lib/api/client'
-import { allOrgWorkspaceConnectionsQueryOptions } from '#/lib/api/query'
-import { queryKeys } from '#/lib/api/query-keys'
+import {
+  allOrgWorkspaceConnectionsQueryOptions,
+  workspaceSessionsQueryOptions,
+} from '#/lib/api/query'
 import type { Workspace } from '#/lib/api/types'
 import { useIde } from './useIdeStore'
 
@@ -19,16 +20,7 @@ export function useSessionSync(orgSlug: string, workspace: Workspace) {
 
   const connections = useQuery(allOrgWorkspaceConnectionsQueryOptions(orgSlug, workspace.id))
 
-  const sessionsQuery = useQuery({
-    queryKey: queryKeys.workspaceSessions(orgSlug, workspace.id),
-    queryFn: () =>
-      api.get<{ items: { connection_id: number; session_id: string }[] }>(
-        `/api/v1/orgs/${orgSlug}/workspaces/${workspace.id}/sessions`,
-      ),
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-    refetchInterval: 60_000,
-  })
+  const sessionsQuery = useQuery(workspaceSessionsQueryOptions(orgSlug, workspace.id))
 
   useEffect(() => {
     if (!sessionsQuery.data || !connections.data) return

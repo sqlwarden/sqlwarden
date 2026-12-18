@@ -15,9 +15,12 @@ import {
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useListPageState } from '#/hooks/use-list-page-state'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
-import { orgEffectivePermissionsQueryOptions, orgTeamsQueryOptions } from '#/lib/api/query'
+import {
+  orgEffectivePermissionsQueryOptions,
+  orgTeamsQueryOptions,
+  createOrgTeam,
+} from '#/lib/api/query'
 import type { Team } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
 import { entityColor } from '#/lib/entity-colors'
@@ -118,7 +121,7 @@ function OrganizationTeamsPage({ orgSlug }: { orgSlug: string }) {
 
   const createTeam = useMutation({
     mutationFn: async () =>
-      api.post<Team>(`/api/v1/orgs/${orgSlug}/teams`, {
+      createOrgTeam(orgSlug, {
         name: teamName.trim(),
         slug: teamSlug.trim(),
       }),

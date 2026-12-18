@@ -1,5 +1,5 @@
+import { connectToConnection } from '#/lib/api/query'
 import { useCallback, useEffect } from 'react'
-import { api } from '#/lib/api/client'
 import { isApiError } from '#/lib/api/errors'
 import { useIde, useIdeStoreApi } from './useIdeStore'
 
@@ -132,11 +132,9 @@ export function useEnsureSession(orgSlug: string, workspaceId: number) {
           clearSession,
           setConnectionStatus,
           connect: async (id, connectSignal) => {
-            const data = await api.post<{ session_id: string; reused: boolean }>(
-              `/api/v1/orgs/${orgSlug}/workspaces/${workspaceId}/connections/${id}/connect`,
-              undefined,
-              { signal: connectSignal },
-            )
+            const data = await connectToConnection(orgSlug, workspaceId, id, {
+              signal: connectSignal,
+            })
             return data.session_id
           },
           // Read live rather than subscribe: this only matters at the moment a

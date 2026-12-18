@@ -11,6 +11,7 @@ import type {
   ListQuery,
   Paginated,
   PolicyBinding,
+  Role,
   Workspace,
   WorkspaceEffectiveMember,
   WorkspaceMember,
@@ -256,5 +257,160 @@ export function orgWorkspaceJobsQueryOptions(
         query,
       }),
     placeholderData: keepPreviousData,
+  })
+}
+
+function workspaceBase(slug: string, workspaceId: string | number) {
+  return `/api/v1/orgs/${slug}/workspaces/${workspaceId}`
+}
+
+export function createOrgWorkspace(slug: string, body: { name: string; description: string }) {
+  return api.post<Workspace>(`/api/v1/orgs/${slug}/workspaces`, body)
+}
+
+export function updateOrgWorkspace(
+  slug: string,
+  workspaceId: string | number,
+  body: { name: string; description: string },
+) {
+  return api.patch<void>(workspaceBase(slug, workspaceId), body)
+}
+
+export function deleteOrgWorkspace(slug: string, workspaceId: string | number) {
+  return api.delete<void>(workspaceBase(slug, workspaceId))
+}
+
+export function addWorkspaceUser(slug: string, workspaceId: string | number, accountId: number) {
+  return api.post<void>(`${workspaceBase(slug, workspaceId)}/users`, { account_id: accountId })
+}
+
+export function removeWorkspaceUser(
+  slug: string,
+  workspaceId: string | number,
+  accountId: string | number,
+) {
+  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/users/${accountId}`)
+}
+
+export function addWorkspaceTeam(slug: string, workspaceId: string | number, teamId: number) {
+  return api.post<void>(`${workspaceBase(slug, workspaceId)}/teams`, { team_id: teamId })
+}
+
+export function removeWorkspaceTeam(
+  slug: string,
+  workspaceId: string | number,
+  teamId: string | number,
+) {
+  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/teams/${teamId}`)
+}
+
+export function createWorkspaceRole(
+  slug: string,
+  workspaceId: string | number,
+  body: { name: string; description: string; scope_type: string; permissions: string[] },
+) {
+  return api.post<Role>(`${workspaceBase(slug, workspaceId)}/roles`, body)
+}
+
+export function updateWorkspaceRole(
+  slug: string,
+  workspaceId: string | number,
+  roleId: string | number,
+  body: { name: string; description: string; permissions: string[] },
+) {
+  return api.patch<Role>(`${workspaceBase(slug, workspaceId)}/roles/${roleId}`, body)
+}
+
+export function deleteWorkspaceRole(
+  slug: string,
+  workspaceId: string | number,
+  roleId: string | number,
+) {
+  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/roles/${roleId}`)
+}
+
+export function createWorkspacePolicy(
+  slug: string,
+  workspaceId: string | number,
+  body: Record<string, unknown>,
+) {
+  return api.post<void>(`${workspaceBase(slug, workspaceId)}/policies`, body)
+}
+
+export function deleteWorkspacePolicy(
+  slug: string,
+  workspaceId: string | number,
+  bindingId: string | number,
+) {
+  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/policies/${bindingId}`)
+}
+
+export function deleteWorkspaceConnection(
+  slug: string,
+  workspaceId: string | number,
+  connectionId: string | number,
+) {
+  return api.delete<void>(`${connectionsBase(slug, workspaceId)}/${connectionId}`)
+}
+
+export function createWorkspaceEnvironment(
+  slug: string,
+  workspaceId: string | number,
+  body: { name: string; description: string },
+) {
+  return api.post<Environment>(`${workspaceBase(slug, workspaceId)}/environments`, body)
+}
+
+export function updateWorkspaceEnvironment(
+  slug: string,
+  workspaceId: string | number,
+  environmentId: string | number,
+  body: { name: string; description: string },
+) {
+  return api.patch<void>(`${workspaceBase(slug, workspaceId)}/environments/${environmentId}`, body)
+}
+
+export function deleteWorkspaceEnvironment(
+  slug: string,
+  workspaceId: string | number,
+  environmentId: string | number,
+) {
+  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/environments/${environmentId}`)
+}
+
+export function connectToConnection(
+  slug: string,
+  workspaceId: string | number,
+  connectionId: string | number,
+  options?: { signal?: AbortSignal },
+) {
+  return api.post<{ session_id: string; reused: boolean }>(
+    `${connectionsBase(slug, workspaceId)}/${connectionId}/connect`,
+    undefined,
+    options,
+  )
+}
+
+export function disconnectFromConnection(
+  slug: string,
+  workspaceId: string | number,
+  connectionId: string | number,
+  sessionId: string,
+) {
+  return api.delete(`${connectionsBase(slug, workspaceId)}/${connectionId}/session`, {
+    headers: { 'X-Warden-Session': sessionId },
+  })
+}
+
+export function workspaceSessionsQueryOptions(slug: string, workspaceId: string | number) {
+  return queryOptions({
+    queryKey: queryKeys.workspaceSessions(slug, workspaceId),
+    queryFn: () =>
+      api.get<{ items: { connection_id: number; session_id: string }[] }>(
+        `${workspaceBase(slug, workspaceId)}/sessions`,
+      ),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
   })
 }

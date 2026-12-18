@@ -6,6 +6,7 @@ import type {
   InstanceConfiguration,
   EditionCapabilities,
   InstanceSettings,
+  InstanceSettingsPatch,
   ListQuery,
   Organization,
   Paginated,
@@ -58,4 +59,24 @@ export function editionCapabilitiesQueryOptions() {
     queryFn: () => api.get<EditionCapabilities>('/api/v1/instance/capabilities'),
     staleTime: 60_000,
   })
+}
+
+export function createInstanceOrganization(body: { name: string; slug: string }) {
+  return api.post<Organization>('/api/v1/orgs', body)
+}
+
+export function createInstanceAccount(body: { name: string; email: string; password: string }) {
+  return api.post<Account>('/api/v1/instance/accounts', body)
+}
+
+export function addInstanceAdmin(email: string) {
+  return api.post<void>('/api/v1/instance/admins', { email })
+}
+
+export function removeInstanceAdmin(accountId: string | number) {
+  return api.delete<void>(`/api/v1/instance/admins/${accountId}`)
+}
+
+export function updateInstanceSettings(patch: InstanceSettingsPatch) {
+  return api.patch<InstanceSettings>('/api/v1/instance/settings', patch)
 }

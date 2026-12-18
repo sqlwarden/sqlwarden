@@ -3,11 +3,13 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Navigate, createFileRoute } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { api } from '#/lib/api/client'
 import {
   orgEffectivePermissionsQueryOptions,
   orgRuntimeSettingsQueryOptions,
   queryKeys,
+  updateOrgRuntimeSettings,
+  clearOrgQueryHistory,
+  clearOrgQueryFavorites,
 } from '#/lib/api/query'
 import {
   buildRuntimeSettingsPatch,
@@ -17,7 +19,6 @@ import {
 } from '#/lib/api/runtime-settings-form'
 import type {
   OrganizationRuntimeOverrideValues,
-  OrganizationRuntimeSettings,
   QueryFavoritesMode,
   QueryHistoryMode,
 } from '#/lib/api/types'
@@ -143,10 +144,7 @@ export function OrganizationRuntimeSettingsPanel({
     mutationFn: async () => {
       if (!settings.data || !form) throw new Error('Data controls are not loaded yet.')
       const patch = buildRuntimeSettingsPatch(form, settings.data.overrides)
-      return api.patch<OrganizationRuntimeSettings>(
-        `/api/v1/orgs/${orgSlug}/runtime-settings`,
-        patch,
-      )
+      return updateOrgRuntimeSettings(orgSlug, patch)
     },
     onSuccess: async (updated) => {
       setFieldErrors({})
@@ -168,7 +166,7 @@ export function OrganizationRuntimeSettingsPanel({
   })
 
   const clearHistory = useMutation({
-    mutationFn: async () => api.delete(`/api/v1/orgs/${orgSlug}/query-history`),
+    mutationFn: async () => clearOrgQueryHistory(orgSlug),
     onSuccess: () => {
       setHistoryRowsRemainPrompt(false)
       toast.success('Query history cleared')
@@ -179,7 +177,7 @@ export function OrganizationRuntimeSettingsPanel({
   })
 
   const clearFavorites = useMutation({
-    mutationFn: async () => api.delete(`/api/v1/orgs/${orgSlug}/query-favorites`),
+    mutationFn: async () => clearOrgQueryFavorites(orgSlug),
     onSuccess: () => {
       setFavoritesRowsRemainPrompt(false)
       toast.success('Query favorites cleared')

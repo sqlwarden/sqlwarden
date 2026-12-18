@@ -1,9 +1,9 @@
+import { logoutSession } from '#/lib/api/query'
 import type { ReactElement, ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Icon, type AppIcon } from '#/lib/icons'
 import type { SessionResponse } from '#/lib/api/types'
-import { api } from '#/lib/api/client'
 import { clearAccessToken } from '#/lib/auth/access-token'
 import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
 import { UserAvatar } from '#/components/UserAvatar'
@@ -181,7 +181,7 @@ export function AppShellUserMenu({ session }: { session: SessionResponse }) {
   const menuItems = buildUserMenuItems({ session })
 
   const logout = useMutation({
-    mutationFn: async () => api.post<void>('/api/v1/auth/logout'),
+    mutationFn: async () => logoutSession(),
     onSettled: async () => {
       clearAccessToken()
       clearAuthScopedQueryCache(queryClient)
