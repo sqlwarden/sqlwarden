@@ -641,6 +641,8 @@ PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future w
 
 `policy:modify` permits policy management but does not automatically permit self-promotion to owner-level powers. Org role bindings that grant privileged owner-level permissions such as `org:delete` or `org:transfer_ownership` require the actor to already hold those permissions at that org. This prevents an administrator with policy management from binding themselves to `Owner`.
 
+The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. Every other permission, including `conn:reveal_secret`, `conn:execute`, `ws:delete`, and `policy:modify` itself, can be granted by any actor holding `policy:modify` at the scope, whether or not the actor holds it. Within its scope, `policy:modify` is therefore equivalent to every non-owner permission: assign it only to principals trusted with all of them.
+
 ## Personal Spaces
 
 Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs stored under the `personal/` prefix of the file store are not deleted and can be removed by the operator. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.

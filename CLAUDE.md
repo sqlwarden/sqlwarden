@@ -139,7 +139,7 @@ Configuration uses spf13/viper through `internal/config`.
 - Role bindings are idempotent.
 - Role scope validation must happen before custom role creation.
 - Permission catalog API is the backend source of truth for permission labels, descriptions, role scope maps, and resource applicability.
-- Org owner-level policy grants such as `org:delete` and `org:transfer_ownership` require the actor to already hold the privileged permission.
+- Org owner-level policy grants such as `org:delete` and `org:transfer_ownership` require the actor to already hold the privileged permission. Only these two are protected; any other permission can be granted by a holder of `policy:modify`.
 - Discovery queries must defensively ignore invalid role/resource scope combinations.
 - Role bindings with an `expires_at` at or before the current time grant nothing. Expiry is evaluated at check time, not when the policy is cached.
 - Services authorize through the composed `access.PolicyEvaluator`. Edition policy decorators may deny but never grant.
