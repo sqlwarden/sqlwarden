@@ -627,7 +627,7 @@ func TestPrincipalCacheInvalidation(t *testing.T) {
 	}
 
 	// Remove from team in DB and invalidate principals.
-	if err = db.RemoveTeamMember(context.Background(), team.ID, member.ID); err != nil {
+	if _, err = db.RemoveTeamMember(context.Background(), team.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.InvalidatePrincipals(orgID, member.ID)

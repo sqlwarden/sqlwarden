@@ -82,7 +82,7 @@ func TestTeamMembership(t *testing.T) {
 		t.Fatalf("expected 1 member with account_id %d", acc.ID)
 	}
 
-	err = db.RemoveTeamMember(context.Background(), team.ID, acc.ID)
+	_, err = db.RemoveTeamMember(context.Background(), team.ID, acc.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

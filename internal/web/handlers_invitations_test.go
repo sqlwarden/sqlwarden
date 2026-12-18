@@ -60,6 +60,16 @@ func TestOrganizationInvitationExistingAccountLifecycle(t *testing.T) {
 	assert.Equal(t, retried.StatusCode, http.StatusOK)
 	anonymousRetry := send(t, newTestRequest(t, http.MethodPost, "/api/v1/invitations/"+plain+"/accept", map[string]any{}), app.routes())
 	assert.Equal(t, anonymousRetry.StatusCode, http.StatusUnauthorized)
+
+	_, strangerToken := seedAccountWithToken(t, app, uniqueEmail(t, "invite-stranger"), "Stranger")
+	strangerRetry := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/invitations/"+plain+"/accept", map[string]any{}, strangerToken), app.routes())
+	assert.Equal(t, strangerRetry.StatusCode, http.StatusUnauthorized)
+	strangerView := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/invitations/"+plain, nil, strangerToken), app.routes())
+	assert.Equal(t, strangerView.StatusCode, http.StatusOK)
+	assert.Equal(t, strangerView.BodyFields["status"], "accepted")
+	assert.Equal(t, strangerView.BodyFields["authenticated_as_invitee"], false)
+	inviteeView := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/invitations/"+plain, nil, inviteeToken), app.routes())
+	assert.Equal(t, inviteeView.BodyFields["authenticated_as_invitee"], true)
 }
 
 func TestOrganizationInvitationCreatesAccountAndSession(t *testing.T) {

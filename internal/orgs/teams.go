@@ -2,6 +2,7 @@ package orgs
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -233,6 +234,7 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddT
 		}
 	}
 	s.invalidatePrincipals(orgID, accountID)
+	s.emit(ctx, p, orgID, ActionTeamMemberAdded, "team", team.ID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	return team, nil
 }
 
@@ -257,7 +259,8 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
-	if err := s.teams.RemoveTeamMember(ctx, team.ID, accountID); err != nil {
+	removed, err := s.teams.RemoveTeamMember(ctx, team.ID, accountID)
+	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
 	workspaceIDs, err := s.teams.ListWorkspaceIDsForTeam(ctx, team.ID)
@@ -270,6 +273,9 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	s.invalidatePrincipals(orgID, accountID)
+	if removed {
+		s.emit(ctx, p, orgID, ActionTeamMemberRemoved, "team", team.ID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
+	}
 	return team, len(workspaceIDs), status, nil
 }
 

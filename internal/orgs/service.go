@@ -23,6 +23,8 @@ const (
 	ActionOrgDeleted        = "org.deleted"
 	ActionMemberRemoved     = "org.member_removed"
 	ActionMemberRoleChanged = "org.member_role_changed"
+	ActionTeamMemberAdded   = "org.team_member_added"
+	ActionTeamMemberRemoved = "org.team_member_removed"
 )
 
 type Deps struct {
