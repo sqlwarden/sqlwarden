@@ -98,9 +98,11 @@ func (s *fakeTeamStore) AddTeamMember(_ context.Context, teamID, accountID int64
 	return nil
 }
 
-func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, teamID, accountID int64) error {
+func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, teamID, accountID int64) (bool, error) {
 	s.removed = append(s.removed, [2]int64{teamID, accountID})
-	return nil
+	present := s.members[teamID][accountID]
+	delete(s.members[teamID], accountID)
+	return present, nil
 }
 
 func (s *fakeTeamStore) ListTeamMemberAccountIDs(_ context.Context, teamID int64) ([]int64, error) {
@@ -379,5 +381,47 @@ func TestRemoveTeamMemberReportsRevokedSessions(t *testing.T) {
 	}
 	if status.Pending || status.Revoked != 2 {
 		t.Fatalf("status = %+v, want 2 revoked and nothing pending", status)
+	}
+}
+
+func TestTeamMemberChangesAreAudited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.AddTeamMember(ctx, account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: writerID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.actions(); len(got) != 1 || got[0] != orgs.ActionTeamMemberAdded {
+		t.Fatalf("audit = %v", got)
+	}
+	e := h.events[0]
+	if e.Resource != "team" || e.ResourceID != "20" || e.Metadata["account_id"] != "7" {
+		t.Fatalf("event = %+v", e)
+	}
+
+	h.events = nil
+	if _, _, _, err := h.svc.RemoveTeamMember(ctx, account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.actions(); len(got) != 1 || got[0] != orgs.ActionTeamMemberRemoved || h.events[0].ResourceID != "20" {
+		t.Fatalf("audit = %+v", h.events)
+	}
+}
+
+func TestRepeatedTeamMemberChangesAreNotAudited(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.teams.addErr = errors.New("UNIQUE constraint failed: team_members.team_id, team_members.account_id")
+	if _, err := h.svc.AddTeamMember(ctx, account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := h.svc.RemoveTeamMember(ctx, account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
+		t.Fatal(err)
+	}
+	h.events = nil
+	if _, _, _, err := h.svc.RemoveTeamMember(ctx, account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.events) != 0 {
+		t.Fatalf("repeated removal audited: %+v", h.events)
 	}
 }

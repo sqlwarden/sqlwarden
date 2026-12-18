@@ -157,13 +157,19 @@ func (db *DB) AddTeamMember(ctx context.Context, teamID, accountID int64) error 
 	return err
 }
 
-func (db *DB) RemoveTeamMember(ctx context.Context, teamID, accountID int64) error {
+// RemoveTeamMember removes the account from the team and reports whether a
+// membership existed.
+func (db *DB) RemoveTeamMember(ctx context.Context, teamID, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewDelete().Model((*TeamMember)(nil)).
+	res, err := db.NewDelete().Model((*TeamMember)(nil)).
 		Where("team_id = ? AND account_id = ?", teamID, accountID).Exec(ctx)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // ListTeamMemberAccountIDs returns the accounts in the team.

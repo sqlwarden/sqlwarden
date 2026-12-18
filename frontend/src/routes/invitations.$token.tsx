@@ -13,6 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#/com
 import { FormField } from '#/components/ui/field'
 import { Input } from '#/components/ui/input'
 import { usePageTitle } from '#/lib/page-title'
+import { acceptedInvitationDestination } from '#/lib/auth/invitation-redirect'
 
 export const Route = createFileRoute('/invitations/$token')({
   component: InvitationPage,
@@ -174,12 +175,10 @@ function InvitationPage() {
 }
 
 function AcceptedInvitationRedirect({ details }: { details: OrganizationInvitationDetails }) {
-  const target = `/orgs/${details.organization.slug}`
+  const destination = acceptedInvitationDestination(details)
   useEffect(() => {
-    window.location.replace(
-      details.authenticated_as_invitee ? target : `/login?redirect=${encodeURIComponent(target)}`,
-    )
-  }, [details.authenticated_as_invitee, target])
+    window.location.replace(destination)
+  }, [destination])
   return <InvitationShell title="Invitation already accepted" description="Redirecting…" />
 }
 

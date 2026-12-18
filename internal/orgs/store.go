@@ -42,7 +42,7 @@ type TeamStore interface {
 	DeleteTeam(ctx context.Context, id, orgID int64) error
 	ListTeamMembersPage(ctx context.Context, params database.ListTeamMembersParams) (pagination.Page[database.TeamMemberListItem], error)
 	AddTeamMember(ctx context.Context, teamID, accountID int64) error
-	RemoveTeamMember(ctx context.Context, teamID, accountID int64) error
+	RemoveTeamMember(ctx context.Context, teamID, accountID int64) (bool, error)
 	ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error)
 	ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error)
 }
