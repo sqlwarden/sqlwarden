@@ -1,3 +1,4 @@
+import { MySQL } from '@codemirror/lang-sql'
 import mysqlIcon from '#/assets/drivers/mysql.svg'
 import { mysqlDriver } from '../connection-drivers/mysql'
 import { mysqlHooks } from '../object-detail/drivers/mysql'
@@ -10,6 +11,7 @@ export const mysqlEngine: FrontendEngine = {
   label: 'MySQL',
   brand: { icon: mysqlIcon, description: 'MySQL database' },
   dialect: mysqlDialect,
+  editorDialect: MySQL,
   objectDetail: mysqlHooks,
   diagram: {},
   connection: mysqlDriver,

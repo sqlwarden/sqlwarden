@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#/lib/api/query', () => ({
+  cancelConnectionStatement: vi.fn().mockResolvedValue(undefined),
   closeConnectionQueryCursor: mocks.closeCursor,
   runConnectionQuery: mocks.runQuery,
 }))

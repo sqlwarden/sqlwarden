@@ -1,3 +1,4 @@
+import { MySQL } from '@codemirror/lang-sql'
 import tidbIcon from '#/assets/drivers/tidb.svg'
 import { tidbDriver } from '../connection-drivers/tidb'
 import { mysqlHooks } from '../object-detail/drivers/mysql'
@@ -10,6 +11,7 @@ export const tidbEngine: FrontendEngine = {
   label: 'TiDB',
   brand: { icon: tidbIcon, description: 'Distributed SQL database' },
   dialect: tidbDialect,
+  editorDialect: MySQL,
   objectDetail: mysqlHooks,
   diagram: {},
   connection: tidbDriver,

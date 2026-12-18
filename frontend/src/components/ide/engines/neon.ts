@@ -1,3 +1,4 @@
+import { PostgreSQL } from '@codemirror/lang-sql'
 import neonIcon from '#/assets/drivers/neon.svg'
 import { neonDriver } from '../connection-drivers/neon'
 import { postgresHooks } from '../object-detail/drivers/postgres'
@@ -10,6 +11,7 @@ export const neonEngine: FrontendEngine = {
   label: 'Neon',
   brand: { icon: neonIcon, description: 'Serverless Postgres' },
   dialect: postgresDialect,
+  editorDialect: PostgreSQL,
   objectDetail: postgresHooks,
   diagram: {},
   connection: neonDriver,

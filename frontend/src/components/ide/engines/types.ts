@@ -1,3 +1,4 @@
+import type { SQLDialect } from '@codemirror/lang-sql'
 import type { DriverDef } from '../connection-drivers/types'
 import type { SqlDialect } from '../dialect'
 import type { ObjectDetailHooks } from '../object-detail/types'
@@ -27,6 +28,8 @@ export interface FrontendEngine {
   driverAliases?: readonly string[]
   brand: EngineBrand
   dialect: SqlDialect
+  /** CodeMirror SQL language dialect used for editor highlighting and keyword completion. */
+  editorDialect: SQLDialect
   objectDetail: ObjectDetailHooks
   diagram: DiagramHooks
   connection?: DriverDef

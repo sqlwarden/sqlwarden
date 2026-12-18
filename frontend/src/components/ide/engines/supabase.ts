@@ -1,3 +1,4 @@
+import { PostgreSQL } from '@codemirror/lang-sql'
 import supabaseIcon from '#/assets/drivers/supabase.svg'
 import { supabaseDriver } from '../connection-drivers/supabase'
 import { postgresHooks } from '../object-detail/drivers/postgres'
@@ -10,6 +11,7 @@ export const supabaseEngine: FrontendEngine = {
   label: 'Supabase',
   brand: { icon: supabaseIcon, description: 'Postgres-based backend platform' },
   dialect: postgresDialect,
+  editorDialect: PostgreSQL,
   objectDetail: postgresHooks,
   diagram: {},
   connection: supabaseDriver,

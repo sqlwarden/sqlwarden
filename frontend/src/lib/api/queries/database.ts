@@ -575,6 +575,21 @@ export function runConnectionQuery(
   )
 }
 
+/** Interrupts the statement running on the session; the session and any open
+ *  transaction are kept. Resolves whether or not a statement was running. */
+export function cancelConnectionStatement(
+  slug: string,
+  workspaceId: string | number,
+  connectionId: string | number,
+  sessionId: string,
+) {
+  return api.post<void>(
+    `/api/v1/orgs/${slug}/workspaces/${workspaceId}/connections/${connectionId}/session/cancel`,
+    undefined,
+    { headers: { 'X-Warden-Session': sessionId } },
+  )
+}
+
 function transactionBase(
   slug: string,
   workspaceId: string | number,

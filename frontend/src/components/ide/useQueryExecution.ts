@@ -4,6 +4,7 @@ import { runStatementBatch, type BatchExecutionDependencies } from './runStateme
 import { useEnsureSession } from './sessionErrors'
 import { useRefreshTransactionState } from './transactionState'
 import { useBeginRun } from './useBeginRun'
+import { useCancelStatement } from './useCancelStatement'
 import { useHistoryRecorder } from './useHistoryRecorder'
 import { useIde } from './useIdeStore'
 
@@ -28,13 +29,17 @@ export function useQueryExecution(
   const setPendingConfirmation = useIde((state) => state.setPendingConfirmation)
   const setTransactionState = useIde((state) => state.setTransactionState)
   const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
+  const cancelStatement = useCancelStatement(orgSlug, workspaceId)
 
   const runIdRef = useRef('')
   const sqlRef = useRef('')
   const explainRef = useRef<'plain' | 'analyze' | undefined>(undefined)
   const runConnectionIdRef = useRef<number | undefined>(undefined)
 
-  const cancel = useCallback(() => previousController?.abort(), [previousController])
+  const cancel = useCallback(
+    () => cancelStatement(runConnectionIdRef.current ?? connectionId, previousController),
+    [cancelStatement, connectionId, previousController],
+  )
 
   const executeBatch = useCallback(
     (

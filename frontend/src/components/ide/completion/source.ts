@@ -13,19 +13,11 @@ import {
   type CompletionSource,
 } from '@codemirror/autocomplete'
 import { indentLess, insertTab } from '@codemirror/commands'
-import {
-  MySQL,
-  PostgreSQL,
-  SQLite,
-  StandardSQL,
-  keywordCompletionSource,
-  sql,
-  type SQLDialect,
-} from '@codemirror/lang-sql'
+import { StandardSQL, keywordCompletionSource, sql, type SQLDialect } from '@codemirror/lang-sql'
 import { Prec, type EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { completeConnectionSQL } from '#/lib/api/queries/database'
-import { findFrontendEngine } from '../engines/registry'
+import { findFrontendEngine, getFrontendEngine } from '../engines/registry'
 import {
   automaticSQLCompletionTrigger,
   classifyCursorContext,
@@ -55,19 +47,8 @@ export type SQLCompletionConfig = {
 }
 
 export function dialectForDriver(driver?: string): SQLDialect {
-  switch (driver?.toLowerCase()) {
-    case 'postgres':
-    case 'postgresql':
-      return PostgreSQL
-    case 'mysql':
-    case 'mariadb':
-      return MySQL
-    case 'sqlite':
-    case 'sqlite3':
-      return SQLite
-    default:
-      return StandardSQL
-  }
+  if (!driver) return StandardSQL
+  return getFrontendEngine(normalizedDriver(driver)).editorDialect
 }
 
 const IDENTIFIER_VALID_FOR = /^[\w$]*$/

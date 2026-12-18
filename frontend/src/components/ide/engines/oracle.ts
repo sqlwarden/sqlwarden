@@ -1,3 +1,4 @@
+import { StandardSQL } from '@codemirror/lang-sql'
 import oracleIcon from '#/assets/drivers/oracle.svg'
 import { oracleDriver } from '../connection-drivers/oracle'
 import { oracleHooks } from '../object-detail/drivers/oracle'
@@ -10,6 +11,7 @@ export const oracleEngine: FrontendEngine = {
   label: 'Oracle',
   brand: { icon: oracleIcon, description: 'Enterprise relational database' },
   dialect: oracleDialect,
+  editorDialect: StandardSQL,
   objectDetail: oracleHooks,
   diagram: {},
   connection: oracleDriver,

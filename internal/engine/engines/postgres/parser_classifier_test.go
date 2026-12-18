@@ -83,6 +83,13 @@ func TestPostgresClassify(t *testing.T) {
 		{name: "semicolon in string", sql: "SELECT '; DELETE FROM widgets' AS text", want: classifier.KindDQL, wantCount: 1},
 		{name: "mutation in block comment", sql: "SELECT 1 /* ; DROP TABLE widgets */", want: classifier.KindDQL, wantCount: 1},
 		{name: "mutation in line comment", sql: "SELECT 1 -- ; DROP TABLE widgets", want: classifier.KindDQL, wantCount: 1},
+		{name: "explain analyze delete is DML", sql: "EXPLAIN ANALYZE DELETE FROM widgets", want: classifier.KindDML, wantCount: 1},
+		{name: "explain of administrative statement is unknown", sql: "EXPLAIN ANALYZE SELECT * FROM widgets FOR UPDATE", want: classifier.KindUnknown, wantCount: 1},
+		{name: "read followed by unknown statement", sql: "SELECT 1; GRANT ALL ON widgets TO PUBLIC", want: classifier.KindUnknown, wantCount: 2},
+		{name: "write followed by unknown statement", sql: "DELETE FROM widgets; SET ROLE admin", want: classifier.KindUnknown, wantCount: 2},
+		{name: "listen is unknown", sql: "LISTEN widgets_changed", want: classifier.KindUnknown, wantCount: 1},
+		{name: "lock is unknown", sql: "LOCK TABLE widgets", want: classifier.KindUnknown, wantCount: 1},
+		{name: "prepared execute is unknown", sql: "EXECUTE stmt", want: classifier.KindUnknown, wantCount: 1},
 		{name: "invalid syntax", sql: "SELECT FROM", want: classifier.KindUnknown, wantCount: 0},
 		{name: "empty", sql: "-- only a comment", want: classifier.KindUnknown, wantCount: 0},
 	}

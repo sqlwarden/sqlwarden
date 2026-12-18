@@ -74,8 +74,9 @@ func classifyPostgresNode(node ast.Node) classifier.Kind {
 		*ast.RuleStmt, *ast.ReindexStmt:
 		return classifier.KindDDL
 	default:
-		// TODO: Classify successfully parsed statements that currently fall
-		// through to Unknown once their permission semantics are defined.
+		// Statements with no DQL/DML/DDL class (privileges, session and
+		// transaction control, procedure calls, administration) stay Unknown
+		// so they require the broadest execute permission.
 		return classifier.KindUnknown
 	}
 }
