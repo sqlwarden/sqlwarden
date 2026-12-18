@@ -183,7 +183,7 @@ func TestPrivateFilesAreOwnerOnlyAndRequireEffectiveWorkspaceMembership(t *testi
 	if err := f.db.AddTeamMember(f.ctx, team.ID, teamMember.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.AddWorkspaceTeam(f.ctx, f.ws.ID, team.ID, nil); err != nil {
+	if _, err := f.db.AddWorkspaceTeam(f.ctx, f.ws.ID, team.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.service.Create(f.ctx, f.as(teamMember), scopedCreateInput(f.privateTree(), CreateInput{Name: "team-scratch.sql"})); err != nil {

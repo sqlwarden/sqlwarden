@@ -442,6 +442,33 @@ func TestUpdateInstanceSealsPasswordAndPublishes(t *testing.T) {
 	}
 }
 
+func TestUpdateInstanceWithoutSealerRefusesPasswordButAllowsClearing(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore()
+	store.instance.SMTPPasswordEncrypted = "sealed:old"
+	inv := &recordingInvalidator{}
+	svc := settings.New(settings.Deps{
+		Store:       store,
+		Requirer:    access.NewRequirer(fakeDirectory{}, fakePolicy{}),
+		Invalidator: inv,
+	})
+
+	if _, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{SMTPPassword: set("secret")}); err == nil {
+		t.Fatal("password stored without a sealer")
+	}
+	if store.instance.SMTPPasswordEncrypted != "sealed:old" || len(inv.published) != 0 {
+		t.Fatalf("refused update changed state: password=%q published=%d", store.instance.SMTPPasswordEncrypted, len(inv.published))
+	}
+
+	out, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{SMTPPassword: settings.Patch[string]{Set: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.SMTPPasswordEncrypted != "" {
+		t.Fatalf("password = %q, want cleared", out.SMTPPasswordEncrypted)
+	}
+}
+
 func TestUpdateInstancePublishesOnlyStoredChanges(t *testing.T) {
 	ctx := context.Background()
 	inv := &recordingInvalidator{}

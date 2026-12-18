@@ -149,17 +149,23 @@ func (f *fakeWorkspaceStore) ListWorkspaceMembersPage(_ context.Context, params 
 func (f *fakeWorkspaceStore) ListWorkspaceEffectiveMembersPage(_ context.Context, _ int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error) {
 	return pagination.Page[database.WorkspaceEffectiveMemberListItem]{Items: []database.WorkspaceEffectiveMemberListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
 }
-func (f *fakeWorkspaceStore) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error {
+func (f *fakeWorkspaceStore) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) (bool, error) {
 	if member, _ := f.store.IsOrgMember(ctx, orgID, accountID); !member {
-		return database.ErrNotOrgMember
+		return false, database.ErrNotOrgMember
 	}
-	f.members[[2]int64{workspaceID, accountID}] = true
+	key := [2]int64{workspaceID, accountID}
+	if f.members[key] {
+		return false, nil
+	}
+	f.members[key] = true
 	f.addMemberCreator = createdBy
-	return nil
+	return true, nil
 }
-func (f *fakeWorkspaceStore) RemoveWorkspaceMember(_ context.Context, workspaceID, accountID int64) error {
-	delete(f.members, [2]int64{workspaceID, accountID})
-	return nil
+func (f *fakeWorkspaceStore) RemoveWorkspaceMember(_ context.Context, workspaceID, accountID int64) (bool, error) {
+	key := [2]int64{workspaceID, accountID}
+	existed := f.members[key]
+	delete(f.members, key)
+	return existed, nil
 }
 func (f *fakeWorkspaceStore) ListWorkspaceTeamsPage(_ context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error) {
 	return pagination.Page[database.WorkspaceTeamListItem]{Items: []database.WorkspaceTeamListItem{}, Page: params.Page, PageSize: params.PageSize}, nil
@@ -168,13 +174,19 @@ func (f *fakeWorkspaceStore) GetTeamByID(_ context.Context, id int64) (database.
 	team, ok := f.teams[id]
 	return team, ok, nil
 }
-func (f *fakeWorkspaceStore) AddWorkspaceTeam(_ context.Context, workspaceID, teamID int64, _ *int64) error {
-	f.workspaceTeams[[2]int64{workspaceID, teamID}] = true
-	return nil
+func (f *fakeWorkspaceStore) AddWorkspaceTeam(_ context.Context, workspaceID, teamID int64, _ *int64) (bool, error) {
+	key := [2]int64{workspaceID, teamID}
+	if f.workspaceTeams[key] {
+		return false, nil
+	}
+	f.workspaceTeams[key] = true
+	return true, nil
 }
-func (f *fakeWorkspaceStore) RemoveWorkspaceTeam(_ context.Context, workspaceID, teamID int64) error {
-	delete(f.workspaceTeams, [2]int64{workspaceID, teamID})
-	return nil
+func (f *fakeWorkspaceStore) RemoveWorkspaceTeam(_ context.Context, workspaceID, teamID int64) (bool, error) {
+	key := [2]int64{workspaceID, teamID}
+	existed := f.workspaceTeams[key]
+	delete(f.workspaceTeams, key)
+	return existed, nil
 }
 func (f *fakeWorkspaceStore) ListWorkspaceTeamMemberAccountIDs(_ context.Context, workspaceID, teamID int64) ([]int64, error) {
 	if !f.workspaceTeams[[2]int64{workspaceID, teamID}] {

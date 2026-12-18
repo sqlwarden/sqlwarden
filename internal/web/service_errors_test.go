@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -149,5 +151,31 @@ func TestRequestPrincipalWithoutPrincipalIsUnauthenticated(t *testing.T) {
 	}
 	if rec.Code != http.StatusUnauthorized || body.Error.Code != apiErrorAuthenticationRequired {
 		t.Fatalf("got %d %q, want 401 %q", rec.Code, body.Error.Code, apiErrorAuthenticationRequired)
+	}
+}
+
+func TestCompletionTooLargeIsRequestEntityTooLarge(t *testing.T) {
+	t.Parallel()
+	app := newTestApplication(t)
+	status, body := recordError(t, func(w http.ResponseWriter, r *http.Request) {
+		app.completionError(w, r, fmt.Errorf("complete: %w", queryapp.ErrCompletionTooLarge))
+	})
+	if status != http.StatusRequestEntityTooLarge || body.Error.Message != "SQL exceeds the completion limit." {
+		t.Fatalf("got %d %+v", status, body.Error)
+	}
+}
+
+func TestForbiddenServiceErrorLogsAccessDenied(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	app := newTestApplication(t)
+	app.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	status, _ := recordError(t, func(w http.ResponseWriter, r *http.Request) { app.serviceError(w, r, access.ErrForbidden) })
+	if status != http.StatusForbidden {
+		t.Fatalf("status = %d", status)
+	}
+	rec := findLog(logRecords(t, &logs), "access denied")
+	if rec == nil || rec["level"] != "WARN" {
+		t.Fatalf("no access denied warning in %s", logs.String())
 	}
 }

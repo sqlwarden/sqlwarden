@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -98,15 +99,18 @@ var ErrNotOrgMember = errors.New("account is not an organization member")
 // a member of orgID, and returns ErrNotOrgMember otherwise. The membership
 // check and the insert share a transaction that keeps a concurrent
 // organization removal from leaving the workspace membership behind.
-func (db *DB) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error {
+// AddOrgWorkspaceMember adds a direct workspace membership and reports
+// whether a row was inserted; an existing membership is left unchanged.
+func (db *DB) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	lock, err := db.writeLock()
 	if err != nil {
-		return err
+		return false, err
 	}
-	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	added := false
+	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		member, err := lock.OrgMember(ctx, tx, orgID, accountID)
 		if err != nil {
 			return err
@@ -115,38 +119,66 @@ func (db *DB) AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, acc
 			return ErrNotOrgMember
 		}
 		row := WorkspaceMember{WorkspaceID: workspaceID, AccountID: accountID, CreatedBy: createdBy, CreatedAt: time.Now()}
-		_, err = tx.NewInsert().Model(&row).Ignore().Exec(ctx)
+		res, err := tx.NewInsert().Model(&row).Ignore().Exec(ctx)
+		if err != nil {
+			return err
+		}
+		added, err = rowsChanged(res)
 		return err
 	})
+	return added, err
 }
 
-func (db *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) error {
+// RemoveWorkspaceMember deletes a direct workspace membership and reports
+// whether one existed.
+func (db *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewDelete().Model((*WorkspaceMember)(nil)).
+	res, err := db.NewDelete().Model((*WorkspaceMember)(nil)).
 		Where("workspace_id = ? AND account_id = ?", workspaceID, accountID).
 		Exec(ctx)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return rowsChanged(res)
 }
 
-func (db *DB) AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) error {
+// AddWorkspaceTeam grants a team the workspace and reports whether the grant
+// is new.
+func (db *DB) AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	team := WorkspaceTeam{WorkspaceID: workspaceID, TeamID: teamID, CreatedBy: createdBy, CreatedAt: time.Now()}
-	_, err := db.NewInsert().Model(&team).Ignore().Exec(ctx)
-	return err
+	res, err := db.NewInsert().Model(&team).Ignore().Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	return rowsChanged(res)
 }
 
-func (db *DB) RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) error {
+// RemoveWorkspaceTeam revokes a team's workspace grant and reports whether
+// one existed.
+func (db *DB) RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewDelete().Model((*WorkspaceTeam)(nil)).
+	res, err := db.NewDelete().Model((*WorkspaceTeam)(nil)).
 		Where("workspace_id = ? AND team_id = ?", workspaceID, teamID).
 		Exec(ctx)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return rowsChanged(res)
+}
+
+func rowsChanged(res sql.Result) (bool, error) {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (db *DB) ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error) {

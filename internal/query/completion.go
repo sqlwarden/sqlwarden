@@ -31,7 +31,9 @@ const (
 var (
 	// ErrCompletionUnsupported reports a driver without a SQL completer.
 	ErrCompletionUnsupported = errors.New("query: SQL completion is not supported for this driver")
-	// ErrCompletionTooLarge reports SQL above the 1 MiB completion limit.
+	// ErrCompletionTooLarge reports SQL above the 1 MiB completion limit. Over
+	// HTTP the 1 MiB request body limit usually answers first, so this guard
+	// mainly bounds callers that do not decode a request body.
 	ErrCompletionTooLarge = errors.New("query: SQL exceeds the completion limit")
 	// ErrVocabularyUnsupported reports an engine without a completion
 	// vocabulary.

@@ -16,6 +16,7 @@ import (
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
+	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/token"
 )
 
@@ -318,23 +319,25 @@ type harness struct {
 	policy *fakePolicy
 	events []audit.Event
 	now    time.Time
+	bus    *invalidate.Memory
 }
 
 const secret = "k7mp29rf4qxhwn8vbtaj6pgucmve53y9"
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	h := &harness{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), bus: invalidate.NewMemory(nil)}
 	clock := func() time.Time { return h.now }
 	h.store = newFakeStore(t, clock)
 	h.policy = &fakePolicy{grants: map[int64]map[string]bool{}}
 	h.policy.set(alice, access.AllPermissions()...)
 	h.svc = identity.New(identity.Deps{
-		Store:    h.store,
-		SignIn:   identity.PasswordSignIn(h.store),
-		Requirer: access.NewRequirer(fakeDirectory{store: h.store}, h.policy),
-		Tokens:   fixedTTL(15 * time.Minute),
-		Secret:   secret,
+		Store:       h.store,
+		SignIn:      identity.PasswordSignIn(h.store),
+		Requirer:    access.NewRequirer(fakeDirectory{store: h.store}, h.policy),
+		Tokens:      fixedTTL(15 * time.Minute),
+		Secret:      secret,
+		Invalidator: h.bus,
 		Audit: audit.WriterFunc(func(_ context.Context, e audit.Event) error {
 			h.events = append(h.events, e)
 			return nil

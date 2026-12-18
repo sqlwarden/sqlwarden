@@ -297,7 +297,7 @@ Instance administration and first-run setup also live in `identity.Service`:
 Request authentication:
 
 - `authenticateV1` runs the `identity.Chain`. The session authenticator verifies the JWT and, when session revocation is on, loads the auth session row. It produces an `access.Principal` with the subject, credential kind, method, assurance, and session ID, and stores it on the request context.
-- The chain sets `Principal.InstanceAdmin` from a stored instance-admin lookup for account subjects, overwriting whatever an authenticator claimed. A lookup failure fails authentication. Services trust this flag and do not query instance-admin state again.
+- The chain sets `Principal.InstanceAdmin` from a stored instance-admin lookup for account subjects, overwriting whatever an authenticator claimed. A lookup failure fails authentication and is never cached. The lookup is cached per account for 15 seconds; `AddInstanceAdmin` and `RemoveInstanceAdmin` publish the account id on `invalidate.TopicInstanceAdmin` after the change commits, so the TTL only bounds a lost message or another process. Services trust this flag and do not query instance-admin state again.
 - With session revocation off, no session row is loaded and the credential method and assurance default to `password`/`aal1`.
 - A rejected credential returns 401 with a `reason` code in the error envelope. Account and session IDs on a `CredentialError` are for logs only and never reach the response.
 

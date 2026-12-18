@@ -174,6 +174,58 @@ func TestConnectionShowAllDatabasesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGetNavigatorSettings(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	org, err := db.InsertOrg(ctx, "nav-settings-org", "Nav Settings Org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "app"})
+	conn, err := db.InsertConnectionWithScope(ctx, ws.ID, nil, "c", "postgres", "open", scope, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, found, err := db.GetNavigatorSettings(ctx, conn.ID)
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	want := NavigatorSettings{DefaultScope: scope, ShowSystemSchemas: true, ShowAllDatabases: true, SchemaSnapshots: true}
+	if got != want {
+		t.Fatalf("settings = %+v, want %+v", got, want)
+	}
+
+	if _, err := db.NewUpdate().Table("organizations").Set("schema_snapshots_enabled = ?", false).Where("id = ?", org.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err = db.GetNavigatorSettings(ctx, conn.ID); err != nil || got.SchemaSnapshots {
+		t.Fatalf("org disabled: %+v, %v", got, err)
+	}
+	if _, err := db.NewUpdate().Table("organizations").Set("schema_snapshots_enabled = ?", true).Where("id = ?", org.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateConnectionWithScopeAndPolicy(ctx, conn.ID, "c", "open", SchemaSnapshotPolicyDisabled, scope, false, false); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = db.GetNavigatorSettings(ctx, conn.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = NavigatorSettings{DefaultScope: scope}
+	if got != want {
+		t.Fatalf("policy disabled: %+v, want %+v", got, want)
+	}
+
+	if _, found, err := db.GetNavigatorSettings(ctx, conn.ID+1000); err != nil || found {
+		t.Fatalf("missing connection: found=%v err=%v", found, err)
+	}
+}
+
 func TestListConnections_SupportsSearchFilterSortAndPagination(t *testing.T) {
 	db := newTestDB(t)
 

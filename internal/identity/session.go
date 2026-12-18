@@ -8,6 +8,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/token"
 )
 
@@ -33,15 +34,24 @@ type Authentication interface {
 	SessionAuthenticator(secret string, revocation RevocationSetting, now func() time.Time) Authenticator
 }
 
-// NewAuthentication returns the Authentication backed by store.
-func NewAuthentication(store AuthStore) Authentication {
-	return authentication{store: store}
+// NewAuthentication returns the Authentication backed by store. With an
+// invalidator, instance admin lookups are cached for a short TTL and dropped
+// on invalidate.TopicInstanceAdmin; with nil, every lookup reads the store.
+func NewAuthentication(store AuthStore, inv invalidate.Invalidator) Authentication {
+	var admins InstanceAdminLookup = store
+	if inv != nil {
+		admins = newCachedInstanceAdmins(store, inv, time.Now)
+	}
+	return authentication{store: store, admins: admins}
 }
 
-type authentication struct{ store AuthStore }
+type authentication struct {
+	store  AuthStore
+	admins InstanceAdminLookup
+}
 
 func (a authentication) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
-	return a.store.IsInstanceAdmin(ctx, accountID)
+	return a.admins.IsInstanceAdmin(ctx, accountID)
 }
 
 func (a authentication) SessionAuthenticator(secret string, revocation RevocationSetting, now func() time.Time) Authenticator {
