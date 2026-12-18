@@ -46,6 +46,7 @@ func (app *application) sharedServiceError(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, access.ErrNotFound):
 		app.notFound(w, r)
 	case errors.Is(err, access.ErrForbidden):
+		app.logWarn(r, "access denied")
 		app.notPermitted(w, r)
 	case errors.Is(err, credentials.ErrNeedsReentry):
 		app.logInfo(r, "connection needs re-entry")

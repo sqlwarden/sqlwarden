@@ -88,7 +88,14 @@ func (s *Service) ObjectDDL(ctx context.Context, p access.Principal, in ObjectDD
 
 	nav, err := s.navigatorConnection(ctx, conn)
 	if err != nil {
-		return DDLResult{}, err
+		// The edit already ran on the target, so the caller still needs the
+		// transaction state; only the listing refresh is lost.
+		s.deps.Logger.WarnContext(ctx, "schema edit navigator settings unavailable",
+			slog.Int64("connection_id", conn.ID),
+			slog.String("operation", string(input.Operation)),
+			slog.Any("error", err),
+		)
+		return DDLResult{Transaction: tx, RefreshFailed: true}, nil
 	}
 	out := DDLResult{Transaction: tx, Persistent: nav.Persistent}
 	tree, ok := s.navigatorTree(conn.Driver)

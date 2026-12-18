@@ -142,7 +142,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 		if err := testDB(app).AddTeamMember(context.Background(), team.ID, member.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := testDB(app).AddWorkspaceTeam(context.Background(), ws.ID, team.ID, nil); err != nil {
+		if _, err := testDB(app).AddWorkspaceTeam(context.Background(), ws.ID, team.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		return team

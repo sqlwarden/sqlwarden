@@ -189,7 +189,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
 	s := &Services{
 		Mailer:         mailer,
-		Authentication: identity.NewAuthentication(deps.DB),
+		Authentication: identity.NewAuthentication(deps.DB, deps.Invalidator),
 		ConnectErrors:  catalog.NewConnectErrorRedactor(deps.Credentials, requirer),
 		deps:           deps,
 	}
@@ -213,15 +213,16 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Logger:          deps.Logger,
 	})
 	identityDeps := identity.Deps{
-		Store:    deps.DB,
-		SignIn:   deps.SignIn,
-		Setup:    deps.Setup,
-		FirstRun: firstRunStore{db: deps.DB, enforcer: deps.Enforcer},
-		Requirer: requirer,
-		Tokens:   accessTokenPolicy{settings: s.Settings},
-		Secret:   deps.Config.JWT.SecretKey,
-		Audit:    deps.Audit,
-		Logger:   deps.Logger,
+		Store:       deps.DB,
+		SignIn:      deps.SignIn,
+		Setup:       deps.Setup,
+		FirstRun:    firstRunStore{db: deps.DB, enforcer: deps.Enforcer},
+		Requirer:    requirer,
+		Tokens:      accessTokenPolicy{settings: s.Settings},
+		Secret:      deps.Config.JWT.SecretKey,
+		Invalidator: deps.Invalidator,
+		Audit:       deps.Audit,
+		Logger:      deps.Logger,
 	}
 	if deps.Enforcer != nil {
 		identityDeps.Cache = deps.Enforcer

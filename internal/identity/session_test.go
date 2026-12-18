@@ -94,7 +94,7 @@ func TestAuthenticationUsesTheStoreForSessionsAndInstanceAdmins(t *testing.T) {
 	now := time.Now()
 	sessions := newFakeSessionStore(now)
 	admins := &adminLookup{admins: map[int64]bool{42: true}}
-	auth := NewAuthentication(fakeAuthStore{sessions, admins})
+	auth := NewAuthentication(fakeAuthStore{sessions, admins}, nil)
 
 	got, ok, err := auth.SessionAuthenticator(sessionTestSecret, func(context.Context) bool { return true }, func() time.Time { return now }).
 		Authenticate(context.Background(), Presented{Authorization: issueSessionBearer(t, 42, "session-1")})

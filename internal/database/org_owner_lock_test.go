@@ -183,7 +183,7 @@ func TestAddOrgWorkspaceMemberRequiresOrgMember(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice); !errors.Is(err, ErrNotOrgMember) {
+			if _, err := db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice); !errors.Is(err, ErrNotOrgMember) {
 				t.Fatalf("expected ErrNotOrgMember, got %v", err)
 			}
 			if got := countTableRows(t, db, "workspace_members", "workspace_id = ? AND account_id = ?", ws.ID, bob); got != 0 {
@@ -193,7 +193,7 @@ func TestAddOrgWorkspaceMemberRequiresOrgMember(t *testing.T) {
 			if err := db.AddOrgMember(ctx, orgID, bob); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice); err != nil {
+			if _, err := db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -221,7 +221,7 @@ func TestAddOrgWorkspaceMemberRacingOrgRemovalLeavesNoOrphan(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_ = db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice)
+				_, _ = db.AddOrgWorkspaceMember(ctx, orgID, ws.ID, bob, &alice)
 			}()
 			go func() {
 				defer wg.Done()

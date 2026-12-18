@@ -42,15 +42,17 @@ func (d schemaDirectory) GetConnection(ctx context.Context, id int64) (access.Co
 
 type fakeSchemaStore struct{}
 
-func (fakeSchemaStore) GetConnection(_ context.Context, id int64) (database.Connection, bool, error) {
+func (fakeSchemaStore) GetNavigatorSettings(_ context.Context, id int64) (database.NavigatorSettings, bool, error) {
 	if id != testConn {
-		return database.Connection{}, false, nil
+		return database.NavigatorSettings{}, false, nil
 	}
-	return database.Connection{ID: id, DefaultScope: mainScope}, true, nil
+	return database.NavigatorSettings{DefaultScope: mainScope}, true, nil
 }
 
-func (fakeSchemaStore) SchemaSnapshotsEnabled(context.Context, int64) (bool, error) {
-	return false, nil
+type failingSchemaStore struct{ err error }
+
+func (f failingSchemaStore) GetNavigatorSettings(context.Context, int64) (database.NavigatorSettings, bool, error) {
+	return database.NavigatorSettings{}, false, f.err
 }
 
 type fakeGenerator struct{}
@@ -445,6 +447,18 @@ func TestObjectDDL(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(h.runtime.applied) != 1 || result.RefreshFailed || result.Persistent || result.Transaction.Mode != execution.TxModeAuto {
+			t.Fatalf("applied = %d, result = %+v", len(h.runtime.applied), result)
+		}
+	})
+
+	t.Run("navigator settings failure after apply marks stale", func(t *testing.T) {
+		h := newSchemaHarness(navigatorDriver)
+		h.svc.deps.SchemaStore = failingSchemaStore{err: errors.New("metadata store unavailable")}
+		result, err := h.svc.ObjectDDL(ctx, principal(ddlUser), ObjectDDLInput{Ref: connRef(), ID: h.addSession(ddlUser), Input: dropUsers()})
+		if err != nil {
+			t.Fatalf("err = %v, want the applied edit reported", err)
+		}
+		if len(h.runtime.applied) != 1 || !result.RefreshFailed || result.Transaction.Mode != execution.TxModeAuto {
 			t.Fatalf("applied = %d, result = %+v", len(h.runtime.applied), result)
 		}
 	})

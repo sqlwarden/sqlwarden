@@ -10,6 +10,7 @@ const (
 	TopicInstanceSettings Topic = "instance_settings"
 	TopicSchema           Topic = "schema"
 	TopicCompletion       Topic = "completion"
+	TopicInstanceAdmin    Topic = "instance_admin"
 )
 
 // Invalidator broadcasts cache invalidations. The key identifies the

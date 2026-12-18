@@ -473,10 +473,7 @@ func (s *Service) GetOrg(ctx context.Context, p access.Principal, in GetOrgInput
 	if err != nil {
 		return OrgView{}, err
 	}
-	effective, err := s.EffectiveForOrg(ctx, &orgID)
-	if err != nil {
-		return OrgView{}, err
-	}
+	effective := applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(overrides))
 	return OrgView{Overrides: OrgOverrides(overrides), Effective: effective, Instance: instance}, nil
 }
 
@@ -518,19 +515,13 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOr
 	if v.HasErrors() {
 		return OrgUpdate{}, &ValidationError{Validator: v}
 	}
-	previous, err := s.EffectiveForOrg(ctx, &orgID)
-	if err != nil {
-		return OrgUpdate{}, err
-	}
+	previous := applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(row))
 	stored, err := s.store.UpsertOrganizationRuntimeSettings(ctx, database.OrganizationRuntimeSettings(overrides))
 	if err != nil {
 		return OrgUpdate{}, err
 	}
 	s.emit(ctx, p, &orgID, ActionOrgSettingsUpdated, strconv.FormatInt(orgID, 10), in.changedKeys())
-	effective, err := s.EffectiveForOrg(ctx, &orgID)
-	if err != nil {
-		return OrgUpdate{}, err
-	}
+	effective := applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(stored))
 	out := OrgUpdate{OrgView: OrgView{Overrides: OrgOverrides(stored), Effective: effective, Instance: instance}}
 	if previous.QueryHistoryMode == HistoryModeBackend && effective.QueryHistoryMode != HistoryModeBackend {
 		if out.HistoryRowsRemain, err = s.store.QueryHistoryHasRowsForOrg(ctx, orgID); err != nil {

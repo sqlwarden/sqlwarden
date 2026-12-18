@@ -123,7 +123,7 @@ func TestWorkspacePrivateFilesAreOwnerOnlyAndRequireMembership(t *testing.T) {
 	adminRead := send(t, newAuthRequest(t, http.MethodGet, orgPrivateFilesURL(org.Slug, ws.ID)+"/"+strconv.FormatInt(file.ID, 10), nil, ownerTok), app.routes())
 	assert.Equal(t, adminRead.StatusCode, http.StatusNotFound)
 
-	if err := testDB(app).RemoveWorkspaceMember(context.Background(), ws.ID, member.ID); err != nil {
+	if _, err := testDB(app).RemoveWorkspaceMember(context.Background(), ws.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	revoked := send(t, newAuthRequest(t, http.MethodGet, orgPrivateFilesURL(org.Slug, ws.ID), nil, memberTok), app.routes())
@@ -289,7 +289,7 @@ func TestWorkspacePrivateFilesAllowTeamMembersAndRejectCrossWorkspaceRoute(t *te
 	if err := testDB(app).AddTeamMember(context.Background(), team.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := testDB(app).AddWorkspaceTeam(context.Background(), wsA.ID, team.ID, &creatorID); err != nil {
+	if _, err := testDB(app).AddWorkspaceTeam(context.Background(), wsA.ID, team.ID, &creatorID); err != nil {
 		t.Fatal(err)
 	}
 

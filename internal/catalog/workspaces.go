@@ -60,12 +60,12 @@ type WorkspaceStore interface {
 
 	ListWorkspaceMembersPage(ctx context.Context, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceMemberListItem], error)
 	ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error)
-	AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) error
-	RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) error
+	AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) (bool, error)
+	RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) (bool, error)
 	ListWorkspaceTeamsPage(ctx context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error)
 	GetTeamByID(ctx context.Context, id int64) (database.Team, bool, error)
-	AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) error
-	RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) error
+	AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) (bool, error)
+	RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) (bool, error)
 	ListWorkspaceTeamMemberAccountIDs(ctx context.Context, workspaceID, teamID int64) ([]int64, error)
 }
 

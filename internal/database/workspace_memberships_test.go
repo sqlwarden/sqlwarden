@@ -29,7 +29,7 @@ func TestIsEffectiveWorkspaceMemberIncludesTeams(t *testing.T) {
 			if err := db.AddTeamMember(ctx, team.ID, memberID); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.AddWorkspaceTeam(ctx, ws.ID, team.ID, nil); err != nil {
+			if _, err := db.AddWorkspaceTeam(ctx, ws.ID, team.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			member, err := db.IsEffectiveWorkspaceMember(ctx, org.ID, ws.ID, memberID)

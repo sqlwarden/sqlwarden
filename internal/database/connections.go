@@ -183,31 +183,51 @@ func (db *DB) UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, 
 	return err
 }
 
-// SchemaSnapshotsEnabled resolves the organization policy and connection
-// override.
-func (db *DB) SchemaSnapshotsEnabled(ctx context.Context, connectionID int64) (bool, error) {
+// NavigatorSettings are the per-connection settings the schema navigator
+// applies at read time. SchemaSnapshots is false when the connection policy
+// disables snapshots or its organization turned them off.
+type NavigatorSettings struct {
+	DefaultScope      metadata.ScopePath
+	ShowSystemSchemas bool
+	ShowAllDatabases  bool
+	SchemaSnapshots   bool
+}
+
+// GetNavigatorSettings reads a connection's navigator settings in one query.
+func (db *DB) GetNavigatorSettings(ctx context.Context, connectionID int64) (NavigatorSettings, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	var row struct {
-		Policy     string `bun:"schema_snapshot_policy"`
-		OrgEnabled *bool  `bun:"schema_snapshots_enabled"`
+		DefaultScope      metadata.ScopePath `bun:"default_scope"`
+		ShowSystemSchemas bool               `bun:"show_system_schemas"`
+		ShowAllDatabases  bool               `bun:"show_all_databases"`
+		Policy            string             `bun:"schema_snapshot_policy"`
+		OrgEnabled        *bool              `bun:"schema_snapshots_enabled"`
 	}
 	err := db.NewSelect().
 		TableExpr("connections AS c").
+		ColumnExpr("c.default_scope").
+		ColumnExpr("c.show_system_schemas").
+		ColumnExpr("c.show_all_databases").
 		ColumnExpr("c.schema_snapshot_policy").
 		ColumnExpr("o.schema_snapshots_enabled").
 		Join("JOIN workspaces AS w ON w.id = c.workspace_id").
 		Join("JOIN organizations AS o ON o.id = w.org_id").
 		Where("c.id = ?", connectionID).
 		Scan(ctx, &row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NavigatorSettings{}, false, nil
+	}
 	if err != nil {
-		return false, err
+		return NavigatorSettings{}, false, err
 	}
-	if row.Policy == SchemaSnapshotPolicyDisabled {
-		return false, nil
-	}
-	return row.OrgEnabled == nil || *row.OrgEnabled, nil
+	return NavigatorSettings{
+		DefaultScope:      row.DefaultScope,
+		ShowSystemSchemas: row.ShowSystemSchemas,
+		ShowAllDatabases:  row.ShowAllDatabases,
+		SchemaSnapshots:   row.Policy != SchemaSnapshotPolicyDisabled && (row.OrgEnabled == nil || *row.OrgEnabled),
+	}, true, nil
 }
 
 func (db *DB) ListOrgConnections(ctx context.Context, orgID int64) ([]Connection, error) {

@@ -34,20 +34,25 @@ func (app *application) completeConnectionSQL(w http.ResponseWriter, r *http.Req
 		TriggerKind:  input.TriggerKind,
 		TriggerChar:  input.TriggerChar,
 	})
-	var inputErr *queryapp.CompletionInputError
-	switch {
-	case err == nil:
-	case errors.As(err, &inputErr):
-		app.badRequest(w, r, err)
-		return
-	case errors.Is(err, queryapp.ErrCompletionUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support SQL completion.", nil)
-		return
-	default:
-		app.schemaError(w, r, err)
+	if err != nil {
+		app.completionError(w, r, err)
 		return
 	}
 	if err := response.JSON(w, http.StatusOK, out); err != nil {
 		app.serverError(w, r, err)
+	}
+}
+
+func (app *application) completionError(w http.ResponseWriter, r *http.Request, err error) {
+	var inputErr *queryapp.CompletionInputError
+	switch {
+	case errors.As(err, &inputErr):
+		app.badRequest(w, r, err)
+	case errors.Is(err, queryapp.ErrCompletionTooLarge):
+		app.errorMessage(w, r, http.StatusRequestEntityTooLarge, "SQL exceeds the completion limit.", nil)
+	case errors.Is(err, queryapp.ErrCompletionUnsupported):
+		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support SQL completion.", nil)
+	default:
+		app.schemaError(w, r, err)
 	}
 }

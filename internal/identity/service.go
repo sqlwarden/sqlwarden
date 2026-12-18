@@ -12,6 +12,7 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/password"
+	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/token"
 	"github.com/sqlwarden/internal/validator"
 )
@@ -69,6 +70,8 @@ type Deps struct {
 	Tokens   TokenPolicy
 	// Secret signs access tokens.
 	Secret string
+	// Invalidator receives instance admin changes. Nil skips publishing.
+	Invalidator invalidate.Invalidator
 	// Audit defaults to audit.Discard, Logger to a discarding logger and Now
 	// to time.Now.
 	Audit  audit.Writer
@@ -90,6 +93,7 @@ type Service struct {
 	requirer *access.Requirer
 	tokens   TokenPolicy
 	secret   string
+	inval    invalidate.Invalidator
 	audit    audit.Writer
 	logger   *slog.Logger
 	now      func() time.Time
@@ -120,6 +124,7 @@ func New(deps Deps) *Service {
 		requirer: deps.Requirer,
 		tokens:   deps.Tokens,
 		secret:   deps.Secret,
+		inval:    deps.Invalidator,
 		audit:    deps.Audit,
 		logger:   deps.Logger,
 		now:      deps.Now,

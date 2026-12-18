@@ -16,7 +16,6 @@ func TestWorkspaceChangesAreAudited(t *testing.T) {
 	p.Request.ClientIP = netip.MustParseAddr("203.0.113.7")
 	f.store.members[[2]int64{1, 42}] = true
 	f.workspaces.teams[5] = database.Team{ID: 5, OrgID: 1}
-	f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
 
 	steps := []struct {
 		action, resource, resourceID, key, value string
@@ -70,6 +69,46 @@ func TestWorkspaceChangesAreAudited(t *testing.T) {
 		if e.Metadata["client_ip"] != "203.0.113.7" {
 			t.Fatalf("%s: client_ip = %q", step.action, e.Metadata["client_ip"])
 		}
+	}
+}
+
+func TestRepeatedWorkspaceMembershipChangesAreNotAudited(t *testing.T) {
+	f := workspaceFixture()
+	ctx := context.Background()
+	p := f.principal
+	f.store.members[[2]int64{1, 42}] = true
+	f.workspaces.teams[5] = database.Team{ID: 5, OrgID: 1}
+
+	if err := f.service.AddWorkspaceMember(ctx, p, AddWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.AddWorkspaceTeam(ctx, p, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	f.audit.events = nil
+	if err := f.service.AddWorkspaceMember(ctx, p, AddWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.AddWorkspaceTeam(ctx, p, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.audit.events) != 0 {
+		t.Fatalf("repeated adds audited: %+v", f.audit.events)
+	}
+
+	for range 2 {
+		if _, err := f.service.RemoveWorkspaceMember(ctx, p, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.service.RemoveWorkspaceTeam(ctx, p, RemoveWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.audit.events) != 2 || f.audit.events[0].Action != ActionWorkspaceMemberRemoved || f.audit.events[1].Action != ActionWorkspaceTeamRemoved {
+		t.Fatalf("events = %+v, want one member and one team removal", f.audit.events)
+	}
+	if len(f.revoker.workspaceRevokes) != 2 {
+		t.Fatalf("member revokes = %v, want one per removal request", f.revoker.workspaceRevokes)
 	}
 }
 

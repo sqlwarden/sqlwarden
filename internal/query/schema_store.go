@@ -13,8 +13,7 @@ import (
 // SchemaStore reads the per-connection settings the schema navigator applies
 // at read time.
 type SchemaStore interface {
-	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
-	SchemaSnapshotsEnabled(ctx context.Context, connectionID int64) (bool, error)
+	GetNavigatorSettings(ctx context.Context, connectionID int64) (database.NavigatorSettings, bool, error)
 }
 
 // SchemaEngines resolves the static schema capabilities of a driver.
@@ -43,22 +42,18 @@ type Listing = schema.Listing
 // navigator. A connection that disappeared after authorization reads as not
 // found.
 func (s *Service) navigatorConnection(ctx context.Context, conn access.Connection) (schema.Connection, error) {
-	stored, found, err := s.deps.SchemaStore.GetConnection(ctx, conn.ID)
+	stored, found, err := s.deps.SchemaStore.GetNavigatorSettings(ctx, conn.ID)
 	if err != nil {
 		return schema.Connection{}, err
 	}
 	if !found {
 		return schema.Connection{}, ErrNotFound
 	}
-	persistent, err := s.deps.SchemaStore.SchemaSnapshotsEnabled(ctx, conn.ID)
-	if err != nil {
-		return schema.Connection{}, err
-	}
 	return schema.Connection{
-		ID:               stored.ID,
+		ID:               conn.ID,
 		DefaultScope:     stored.DefaultScope,
 		ShowSystem:       stored.ShowSystemSchemas,
 		ShowAllDatabases: stored.ShowAllDatabases,
-		Persistent:       persistent,
+		Persistent:       stored.SchemaSnapshots,
 	}, nil
 }

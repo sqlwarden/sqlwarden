@@ -470,7 +470,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersTeamPrincipal(t *testing.T) {
 	if err = db.AddTeamMember(context.Background(), team.ID, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AddWorkspaceTeam(context.Background(), ws.ID, team.ID, &ownerID); err != nil {
+	if _, err = db.AddWorkspaceTeam(context.Background(), ws.ID, team.ID, &ownerID); err != nil {
 		t.Fatal(err)
 	}
 

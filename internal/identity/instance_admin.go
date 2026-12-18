@@ -12,6 +12,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/sqlwarden/internal/password"
+	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/validator"
 )
 
@@ -153,6 +154,7 @@ func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in A
 	if err := s.store.InsertInstanceAdmin(ctx, account.ID); err != nil {
 		return database.Account{}, err
 	}
+	s.publishInstanceAdminChange(ctx, account.ID)
 	s.emitInstance(ctx, p, ActionInstanceAdminAdded, account.ID)
 	return account, nil
 }
@@ -179,8 +181,21 @@ func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, i
 	if !removed {
 		return nil
 	}
+	s.publishInstanceAdminChange(ctx, accountID)
 	s.emitInstance(ctx, p, ActionInstanceAdminRemoved, accountID)
 	return nil
+}
+
+// publishInstanceAdminChange drops the account's cached instance admin flag.
+// The change already committed, so a caller's cancellation must not suppress
+// it; a lost message is bounded by the cache TTL.
+func (s *Service) publishInstanceAdminChange(ctx context.Context, accountID int64) {
+	if s.inval == nil {
+		return
+	}
+	if err := s.inval.Publish(context.WithoutCancel(ctx), invalidate.TopicInstanceAdmin, InstanceAdminKey(accountID)); err != nil {
+		s.logger.WarnContext(ctx, "instance admin invalidation publish failed", "error", err)
+	}
 }
 
 // emitInstance records an instance administration event on a best-effort

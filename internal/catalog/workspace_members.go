@@ -83,11 +83,15 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, in
 		return validationError("account_id", "Account is required.")
 	}
 	actorID := p.Subject.ID
-	if err := s.deps.Workspaces.AddOrgWorkspaceMember(ctx, orgID, workspaceID, accountID, &actorID); err != nil {
+	added, err := s.deps.Workspaces.AddOrgWorkspaceMember(ctx, orgID, workspaceID, accountID, &actorID)
+	if err != nil {
 		if errors.Is(err, database.ErrNotOrgMember) {
 			return ErrNotFound
 		}
 		return err
+	}
+	if !added {
+		return nil
 	}
 	s.invalidatePrincipals(orgID, accountID)
 	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceMemberAdded, "workspace", workspaceID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
@@ -101,7 +105,9 @@ type RemoveWorkspaceMemberInput struct {
 }
 
 // RemoveWorkspaceMember removes the account's direct workspace membership and
-// closes its live sessions in the workspace.
+// closes its live sessions in the workspace. Sessions are revoked even when
+// the membership was already gone, so a repeated request finishes a revocation
+// an earlier one left pending; only an actual removal is audited.
 func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, in RemoveWorkspaceMemberInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
@@ -110,11 +116,15 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return revocation.Status{}, err
 	}
-	if err := s.deps.Workspaces.RemoveWorkspaceMember(ctx, workspaceID, accountID); err != nil {
+	removed, err := s.deps.Workspaces.RemoveWorkspaceMember(ctx, workspaceID, accountID)
+	if err != nil {
 		return revocation.Status{}, err
 	}
 	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.WorkspaceAccount(workspaceID, accountID))
 	s.invalidatePrincipals(orgID, accountID)
+	if !removed {
+		return status, nil
+	}
 	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceMemberRemoved, "workspace", workspaceID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	return status, nil
 }
@@ -168,12 +178,16 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in A
 		return 0, ErrNotFound
 	}
 	actorID := p.Subject.ID
-	if err := s.deps.Workspaces.AddWorkspaceTeam(ctx, workspaceID, teamID, &actorID); err != nil {
+	added, err := s.deps.Workspaces.AddWorkspaceTeam(ctx, workspaceID, teamID, &actorID)
+	if err != nil {
 		return 0, err
 	}
 	accountIDs, err := s.deps.Workspaces.ListWorkspaceTeamMemberAccountIDs(ctx, workspaceID, teamID)
 	if err != nil {
 		return 0, err
+	}
+	if !added {
+		return len(accountIDs), nil
 	}
 	revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
@@ -206,12 +220,16 @@ func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, i
 	if err != nil {
 		return 0, revocation.Status{}, err
 	}
-	if err := s.deps.Workspaces.RemoveWorkspaceTeam(ctx, workspaceID, teamID); err != nil {
+	removed, err := s.deps.Workspaces.RemoveWorkspaceTeam(ctx, workspaceID, teamID)
+	if err != nil {
 		return 0, revocation.Status{}, err
 	}
 	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
 		s.invalidatePrincipals(orgID, accountID)
+	}
+	if !removed {
+		return len(accountIDs), status, nil
 	}
 	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceTeamRemoved, "workspace", workspaceID, map[string]string{"team_id": strconv.FormatInt(teamID, 10)})
 	return len(accountIDs), status, nil

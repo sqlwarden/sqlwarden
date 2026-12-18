@@ -10,6 +10,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/sqlwarden/internal/platform/invalidate"
 )
 
 func (s *fakeStore) ListInstanceAdminsPage(_ context.Context, params database.ListInstanceAdminsParams) (pagination.Page[database.InstanceAdmin], error) {
@@ -197,5 +198,26 @@ func TestInstanceListsForAdmin(t *testing.T) {
 	accounts, err := h.svc.ListInstanceAccounts(ctx, admin(alice), identity.ListQuery{Page: 1, PageSize: 25})
 	if err != nil || accounts.Total != 2 {
 		t.Fatalf("accounts = %+v, %v", accounts, err)
+	}
+}
+
+func TestInstanceAdminChangesPublishInvalidations(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var keys []string
+	h.bus.Subscribe(invalidate.TopicInstanceAdmin, func(key string) { keys = append(keys, key) })
+
+	if _, err := h.svc.AddInstanceAdmin(ctx, admin(alice), identity.AddInstanceAdminInput{Email: "bob@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RemoveInstanceAdmin(ctx, admin(alice), identity.RemoveInstanceAdminInput{AccountID: 999}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.RemoveInstanceAdmin(ctx, admin(alice), identity.RemoveInstanceAdminInput{AccountID: bob}); err != nil {
+		t.Fatal(err)
+	}
+	want := identity.InstanceAdminKey(bob)
+	if len(keys) != 2 || keys[0] != want || keys[1] != want {
+		t.Fatalf("published keys = %v, want two %q", keys, want)
 	}
 }
