@@ -14,7 +14,7 @@ import (
 // engineError maps engine catalog failures.
 func (app *application) engineError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, catalog.ErrUnknownEngine), errors.Is(err, queryapp.ErrUnknownEngine):
+	case errors.Is(err, catalog.ErrUnknownEngine):
 		app.errorMessage(w, r, http.StatusNotFound, "Unknown engine.", nil)
 	case errors.Is(err, queryapp.ErrVocabularyUnsupported):
 		app.errorMessage(w, r, http.StatusNotImplemented, "This engine does not provide a completion vocabulary.", nil)

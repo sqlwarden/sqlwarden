@@ -317,7 +317,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	})
 	s.KeyRotation = keyrotation.New(keyrotation.Deps{
 		Connections: credentials.NewRotator(deps.DB, deps.Keyring, engine.ConnectionSpecFor),
-		SMTP:        smtpRotation{settings: s.Settings, keys: deps.Keyring},
+		SMTP:        settings.NewSMTPRotation(s.Settings, deps.Keyring),
 		Files:       files.NewContentRotator(deps.DB, deps.FileStores, deps.Keyring),
 		Audit:       deps.Audit,
 		Logger:      deps.Logger,
@@ -378,16 +378,6 @@ func (i *Infra) applyMailer(_ context.Context, in settings.Instance) error {
 func (i *Infra) applyQueryTracing(_ context.Context, in settings.Instance) error {
 	i.services.deps.DB.SetQueryTracing(in.DatabaseQueryTracingEnabled)
 	return nil
-}
-
-// smtpRotation binds the keyring to the settings service's SMTP rotation.
-type smtpRotation struct {
-	settings *settings.Service
-	keys     settings.KeyRotator
-}
-
-func (r smtpRotation) RotateSMTPPassword(ctx context.Context) (bool, bool, error) {
-	return r.settings.RotateSMTPPassword(ctx, r.keys)
 }
 
 // fileRevisions projects each workspace's effective settings onto the file

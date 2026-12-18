@@ -85,7 +85,7 @@ func (app *application) createOrganizationInvitation(w http.ResponseWriter, r *h
 		return
 	}
 	ids := contextGetPathIDs(r)
-	issued, err := app.services.Orgs.CreateInvitation(r.Context(), principal, orgs.CreateInvitationInput{OrgID: contextGetPathIDs(r).OrgID, Email: input.Email})
+	issued, err := app.services.Orgs.CreateInvitation(r.Context(), principal, orgs.CreateInvitationInput{OrgID: ids.OrgID, Email: input.Email})
 	if err != nil {
 		app.invitationError(w, r, err)
 		return
@@ -105,7 +105,7 @@ func (app *application) resendOrganizationInvitation(w http.ResponseWriter, r *h
 		return
 	}
 	ids := contextGetPathIDs(r)
-	issued, err := app.services.Orgs.ResendInvitation(r.Context(), principal, orgs.ResendInvitationInput{OrgID: contextGetPathIDs(r).OrgID, InvitationID: chi.URLParam(r, "invitation_id")})
+	issued, err := app.services.Orgs.ResendInvitation(r.Context(), principal, orgs.ResendInvitationInput{OrgID: ids.OrgID, InvitationID: chi.URLParam(r, "invitation_id")})
 	if err != nil {
 		app.invitationError(w, r, err)
 		return
@@ -126,7 +126,7 @@ func (app *application) revokeOrganizationInvitation(w http.ResponseWriter, r *h
 	}
 	ids := contextGetPathIDs(r)
 	invitationID := chi.URLParam(r, "invitation_id")
-	if err := app.services.Orgs.RevokeInvitation(r.Context(), principal, orgs.RevokeInvitationInput{OrgID: contextGetPathIDs(r).OrgID, InvitationID: invitationID}); err != nil {
+	if err := app.services.Orgs.RevokeInvitation(r.Context(), principal, orgs.RevokeInvitationInput{OrgID: ids.OrgID, InvitationID: invitationID}); err != nil {
 		app.invitationError(w, r, err)
 		return
 	}

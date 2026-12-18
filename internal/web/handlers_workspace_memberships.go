@@ -28,7 +28,8 @@ func (app *application) listWorkspaceMembers(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	members, err := app.services.Catalog.ListWorkspaceMembers(r.Context(), principal, catalog.ListWorkspaceMembersInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
+	ids := contextGetPathIDs(r)
+	members, err := app.services.Catalog.ListWorkspaceMembers(r.Context(), principal, catalog.ListWorkspaceMembersInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,
@@ -55,7 +56,8 @@ func (app *application) listWorkspaceEffectiveMembers(w http.ResponseWriter, r *
 		return
 	}
 
-	members, err := app.services.Catalog.ListWorkspaceEffectiveMembers(r.Context(), principal, catalog.ListWorkspaceEffectiveMembersInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
+	ids := contextGetPathIDs(r)
+	members, err := app.services.Catalog.ListWorkspaceEffectiveMembers(r.Context(), principal, catalog.ListWorkspaceEffectiveMembersInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Params: catalog.ListWorkspaceMembersParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,
@@ -131,7 +133,8 @@ func (app *application) listWorkspaceTeams(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	teams, err := app.services.Catalog.ListWorkspaceTeams(r.Context(), principal, catalog.ListWorkspaceTeamsInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID, Params: catalog.ListWorkspaceTeamsParams{
+	ids := contextGetPathIDs(r)
+	teams, err := app.services.Catalog.ListWorkspaceTeams(r.Context(), principal, catalog.ListWorkspaceTeamsInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID, Params: catalog.ListWorkspaceTeamsParams{
 		Search:   q.Search,
 		Sort:     q.Sort,
 		Order:    q.Order,

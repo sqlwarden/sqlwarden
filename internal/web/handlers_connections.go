@@ -161,9 +161,10 @@ func (app *application) createConnection(w http.ResponseWriter, r *http.Request)
 	if routeEnv != nil {
 		targetEnv = routeEnv
 	}
+	ids := contextGetPathIDs(r)
 	view, err := app.catalogService().Create(r.Context(), principal, catalog.CreateInput{
-		OrgID:                      contextGetPathIDs(r).OrgID,
-		WorkspaceID:                contextGetPathIDs(r).WorkspaceID,
+		OrgID:                      ids.OrgID,
+		WorkspaceID:                ids.WorkspaceID,
 		EnvironmentID:              targetEnv,
 		AuthorizationEnvironmentID: routeEnv,
 		Name:                       input.Name,
@@ -287,9 +288,10 @@ func (app *application) testConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	routeEnv := routeEnvironmentID(r)
+	ids := contextGetPathIDs(r)
 	result, err := app.catalogService().Test(r.Context(), principal, catalog.TestInput{
-		OrgID:                      contextGetPathIDs(r).OrgID,
-		WorkspaceID:                contextGetPathIDs(r).WorkspaceID,
+		OrgID:                      ids.OrgID,
+		WorkspaceID:                ids.WorkspaceID,
 		EnvironmentID:              routeEnv,
 		AuthorizationEnvironmentID: routeEnv,
 		ConnectionID:               input.ConnectionID,
@@ -421,7 +423,8 @@ func (app *application) listActiveSessions(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	sessions, err := app.queryService().ListWorkspaceSessions(r.Context(), principal, queryapp.ListWorkspaceSessionsInput{OrgID: contextGetPathIDs(r).OrgID, WorkspaceID: contextGetPathIDs(r).WorkspaceID})
+	ids := contextGetPathIDs(r)
+	sessions, err := app.queryService().ListWorkspaceSessions(r.Context(), principal, queryapp.ListWorkspaceSessionsInput{OrgID: ids.OrgID, WorkspaceID: ids.WorkspaceID})
 	if err != nil {
 		app.queryError(w, r, err)
 		return

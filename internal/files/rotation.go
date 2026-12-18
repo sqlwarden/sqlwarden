@@ -17,16 +17,23 @@ type ContentKeyring interface {
 	PrimaryKeyID() string
 }
 
+// ContentRotationStore is the metadata surface content rotation reads and
+// updates.
+type ContentRotationStore interface {
+	ListApplicationEncryptedFileContents(ctx context.Context) ([]database.WorkspaceFileContent, error)
+	UpdateWorkspaceFileContentEncryption(ctx context.Context, id int64, contentHash, encryptionKeyID string) error
+}
+
 // ContentRotator re-seals application-encrypted file contents with the
 // keyring's primary key, rewriting each to its existing storage key. It runs
 // as an operator task and takes no principal; keyrotation authorizes callers.
 type ContentRotator struct {
-	db     *database.DB
+	db     ContentRotationStore
 	stores StoreResolver
 	keys   ContentKeyring
 }
 
-func NewContentRotator(db *database.DB, stores StoreResolver, keys ContentKeyring) *ContentRotator {
+func NewContentRotator(db ContentRotationStore, stores StoreResolver, keys ContentKeyring) *ContentRotator {
 	return &ContentRotator{db: db, stores: stores, keys: keys}
 }
 

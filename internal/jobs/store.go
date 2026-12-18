@@ -54,7 +54,7 @@ func (s *DatabaseStore) EnqueueSingleton(ctx context.Context, input EnqueueInput
 	}
 	_, err = s.db.NewInsert().Model(&job).Exec(ctx)
 	if err != nil {
-		if isUniqueConstraintError(err) {
+		if database.IsUniqueViolation(err) {
 			return Record{}, false, ErrActiveExists
 		}
 		return Record{}, false, err
@@ -416,16 +416,6 @@ func populateEventDetails(event *Event) {
 	if err := json.Unmarshal([]byte(event.DetailsJSON), &details); err == nil {
 		event.Details = details
 	}
-}
-
-func isUniqueConstraintError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "duplicate key value") ||
-		strings.Contains(msg, "constraint failed")
 }
 
 func (s *DatabaseStore) Complete(ctx context.Context, jobID string, output any) error {

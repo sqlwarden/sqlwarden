@@ -125,7 +125,7 @@ func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, in Cr
 	}
 	ws, err := s.deps.Workspaces.CreateOwnedWorkspace(ctx, orgID, p.Subject.ID, in.Name, in.Description)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return Workspace{}, validationError("name", "A workspace with this name already exists in this organization.")
 		}
 		return Workspace{}, err

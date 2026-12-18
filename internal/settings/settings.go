@@ -236,12 +236,3 @@ func applyOrgOverrides(effective Effective, overrides OrgOverrides) Effective {
 	}
 	return effective
 }
-
-// requireInstanceAdmin admits account principals the authentication chain
-// flagged as instance admins.
-func requireInstanceAdmin(p access.Principal) error {
-	if p.Subject.Kind != access.SubjectAccount || !p.InstanceAdmin {
-		return access.ErrForbidden
-	}
-	return nil
-}

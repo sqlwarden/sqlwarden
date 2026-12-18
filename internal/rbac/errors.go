@@ -3,11 +3,9 @@ package rbac
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
-	"github.com/uptrace/bun/driver/pgdriver"
 )
 
 var (
@@ -54,11 +52,3 @@ type RefusalError struct {
 
 func (e *RefusalError) Error() string { return e.Err.Error() }
 func (e *RefusalError) Unwrap() error { return e.Err }
-
-func isUniqueViolation(err error) bool {
-	var pgErr pgdriver.Error
-	if errors.As(err, &pgErr) {
-		return pgErr.Field('C') == "23505"
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
-}

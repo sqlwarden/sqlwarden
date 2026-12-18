@@ -79,10 +79,6 @@ func OperatorPrincipal() access.Principal {
 	return access.Principal{Credential: access.CredentialInfo{Kind: access.CredentialLocal, Method: "cli"}}
 }
 
-func isInstanceAdmin(p access.Principal) bool {
-	return p.Subject.Kind == access.SubjectAccount && p.InstanceAdmin
-}
-
 func isOperator(p access.Principal) bool {
 	return p.Credential.Kind == access.CredentialLocal &&
 		p.Subject == (access.SubjectRef{}) &&
@@ -96,7 +92,7 @@ func isOperator(p access.Principal) bool {
 // its own, so a failure leaves earlier items rotated. A failing stage stops the
 // run; the returned report holds the counts reached so far.
 func (s *Service) Rotate(ctx context.Context, p access.Principal, opts Options) (Report, error) {
-	if !isInstanceAdmin(p) && !isOperator(p) {
+	if !access.IsInstanceAdmin(p) && !isOperator(p) {
 		s.logger.WarnContext(ctx, "encryption key rotation denied")
 		return Report{}, access.ErrForbidden
 	}

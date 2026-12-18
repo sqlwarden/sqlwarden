@@ -123,3 +123,20 @@ func (s *Service) RotateSMTPPassword(ctx context.Context, keys KeyRotator) (scan
 	s.publishInstanceChange(ctx)
 	return true, true, nil
 }
+
+// SMTPRotation binds a keyring to a service's SMTP password rotation, giving
+// key rotation a context-only RotateSMTPPassword.
+type SMTPRotation struct {
+	settings *Service
+	keys     KeyRotator
+}
+
+// NewSMTPRotation binds keys to s.
+func NewSMTPRotation(s *Service, keys KeyRotator) SMTPRotation {
+	return SMTPRotation{settings: s, keys: keys}
+}
+
+// RotateSMTPPassword re-encrypts the stored SMTP password with the active key.
+func (r SMTPRotation) RotateSMTPPassword(ctx context.Context) (scanned, rotated bool, err error) {
+	return r.settings.RotateSMTPPassword(ctx, r.keys)
+}

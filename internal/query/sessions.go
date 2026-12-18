@@ -140,10 +140,10 @@ type RevokeSessionInput struct {
 
 // RevokeSession closes a session in the workspace. The caller must belong to
 // the workspace; the session owner may then always revoke it, and anyone else
-// needs policy:modify on the workspace. A
-// session outside the workspace is indistinguishable from one that has
-// already ended, so it reports nil with no error. The revoked session is
-// returned so the caller can record who owned it.
+// needs policy:modify on the workspace. A session outside the workspace is
+// indistinguishable from one that has already ended, so it reports nil with
+// no error. The revoked session is returned so the caller can record who
+// owned it.
 func (s *Service) RevokeSession(ctx context.Context, p access.Principal, in RevokeSessionInput) (*execution.SessionInfo, error) {
 	orgID := in.OrgID
 	wsID := in.WorkspaceID

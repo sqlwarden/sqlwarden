@@ -16,6 +16,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/completion"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/completer"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
@@ -35,7 +36,8 @@ var (
 	// ErrVocabularyUnsupported reports an engine without a completion
 	// vocabulary.
 	ErrVocabularyUnsupported = errors.New("query: engine does not provide a completion vocabulary")
-	ErrUnknownEngine         = errors.New("query: unknown engine")
+	// ErrUnknownEngine reports an engine id with no registered engine.
+	ErrUnknownEngine = engine.ErrUnknownEngine
 )
 
 // CompletionInputError reports a malformed completion request. Its message

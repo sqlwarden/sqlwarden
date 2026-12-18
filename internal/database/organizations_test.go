@@ -567,3 +567,31 @@ func TestIsUniqueViolation(t *testing.T) {
 		t.Fatal("IsUniqueViolation() matched an unrelated error")
 	}
 }
+
+func TestIsForeignKeyViolation(t *testing.T) {
+	for _, driver := range []string{"postgres", "sqlite"} {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+
+			org, err := db.InsertOrg(ctx, "fk-org", "FK Org")
+			if err != nil {
+				t.Fatal(err)
+			}
+			team, err := db.InsertTeam(ctx, org.ID, "fk-team", "FK Team")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = db.AddTeamMember(ctx, team.ID, 987654321)
+			if !IsForeignKeyViolation(err) {
+				t.Fatalf("IsForeignKeyViolation(%v) = false, want true for a missing account", err)
+			}
+			if IsUniqueViolation(err) {
+				t.Fatalf("IsUniqueViolation(%v) = true for a foreign-key violation", err)
+			}
+			if IsForeignKeyViolation(nil) {
+				t.Fatal("IsForeignKeyViolation(nil) = true")
+			}
+		})
+	}
+}

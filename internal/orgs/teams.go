@@ -68,7 +68,7 @@ func (s *Service) CreateTeam(ctx context.Context, p access.Principal, in CreateT
 
 	team, err := s.teams.InsertTeam(ctx, orgID, in.Slug, in.Name)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return Team{}, &ValidationError{Fields: map[string]string{"slug": "A team with this slug already exists in this organization."}}
 		}
 		return Team{}, err
@@ -224,9 +224,9 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddT
 	}
 	if err := s.teams.AddTeamMember(ctx, team.ID, accountID); err != nil {
 		switch {
-		case isUniqueViolation(err):
+		case database.IsUniqueViolation(err):
 			return team, nil
-		case isForeignKeyViolation(err):
+		case database.IsForeignKeyViolation(err):
 			return Team{}, ErrNotFound
 		default:
 			return Team{}, err

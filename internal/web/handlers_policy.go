@@ -290,7 +290,7 @@ func (app *application) grantOrgPolicy(w http.ResponseWriter, r *http.Request) {
 	ids := contextGetPathIDs(r)
 
 	err := app.services.RBAC.GrantPolicy(r.Context(), principal, rbac.GrantPolicyInput{
-		OrgID:       contextGetPathIDs(r).OrgID,
+		OrgID:       ids.OrgID,
 		RoleID:      input.RoleID,
 		SubjectType: input.SubjectType,
 		SubjectID:   input.SubjectID,

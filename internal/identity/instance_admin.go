@@ -39,12 +39,12 @@ type ListQuery struct {
 // as instance admins. Instance routes that have no service of their own use it
 // to authorize.
 func (s *Service) RequireInstanceAdmin(_ context.Context, p access.Principal) error {
-	return requireInstanceAdmin(p)
+	return access.RequireInstanceAdmin(p)
 }
 
 // ListInstanceAdmins lists the instance admins to an instance admin.
 func (s *Service) ListInstanceAdmins(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.InstanceAdmin], error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.InstanceAdmin]{}, err
 	}
 	return s.store.ListInstanceAdminsPage(ctx, database.ListInstanceAdminsParams{
@@ -63,7 +63,7 @@ func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, in 
 	q := in.Query
 	slug := in.Slug
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.OrganizationListItem]{}, err
 	}
 	return s.store.ListOrganizationsPage(ctx, database.ListOrganizationsParams{
@@ -74,7 +74,7 @@ func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, in 
 // ListInstanceAccounts lists every account on the instance to an instance
 // admin.
 func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.Account], error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.Account]{}, err
 	}
 	return s.store.ListAccountsPage(ctx, database.ListAccountsParams{
@@ -91,7 +91,7 @@ type CreateAccountInput struct {
 // CreateInstanceAccount lets an instance admin create a password account
 // directly, without registration or an invitation.
 func (s *Service) CreateInstanceAccount(ctx context.Context, p access.Principal, in CreateAccountInput) (database.Account, error) {
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return database.Account{}, err
 	}
 	name := strings.TrimSpace(in.Name)
@@ -119,7 +119,7 @@ func (s *Service) CreateInstanceAccount(ctx context.Context, p access.Principal,
 	}
 	account, err := s.store.InsertAccount(ctx, email, name, &hashed)
 	if err != nil {
-		if isUniqueViolation(err) {
+		if database.IsUniqueViolation(err) {
 			return database.Account{}, emailTaken
 		}
 		return database.Account{}, err
@@ -137,7 +137,7 @@ type AddInstanceAdminInput struct {
 func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in AddInstanceAdminInput) (database.Account, error) {
 	email := in.Email
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return database.Account{}, err
 	}
 	if email == "" {
@@ -166,7 +166,7 @@ type RemoveInstanceAdminInput struct {
 func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, in RemoveInstanceAdminInput) error {
 	accountID := in.AccountID
 
-	if err := requireInstanceAdmin(p); err != nil {
+	if err := access.RequireInstanceAdmin(p); err != nil {
 		return err
 	}
 	removed, err := s.store.RemoveInstanceAdmin(ctx, accountID)

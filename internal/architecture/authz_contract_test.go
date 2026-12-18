@@ -11,36 +11,42 @@ import (
 )
 
 // authzExemptMethods lists exported Service methods that run without a caller,
-// each with the reason it is safe. Everything else on the Service type of every
-// package in authzServicePackages must take (ctx, access.Principal).
+// each keyed by package, then "Receiver.Method", with the reason it is safe.
+// Everything else on the Service type of every package in
+// authzServicePackages must take (ctx, access.Principal).
+//
+// Other exported receivers (operator adapters such as files.ContentRotator or
+// settings.SMTPRotation) are outside the contract: internal/web receives only
+// the Service types pinned in bundle_test.go, so they are reachable only from
+// the composition root.
 var authzExemptMethods = map[string]map[string]string{
 	"files": {
-		"ReapContentDeletionsOnce": "background reaper with no caller",
-		"RunContentDeletionReaper": "background reaper with no caller",
+		"Service.ReapContentDeletionsOnce": "background reaper with no caller",
+		"Service.RunContentDeletionReaper": "background reaper with no caller",
 	},
 	"exportjob": {
-		"RunJob": "job runner entry point; it derives the owner principal from the stored job input",
+		"Service.RunJob": "job runner entry point; it derives the owner principal from the stored job input",
 	},
 	"settings": {
-		"Instance":              "instance settings consumed by middleware, startup, and runtime operations before any caller is known",
-		"EffectiveForOrg":       "callers outside the settings package pass a nil org and read instance-wide values only; org-scoped reads are made by settings methods that authorize the org first",
-		"EffectiveForWorkspace": "limits enforced on the caller's own requests; the owning service has already authorized the workspace",
-		"RotateSMTPPassword":    "stage of key rotation; keyrotation.Service authorizes the caller before invoking it",
+		"Service.Instance":              "instance settings consumed by middleware, startup, and runtime operations before any caller is known",
+		"Service.EffectiveForOrg":       "callers outside the settings package pass a nil org and read instance-wide values only; org-scoped reads are made by settings methods that authorize the org first",
+		"Service.EffectiveForWorkspace": "limits enforced on the caller's own requests; the owning service has already authorized the workspace",
+		"Service.RotateSMTPPassword":    "stage of key rotation; keyrotation.Service authorizes the caller before invoking it",
 	},
 	"identity": {
-		"Register":      "public self-registration; it runs before the caller has an account",
-		"Login":         "public sign-in; the submitted credentials are what authenticate the caller",
-		"Refresh":       "public token refresh; the refresh token is the credential and there is no access token yet",
-		"Logout":        "public logout; the refresh token cookie is the credential, so it works after the access token expired",
-		"SignInEnabled": "profile capability checked before the sign-in request is decoded; it reads no account data",
-		"StartSession":  "issues a session for an account another service already verified, such as an accepted invitation",
-		"Setup":         "first-run bootstrap; it runs before any account exists and seals itself once an instance admin exists",
-		"SetupStatus":   "public setup state read before anyone can sign in; it reveals only whether setup is done",
+		"Service.Register":      "public self-registration; it runs before the caller has an account",
+		"Service.Login":         "public sign-in; the submitted credentials are what authenticate the caller",
+		"Service.Refresh":       "public token refresh; the refresh token is the credential and there is no access token yet",
+		"Service.Logout":        "public logout; the refresh token cookie is the credential, so it works after the access token expired",
+		"Service.SignInEnabled": "profile capability checked before the sign-in request is decoded; it reads no account data",
+		"Service.StartSession":  "issues a session for an account another service already verified, such as an accepted invitation",
+		"Service.Setup":         "first-run bootstrap; it runs before any account exists and seals itself once an instance admin exists",
+		"Service.SetupStatus":   "public setup state read before anyone can sign in; it reveals only whether setup is done",
 	},
 	"orgs": {
-		"OnSchemaCachePurged": "wires the schema navigator cache observer at startup; it reads no organization data",
-		"GetInvitation":       "public invitation lookup; the invitation token is the credential and the caller may be anonymous",
-		"AcceptInvitation":    "public invitation acceptance; the invitation token is the credential and the caller may be anonymous or not yet have an account",
+		"Service.OnSchemaCachePurged": "wires the schema navigator cache observer at startup; it reads no organization data",
+		"Service.GetInvitation":       "public invitation lookup; the invitation token is the credential and the caller may be anonymous",
+		"Service.AcceptInvitation":    "public invitation acceptance; the invitation token is the credential and the caller may be anonymous or not yet have an account",
 	},
 }
 
@@ -52,7 +58,7 @@ func TestServiceMethodsTakeContextAndPrincipal(t *testing.T) {
 		}
 		for name, reason := range methods {
 			if strings.TrimSpace(reason) == "" {
-				t.Errorf("exempt method %s.Service.%s needs a reason", pkg, name)
+				t.Errorf("exempt method %s.%s needs a reason", pkg, name)
 			}
 		}
 	}
@@ -69,8 +75,9 @@ func TestServiceMethodsTakeContextAndPrincipal(t *testing.T) {
 					if !ok || fn.Recv == nil || !fn.Name.IsExported() || len(fn.Recv.List) != 1 || receiverName(fn.Recv.List[0].Type) != "Service" {
 						continue
 					}
-					if _, exempt := authzExemptMethods[pkg][fn.Name.Name]; exempt {
-						seenExempt[fn.Name.Name] = true
+					key := "Service." + fn.Name.Name
+					if _, exempt := authzExemptMethods[pkg][key]; exempt {
+						seenExempt[key] = true
 						continue
 					}
 					checked++
@@ -85,7 +92,7 @@ func TestServiceMethodsTakeContextAndPrincipal(t *testing.T) {
 			}
 			for name := range authzExemptMethods[pkg] {
 				if !seenExempt[name] {
-					t.Errorf("exempt method %s.Service.%s no longer exists; remove it from authzExemptMethods", pkg, name)
+					t.Errorf("exempt method %s.%s no longer exists; remove it from authzExemptMethods", pkg, name)
 				}
 			}
 		})

@@ -101,7 +101,7 @@ func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, i
 	case err == nil:
 	case isPermissionError(err):
 		return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
-	case isUniqueViolation(err):
+	case database.IsUniqueViolation(err):
 		return Role{}, &ValidationError{Fields: map[string]string{"name": duplicateWorkspaceRoleMessage}}
 	default:
 		return Role{}, err
@@ -174,7 +174,7 @@ func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, i
 		return Role{}, revocation.Status{}, ErrNotFound
 	case isPermissionError(err):
 		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
-	case isUniqueViolation(err):
+	case database.IsUniqueViolation(err):
 		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": duplicateWorkspaceRoleMessage}}
 	default:
 		return Role{}, revocation.Status{}, err

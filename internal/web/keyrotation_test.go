@@ -18,21 +18,12 @@ import (
 	"github.com/sqlwarden/internal/settings"
 )
 
-type smtpRotation struct {
-	settings *settings.Service
-	keys     settings.KeyRotator
-}
-
-func (r smtpRotation) RotateSMTPPassword(ctx context.Context) (bool, bool, error) {
-	return r.settings.RotateSMTPPassword(ctx, r.keys)
-}
-
 // useRotationKeyring points the app and its key rotation stages at kr.
 func useRotationKeyring(app *application, kr *encrypt.Keyring) {
 	testState(app).keyring = kr
 	app.services.KeyRotation = keyrotation.New(keyrotation.Deps{
 		Connections: credentials.NewRotator(testDB(app), kr, engine.ConnectionSpecFor),
-		SMTP:        smtpRotation{settings: app.services.Settings, keys: kr},
+		SMTP:        settings.NewSMTPRotation(app.services.Settings, kr),
 		Files:       files.NewContentRotator(testDB(app), testStores(app), kr),
 		Logger:      app.logger,
 	})

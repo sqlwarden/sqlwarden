@@ -58,7 +58,7 @@ func (app *application) createTeam(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.CreateTeam(r.Context(), principal, orgs.CreateTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: input.Slug, Name: input.Name})
+	team, err := app.services.Orgs.CreateTeam(r.Context(), principal, orgs.CreateTeamInput{OrgID: ids.OrgID, Slug: input.Slug, Name: input.Name})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -101,7 +101,7 @@ func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
 
 	ids := contextGetPathIDs(r)
 	team, err := app.services.Orgs.UpdateTeam(r.Context(), principal, orgs.UpdateTeamInput{
-		OrganizationID: contextGetPathIDs(r).OrgID,
+		OrganizationID: ids.OrgID,
 		TeamSlug:       chi.URLParam(r, "team_slug"),
 		Name:           input.Name,
 		Slug:           input.Slug,
@@ -121,7 +121,7 @@ func (app *application) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	team, status, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug")})
+	team, status, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: ids.OrgID, Slug: chi.URLParam(r, "team_slug")})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -187,7 +187,7 @@ func (app *application) addTeamMember(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
-	team, err := app.services.Orgs.AddTeamMember(r.Context(), principal, orgs.AddTeamMemberInput{OrgID: contextGetPathIDs(r).OrgID, Slug: chi.URLParam(r, "team_slug"), AccountID: input.AccountID})
+	team, err := app.services.Orgs.AddTeamMember(r.Context(), principal, orgs.AddTeamMemberInput{OrgID: ids.OrgID, Slug: chi.URLParam(r, "team_slug"), AccountID: input.AccountID})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -209,7 +209,7 @@ func (app *application) removeTeamMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, orgs.RemoveTeamMemberInput{OrgID: contextGetPathIDs(r).OrgID, Slug: slug, AccountID: accountID})
+	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, orgs.RemoveTeamMemberInput{OrgID: ids.OrgID, Slug: slug, AccountID: accountID})
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
