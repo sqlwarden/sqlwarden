@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 )
@@ -146,5 +147,58 @@ func TestRemoveWorkspaceTeamReportsPendingOnRevocationFailure(t *testing.T) {
 	}
 	if f.workspaces.workspaceTeams[[2]int64{10, 5}] {
 		t.Fatal("team was not removed")
+	}
+}
+
+func TestWorkspaceMethodsRequireExactlyTheirPermission(t *testing.T) {
+	ctx := context.Background()
+	calls := workspaceCalls(1, 10, 20)
+	calls["create workspace"] = func(s *Service, p access.Principal) error {
+		in := CreateWorkspaceInput{Name: "x"}
+		in.OrgID = 1
+		_, err := s.CreateWorkspace(ctx, p, in)
+		return err
+	}
+	required := map[string]string{
+		"create workspace":       access.PermWsCreate,
+		"update workspace":       access.PermWsWrite,
+		"delete workspace":       access.PermWsDelete,
+		"list members":           access.PermPolicyRead,
+		"list effective members": access.PermPolicyRead,
+		"list teams":             access.PermPolicyRead,
+		"add member":             access.PermPolicyModify,
+		"remove member":          access.PermPolicyModify,
+		"add team":               access.PermPolicyModify,
+		"remove team":            access.PermPolicyModify,
+	}
+	seed := func(f workspaceFixtureParts) {
+		f.workspaces.teams[5] = database.Team{ID: 5, OrgID: 1}
+		f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
+		f.workspaces.members[[2]int64{10, 7}] = true
+	}
+
+	for label, permission := range required {
+		t.Run(label+"/only expected permission", func(t *testing.T) {
+			f := workspaceFixture()
+			seed(f)
+			f.service.deps.Policy = fakePolicy{permissions: map[string]bool{permission: true}}
+			if err := calls[label](f.service, f.principal); err != nil {
+				t.Fatalf("error = %v, want success with only %s", err, permission)
+			}
+		})
+		t.Run(label+"/every other permission", func(t *testing.T) {
+			f := workspaceFixture()
+			seed(f)
+			others := map[string]bool{}
+			for _, p := range required {
+				if p != permission {
+					others[p] = true
+				}
+			}
+			f.service.deps.Policy = fakePolicy{permissions: others}
+			if err := calls[label](f.service, f.principal); !errors.Is(err, ErrForbidden) {
+				t.Fatalf("error = %v, want ErrForbidden without %s", err, permission)
+			}
+		})
 	}
 }

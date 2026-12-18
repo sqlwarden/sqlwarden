@@ -225,3 +225,102 @@ func TestSetupWithoutFirstRunStoreFails(t *testing.T) {
 		t.Fatal("setup without a first-run store succeeded")
 	}
 }
+
+type callLog struct{ calls []string }
+
+func (l *callLog) add(name string) { l.calls = append(l.calls, name) }
+
+type recordingStore struct {
+	*fakeStore
+	log *callLog
+}
+
+func (s recordingStore) HasAnyInstanceAdmin(ctx context.Context) (bool, error) {
+	s.log.add("check-configured")
+	return s.fakeStore.HasAnyInstanceAdmin(ctx)
+}
+
+func (s recordingStore) GetOrgBySlug(ctx context.Context, slug string) (database.Organization, bool, error) {
+	s.log.add("check-slug")
+	return s.fakeStore.GetOrgBySlug(ctx, slug)
+}
+
+type lockingFirstRun struct {
+	log   *callLog
+	store *fakeStore
+}
+
+// CreateFirstRun mirrors the FirstRunStore contract: the setup lock is taken
+// before the instance is checked for an existing admin.
+func (f lockingFirstRun) CreateFirstRun(_ context.Context, in identity.FirstRun) (identity.FirstRunRecords, error) {
+	f.log.add("lock")
+	f.log.add("recheck-configured")
+	if f.store.adminExists {
+		return identity.FirstRunRecords{}, identity.ErrAlreadyConfigured
+	}
+	f.log.add("write")
+	return identity.FirstRunRecords{
+		Account:     database.Account{ID: 1, Email: in.Email},
+		Org:         database.Organization{ID: 500, Slug: in.OrgSlug},
+		AuthSession: database.AuthSession{ID: "setup-session", AccountID: 1, ExpiresAt: in.SessionExpiresAt},
+	}, nil
+}
+
+func newRecordingSetup(t *testing.T) (*identity.Service, *harness, *callLog) {
+	t.Helper()
+	h := newHarness(t)
+	h.store.adminExists = false
+	h.store.admins = map[int64]bool{}
+	log := &callLog{}
+	svc := identity.New(identity.Deps{
+		Store:    recordingStore{fakeStore: h.store, log: log},
+		Setup:    identity.FormSetup,
+		FirstRun: lockingFirstRun{log: log, store: h.store},
+		Tokens:   fixedTTL(15 * time.Minute),
+		Secret:   secret,
+		Now:      func() time.Time { return h.now },
+	})
+	return svc, h, log
+}
+
+func TestSetupTakesLockBeforeCheckingForExistingInstance(t *testing.T) {
+	svc, _, log := newRecordingSetup(t)
+	if _, err := svc.Setup(context.Background(), formInput, attrs); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"check-configured", "check-slug", "lock", "recheck-configured", "write"}
+	if strings.Join(log.calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("call order = %v, want %v", log.calls, want)
+	}
+}
+
+func TestSetupRacingAdminIsCaughtUnderLockNotByEarlyCheck(t *testing.T) {
+	_, h, log := newRecordingSetup(t)
+	ctx := context.Background()
+	racing := lockingFirstRun{log: log, store: h.store}
+	svc2 := identity.New(identity.Deps{
+		Store:    flippingStore{recordingStore{fakeStore: h.store, log: log}},
+		Setup:    identity.FormSetup,
+		FirstRun: racing,
+		Tokens:   fixedTTL(15 * time.Minute),
+		Secret:   secret,
+		Now:      func() time.Time { return h.now },
+	})
+	if _, err := svc2.Setup(ctx, formInput, attrs); !errors.Is(err, identity.ErrAlreadyConfigured) {
+		t.Fatalf("err = %v", err)
+	}
+	want := []string{"check-configured", "check-slug", "lock", "recheck-configured"}
+	if strings.Join(log.calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("call order = %v, want %v", log.calls, want)
+	}
+}
+
+// flippingStore reports an unconfigured instance on the first check and
+// configures it afterwards, as a concurrent setup winning the race would.
+type flippingStore struct{ recordingStore }
+
+func (s flippingStore) HasAnyInstanceAdmin(ctx context.Context) (bool, error) {
+	configured, err := s.recordingStore.HasAnyInstanceAdmin(ctx)
+	s.fakeStore.adminExists = true
+	return configured, err
+}

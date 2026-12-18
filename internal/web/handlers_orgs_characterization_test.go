@@ -35,6 +35,7 @@ type accessCharacterizationFixture struct {
 	newInviteTok  string
 	inviteeEmail  string
 	foreignInvTok string
+	policy        policyCharacterizationIDs
 }
 
 type accessExpect struct {
@@ -221,10 +222,6 @@ func runAccessCharacterization(t *testing.T, setup func(*testing.T) *accessChara
 	}
 }
 
-func newOrgCharacterizationFixture(t *testing.T) *accessCharacterizationFixture {
-	return newAccessCharacterizationFixture(t)
-}
-
 func memberPath(suffix string) func(*accessCharacterizationFixture) string {
 	return func(f *accessCharacterizationFixture) string {
 		return f.orgPath() + "/members/" + strconv.FormatInt(f.target.ID, 10) + suffix
@@ -318,7 +315,7 @@ func TestOrgRoutesCharacterization(t *testing.T) {
 			allow: expectStatus(http.StatusNoContent),
 		},
 	}
-	runAccessCharacterization(t, newOrgCharacterizationFixture, routes)
+	runAccessCharacterization(t, newAccessCharacterizationFixture, routes)
 }
 
 func TestCreateOrgRouteCharacterization(t *testing.T) {
@@ -335,5 +332,5 @@ func TestCreateOrgRouteCharacterization(t *testing.T) {
 		},
 		allow: expectStatus(http.StatusCreated),
 	}}
-	runAccessCharacterization(t, newOrgCharacterizationFixture, routes)
+	runAccessCharacterization(t, newAccessCharacterizationFixture, routes)
 }

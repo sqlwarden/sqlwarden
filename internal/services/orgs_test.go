@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/assert"
@@ -218,4 +219,80 @@ func sessionRevokeJobs(t *testing.T, deps Deps) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+func TestOrgStoreAcceptOrganizationInvitation(t *testing.T) {
+	deps := newTestDeps(t)
+	store := orgStore{DB: deps.DB, enforcer: deps.Enforcer}
+	ctx := context.Background()
+	owner, err := deps.DB.InsertAccount(ctx, "accept-owner@example.com", "Owner", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := deps.DB.InsertOrg(ctx, "accept-org", "Accept Org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite := func(email string, expiresAt time.Time) database.OrganizationInvitation {
+		t.Helper()
+		inv, err := deps.DB.InsertOrganizationInvitation(ctx, org.ID, email, "hash-"+email, owner.ID, expiresAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inv
+	}
+	future := time.Now().Add(time.Hour)
+
+	t.Run("existing account joins and invitation is consumed", func(t *testing.T) {
+		member, err := deps.DB.InsertAccount(ctx, "accept-existing@example.com", "Existing", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv := invite("accept-existing@example.com", future)
+		account, err := store.AcceptOrganizationInvitation(ctx, inv, member.ID, nil)
+		if err != nil || account.ID != member.ID {
+			t.Fatalf("accept = %+v, %v", account, err)
+		}
+		if ok, _ := deps.DB.IsOrgMember(ctx, org.ID, member.ID); !ok {
+			t.Fatal("account was not added to the organization")
+		}
+		if _, err := store.AcceptOrganizationInvitation(ctx, inv, member.ID, nil); !errors.Is(err, orgs.ErrInvitationUnavailable) {
+			t.Fatalf("second accept err = %v", err)
+		}
+	})
+
+	t.Run("new account is created and joins", func(t *testing.T) {
+		inv := invite("accept-new@example.com", future)
+		account, err := store.AcceptOrganizationInvitation(ctx, inv, 0, &orgs.InvitedAccount{Email: "accept-new@example.com", Name: "New", PasswordHash: "hash"})
+		if err != nil || account.ID == 0 {
+			t.Fatalf("accept = %+v, %v", account, err)
+		}
+		if ok, _ := deps.DB.IsOrgMember(ctx, org.ID, account.ID); !ok {
+			t.Fatal("new account was not added to the organization")
+		}
+	})
+
+	for name, prepare := range map[string]func(*testing.T) database.OrganizationInvitation{
+		"expired": func(*testing.T) database.OrganizationInvitation {
+			return invite("accept-expired@example.com", time.Now().Add(-time.Minute))
+		},
+		"revoked": func(t *testing.T) database.OrganizationInvitation {
+			inv := invite("accept-revoked@example.com", future)
+			if ok, err := deps.DB.RevokeOrganizationInvitation(ctx, org.ID, inv.ID); err != nil || !ok {
+				t.Fatalf("revoke = %v, %v", ok, err)
+			}
+			return inv
+		},
+	} {
+		t.Run(name+" invitation rolls back membership and new account", func(t *testing.T) {
+			inv := prepare(t)
+			_, err := store.AcceptOrganizationInvitation(ctx, inv, 0, &orgs.InvitedAccount{Email: inv.Email, Name: "Late", PasswordHash: "hash"})
+			if !errors.Is(err, orgs.ErrInvitationUnavailable) {
+				t.Fatalf("err = %v, want ErrInvitationUnavailable", err)
+			}
+			if _, found, _ := deps.DB.GetAccountByEmail(ctx, inv.Email); found {
+				t.Fatal("unavailable invitation left a created account behind")
+			}
+		})
+	}
 }

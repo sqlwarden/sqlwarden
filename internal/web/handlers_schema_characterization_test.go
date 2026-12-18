@@ -28,6 +28,7 @@ type schemaCharacterizationCase struct {
 }
 
 func TestSchemaRoutesCharacterization(t *testing.T) {
+	tableScope := navDB("main")
 	tableRef := map[string]any{
 		"scope": []map[string]any{{"kind": "database", "name": "main"}},
 		"kind":  "table",
@@ -77,6 +78,42 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 				{name: "cursor offset past end", body: completionBody(map[string]any{"cursor_offset": 999}), want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
 				{name: "invalid trigger kind", body: completionBody(map[string]any{"trigger_kind": "bogus"}), want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
 				{name: "oversized sql", body: completionBody(map[string]any{"sql": strings.Repeat("a", 1<<20+1), "cursor_offset": 0}), want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
+			},
+		},
+		{
+			name: "schema objects", method: http.MethodPost, suffix: "/schema/objects", usesSession: true,
+			body:    map[string]any{"refs": []any{tableRef}},
+			allow:   expectStatus(http.StatusOK),
+			unknown: accessExpect{http.StatusGone, "http_410"},
+			extra: []schemaCharacterizationCase{
+				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
+			},
+		},
+		{
+			name: "schema object definition", method: http.MethodGet, usesSession: true,
+			suffix:  "/schema/object/definition?scope=" + schemaScopeParam(tableScope) + "&kind=table&name=characterized",
+			allow:   expectStatus(http.StatusOK),
+			unknown: accessExpect{http.StatusGone, "http_410"},
+			extra: []schemaCharacterizationCase{
+				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
+			},
+		},
+		{
+			name: "schema relationships", method: http.MethodGet, usesSession: true,
+			suffix:  "/schema/relationships?scope=" + schemaScopeParam(tableScope),
+			allow:   expectStatus(http.StatusOK),
+			unknown: accessExpect{http.StatusGone, "http_410"},
+			extra: []schemaCharacterizationCase{
+				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
+			},
+		},
+		{
+			name: "schema refresh", method: http.MethodPost, suffix: "/schema/refresh", usesSession: true,
+			body:    map[string]any{"path": []any{}},
+			allow:   expectStatus(http.StatusOK),
+			unknown: accessExpect{http.StatusGone, "http_410"},
+			extra: []schemaCharacterizationCase{
+				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
 			},
 		},
 		{name: "completion index", method: http.MethodGet, suffix: "/schema/completion-index", allow: expectStatus(http.StatusOK), unknown: expectStatus(http.StatusOK)},
