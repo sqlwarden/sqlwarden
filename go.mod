@@ -1,6 +1,6 @@
 module github.com/sqlwarden
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/bytebase/omni v0.0.0-20260924090414-198ce4f34cd4
