@@ -645,7 +645,7 @@ The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. E
 
 ## Personal Spaces
 
-Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs stored under the `personal/` prefix of the file store are not deleted and can be removed by the operator. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.
+Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs of deleted personal-space files are not deleted: they stay under `objects/<workspace_id>/` in the file store, and the operator can remove directories whose workspace id no longer exists. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.
 
 ## Workspace Membership
 

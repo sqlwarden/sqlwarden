@@ -36,9 +36,9 @@ v0.9.5 stored each connection as a DSN string. This release stores structured pa
 
 - On each `serve` start, legacy connections are converted automatically. Every connection string the v0.9.5 connection form could produce converts without change.
 - A connection that cannot be converted is not deleted and does not block startup. It is flagged **needs re-entry**: the connections page shows a badge, and connecting to it returns `409` with error code `connection_needs_reentry`. Edit the connection and enter its details again to clear the flag. Strings that fall into this group include:
-  - DSNs with options the connection form does not model (for example, arbitrary query parameters);
+  - DSNs with options the connection form does not model (for example, arbitrary query parameters). PostgreSQL DSNs convert only `host`, `port`, `dbname`, `user`, `password`, and `sslmode`, so options such as `application_name`, `connect_timeout`, or `sslrootcert` require re-entry;
   - PostgreSQL Unix socket and multi-host DSNs;
-  - SQLite paths containing `?`.
+  - SQLite paths without the `file:` prefix, and SQLite paths containing `?`.
 - The startup log reports how many connections were converted and lists the ids of connections that need re-entry. It never logs connection strings or secrets. If you rotated the encryption key out before upgrading, set the old key in `ENCRYPTION_PREVIOUS_KEYS` so those rows can be decrypted and converted.
 - PostgreSQL TLS modes are `disable`, `prefer`, `require`, `verify-ca`, and `verify-full`. The legacy `allow` mode maps to `prefer`.
 
@@ -48,7 +48,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 
 - Migration 000047 deletes every personal-space workspace with its environments, connections, saved files, query history, favorites, roles, and jobs. Move anything you need into an organization workspace while still on v0.9.5.
 - The `/api/v1/me/workspaces` routes are removed. `GET /api/v1/me` remains.
-- File content blobs stored under the `personal/` prefix of the file storage root are not deleted. After you confirm nothing there is needed, you can remove them.
+- File content blobs of deleted personal-space files are not removed. They are stored under `objects/<workspace_id>/` in the file storage root. Before upgrading, record the personal-space workspace ids with `SELECT id FROM workspaces WHERE owner_type = 'space'`; after the upgrade, a directory under `objects/` whose workspace id no longer exists in `workspaces` is a leftover and can be removed once you confirm nothing there is needed. Workspace ids are never reused.
 
 ## API Changes
 
@@ -59,6 +59,10 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - The `/dsn`, `/tls`, and `/ssh` connection sub-routes are removed.
 - `POST .../secrets/{name}/reveal` returns one stored secret value. Reveal is authorized and audited.
 - An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
+
+### Workspace Files
+
+- The shared, private, recent, and search file list responses return the list under `items` instead of `files`.
 
 ### Other Routes
 
