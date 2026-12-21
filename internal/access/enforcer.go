@@ -659,6 +659,16 @@ func samePermissionSet(a, b []string) bool {
 // revoked first so deleting a role cannot silently revoke access assignments.
 func (e *Enforcer) DeleteRole(ctx context.Context, roleID, orgID int64) error {
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Writing the role row first takes its row lock, so a grant that
+		// holds the role commits before the binding count below and a later
+		// grant sees the role gone.
+		if _, err := tx.NewUpdate().
+			TableExpr("roles").
+			Set("updated_at = ?", time.Now()).
+			Where("id = ? AND org_id = ?", roleID, orgID).
+			Exec(ctx); err != nil {
+			return err
+		}
 		var isBuiltin bool
 		err := tx.NewSelect().
 			TableExpr("roles").

@@ -372,7 +372,17 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return 0, &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
 	}
-	created, err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, in.ResourceType, resourceID, p.Subject.ID)
+	created, err := s.grantRole(ctx, database.RoleGrant{
+		OrgID:        orgID,
+		WorkspaceID:  workspaceID,
+		RoleID:       role.ID,
+		SubjectType:  in.SubjectType,
+		SubjectID:    in.SubjectID,
+		ResourceType: in.ResourceType,
+		ResourceID:   resourceID,
+		GrantedBy:    p.Subject.ID,
+		Privileged:   PrivilegedPermissions(role),
+	})
 	if err != nil {
 		return 0, err
 	}

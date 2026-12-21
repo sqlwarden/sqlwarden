@@ -31,9 +31,12 @@ type Store interface {
 	ListWorkspacePoliciesPage(ctx context.Context, params database.ListWorkspacePoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
 	GetRoleBinding(ctx context.Context, id, orgID int64) (database.RoleBinding, bool, error)
 	GetPolicyBindingItem(ctx context.Context, orgID int64, binding database.RoleBinding) (database.WorkspacePolicyListItem, error)
-	// BindRole binds the role to the subject on the resource. Binding the
+	// GrantRole binds the role to the subject on the resource after checking,
+	// in the same locked transaction, that the subject, resource, and role
+	// still qualify (see database.DB.GrantRoleChecked). It reports
+	// database.ErrGrantTargetNotFound and access.ErrRoleChanged. Binding the
 	// same role, subject, and resource again succeeds without a second row.
-	BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (created bool, err error)
+	GrantRole(ctx context.Context, g database.RoleGrant) (created bool, err error)
 	UnbindRole(ctx context.Context, bindingID, orgID int64) error
 	ListRoleBindingsForRole(ctx context.Context, orgID, roleID int64) ([]database.RoleBinding, error)
 
