@@ -110,6 +110,8 @@ func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Environment has connections.", nil)
 	case errors.Is(err, catalog.ErrActiveSessions):
 		app.errorMessage(w, r, http.StatusConflict, "Connection has active sessions. Retry with force=true to apply this change and drop them.", nil)
+	case errors.Is(err, catalog.ErrConnectionChanged):
+		app.errorMessage(w, r, http.StatusConflict, "The connection was changed by someone else. Reload it and try again.", nil)
 	case errors.As(err, &reveal):
 		app.revealError(w, r, reveal)
 	case isTargetPolicyDenial(err):

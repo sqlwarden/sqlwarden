@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ type fakeStore struct {
 	structuredErr error
 	updateErr     error
 	effective     map[[3]int64]bool
+	// creds is the credential state the fake transactions restore on failure.
+	creds *fakeCredentials
+	// beforeLock runs before UpdateConnectionLocked takes the row lock, to
+	// simulate a concurrent writer.
+	beforeLock    func(*fakeStore)
+	lockedUpdates int
 }
 
 func (s *fakeStore) GetOrg(_ context.Context, id int64) (database.Organization, bool, error) {
@@ -59,15 +66,81 @@ func (s *fakeStore) GetConnection(_ context.Context, id int64) (database.Connect
 	value, ok := s.connections[id]
 	return value, ok, nil
 }
-func (s *fakeStore) InsertConnectionWithScope(_ context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error) {
-	s.nextID++
-	environmentID := int64(20)
-	if envID != nil {
-		environmentID = *envID
+func (s *fakeStore) CreateConnection(ctx context.Context, in database.NewConnection, fn func(context.Context, database.ConnectionTx, database.Connection) error) (database.Connection, error) {
+	var created database.Connection
+	err := s.inTx(func() error {
+		s.nextID++
+		environmentID := int64(20)
+		if in.EnvironmentID != nil {
+			environmentID = *in.EnvironmentID
+		}
+		conn := database.Connection{ID: s.nextID, WorkspaceID: in.WorkspaceID, EnvironmentID: environmentID, Name: in.Name, Driver: in.Driver, AccessMode: in.AccessMode, SchemaSnapshotPolicy: database.SchemaSnapshotPolicyInherit, DefaultScope: in.DefaultScope, ShowSystemSchemas: in.ShowSystemSchemas, ShowAllDatabases: in.ShowAllDatabases, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		s.connections[conn.ID] = conn
+		if err := s.UpdateConnectionStructured(ctx, conn.ID, in.Params, in.TLSConfig, in.SSHConfig); err != nil {
+			return err
+		}
+		created = s.connections[conn.ID]
+		if fn == nil {
+			return nil
+		}
+		return fn(ctx, s, created)
+	})
+	if err != nil {
+		return database.Connection{}, err
 	}
-	conn := database.Connection{ID: s.nextID, WorkspaceID: workspaceID, EnvironmentID: environmentID, Name: name, Driver: driver, AccessMode: accessMode, SchemaSnapshotPolicy: database.SchemaSnapshotPolicyInherit, DefaultScope: defaultScope, ShowSystemSchemas: showSystemSchemas, ShowAllDatabases: showAllDatabases, CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	s.connections[conn.ID] = conn
-	return conn, nil
+	return created, nil
+}
+func (s *fakeStore) UpdateConnectionLocked(ctx context.Context, id int64, fn func(context.Context, database.ConnectionTx, database.Connection, bool) error) error {
+	if s.beforeLock != nil {
+		s.beforeLock(s)
+	}
+	s.lockedUpdates++
+	return s.inTx(func() error {
+		conn, found := s.connections[id]
+		return fn(ctx, s, conn, found)
+	})
+}
+
+// inTx runs fn and restores the connections and linked credentials when it
+// fails, standing in for a metadata transaction.
+func (s *fakeStore) inTx(fn func() error) error {
+	connections := maps.Clone(s.connections)
+	nextID := s.nextID
+	var states map[credentials.SecretName]credentials.SecretState
+	var values map[credentials.SecretName]string
+	if s.creds != nil {
+		states, values = maps.Clone(s.creds.states), maps.Clone(s.creds.values)
+	}
+	if err := fn(); err != nil {
+		s.connections, s.nextID = connections, nextID
+		if s.creds != nil {
+			s.creds.states, s.creds.values = states, values
+		}
+		return err
+	}
+	return nil
+}
+func (s *fakeStore) ListConnectionSecretValues(context.Context, int64) (map[string]string, map[string]string, error) {
+	sources, ciphertexts := map[string]string{}, map[string]string{}
+	if s.creds == nil {
+		return sources, ciphertexts, nil
+	}
+	for name, state := range s.creds.states {
+		if state.Set {
+			sources[string(name)] = string(state.Source)
+			ciphertexts[string(name)] = s.creds.values[name]
+		}
+	}
+	return sources, ciphertexts, nil
+}
+func (s *fakeStore) LoadConnectionCredentials(context.Context, int64, int64, int64) (string, string, json.RawMessage, json.RawMessage, json.RawMessage, bool, bool, error) {
+	return "", "", nil, nil, nil, false, false, errors.New("fakeStore: credentials are written through fakeCredentials")
+}
+func (s *fakeStore) UpsertConnectionSecretValue(context.Context, int64, string, string, string, string) error {
+	return errors.New("fakeStore: credentials are written through fakeCredentials")
+}
+func (s *fakeStore) DeleteConnectionSecret(context.Context, int64, string) error {
+	return errors.New("fakeStore: credentials are written through fakeCredentials")
 }
 func (s *fakeStore) UpdateConnectionWithScopeAndPolicy(_ context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error {
 	if s.updateErr != nil {
@@ -153,6 +226,11 @@ func (f *fakeCredentials) Set(_ context.Context, _ credentials.ConnectionRef, na
 	f.values[name] = value
 	return nil
 }
+
+// WithStore returns f itself; the fake store's transactions restore f's state
+// when they fail.
+func (f *fakeCredentials) WithStore(credentials.Store) credentials.Writer { return f }
+
 func (f *fakeCredentials) Clear(_ context.Context, _ credentials.ConnectionRef, name credentials.SecretName) error {
 	f.clearCalls[name]++
 	delete(f.states, name)
@@ -273,6 +351,7 @@ func catalogFixture() (*Service, *fakeStore, *fakeCredentials, access.Principal)
 		nextID: 30,
 	}
 	provider := newFakeCredentials()
+	store.creds = provider
 	service := New(Deps{
 		Store:       store,
 		Requirer:    testRequirer(store, access.PermConnRead, access.PermConnUpdate, access.PermConnCreate, access.PermConnDelete, access.PermConnRevealSecret),
@@ -792,6 +871,112 @@ func TestUpdateRestoresStateWhenLaterStepFails(t *testing.T) {
 				t.Fatalf("secrets not restored: %v %v", provider.values, provider.states)
 			}
 		})
+	}
+}
+
+func TestCreateSecretFailureStoresNothing(t *testing.T) {
+	service, store, provider, principal := catalogFixture()
+	service.deps.Ancestry = &fakeAncestry{}
+	password, sshPassword := "pw", "ssh"
+	provider.setErr = map[credentials.SecretName]error{credentials.SecretSSHPassword: errors.New("boom")}
+	_, err := service.Create(context.Background(), principal, CreateInput{OrgID: 1, WorkspaceID: 10, Name: "n", Driver: "fake", Params: engine.Params{"host": "db"}, Secrets: map[credentials.SecretName]*string{
+		credentials.SecretPassword: &password, credentials.SecretSSHPassword: &sshPassword,
+	}})
+	if err == nil {
+		t.Fatal("Create succeeded")
+	}
+	if len(store.connections) != 1 || store.nextID != 30 {
+		t.Fatalf("connection rows = %d, next id = %d, want only the fixture row", len(store.connections), store.nextID)
+	}
+	if len(provider.states) != 0 || len(provider.values) != 0 {
+		t.Fatalf("secrets stored after failed create: %v", provider.states)
+	}
+}
+
+func TestUpdateReplansWhenConnectionChangesBeforeLock(t *testing.T) {
+	service, store, _, principal := catalogFixture()
+	store.beforeLock = func(s *fakeStore) {
+		s.beforeLock = nil
+		conn := s.connections[30]
+		conn.AccessMode = "restricted"
+		s.connections[30] = conn
+	}
+	name := "renamed"
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name})); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	conn := store.connections[30]
+	if conn.Name != "renamed" || conn.AccessMode != "restricted" {
+		t.Fatalf("name=%q access_mode=%q, want the rename applied on top of the concurrent restriction", conn.Name, conn.AccessMode)
+	}
+	if store.lockedUpdates != 2 {
+		t.Fatalf("locked updates = %d, want 2", store.lockedUpdates)
+	}
+}
+
+func TestUpdateReplansWhenSecretsChangeBeforeLock(t *testing.T) {
+	service, store, provider, principal := catalogFixture()
+	store.beforeLock = func(s *fakeStore) {
+		s.beforeLock = nil
+		provider.states[credentials.SecretSSHPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
+		provider.values[credentials.SecretSSHPassword] = "concurrent"
+	}
+	password := "new-password"
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &password}})); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if store.lockedUpdates != 2 {
+		t.Fatalf("locked updates = %d, want 2", store.lockedUpdates)
+	}
+	if provider.values[credentials.SecretPassword] != "new-password" || provider.values[credentials.SecretSSHPassword] != "concurrent" {
+		t.Fatalf("secrets = %v, want both the update and the concurrent secret", provider.values)
+	}
+}
+
+func TestUpdateGivesUpWhenConnectionKeepsChanging(t *testing.T) {
+	service, store, provider, principal := catalogFixture()
+	revoker := &fakeRevoker{active: 1}
+	service.deps.Revoker = revoker
+	store.beforeLock = func(s *fakeStore) {
+		conn := s.connections[30]
+		conn.Name += "!"
+		s.connections[30] = conn
+	}
+	password := "new-password"
+	input := UpdateInput{Params: engine.Params{"host": "new"}, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &password}}
+	_, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, input))
+	if !errors.Is(err, ErrConnectionChanged) {
+		t.Fatalf("Update error = %v, want ErrConnectionChanged", err)
+	}
+	conn := store.connections[30]
+	if string(conn.Params) != `{"host":"old"}` || provider.states[credentials.SecretPassword].Set || revoker.revoked != 0 {
+		t.Fatalf("abandoned update left effects: params=%s secrets=%v revoked=%d", conn.Params, provider.states, revoker.revoked)
+	}
+	if store.lockedUpdates != updateAttempts {
+		t.Fatalf("locked updates = %d, want %d", store.lockedUpdates, updateAttempts)
+	}
+}
+
+type plainWriter struct{ credentials.Writer }
+
+func TestSecretWritesRefuseNonTransactionalWriter(t *testing.T) {
+	service, store, provider, principal := catalogFixture()
+	service.deps.Ancestry = &fakeAncestry{}
+	service.deps.Writer = plainWriter{Writer: provider}
+	password := "pw"
+	secrets := map[credentials.SecretName]*string{credentials.SecretPassword: &password}
+	if _, err := service.Create(context.Background(), principal, CreateInput{OrgID: 1, WorkspaceID: 10, Name: "n", Driver: "fake", Params: engine.Params{"host": "db"}, Secrets: secrets}); err == nil {
+		t.Fatal("Create succeeded with a writer that cannot join the transaction")
+	}
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: secrets})); err == nil {
+		t.Fatal("Update succeeded with a writer that cannot join the transaction")
+	}
+	if len(store.connections) != 1 || len(provider.setCalls) != 0 {
+		t.Fatalf("rows=%d set calls=%v, want no writes", len(store.connections), provider.setCalls)
+	}
+	name := "renamed"
+	if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Name: &name})); err != nil {
+		t.Fatalf("Update without secrets: %v", err)
 	}
 }
 

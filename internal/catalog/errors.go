@@ -12,6 +12,9 @@ var (
 	ErrNotFound       = access.ErrNotFound
 	ErrValidation     = errors.New("catalog: validation failed")
 	ErrActiveSessions = errors.New("catalog: connection has active sessions")
+	// ErrConnectionChanged reports a connection update that kept racing
+	// concurrent changes to the same connection and was not applied.
+	ErrConnectionChanged = errors.New("catalog: connection changed concurrently")
 	// ErrEnvironmentHasConnections refuses deleting an environment that still
 	// holds connections.
 	ErrEnvironmentHasConnections = database.ErrEnvironmentHasConnections
