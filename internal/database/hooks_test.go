@@ -17,7 +17,7 @@ import (
 )
 
 func TestSlowQueryDetectorHook(t *testing.T) {
-	t.Run("Logs slow queries with the full executed query", func(t *testing.T) {
+	t.Run("Logs metadata without SQL or bound values", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
@@ -37,7 +37,10 @@ func TestSlowQueryDetectorHook(t *testing.T) {
 
 		output := buf.String()
 		assert.True(t, strings.Contains(output, "slow query detected"))
-		assert.True(t, strings.Contains(output, "SELECT * FROM users WHERE id = 'sensitive-id'"))
+		assert.True(t, strings.Contains(output, "operation=SELECT"))
+		assert.True(t, strings.Contains(output, "duration="))
+		assert.False(t, strings.Contains(output, "sensitive-id"))
+		assert.False(t, strings.Contains(output, "FROM users"))
 	})
 
 	t.Run("Includes request ID without requiring query tracing", func(t *testing.T) {
@@ -59,11 +62,11 @@ func TestSlowQueryDetectorHook(t *testing.T) {
 
 		output := buf.String()
 		assert.True(t, strings.Contains(output, "slow query detected"))
-		assert.True(t, strings.Contains(output, "SELECT * FROM users WHERE id = 1"))
+		assert.False(t, strings.Contains(output, "FROM users"))
 		assert.True(t, strings.Contains(output, "req-slow-1"))
 	})
 
-	t.Run("Falls back to the template when the executed query is unavailable", func(t *testing.T) {
+	t.Run("Omits the query template when the executed query is unavailable", func(t *testing.T) {
 		var buf bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 		hook := &slowQueryDetectorHook{threshold: 50, logger: logger}
@@ -74,7 +77,8 @@ func TestSlowQueryDetectorHook(t *testing.T) {
 		})
 
 		output := buf.String()
-		assert.True(t, strings.Contains(output, "SELECT * FROM secrets WHERE value = ?"))
+		assert.True(t, strings.Contains(output, "slow query detected"))
+		assert.False(t, strings.Contains(output, "FROM secrets"))
 	})
 
 	t.Run("Does not log fast queries below threshold", func(t *testing.T) {
@@ -287,28 +291,64 @@ func TestHooksIntegration(t *testing.T) {
 		// Debug hook should not log anything
 		assert.False(t, strings.Contains(output, "executed query"))
 	})
+}
 
-	t.Run("SQLite detects slow queries", func(t *testing.T) {
-		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+func TestSQLiteQueryHooks(t *testing.T) {
+	type item struct {
+		bun.BaseModel `bun:"table:hook_items"`
+		Name          string
+	}
 
-		dsn := fmt.Sprintf("test_hooks_%d.db", time.Now().UnixNano())
-		defer os.Remove(dsn)
+	db := newTestDB(t, "sqlite")
+	ctx := t.Context()
+	if _, err := db.NewCreateTable().Model((*item)(nil)).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
 
-		db, err := New("sqlite", dsn, logger)
-		assert.Nil(t, err)
-		assert.NotNil(t, db)
-		defer db.Close()
-
-		// Run a query that will be slow due to sleep
-		// Note: This may not actually trigger the slow query detector in all cases
-		// since the threshold is 100ms and sqlite3_sleep might not be available
-		_, err = db.ExecContext(context.Background(), "CREATE TABLE test (id INTEGER)")
-		assert.Nil(t, err)
-
-		// The slow query hook is tested with the unit tests above
-		// This integration test just ensures the hook is registered
+	var warnings, debug bytes.Buffer
+	var enabled atomic.Bool
+	enabled.Store(true)
+	db.AddQueryHook(&slowQueryDetectorHook{
+		threshold: -1,
+		logger:    slog.New(slog.NewTextHandler(&warnings, nil)),
 	})
+	db.AddQueryHook(&debugQueryLoggerHook{
+		enabled: &enabled,
+		logger:  slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+
+	const secret = "secret-sentinel-value"
+	var items []item
+	if err := db.NewSelect().Model(&items).Where("name = ?", secret).Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	log := warnings.String()
+	for _, field := range []string{"level=WARN", "operation=SELECT", "duration=", "table=hook_items"} {
+		if !strings.Contains(log, field) {
+			t.Errorf("missing %q in %s", field, log)
+		}
+	}
+	if strings.Contains(log, secret) || strings.Contains(log, "query=") {
+		t.Errorf("slow query warning exposed SQL: %s", log)
+	}
+	if !strings.Contains(debug.String(), "SELECT ") || !strings.Contains(debug.String(), secret) {
+		t.Errorf("debug trace missing rendered SQL: %s", debug.String())
+	}
+}
+
+func TestSlowQueryHookRawSQL(t *testing.T) {
+	var buf bytes.Buffer
+	hook := slowQueryDetectorHook{threshold: -1, logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	hook.AfterQuery(t.Context(), &bun.QueryEvent{
+		StartTime: time.Now(),
+		Query:     "SELECT\n'secret'",
+		Err:       fmt.Errorf("invalid value: secret"),
+	})
+	log := buf.String()
+	if !strings.Contains(log, "operation=UNKNOWN") || strings.Contains(log, "secret") || strings.Contains(log, "table=") {
+		t.Errorf("unexpected slow query warning: %s", log)
+	}
 }
 
 func TestDebugQueryTracingLogsFullExecutedQuery(t *testing.T) {
