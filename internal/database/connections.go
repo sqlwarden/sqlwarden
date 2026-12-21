@@ -171,7 +171,11 @@ func (db *DB) UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, 
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Connection)(nil)).
+	return updateConnectionSettings(ctx, db.DB, id, name, accessMode, snapshotPolicy, defaultScope, showSystemSchemas, showAllDatabases)
+}
+
+func updateConnectionSettings(ctx context.Context, idb bun.IDB, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error {
+	_, err := idb.NewUpdate().Model((*Connection)(nil)).
 		Set("name = ?", name).
 		Set("access_mode = ?", accessMode).
 		Set("schema_snapshot_policy = ?", snapshotPolicy).
@@ -262,7 +266,11 @@ func (db *DB) UpdateConnectionStructured(ctx context.Context, id int64, params, 
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Connection)(nil)).
+	return updateConnectionStructured(ctx, db.DB, id, params, tlsConfig, sshConfig)
+}
+
+func updateConnectionStructured(ctx context.Context, idb bun.IDB, id int64, params, tlsConfig, sshConfig json.RawMessage) error {
+	_, err := idb.NewUpdate().Model((*Connection)(nil)).
 		Set("params = ?", rawJSONValue(params)).
 		Set("tls_config = ?", rawJSONValue(tlsConfig)).
 		Set("ssh_config = ?", rawJSONValue(sshConfig)).
@@ -285,7 +293,11 @@ func (db *DB) ClearLegacyConnectionColumns(ctx context.Context, id int64) error 
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Connection)(nil)).
+	return clearLegacyConnectionColumns(ctx, db.DB, id)
+}
+
+func clearLegacyConnectionColumns(ctx context.Context, idb bun.IDB, id int64) error {
+	_, err := idb.NewUpdate().Model((*Connection)(nil)).
 		Set("dsn_encrypted = NULL").
 		Set("tls_config_encrypted = NULL").
 		Set("ssh_config_encrypted = NULL").

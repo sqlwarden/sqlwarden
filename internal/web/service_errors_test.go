@@ -179,3 +179,14 @@ func TestForbiddenServiceErrorLogsAccessDenied(t *testing.T) {
 		t.Fatalf("no access denied warning in %s", logs.String())
 	}
 }
+
+func TestCatalogConnectionChangedIsConflict(t *testing.T) {
+	t.Parallel()
+	app := newTestApplication(t)
+	status, _ := recordError(t, func(w http.ResponseWriter, r *http.Request) {
+		app.catalogError(w, r, fmt.Errorf("update: %w", catalog.ErrConnectionChanged))
+	})
+	if status != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", status)
+	}
+}

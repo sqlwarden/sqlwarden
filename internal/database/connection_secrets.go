@@ -32,8 +32,17 @@ func (db *DB) LoadConnectionCredentials(ctx context.Context, orgID, workspaceID,
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return loadConnectionCredentials(ctx, db.DB, orgID, workspaceID, connectionID)
+}
+
+func loadConnectionCredentials(ctx context.Context, idb bun.IDB, orgID, workspaceID, connectionID int64) (
+	driver, defaultScope string,
+	params, tlsConfig, sshConfig json.RawMessage,
+	needsReentry, found bool,
+	err error,
+) {
 	var conn Connection
-	err = db.NewSelect().Model(&conn).
+	err = idb.NewSelect().Model(&conn).
 		Join("JOIN workspaces AS w ON w.id = connection.workspace_id").
 		Where("connection.id = ?", connectionID).
 		Where("connection.workspace_id = ?", workspaceID).
@@ -52,8 +61,12 @@ func (db *DB) ListConnectionSecrets(ctx context.Context, connID int64) ([]Connec
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return listConnectionSecrets(ctx, db.DB, connID)
+}
+
+func listConnectionSecrets(ctx context.Context, idb bun.IDB, connID int64) ([]ConnectionSecret, error) {
 	var secrets []ConnectionSecret
-	err := db.NewSelect().Model(&secrets).
+	err := idb.NewSelect().Model(&secrets).
 		Where("connection_id = ?", connID).
 		OrderExpr("name ASC").
 		Scan(ctx)
@@ -70,21 +83,30 @@ func (db *DB) ListConnectionSecretValues(ctx context.Context, connID int64) (
 	if err != nil {
 		return nil, nil, err
 	}
+	sources, ciphertexts = secretValueMaps(secrets)
+	return sources, ciphertexts, nil
+}
+
+func secretValueMaps(secrets []ConnectionSecret) (sources, ciphertexts map[string]string) {
 	sources = make(map[string]string, len(secrets))
 	ciphertexts = make(map[string]string, len(secrets))
 	for _, secret := range secrets {
 		sources[secret.Name] = secret.Source
 		ciphertexts[secret.Name] = secret.ValueEncrypted
 	}
-	return sources, ciphertexts, nil
+	return sources, ciphertexts
 }
 
 func (db *DB) UpsertConnectionSecret(ctx context.Context, secret ConnectionSecret) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return upsertConnectionSecret(ctx, db.DB, secret)
+}
+
+func upsertConnectionSecret(ctx context.Context, idb bun.IDB, secret ConnectionSecret) error {
 	secret.UpdatedAt = time.Now()
-	_, err := db.NewInsert().Model(&secret).
+	_, err := idb.NewInsert().Model(&secret).
 		On("CONFLICT (connection_id, name) DO UPDATE").
 		Set("source = EXCLUDED.source").
 		Set("value_encrypted = EXCLUDED.value_encrypted").
@@ -110,7 +132,11 @@ func (db *DB) DeleteConnectionSecret(ctx context.Context, connID int64, name str
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewDelete().Model((*ConnectionSecret)(nil)).
+	return deleteConnectionSecret(ctx, db.DB, connID, name)
+}
+
+func deleteConnectionSecret(ctx context.Context, idb bun.IDB, connID int64, name string) error {
+	_, err := idb.NewDelete().Model((*ConnectionSecret)(nil)).
 		Where("connection_id = ?", connID).
 		Where("name = ?", name).
 		Exec(ctx)

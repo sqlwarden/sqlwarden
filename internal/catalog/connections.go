@@ -1,11 +1,13 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -298,10 +300,13 @@ type Store interface {
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
-	InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (database.Connection, error)
-	UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error
-	UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error
-	ClearLegacyConnectionColumns(ctx context.Context, id int64) error
+	ListConnectionSecretValues(ctx context.Context, connectionID int64) (sources, ciphertexts map[string]string, err error)
+	// CreateConnection inserts the connection and runs fn in the same
+	// transaction; nothing is stored when fn fails.
+	CreateConnection(ctx context.Context, in database.NewConnection, fn func(ctx context.Context, tx database.ConnectionTx, conn database.Connection) error) (database.Connection, error)
+	// UpdateConnectionLocked runs fn in one transaction holding the
+	// connection's row lock, with the row read under that lock.
+	UpdateConnectionLocked(ctx context.Context, id int64, fn func(ctx context.Context, tx database.ConnectionTx, current database.Connection, found bool) error) error
 	DeleteConnection(ctx context.Context, id int64) error
 	DeleteSchemaCache(ctx context.Context, connectionID int64) error
 }
@@ -440,35 +445,29 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	if err != nil {
 		return ConnectionView{}, errors.New("catalog: encode connection parameters")
 	}
-	conn, err := s.deps.Store.InsertConnectionWithScope(ctx, ws.ID, in.EnvironmentID, in.Name, in.Driver, in.AccessMode, in.DefaultScope, showSystemSchemas, showAllDatabases)
+	writer, err := s.transactionalWriter(in.Secrets)
+	if err != nil {
+		return ConnectionView{}, err
+	}
+	conn, err := s.deps.Store.CreateConnection(ctx, database.NewConnection{
+		WorkspaceID: ws.ID, EnvironmentID: in.EnvironmentID, Name: in.Name, Driver: in.Driver, AccessMode: in.AccessMode,
+		DefaultScope: in.DefaultScope, ShowSystemSchemas: showSystemSchemas, ShowAllDatabases: showAllDatabases,
+		Params: paramsRaw, TLSConfig: tlsRaw, SSHConfig: sshRaw,
+	}, func(ctx context.Context, tx database.ConnectionTx, conn database.Connection) error {
+		ref := ConnRef{OrgID: in.OrgID, WorkspaceID: in.WorkspaceID, EnvironmentID: in.EnvironmentID, ConnectionID: conn.ID}
+		return writeSecrets(ctx, writer, tx, credentialsRef(ref), in.Secrets)
+	})
 	if err != nil {
 		return ConnectionView{}, err
 	}
 	ref := ConnRef{OrgID: in.OrgID, WorkspaceID: in.WorkspaceID, EnvironmentID: in.EnvironmentID, ConnectionID: conn.ID}
-	// The row, its structured columns and its secrets are written by separate
-	// stores, so any failure after the insert removes the row (secrets cascade).
-	abandon := func(cause error) (ConnectionView, error) {
-		cleanupCtx := context.WithoutCancel(ctx)
-		if err := s.deps.Store.DeleteConnection(cleanupCtx, conn.ID); err != nil {
-			s.deps.Logger.Error("connection create cleanup failed", "connection_id", conn.ID)
-		} else if s.deps.Ancestry != nil {
-			s.deps.Ancestry.InvalidateAncestry("connection", conn.ID)
-		}
-		return ConnectionView{}, cause
-	}
-	if err := s.deps.Store.UpdateConnectionStructured(ctx, conn.ID, paramsRaw, tlsRaw, sshRaw); err != nil {
-		return abandon(err)
-	}
-	if err := s.applySecrets(ctx, credentialsRef(ref), in.Secrets); err != nil {
-		return abandon(err)
-	}
-	conn.Params, conn.TLSConfig, conn.SSHConfig = paramsRaw, tlsRaw, sshRaw
-	view, err := s.connectionView(ctx, p, ref, ws, conn)
-	if err != nil {
-		return abandon(err)
-	}
 	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionCreated, conn, nil)
 	s.deps.Logger.Info("connection created", "connection_id", conn.ID, "workspace_id", conn.WorkspaceID, "driver", conn.Driver, "access_mode", conn.AccessMode)
+	view, err := s.connectionView(ctx, p, ref, ws, conn)
+	if err != nil {
+		s.deps.Logger.WarnContext(ctx, "created connection could not be read back", "connection_id", conn.ID, "error", err)
+		return ConnectionView{}, err
+	}
 	return view, nil
 }
 
@@ -480,9 +479,24 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (Con
 	return s.connectionView(ctx, p, ref, ws, conn)
 }
 
+// updateAttempts bounds how often Update replans after the connection changed
+// between planning and taking its row lock.
+const updateAttempts = 3
+
+// errConnectionMoved reports, inside the update transaction, that the row or
+// secrets read under the lock differ from the state the update was planned on.
+var errConnectionMoved = errors.New("catalog: connection changed while the update was planned")
+
 // Update changes the connection's settings. A change that moves the target or
 // its scope while sessions are live requires in.Force, and then closes them;
 // the returned status reports that revocation.
+//
+// The update is planned from a snapshot of the row and its secrets, because
+// planning consults authorization, the credential provider and the session
+// runtime, which cannot run inside the metadata transaction. The writes then
+// run in one transaction under the connection row lock, and only when the row
+// and secrets read under that lock still equal the snapshot; otherwise the
+// update is planned again from the newer state.
 func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (revocation.Status, error) {
 	ref := in.Ref
 
@@ -507,7 +521,96 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	if in.Name == nil && in.Params == nil && in.TLSConfig == nil && in.SSHConfig == nil && in.Secrets == nil && in.AccessMode == nil && in.SchemaSnapshotPolicy == nil && in.DefaultScope == nil && in.ShowSystemSchemas == nil && in.ShowAllDatabases == nil {
 		return none, validationError("request", "At least one setting is required.")
 	}
+	writer, err := s.transactionalWriter(in.Secrets)
+	if err != nil {
+		return none, err
+	}
 
+	var plan connectionUpdate
+	for attempt := 1; ; attempt++ {
+		sources, ciphertexts, err := s.deps.Store.ListConnectionSecretValues(ctx, conn.ID)
+		if err != nil {
+			return none, err
+		}
+		plan, err = s.planUpdate(ctx, p, ref, ws, conn, in)
+		if err != nil {
+			return none, err
+		}
+		err = s.deps.Store.UpdateConnectionLocked(ctx, conn.ID, func(ctx context.Context, tx database.ConnectionTx, current database.Connection, found bool) error {
+			if !found || current.WorkspaceID != ws.ID {
+				return ErrNotFound
+			}
+			currentSources, currentCiphertexts, err := tx.ListConnectionSecretValues(ctx, conn.ID)
+			if err != nil {
+				return err
+			}
+			if !sameConnectionState(conn, current) || !maps.Equal(sources, currentSources) || !maps.Equal(ciphertexts, currentCiphertexts) {
+				return errConnectionMoved
+			}
+			return s.applyUpdate(ctx, tx, writer, ref, conn, plan, in)
+		})
+		if !errors.Is(err, errConnectionMoved) {
+			if err != nil {
+				return none, err
+			}
+			break
+		}
+		if attempt == updateAttempts {
+			s.deps.Logger.WarnContext(ctx, "connection update gave up after concurrent changes", "connection_id", conn.ID, "attempts", attempt)
+			return none, ErrConnectionChanged
+		}
+		s.deps.Logger.InfoContext(ctx, "connection changed during update; replanning", "connection_id", conn.ID, "attempt", attempt)
+		reloaded, found, err := s.deps.Store.GetConnection(ctx, conn.ID)
+		if err != nil {
+			return none, err
+		}
+		if !found || reloaded.WorkspaceID != ws.ID {
+			return none, ErrNotFound
+		}
+		conn = reloaded
+	}
+
+	if conn.HasLegacyColumns() && in.Params != nil {
+		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
+	}
+	var status revocation.Status
+	if plan.dropSessions || plan.restricted {
+		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
+	}
+	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
+	if plan.targetChanged || plan.snapshotsDisabled {
+		if err := s.purgeSchema(ctx, conn.ID); err != nil {
+			return status, err
+		}
+	}
+	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", plan.targetChanged, "scope_changed", plan.scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
+	return status, nil
+}
+
+// connectionUpdate is the outcome of planning an update against one state of
+// the connection.
+type connectionUpdate struct {
+	name              string
+	accessMode        string
+	snapshotPolicy    string
+	defaultScope      metadata.ScopePath
+	showSystemSchemas bool
+	showAllDatabases  bool
+	params            json.RawMessage
+	tlsConfig         json.RawMessage
+	sshConfig         json.RawMessage
+
+	targetChanged     bool
+	scopeChanged      bool
+	dropSessions      bool
+	restricted        bool
+	snapshotsDisabled bool
+}
+
+// planUpdate validates in against conn and decides what the update writes and
+// which sessions it invalidates. It writes nothing.
+func (s *Service) planUpdate(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection, in UpdateInput) (connectionUpdate, error) {
+	var none connectionUpdate
 	currentParams, currentTLS, currentSSH, err := decodeConfigs(conn)
 	if err != nil {
 		return none, err
@@ -579,17 +682,16 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		}
 	}
 
+	plan := connectionUpdate{name: conn.Name, accessMode: conn.AccessMode, snapshotPolicy: conn.SchemaSnapshotPolicy, defaultScope: conn.DefaultScope}
 	passwordChanged := secretChanged(in.Secrets, credentials.SecretPassword)
-	nextDefaultScope := conn.DefaultScope
 	if in.DefaultScope != nil {
-		nextDefaultScope = *in.DefaultScope
+		plan.defaultScope = *in.DefaultScope
 	}
-	scopeChanged := nextDefaultScope != conn.DefaultScope
+	plan.scopeChanged = plan.defaultScope != conn.DefaultScope
 	// A rotated TLS or SSH secret changes how sessions reach the target even
 	// when the stored configuration is identical, so it is gated like a move.
-	connectionTargetChanged := paramsChanged || tlsConfigChanged || sshConfigChanged || passwordChanged || tlsSecretChanged || sshSecretChanged
-	dropSessions := false
-	if connectionTargetChanged || scopeChanged {
+	plan.targetChanged = paramsChanged || tlsConfigChanged || sshConfigChanged || passwordChanged || tlsSecretChanged || sshSecretChanged
+	if plan.targetChanged || plan.scopeChanged {
 		if s.deps.Revoker != nil {
 			active, err := s.deps.Revoker.CountForConnection(ctx, strconv.FormatInt(conn.ID, 10))
 			if err != nil {
@@ -598,96 +700,78 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 			if active > 0 && !in.Force {
 				return none, ErrActiveSessions
 			}
-			dropSessions = active > 0 && in.Force
+			plan.dropSessions = active > 0 && in.Force
 		}
 	}
 
-	nextName := conn.Name
 	if in.Name != nil {
-		nextName = *in.Name
+		plan.name = *in.Name
 	}
-	nextAccessMode := conn.AccessMode
 	if in.AccessMode != nil {
-		nextAccessMode = *in.AccessMode
+		plan.accessMode = *in.AccessMode
 	}
-	nextSnapshotPolicy := conn.SchemaSnapshotPolicy
-	if nextSnapshotPolicy == "" {
-		nextSnapshotPolicy = database.SchemaSnapshotPolicyInherit
+	if plan.snapshotPolicy == "" {
+		plan.snapshotPolicy = database.SchemaSnapshotPolicyInherit
 	}
 	if in.SchemaSnapshotPolicy != nil {
-		nextSnapshotPolicy = *in.SchemaSnapshotPolicy
+		plan.snapshotPolicy = *in.SchemaSnapshotPolicy
 	}
-	nextShowSystemSchemas := conn.ShowSystemSchemas
+	plan.showSystemSchemas = conn.ShowSystemSchemas
 	if in.ShowSystemSchemas != nil {
-		nextShowSystemSchemas = *in.ShowSystemSchemas
+		plan.showSystemSchemas = *in.ShowSystemSchemas
 	}
-	nextShowSystemSchemas = nextShowSystemSchemas && driverSupportsSystemSchemas(conn.Driver)
-	nextShowAllDatabases := conn.ShowAllDatabases
+	plan.showSystemSchemas = plan.showSystemSchemas && driverSupportsSystemSchemas(conn.Driver)
+	plan.showAllDatabases = conn.ShowAllDatabases
 	if in.ShowAllDatabases != nil {
-		nextShowAllDatabases = *in.ShowAllDatabases
+		plan.showAllDatabases = *in.ShowAllDatabases
 	}
 	set, _ := engine.Describe(conn.Driver)
-	nextShowAllDatabases = resolveShowAllDatabases(set.Tree, nextDefaultScope, nextShowAllDatabases)
+	plan.showAllDatabases = resolveShowAllDatabases(set.Tree, plan.defaultScope, plan.showAllDatabases)
 
-	paramsRaw, err := json.Marshal(nextParams)
+	plan.params, err = json.Marshal(nextParams)
 	if err != nil {
 		return none, errors.New("catalog: encode connection parameters")
 	}
-	tlsRaw, sshRaw, err := encodeConfigs(nextTLS, nextSSH)
+	plan.tlsConfig, plan.sshConfig, err = encodeConfigs(nextTLS, nextSSH)
 	if err != nil {
 		return none, err
-	}
-	// Columns and secrets live in separate stores; a failure part-way restores
-	// the original columns and secrets so no half-applied configuration remains.
-	restoreColumns := func() {
-		cleanupCtx := context.WithoutCancel(ctx)
-		original := conn.SchemaSnapshotPolicy
-		if original == "" {
-			original = database.SchemaSnapshotPolicyInherit
-		}
-		err1 := s.deps.Store.UpdateConnectionWithScopeAndPolicy(cleanupCtx, conn.ID, conn.Name, conn.AccessMode, original, conn.DefaultScope, conn.ShowSystemSchemas, conn.ShowAllDatabases)
-		err2 := s.deps.Store.UpdateConnectionStructured(cleanupCtx, conn.ID, conn.Params, conn.TLSConfig, conn.SSHConfig)
-		if err1 != nil || err2 != nil {
-			s.deps.Logger.Error("connection update rollback failed", "connection_id", conn.ID)
-		}
-	}
-	if err := s.deps.Store.UpdateConnectionWithScopeAndPolicy(ctx, conn.ID, nextName, nextAccessMode, nextSnapshotPolicy, nextDefaultScope, nextShowSystemSchemas, nextShowAllDatabases); err != nil {
-		restoreColumns()
-		return none, err
-	}
-	if err := s.deps.Store.UpdateConnectionStructured(ctx, conn.ID, paramsRaw, tlsRaw, sshRaw); err != nil {
-		restoreColumns()
-		return none, err
-	}
-	if err := s.applySecretsWithRollback(ctx, credentialsRef(ref), in.Secrets); err != nil {
-		restoreColumns()
-		return none, err
-	}
-	// A row startup could not convert keeps its legacy columns until the
-	// connection settings are supplied again; only then is it usable.
-	if conn.HasLegacyColumns() && in.Params != nil {
-		if err := s.deps.Store.ClearLegacyConnectionColumns(ctx, conn.ID); err != nil {
-			return none, err
-		}
-		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
 	}
 	// Restricting an open connection withdraws access from every workspace
 	// member who is not a connection member, so its sessions are closed and
 	// members reconnect.
-	restricted := conn.AccessMode != "restricted" && nextAccessMode == "restricted"
-	var status revocation.Status
-	if dropSessions || restricted {
-		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
+	plan.restricted = conn.AccessMode != "restricted" && plan.accessMode == "restricted"
+	plan.snapshotsDisabled = conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && plan.snapshotPolicy == database.SchemaSnapshotPolicyDisabled
+	return plan, nil
+}
+
+// applyUpdate writes a planned update through tx.
+func (s *Service) applyUpdate(ctx context.Context, tx database.ConnectionTx, writer credentials.TransactionalWriter, ref ConnRef, conn database.Connection, plan connectionUpdate, in UpdateInput) error {
+	if err := tx.UpdateConnectionWithScopeAndPolicy(ctx, conn.ID, plan.name, plan.accessMode, plan.snapshotPolicy, plan.defaultScope, plan.showSystemSchemas, plan.showAllDatabases); err != nil {
+		return err
 	}
-	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
-	snapshotsDisabled := conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && nextSnapshotPolicy == database.SchemaSnapshotPolicyDisabled
-	if connectionTargetChanged || snapshotsDisabled {
-		if err := s.purgeSchema(ctx, conn.ID); err != nil {
-			return status, err
-		}
+	if err := tx.UpdateConnectionStructured(ctx, conn.ID, plan.params, plan.tlsConfig, plan.sshConfig); err != nil {
+		return err
 	}
-	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", connectionTargetChanged, "scope_changed", scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
-	return status, nil
+	if err := writeSecrets(ctx, writer, tx, credentialsRef(ref), in.Secrets); err != nil {
+		return err
+	}
+	// A row startup could not convert keeps its legacy columns until the
+	// connection settings are supplied again; only then is it usable.
+	if conn.HasLegacyColumns() && in.Params != nil {
+		return tx.ClearLegacyConnectionColumns(ctx, conn.ID)
+	}
+	return nil
+}
+
+// sameConnectionState reports whether two reads of a connection row carry the
+// same settings, ignoring timestamps.
+func sameConnectionState(a, b database.Connection) bool {
+	return a.ID == b.ID && a.WorkspaceID == b.WorkspaceID && a.EnvironmentID == b.EnvironmentID &&
+		a.Name == b.Name && a.Driver == b.Driver && a.AccessMode == b.AccessMode &&
+		a.SchemaSnapshotPolicy == b.SchemaSnapshotPolicy && a.DefaultScope == b.DefaultScope &&
+		a.ShowSystemSchemas == b.ShowSystemSchemas && a.ShowAllDatabases == b.ShowAllDatabases &&
+		bytes.Equal(a.Params, b.Params) && bytes.Equal(a.TLSConfig, b.TLSConfig) && bytes.Equal(a.SSHConfig, b.SSHConfig) &&
+		a.DSNEncrypted == b.DSNEncrypted && a.TLSConfigEncrypted == b.TLSConfigEncrypted && a.SSHConfigEncrypted == b.SSHConfigEncrypted
 }
 
 // changedUpdateFields names the settings an update touches, never their values.
@@ -1162,25 +1246,42 @@ func (s *Service) validateParams(driver string, params engine.Params) (engine.Pa
 	return normalized, spec, nil
 }
 
-func (s *Service) applySecrets(ctx context.Context, ref credentials.ConnectionRef, changes map[credentials.SecretName]*string) error {
+// transactionalWriter returns the credential writer for changes, or nil when
+// there are none. Secrets are written only by a writer that can join the
+// metadata transaction, so a failed write never leaves a connection with half
+// of its configuration applied.
+func (s *Service) transactionalWriter(changes map[credentials.SecretName]*string) (credentials.TransactionalWriter, error) {
+	if len(changes) == 0 {
+		return nil, nil
+	}
+	if s.deps.Writer == nil {
+		return nil, errors.New("catalog: credential writer is not configured")
+	}
+	writer, ok := s.deps.Writer.(credentials.TransactionalWriter)
+	if !ok {
+		return nil, errors.New("catalog: credential writer cannot join the connection transaction")
+	}
+	return writer, nil
+}
+
+// writeSecrets applies changes through writer bound to tx.
+func writeSecrets(ctx context.Context, writer credentials.TransactionalWriter, tx database.ConnectionTx, ref credentials.ConnectionRef, changes map[credentials.SecretName]*string) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	if s.deps.Writer == nil {
-		return errors.New("catalog: credential writer is not configured")
-	}
+	bound := writer.WithStore(tx)
 	for _, name := range allSecretNames {
 		value, present := changes[name]
 		if !present {
 			continue
 		}
 		if value == nil {
-			if err := s.deps.Writer.Clear(ctx, ref, name); err != nil {
+			if err := bound.Clear(ctx, ref, name); err != nil {
 				return normalizeCredentialError(err)
 			}
 			continue
 		}
-		if err := s.deps.Writer.Set(ctx, ref, name, *value); err != nil {
+		if err := bound.Set(ctx, ref, name, *value); err != nil {
 			return normalizeCredentialError(err)
 		}
 	}
@@ -1207,47 +1308,6 @@ func (s *Service) rejectReferenceSecretChanges(ctx context.Context, ref credenti
 		if state := states[name]; state.Set && state.Source == credentials.SourceReference {
 			return validationError("secrets."+string(name), "This secret is managed externally and cannot be changed here.")
 		}
-	}
-	return nil
-}
-
-// applySecretsWithRollback applies changes and, if one fails, puts back the
-// previous value of every secret already changed. Reference-sourced secrets
-// are rejected before any write, so they never reach this path.
-func (s *Service) applySecretsWithRollback(ctx context.Context, ref credentials.ConnectionRef, changes map[credentials.SecretName]*string) error {
-	if len(changes) == 0 {
-		return nil
-	}
-	if s.deps.Credentials == nil || s.deps.Writer == nil {
-		return errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, ref)
-	if err != nil {
-		return normalizeCredentialError(err)
-	}
-	previous := make(map[credentials.SecretName]*string, len(changes))
-	for _, name := range allSecretNames {
-		if _, changed := changes[name]; !changed {
-			continue
-		}
-		state := states[name]
-		switch {
-		case !state.Set:
-			previous[name] = nil
-		case state.Source == credentials.SourceStored:
-			value, err := s.deps.Credentials.Reveal(ctx, ref, name)
-			if err != nil {
-				return normalizeCredentialError(err)
-			}
-			previous[name] = &value
-		}
-	}
-	if err := s.applySecrets(ctx, ref, changes); err != nil {
-		cleanupCtx := context.WithoutCancel(ctx)
-		if restoreErr := s.applySecrets(cleanupCtx, ref, previous); restoreErr != nil {
-			s.deps.Logger.Error("connection secret rollback failed", "connection_id", ref.ConnectionID)
-		}
-		return err
 	}
 	return nil
 }
