@@ -108,7 +108,7 @@ describe('useFileActions', () => {
 
     await waitFor(() => expect(store.getState().tabs.some((tab) => tab.fileId === 13)).toBe(false))
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-private-file-browser', 'acme', 3],
+      queryKey: ['org-workspace-private-file-browser', 'acme', '3'],
     })
   })
 
@@ -148,10 +148,10 @@ describe('useFileActions', () => {
     expect(body).toEqual({ name: 'after.sql' })
     expect(store.getState().tabs.find((tab) => tab.fileId === 15)?.title).toBe('after.sql')
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-private-file-browser', 'acme', 3],
+      queryKey: ['org-workspace-private-file-browser', 'acme', '3'],
     })
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-private-recent-files', 'acme', 3],
+      queryKey: ['org-workspace-private-recent-files', 'acme', '3'],
     })
     expect(toast.success).not.toHaveBeenCalled()
   })
@@ -183,13 +183,13 @@ describe('useFileActions', () => {
     const privateActions = renderActions('private')
     act(() => privateActions.result.current.refresh())
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-private-file-browser', 'acme', 3],
+      queryKey: ['org-workspace-private-file-browser', 'acme', '3'],
     })
 
     const sharedActions = renderActions('shared')
     act(() => sharedActions.result.current.refresh())
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-shared-file-browser', 'acme', 3],
+      queryKey: ['org-workspace-shared-file-browser', 'acme', '3'],
     })
   })
 })
