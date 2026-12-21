@@ -15,7 +15,7 @@ import {
   deleteWorkspaceConnection,
 } from '#/lib/api/query'
 import type { Connection } from '#/lib/api/types'
-import { hasPermission, permission } from '#/lib/permissions'
+import { canEditConnectionDetails, hasPermission, permission } from '#/lib/permissions'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -72,10 +72,7 @@ function WorkspaceConnectionsPage() {
   const effectivePermissions = useQuery(
     orgEffectivePermissionsQueryOptions(orgSlug, 'workspace', workspaceId),
   )
-  const canEditConnection = hasPermission(
-    effectivePermissions.data?.permissions,
-    permission.connUpdate,
-  )
+  const canEditConnection = canEditConnectionDetails(effectivePermissions.data?.permissions)
   const canDeleteConnection = hasPermission(
     effectivePermissions.data?.permissions,
     permission.connDelete,

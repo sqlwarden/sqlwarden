@@ -19,7 +19,7 @@ import {
 import { isApiError } from '#/lib/api/errors'
 import type { Connection, Environment, Workspace } from '#/lib/api/types'
 import { cn } from '#/lib/utils'
-import { hasPermission, permission } from '#/lib/permissions'
+import { canEditConnectionDetails, hasPermission, permission } from '#/lib/permissions'
 import {
   useIde,
   activeTabId as selectActiveTabId,
@@ -182,10 +182,7 @@ export function DatabasePanel({
     effectivePermissions.data?.permissions,
     permission.connCreate,
   )
-  const canEditConnection = hasPermission(
-    effectivePermissions.data?.permissions,
-    permission.connUpdate,
-  )
+  const canEditConnection = canEditConnectionDetails(effectivePermissions.data?.permissions)
   const canDeleteConnection = hasPermission(
     effectivePermissions.data?.permissions,
     permission.connDelete,

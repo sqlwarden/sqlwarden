@@ -55,6 +55,7 @@ export interface PermissionDefinition {
   label: string
   description: string
   group: string
+  requires?: string[]
 }
 
 export interface PermissionsCatalog {
