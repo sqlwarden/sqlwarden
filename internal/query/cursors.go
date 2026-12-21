@@ -63,19 +63,24 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartC
 	}
 	pageSize := cursorPageSize(in.PageSize, policy)
 
-	// Broad execute covers every class, so the statement is classified only
-	// when the decision depends on it.
-	if !s.can(ctx, p, ref, ws, conn, access.PermConnExecute) {
-		classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL})
-		if err != nil {
-			return CursorPage{}, err
+	// A cursor carries no no-WHERE confirmation and records no
+	// query.executed event, so it accepts read statements only; every other
+	// class goes through Execute. Permission is checked first so a refused
+	// write is still recorded as a denial.
+	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL})
+	if err != nil {
+		return CursorPage{}, err
+	}
+	hasBroadExecute := s.can(ctx, p, ref, ws, conn, access.PermConnExecute)
+	if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, ref, ws, conn, classification), "required_permission", required)...)
 		}
-		if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, false); err != nil {
-			if errors.Is(err, ErrForbidden) {
-				s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, ref, ws, conn, classification), "required_permission", required)...)
-			}
-			return CursorPage{}, err
-		}
+		return CursorPage{}, err
+	}
+	if classification.Kind != classifier.KindDQL {
+		s.deps.Logger.InfoContext(ctx, "cursor refused for non-read statement", queryLogAttrs(p, ref, ws, conn, classification)...)
+		return CursorPage{}, &ValidationError{Fields: map[string]string{"sql": "Only read statements can start a query cursor. Run other statements through the query endpoint."}}
 	}
 	if in.SessionID == "" {
 		return CursorPage{}, ErrSessionRequired
