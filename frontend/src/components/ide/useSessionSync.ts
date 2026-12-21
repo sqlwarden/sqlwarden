@@ -5,6 +5,7 @@ import {
   workspaceSessionsQueryOptions,
 } from '#/lib/api/query'
 import type { Workspace } from '#/lib/api/types'
+import { useSession } from '#/hooks/use-session'
 import { useIde } from './useIdeStore'
 
 /**
@@ -13,7 +14,8 @@ import { useIde } from './useIdeStore'
  * stale session ids for server sessions that expired while they were away.
  * Polls the authoritative backend list (and refetches on window focus) and
  * reconciles it into the store, scoped to this workspace's connections so
- * other workspaces' sessions are left alone.
+ * other workspaces' sessions are left alone. Holders of policy:read receive
+ * every account's sessions, so only the signed-in account's rows are adopted.
  */
 export function useSessionSync(orgSlug: string, workspace: Workspace) {
   const syncSessions = useIde((s) => s.syncSessions)
@@ -22,15 +24,18 @@ export function useSessionSync(orgSlug: string, workspace: Workspace) {
 
   const sessionsQuery = useQuery(workspaceSessionsQueryOptions(orgSlug, workspace.id))
 
+  const accountId = useSession().data?.account.id
+
   useEffect(() => {
-    if (!sessionsQuery.data || !connections.data) return
+    if (!sessionsQuery.data || !connections.data || accountId === undefined) return
     const map: Record<number, string> = {}
     for (const s of sessionsQuery.data.items) {
+      if (s.account_id !== accountId) continue
       map[s.connection_id] = s.session_id
     }
     syncSessions(
       map,
       connections.data.items.map((c) => c.id),
     )
-  }, [sessionsQuery.data, connections.data, syncSessions])
+  }, [sessionsQuery.data, connections.data, accountId, syncSessions])
 }
