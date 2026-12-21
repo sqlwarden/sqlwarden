@@ -137,7 +137,7 @@ describe('editor cleanup and shortcuts', () => {
 
     rerender({ tabs: [] })
     expect(removeQueries).toHaveBeenCalledWith({
-      queryKey: ['file-content', 'acme', 12, 4],
+      queryKey: ['file-content', 'acme', '12', '4'],
     })
   })
 
