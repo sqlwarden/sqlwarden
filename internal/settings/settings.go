@@ -46,9 +46,14 @@ type Effective struct {
 // Store is the metadata the settings service reads and writes.
 type Store interface {
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
-	UpsertInstanceSettings(ctx context.Context, settings database.InstanceSettings) (database.InstanceSettings, error)
+	// UpdateInstanceSettings stores what fn returns for the current row,
+	// with no other update between the read and the write.
+	UpdateInstanceSettings(ctx context.Context, fn func(current database.InstanceSettings, found bool) (database.InstanceSettings, error)) (database.InstanceSettings, error)
 	GetOrganizationRuntimeSettings(ctx context.Context, orgID int64) (database.OrganizationRuntimeSettings, bool, error)
-	UpsertOrganizationRuntimeSettings(ctx context.Context, settings database.OrganizationRuntimeSettings) (database.OrganizationRuntimeSettings, error)
+	// UpdateOrganizationRuntimeSettings stores what fn returns for orgID's
+	// current overrides, with no other update between the read and the
+	// write.
+	UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(current database.OrganizationRuntimeSettings, found bool) (database.OrganizationRuntimeSettings, error)) (database.OrganizationRuntimeSettings, error)
 	ClearQueryHistoryForOrg(ctx context.Context, orgID int64) error
 	ClearQueryFavoritesForOrg(ctx context.Context, orgID int64) error
 	QueryHistoryHasRowsForOrg(ctx context.Context, orgID int64) (bool, error)
@@ -131,6 +136,12 @@ func (s *Service) Instance(ctx context.Context) (Instance, error) {
 	if err != nil {
 		return Instance{}, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
+	return storedInstance(row, found)
+}
+
+// storedInstance reports a missing or invalid instance settings row as
+// ErrUnavailable.
+func storedInstance(row database.InstanceSettings, found bool) (Instance, error) {
 	if !found {
 		return Instance{}, fmt.Errorf("%w: instance settings row is missing", ErrUnavailable)
 	}

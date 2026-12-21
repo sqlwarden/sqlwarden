@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 )
 
 func TestInstanceSettingsMigrationCreatesCanonicalDefaults(t *testing.T) {
@@ -248,6 +250,138 @@ func TestUpsertInstanceSettings_QueryHistoryFields(t *testing.T) {
 			}
 			if stored.QueryHistoryMode != nil {
 				t.Fatalf("expected cleared override, got %+v", stored)
+			}
+		})
+	}
+}
+
+// overlapUpdates runs first until it is inside its update, starts second,
+// gives second time to reach the store, then lets first finish. Both
+// updates must apply.
+func overlapUpdates(t *testing.T, first func(hold func()) error, second func() error) {
+	t.Helper()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	firstErr := make(chan error, 1)
+	go func() {
+		firstErr <- first(func() {
+			close(entered)
+			<-release
+		})
+	}()
+	<-entered
+	secondErr := make(chan error, 1)
+	go func() { secondErr <- second() }()
+	time.Sleep(200 * time.Millisecond)
+	close(release)
+	if err := <-firstErr; err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+	if err := <-secondErr; err != nil {
+		t.Fatalf("second update: %v", err)
+	}
+}
+
+func TestUpdateInstanceSettingsKeepsOverlappingChanges(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+
+			overlapUpdates(t,
+				func(hold func()) error {
+					_, err := db.UpdateInstanceSettings(ctx, func(current InstanceSettings, _ bool) (InstanceSettings, error) {
+						hold()
+						current.InstanceName = "Renamed"
+						return current, nil
+					})
+					return err
+				},
+				func() error {
+					_, err := db.UpdateInstanceSettings(ctx, func(current InstanceSettings, _ bool) (InstanceSettings, error) {
+						current.SupportEmail = "support@example.com"
+						return current, nil
+					})
+					return err
+				},
+			)
+
+			got, _, err := db.GetInstanceSettings(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.InstanceName != "Renamed" || got.SupportEmail != "support@example.com" {
+				t.Fatalf("lost update: instance_name=%q support_email=%q", got.InstanceName, got.SupportEmail)
+			}
+		})
+	}
+}
+
+func TestUpdateInstanceSettingsRollsBackOnError(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			t.Parallel()
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			refused := errors.New("refused")
+
+			_, err := db.UpdateInstanceSettings(ctx, func(current InstanceSettings, _ bool) (InstanceSettings, error) {
+				current.InstanceName = "Never stored"
+				return current, refused
+			})
+			if !errors.Is(err, refused) {
+				t.Fatalf("err = %v, want %v", err, refused)
+			}
+			got, _, err := db.GetInstanceSettings(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.InstanceName != DefaultInstanceSettings().InstanceName {
+				t.Fatalf("instance_name = %q after refused update", got.InstanceName)
+			}
+		})
+	}
+}
+
+func TestUpdateOrganizationRuntimeSettingsKeepsOverlappingChanges(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			org, err := db.InsertOrg(ctx, "overlap-settings-"+driver, "Overlap Settings")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := 100
+			revisions := false
+
+			overlapUpdates(t,
+				func(hold func()) error {
+					_, err := db.UpdateOrganizationRuntimeSettings(ctx, org.ID, func(current OrganizationRuntimeSettings, found bool) (OrganizationRuntimeSettings, error) {
+						if found || current.OrgID != org.ID {
+							t.Errorf("first update saw found=%v org_id=%d", found, current.OrgID)
+						}
+						hold()
+						current.QueryMaxResultRows = &rows
+						return current, nil
+					})
+					return err
+				},
+				func() error {
+					_, err := db.UpdateOrganizationRuntimeSettings(ctx, org.ID, func(current OrganizationRuntimeSettings, _ bool) (OrganizationRuntimeSettings, error) {
+						current.FileRevisionsEnabled = &revisions
+						return current, nil
+					})
+					return err
+				},
+			)
+
+			got, found, err := db.GetOrganizationRuntimeSettings(ctx, org.ID)
+			if err != nil || !found {
+				t.Fatalf("get overrides: found=%v err=%v", found, err)
+			}
+			if got.QueryMaxResultRows == nil || *got.QueryMaxResultRows != rows || got.FileRevisionsEnabled == nil || *got.FileRevisionsEnabled {
+				t.Fatalf("lost update: %+v", got)
 			}
 		})
 	}

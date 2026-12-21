@@ -31,10 +31,10 @@ func (s *lockedStore) GetInstanceSettings(ctx context.Context) (database.Instanc
 	return s.fakeStore.GetInstanceSettings(ctx)
 }
 
-func (s *lockedStore) UpsertInstanceSettings(ctx context.Context, in database.InstanceSettings) (database.InstanceSettings, error) {
+func (s *lockedStore) UpdateInstanceSettings(ctx context.Context, fn func(database.InstanceSettings, bool) (database.InstanceSettings, error)) (database.InstanceSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.fakeStore.UpsertInstanceSettings(ctx, in)
+	return s.fakeStore.UpdateInstanceSettings(ctx, fn)
 }
 
 func (s *lockedStore) mutate(fn func(*database.InstanceSettings)) {
