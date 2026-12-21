@@ -181,20 +181,47 @@ func rowsChanged(res sql.Result) (bool, error) {
 	return n > 0, nil
 }
 
-func (db *DB) ListWorkspaceIDsForTeam(ctx context.Context, teamID int64) ([]int64, error) {
+// TeamAccessScope is where a team's members may reach connections through the
+// team: the whole organization, or the listed workspaces.
+type TeamAccessScope struct {
+	OrgWide      bool
+	WorkspaceIDs []int64
+}
+
+// GetTeamAccessScope returns every scope the team grants access in: the
+// workspaces it is attached to and the workspaces holding a resource bound to
+// it, or the whole organization when it holds an organization binding.
+// Expired bindings are included.
+func (db *DB) GetTeamAccessScope(ctx context.Context, orgID, teamID int64) (TeamAccessScope, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	var workspaceIDs []int64
-	err := db.NewSelect().
-		TableExpr("workspace_teams").
-		Column("workspace_id").
-		Where("team_id = ?", teamID).
-		Scan(ctx, &workspaceIDs)
+	var scope TeamAccessScope
+	err := db.NewRaw(`
+SELECT EXISTS (
+    SELECT 1 FROM role_bindings
+    WHERE org_id = ? AND subject_type = 'team' AND subject_id = ? AND resource_type = 'org' AND resource_id = ?
+)`, orgID, teamID, orgID).Scan(ctx, &scope.OrgWide)
 	if err != nil {
-		return nil, err
+		return TeamAccessScope{}, err
 	}
-	return workspaceIDs, nil
+
+	err = db.NewRaw(`
+SELECT wt.workspace_id FROM workspace_teams wt WHERE wt.team_id = ?
+UNION
+SELECT rb.resource_id FROM role_bindings rb
+WHERE rb.org_id = ? AND rb.subject_type = 'team' AND rb.subject_id = ? AND rb.resource_type = 'workspace'
+UNION
+SELECT e.workspace_id FROM role_bindings rb JOIN environments e ON e.id = rb.resource_id
+WHERE rb.org_id = ? AND rb.subject_type = 'team' AND rb.subject_id = ? AND rb.resource_type = 'environment'
+UNION
+SELECT c.workspace_id FROM role_bindings rb JOIN connections c ON c.id = rb.resource_id
+WHERE rb.org_id = ? AND rb.subject_type = 'team' AND rb.subject_id = ? AND rb.resource_type = 'connection'
+ORDER BY 1`, teamID, orgID, teamID, orgID, teamID, orgID, teamID).Scan(ctx, &scope.WorkspaceIDs)
+	if err != nil {
+		return TeamAccessScope{}, err
+	}
+	return scope, nil
 }
 
 // IsEffectiveWorkspaceMember reports whether an account belongs to a workspace
