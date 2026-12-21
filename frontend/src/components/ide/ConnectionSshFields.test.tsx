@@ -22,7 +22,7 @@ function Harness({
   secrets?: ConnectionSecretViews
 } = {}) {
   const [value, setValue] = useState<SshFormState>({ ...emptySshState, ...initial })
-  const { bind, load } = useSecretFields()
+  const { bind, load } = useSecretFields({ reveal: () => Promise.resolve('tunnel-secret') })
   useEffect(() => load(secrets), [load, secrets])
   return <ConnectionSshFields value={value} bindSecret={bind} onChange={setValue} />
 }
@@ -85,5 +85,17 @@ describe('ConnectionSshFields', () => {
     render(<Harness initial={{ enabled: true, authMethod: 'private_key' }} secrets={storedKey} />)
     await userEvent.click(screen.getByRole('button', { name: /remove saved key/i }))
     expect(screen.getByLabelText(/private key/i)).toBeDisabled()
+  })
+  it('drops a revealed saved password when the tunnel is turned off', async () => {
+    const revealable: ConnectionSecretViews = {
+      ssh_password: { set: true, source: 'stored', revealable: true },
+    }
+    render(<Harness initial={{ enabled: true, authMethod: 'password' }} secrets={revealable} />)
+    await userEvent.click(screen.getByRole('button', { name: /show saved password/i }))
+    expect(await screen.findByDisplayValue('tunnel-secret')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /use ssh tunnel/i }))
+    expect(screen.getByLabelText(/SSH password/i)).toBeDisabled()
+    expect(screen.queryByDisplayValue('tunnel-secret')).not.toBeInTheDocument()
   })
 })

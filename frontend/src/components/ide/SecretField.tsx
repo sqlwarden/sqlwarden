@@ -30,11 +30,17 @@ export function SecretField({
   const { state, dispatch } = binding
   const revealer = useSecretReveal(binding.reveal)
   const [visible, setVisible] = useState(false)
+  const [wasDisabled, setWasDisabled] = useState(disabled)
   const { hide } = revealer
 
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled)
+    if (disabled) setVisible(false)
+  }
+
   useEffect(() => {
-    if (state.kind !== 'saved') hide()
-  }, [state.kind, hide])
+    if (state.kind !== 'saved' || disabled) hide()
+  }, [state.kind, disabled, hide])
 
   if (state.kind === 'managed') {
     return (
@@ -103,6 +109,7 @@ export function SecretField({
             <button
               type="button"
               aria-label={visible ? `Hide ${noun}` : `Show ${noun}`}
+              disabled={disabled}
               className="absolute end-3 top-1/2 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
               onClick={() => setVisible((current) => !current)}
             >
