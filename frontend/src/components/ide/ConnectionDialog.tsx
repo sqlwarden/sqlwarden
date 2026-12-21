@@ -260,7 +260,7 @@ export function ConnectionDialog({
                 Cancel
               </DialogClose>
               {form.stage === 'form' && (
-                <Button type="submit" disabled={isPending}>
+                <Button type="submit" disabled={isPending || !form.fieldSpec.isSuccess}>
                   {isPending ? 'Creating…' : 'Create'}
                 </Button>
               )}
