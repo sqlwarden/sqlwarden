@@ -169,7 +169,9 @@ describe('useConnectionForm', () => {
       }),
     )
     expect(body).not.toHaveProperty('dsn')
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['org-workspace-connections', 'acme', 3] })
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ['org-workspace-connections', 'acme', '3'],
+    })
   })
 
   it('sends the TLS configuration in the create payload', async () => {

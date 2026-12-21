@@ -76,7 +76,7 @@ describe('useConnectionActions', () => {
     await waitFor(() => expect(store.getState().sessions[7]).toBe('session-7'))
     expect(store.getState().connectionStatus[7]).toBeUndefined()
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ['org-workspace-sessions', 'acme', 3],
+      queryKey: ['org-workspace-sessions', 'acme', '3'],
     })
     expect(store.getState().tabs).toEqual(
       expect.arrayContaining([

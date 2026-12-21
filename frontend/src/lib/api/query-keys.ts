@@ -1,5 +1,15 @@
 import type { ListQuery, ObjectRef, ResourceType, ScopePath } from '#/lib/api/types'
 
+type Id = string | number
+
+/**
+ * Route params carry ids as strings while loaded resources carry numbers; keys
+ * must hash identically for both so an invalidation from either side reaches
+ * every cached copy.
+ */
+const id = (value: Id) => String(value)
+const optionalId = (value: Id | null | undefined) => (value == null ? null : String(value))
+
 /**
  * Canonical TanStack Query keys. Scope keys intentionally omit list filters so
  * mutations can invalidate every cached variant of a resource collection.
@@ -12,7 +22,7 @@ export const queryKeys = {
     slug: string,
     workspaceId: string | number,
     connectionId: string | number,
-  ) => ['connection-schema', slug, String(workspaceId), String(connectionId)] as const,
+  ) => ['connection-schema', slug, id(workspaceId), id(connectionId)] as const,
   connectionSchemaTree: (
     slug: string,
     workspaceId: string | number,
@@ -54,7 +64,7 @@ export const queryKeys = {
     slug: string,
     resourceType: ResourceType,
     resourceId?: string | number,
-  ) => ['org-effective-permissions', slug, resourceType, resourceId ?? null] as const,
+  ) => ['org-effective-permissions', slug, resourceType, optionalId(resourceId)] as const,
   orgPermissions: (slug: string) => ['org-permissions', slug] as const,
   org: (slug: string) => ['org', slug] as const,
   orgRuntimeSettings: (slug: string) => ['org-runtime-settings', slug] as const,
@@ -65,9 +75,10 @@ export const queryKeys = {
   orgInvitations: (slug: string, query?: ListQuery) =>
     [...queryKeys.orgInvitationsScope(slug), query ?? {}] as const,
   invitation: (token: string) => ['invitation', token] as const,
-  orgMember: (slug: string, accountId: string | number) => ['org-member', slug, accountId] as const,
+  orgMember: (slug: string, accountId: string | number) =>
+    ['org-member', slug, id(accountId)] as const,
   orgMemberTeamsScope: (slug: string, accountId: string | number) =>
-    ['org-member-teams', slug, accountId] as const,
+    ['org-member-teams', slug, id(accountId)] as const,
   orgMemberTeams: (slug: string, accountId: string | number, query?: ListQuery) =>
     [...queryKeys.orgMemberTeamsScope(slug, accountId), query ?? {}] as const,
   orgTeamsScope: (slug: string) => ['org-teams', slug] as const,
@@ -81,92 +92,101 @@ export const queryKeys = {
   orgRolesScope: (slug: string) => ['org-roles', slug] as const,
   orgRoles: (slug: string, query?: ListQuery) =>
     [...queryKeys.orgRolesScope(slug), query ?? {}] as const,
-  orgRole: (slug: string, roleId: string | number) => ['org-role', slug, roleId] as const,
+  orgRole: (slug: string, roleId: string | number) => ['org-role', slug, id(roleId)] as const,
   orgWorkspaceRolesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-roles', slug, workspaceId] as const,
+    ['org-workspace-roles', slug, id(workspaceId)] as const,
   orgWorkspaceRoles: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceRolesScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspaceRole: (slug: string, workspaceId: string | number, roleId: string | number) =>
-    ['org-workspace-role', slug, workspaceId, roleId] as const,
+    ['org-workspace-role', slug, id(workspaceId), id(roleId)] as const,
   orgWorkspacesScope: (slug: string) => ['org-workspaces', slug] as const,
   orgWorkspaces: (slug: string, query?: ListQuery) =>
     [...queryKeys.orgWorkspacesScope(slug), query ?? {}] as const,
   orgWorkspace: (slug: string, workspaceId: string | number) =>
-    ['org-workspace', slug, workspaceId] as const,
+    ['org-workspace', slug, id(workspaceId)] as const,
   orgWorkspaceMembersScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-members', slug, workspaceId] as const,
+    ['org-workspace-members', slug, id(workspaceId)] as const,
   orgWorkspaceMembers: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceMembersScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspaceEffectiveMembersScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-effective-members', slug, workspaceId] as const,
+    ['org-workspace-effective-members', slug, id(workspaceId)] as const,
   orgWorkspaceEffectiveMembers: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceEffectiveMembersScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspaceTeamsScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-teams', slug, workspaceId] as const,
+    ['org-workspace-teams', slug, id(workspaceId)] as const,
   orgWorkspaceTeams: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceTeamsScope(slug, workspaceId), query ?? {}] as const,
   orgPoliciesScope: (slug: string) => ['org-policies', slug] as const,
   orgPolicies: (slug: string, query?: ListQuery) =>
     [...queryKeys.orgPoliciesScope(slug), query ?? {}] as const,
-  orgPolicy: (slug: string, bindingId: string | number) => ['org-policy', slug, bindingId] as const,
+  orgPolicy: (slug: string, bindingId: string | number) =>
+    ['org-policy', slug, id(bindingId)] as const,
   orgWorkspacePoliciesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-policies', slug, workspaceId] as const,
+    ['org-workspace-policies', slug, id(workspaceId)] as const,
   orgWorkspacePolicies: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspacePoliciesScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspacePolicy: (slug: string, workspaceId: string | number, bindingId: string | number) =>
-    ['org-workspace-policy', slug, workspaceId, bindingId] as const,
+    ['org-workspace-policy', slug, id(workspaceId), id(bindingId)] as const,
   orgWorkspacePrivateFilesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-private-files', slug, workspaceId] as const,
+    ['org-workspace-private-files', slug, id(workspaceId)] as const,
   orgWorkspacePrivateFiles: (
     slug: string,
     workspaceId: string | number,
     parentId?: string | number | null,
-  ) => [...queryKeys.orgWorkspacePrivateFilesScope(slug, workspaceId), parentId ?? null] as const,
+  ) =>
+    [...queryKeys.orgWorkspacePrivateFilesScope(slug, workspaceId), optionalId(parentId)] as const,
   orgWorkspaceSharedFilesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-shared-files', slug, workspaceId] as const,
+    ['org-workspace-shared-files', slug, id(workspaceId)] as const,
   orgWorkspaceSharedFiles: (
     slug: string,
     workspaceId: string | number,
     parentId?: string | number | null,
-  ) => [...queryKeys.orgWorkspaceSharedFilesScope(slug, workspaceId), parentId ?? null] as const,
+  ) =>
+    [...queryKeys.orgWorkspaceSharedFilesScope(slug, workspaceId), optionalId(parentId)] as const,
   orgWorkspacePrivateFileBrowserScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-private-file-browser', slug, workspaceId] as const,
+    ['org-workspace-private-file-browser', slug, id(workspaceId)] as const,
   orgWorkspacePrivateFileBrowser: (
     slug: string,
     workspaceId: string | number,
     fileId?: string | number | null,
   ) =>
-    [...queryKeys.orgWorkspacePrivateFileBrowserScope(slug, workspaceId), fileId ?? null] as const,
+    [
+      ...queryKeys.orgWorkspacePrivateFileBrowserScope(slug, workspaceId),
+      optionalId(fileId),
+    ] as const,
   orgWorkspaceSharedFileBrowserScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-shared-file-browser', slug, workspaceId] as const,
+    ['org-workspace-shared-file-browser', slug, id(workspaceId)] as const,
   orgWorkspaceSharedFileBrowser: (
     slug: string,
     workspaceId: string | number,
     fileId?: string | number | null,
   ) =>
-    [...queryKeys.orgWorkspaceSharedFileBrowserScope(slug, workspaceId), fileId ?? null] as const,
+    [
+      ...queryKeys.orgWorkspaceSharedFileBrowserScope(slug, workspaceId),
+      optionalId(fileId),
+    ] as const,
   orgWorkspacePrivateRecentFilesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-private-recent-files', slug, workspaceId] as const,
+    ['org-workspace-private-recent-files', slug, id(workspaceId)] as const,
   orgWorkspacePrivateRecentFiles: (slug: string, workspaceId: string | number, limit?: number) =>
     [...queryKeys.orgWorkspacePrivateRecentFilesScope(slug, workspaceId), limit ?? null] as const,
   orgWorkspaceSharedRecentFilesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-shared-recent-files', slug, workspaceId] as const,
+    ['org-workspace-shared-recent-files', slug, id(workspaceId)] as const,
   orgWorkspaceSharedRecentFiles: (slug: string, workspaceId: string | number, limit?: number) =>
     [...queryKeys.orgWorkspaceSharedRecentFilesScope(slug, workspaceId), limit ?? null] as const,
   orgWorkspacePrivateFileSearchScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-private-file-search', slug, workspaceId] as const,
+    ['org-workspace-private-file-search', slug, id(workspaceId)] as const,
   orgWorkspacePrivateFileSearch: (slug: string, workspaceId: string | number, query: string) =>
     [...queryKeys.orgWorkspacePrivateFileSearchScope(slug, workspaceId), query] as const,
   orgWorkspaceSharedFileSearchScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-shared-file-search', slug, workspaceId] as const,
+    ['org-workspace-shared-file-search', slug, id(workspaceId)] as const,
   orgWorkspaceSharedFileSearch: (slug: string, workspaceId: string | number, query: string) =>
     [...queryKeys.orgWorkspaceSharedFileSearchScope(slug, workspaceId), query] as const,
   fileContent: (slug: string, workspaceId: string | number, fileId: string | number | undefined) =>
-    ['file-content', slug, workspaceId, fileId] as const,
+    ['file-content', slug, id(workspaceId), optionalId(fileId)] as const,
   orgEnvironmentsScope: (slug: string, workspaceId?: string | number) =>
     workspaceId === undefined
       ? (['org-environments', slug] as const)
-      : (['org-environments', slug, workspaceId] as const),
+      : (['org-environments', slug, id(workspaceId)] as const),
   orgEnvironments: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgEnvironmentsScope(slug, workspaceId), query ?? {}] as const,
   orgConnections: (
@@ -174,23 +194,23 @@ export const queryKeys = {
     workspaceId: string | number,
     environmentId: string | number,
     query?: ListQuery,
-  ) => ['org-connections', slug, workspaceId, environmentId, query ?? {}] as const,
+  ) => ['org-connections', slug, id(workspaceId), id(environmentId), query ?? {}] as const,
   orgWorkspaceConnectionsScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-connections', slug, workspaceId] as const,
+    ['org-workspace-connections', slug, id(workspaceId)] as const,
   orgWorkspaceConnections: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceConnectionsScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspaceJobsScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-jobs', slug, workspaceId] as const,
+    ['org-workspace-jobs', slug, id(workspaceId)] as const,
   orgWorkspaceJobs: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceJobsScope(slug, workspaceId), query ?? {}] as const,
   workspaceSessions: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-sessions', slug, workspaceId] as const,
+    ['org-workspace-sessions', slug, id(workspaceId)] as const,
   exportJobLog: (slug: string, workspaceId: string | number, jobId: string) =>
-    ['export-job-log', slug, workspaceId, jobId] as const,
+    ['export-job-log', slug, id(workspaceId), jobId] as const,
   exportJobLatestEvent: (slug: string, workspaceId: string | number, jobId: string) =>
-    ['export-job-latest-event', slug, workspaceId, jobId] as const,
+    ['export-job-latest-event', slug, id(workspaceId), jobId] as const,
   connectionDetail: (slug: string, workspaceId: string | number, connectionId: string | number) =>
-    ['connection-detail', slug, workspaceId, connectionId] as const,
+    ['connection-detail', slug, id(workspaceId), id(connectionId)] as const,
   connectionPreviewCount: (
     slug: string,
     workspaceId: string | number,
@@ -200,8 +220,8 @@ export const queryKeys = {
     [
       'connection-preview-count',
       slug,
-      workspaceId,
-      connectionId,
+      id(workspaceId),
+      id(connectionId),
       JSON.stringify(ref.scope),
       ref.kind,
       ref.name,
@@ -210,7 +230,7 @@ export const queryKeys = {
     slug: string,
     workspaceId: string | number,
     connectionId: string | number,
-  ) => ['org-connection-query-history', slug, workspaceId, connectionId] as const,
+  ) => ['org-connection-query-history', slug, id(workspaceId), id(connectionId)] as const,
   orgConnectionQueryHistory: (
     slug: string,
     workspaceId: string | number,
@@ -222,11 +242,11 @@ export const queryKeys = {
       query ?? {},
     ] as const,
   orgWorkspaceQueryFavoritesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-query-favorites', slug, workspaceId] as const,
+    ['org-workspace-query-favorites', slug, id(workspaceId)] as const,
   orgWorkspaceQueryFavorites: (slug: string, workspaceId: string | number, search?: string) =>
     [...queryKeys.orgWorkspaceQueryFavoritesScope(slug, workspaceId), search ?? ''] as const,
   orgWorkspaceQueryHistoryScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-query-history', slug, workspaceId] as const,
+    ['org-workspace-query-history', slug, id(workspaceId)] as const,
   orgWorkspaceQueryHistory: (
     slug: string,
     workspaceId: string | number,
@@ -235,11 +255,11 @@ export const queryKeys = {
   ) =>
     [
       ...queryKeys.orgWorkspaceQueryHistoryScope(slug, workspaceId),
-      connectionId ?? 'all',
+      connectionId === undefined ? 'all' : id(connectionId),
       search ?? '',
     ] as const,
   localQueryHistoryScope: (workspaceId: string | number) =>
-    ['local-query-history', workspaceId] as const,
+    ['local-query-history', id(workspaceId)] as const,
   localQueryHistory: (
     workspaceId: string | number,
     connectionId: number | undefined,
@@ -247,7 +267,7 @@ export const queryKeys = {
   ) =>
     [
       ...queryKeys.localQueryHistoryScope(workspaceId),
-      connectionId ?? 'all',
+      connectionId === undefined ? 'all' : id(connectionId),
       search ?? '',
     ] as const,
 }
