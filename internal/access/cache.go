@@ -87,6 +87,22 @@ type AuthorizationCache interface {
 	InvalidateAncestry(resourceType string, resourceID int64)
 }
 
+// uncachedAuthorization stores nothing, so every check loads from the
+// metadata database.
+type uncachedAuthorization struct{}
+
+func (uncachedAuthorization) GetOrgPolicy(int64) (*OrgPolicy, bool) { return nil, false }
+func (uncachedAuthorization) SetOrgPolicy(int64, *OrgPolicy)        {}
+func (uncachedAuthorization) InvalidateOrgPolicy(int64)             {}
+func (uncachedAuthorization) GetPrincipals(int64, int64) (Principals, bool) {
+	return Principals{}, false
+}
+func (uncachedAuthorization) SetPrincipals(int64, int64, Principals)            {}
+func (uncachedAuthorization) InvalidatePrincipals(int64, int64)                 {}
+func (uncachedAuthorization) GetAncestry(string, int64) ([]AncestorLevel, bool) { return nil, false }
+func (uncachedAuthorization) SetAncestry(string, int64, []AncestorLevel)        {}
+func (uncachedAuthorization) InvalidateAncestry(string, int64)                  {}
+
 // MemoryAuthorizationCache is an in-process RBAC cache with TTL-based expiry.
 // When built with an Invalidator, every Invalidate* call is also broadcast on
 // invalidate.TopicAuthz so caches in other processes drop the same entry.
