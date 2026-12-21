@@ -248,6 +248,18 @@ func (p *fakeTargetPolicy) Check(context.Context, string, string) error {
 	return p.err
 }
 
+func setPermissions(service *Service, permissions ...string) {
+	service.deps.Requirer = testRequirer(service.deps.Store, permissions...)
+}
+
+func testRequirer(store Store, permissions ...string) *access.Requirer {
+	policy := fakePolicy{permissions: make(map[string]bool, len(permissions))}
+	for _, permission := range permissions {
+		policy.permissions[permission] = true
+	}
+	return access.NewRequirer(storeDirectory{store: store}, policy)
+}
+
 func catalogFixture() (*Service, *fakeStore, *fakeCredentials, access.Principal) {
 	orgID, accountID := int64(1), int64(7)
 	store := &fakeStore{
@@ -262,7 +274,8 @@ func catalogFixture() (*Service, *fakeStore, *fakeCredentials, access.Principal)
 	}
 	provider := newFakeCredentials()
 	service := New(Deps{
-		Store: store, Policy: fakePolicy{permissions: map[string]bool{access.PermConnRead: true, access.PermConnUpdate: true, access.PermConnCreate: true, access.PermConnDelete: true, access.PermConnRevealSecret: true}},
+		Store:       store,
+		Requirer:    testRequirer(store, access.PermConnRead, access.PermConnUpdate, access.PermConnCreate, access.PermConnDelete, access.PermConnRevealSecret),
 		Credentials: provider, Writer: provider, RevealPolicy: fakeRevealPolicy{allowed: true},
 		SpecLookup: func(string) (engine.ConnectionSpec, bool) { return fakeSpec{}, true },
 	})
@@ -300,7 +313,8 @@ func TestLoadConnectionRechecksWorkspaceAfterAuthorization(t *testing.T) {
 	_, store, provider, principal := catalogFixture()
 	moved := &movedConnectionStore{fakeStore: store}
 	service := New(Deps{
-		Store: moved, Policy: fakePolicy{permissions: map[string]bool{access.PermConnRead: true}},
+		Store:       moved,
+		Requirer:    testRequirer(moved, access.PermConnRead),
 		Credentials: provider, Writer: provider, RevealPolicy: fakeRevealPolicy{allowed: true},
 		SpecLookup: func(string) (engine.ConnectionSpec, bool) { return fakeSpec{}, true },
 	})
@@ -458,7 +472,7 @@ func TestRestrictingOpenConnectionRevokesSessions(t *testing.T) {
 
 func TestTestConnectionIDAuthorizesBeforeLoadingSecrets(t *testing.T) {
 	service, _, provider, principal := catalogFixture()
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true}}
+	setPermissions(service, access.PermConnCreate)
 	connectionID := int64(30)
 	_, err := service.Test(context.Background(), principal, TestInput{OrgID: 1, WorkspaceID: 10, ConnectionID: &connectionID, Driver: "fake", Params: engine.Params{"host": "db"}})
 	if !errors.Is(err, ErrForbidden) {
@@ -638,7 +652,7 @@ func TestMutationsDenyMissingPermissionAndNonMembers(t *testing.T) {
 	for label, call := range calls {
 		t.Run(label+"/no permission", func(t *testing.T) {
 			service, store, _, principal := catalogFixture()
-			service.deps.Policy = fakePolicy{permissions: map[string]bool{}}
+			setPermissions(service)
 			if err := call(service, principal); !errors.Is(err, ErrForbidden) {
 				t.Fatalf("error = %v, want ErrForbidden", err)
 			}
@@ -702,7 +716,7 @@ func TestConnectionViewJSONOmitsSecretValuesAndReflectsRevealPermission(t *testi
 		t.Fatalf("view JSON contains secret value: %s", raw)
 	}
 
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 	view, err = service.Get(context.Background(), principal, ref)
 	if err != nil || !view.Secrets[credentials.SecretPassword].Set || view.Secrets[credentials.SecretPassword].Revealable {
 		t.Fatalf("read-only Get = %+v, %v", view, err)
@@ -838,7 +852,7 @@ func TestTestConnectionIDSSHHostOrUserChangeCountsAsChangedTarget(t *testing.T) 
 	} {
 		t.Run(label, func(t *testing.T) {
 			service, store, provider, principal := catalogFixture()
-			service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true, access.PermConnRead: true}}
+			setPermissions(service, access.PermConnCreate, access.PermConnRead)
 			conn := store.connections[30]
 			conn.Driver = "postgres"
 			conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
@@ -863,7 +877,7 @@ func TestTestConnectionIDRepointedTunnelRejectsDatabasePasswordForNonRevealingUs
 	service, store, provider, principal := catalogFixture()
 	recorder := &auditRecorder{}
 	service.deps.Audit = recorder
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true, access.PermConnRead: true}}
+	setPermissions(service, access.PermConnCreate, access.PermConnRead)
 	conn := store.connections[30]
 	conn.Driver = "postgres"
 	conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
@@ -1105,7 +1119,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 
 	t.Run("repoint host keeping password is rejected", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 		_, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{Params: engine.Params{"host": "evil"}}))
 		var validation *ValidationError
@@ -1168,7 +1182,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 	})
 	t.Run("ssh host change rejects kept secret and revokes sessions once resupplied", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		revoker := &fakeRevoker{active: 1}
 		service.deps.Revoker = revoker
 		conn := store.connections[30]
@@ -1247,7 +1261,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 
 	t.Run("tls server name change requires client key", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		postgres(store, &TLSConfig{Mode: "verify-full", ServerName: "db-a", ClientCertPEM: "cert"}, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretTLSClientKey] = stored
@@ -1261,7 +1275,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 
 	t.Run("ssh host change requires database password", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion-a", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
 		postgres(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
@@ -1280,7 +1294,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 
 	t.Run("database host change requires password", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		postgres(store, nil, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
@@ -1293,7 +1307,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 
 	t.Run("ssh host change requires ssh secret", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion-a", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
 		postgres(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
@@ -1310,7 +1324,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 
 	t.Run("clear ssh secret while disabling tunnel", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
 		postgres(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
@@ -1381,7 +1395,7 @@ func TestUpdateAnyTargetChangeRequiresEveryStoredSecretForNonRevealer(t *testing
 			}
 			store.connections[30] = conn
 			service.deps.SpecLookup = engine.ConnectionSpecFor
-			service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+			setPermissions(service, access.PermConnUpdate)
 			for name, value := range map[credentials.SecretName]string{
 				credentials.SecretPassword:    "db-password",
 				credentials.SecretSSHPassword: "ssh-password",
@@ -1548,7 +1562,7 @@ func TestUpdateTargetChangesRejectUsersWhoCannotReveal(t *testing.T) {
 		apply func(*Service)
 	}{
 		{name: "permission missing", apply: func(service *Service) {
-			service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+			setPermissions(service, access.PermConnUpdate)
 		}},
 		{name: "organization policy denied", apply: func(service *Service) {
 			service.deps.RevealPolicy = fakeRevealPolicy{allowed: false}
@@ -1605,7 +1619,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 
 	t.Run("non-revealing user must re-enter both", func(t *testing.T) {
 		service, _, _, principal := fixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		_, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{SSHConfig: next}))
 		var validation *ValidationError
 		if !errors.As(err, &validation) || validation.Fields["secrets.password"] == "" {
@@ -1613,7 +1627,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 		}
 
 		service, _, provider, principal := fixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+		setPermissions(service, access.PermConnUpdate)
 		reentered := "new-db-password"
 		_, err = service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{SSHConfig: next, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &reentered}}))
 		if !errors.As(err, &validation) || validation.Fields["secrets.ssh_password"] == "" {
@@ -1627,7 +1641,7 @@ func TestUpdateEnablingTunnelAppliesRevealGateToDatabaseAndSSHSecrets(t *testing
 
 func TestUpdateRejectsEmptySecretAsTargetGateBypass(t *testing.T) {
 	service, store, provider, principal := catalogFixture()
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnUpdate: true}}
+	setPermissions(service, access.PermConnUpdate)
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
 	provider.values[credentials.SecretPassword] = "stored-password"
 	empty := ""
@@ -1721,7 +1735,7 @@ func TestTestConnectionIDSecretReuseIsScopedByTarget(t *testing.T) {
 
 	t.Run("tls server name change does not reuse client key", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
-		service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true, access.PermConnRead: true}}
+		setPermissions(service, access.PermConnCreate, access.PermConnRead)
 		conn := store.connections[30]
 		conn.Driver = "postgres"
 		conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
@@ -1764,7 +1778,7 @@ func TestTestConnectionIDAnyTargetChangeRejectsStoredSecretsForNonRevealer(t *te
 			service, store, provider, principal := catalogFixture()
 			recorder := &auditRecorder{}
 			service.deps.Audit = recorder
-			service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnCreate: true, access.PermConnRead: true}}
+			setPermissions(service, access.PermConnCreate, access.PermConnRead)
 			conn := store.connections[30]
 			conn.Driver = "postgres"
 			conn.Params, _ = json.Marshal(baseParams)
@@ -1986,7 +2000,7 @@ func TestDeleteDeniedRevokesNothing(t *testing.T) {
 	service, store, _, principal := catalogFixture()
 	revoker := &fakeRevoker{active: 1}
 	service.deps.Revoker = revoker
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 	if _, err := service.Delete(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}); err == nil {
 		t.Fatal("Delete succeeded without permission")
 	}

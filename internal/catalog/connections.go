@@ -339,7 +339,6 @@ type Deps struct {
 	// Workspaces stores workspaces, environments, and workspace membership.
 	Workspaces   WorkspaceStore
 	Cache        PolicyCache
-	Policy       access.PolicyEvaluator
 	Credentials  credentials.Provider
 	Writer       credentials.Writer
 	RevealPolicy credentials.RevealPolicy
@@ -356,8 +355,7 @@ type Deps struct {
 	Schema     SchemaCache
 	Ancestry   AncestryInvalidator
 	SpecLookup credentials.SpecLookup
-	// Requirer defaults to one built from Store and Policy.
-	Requirer *access.Requirer
+	Requirer   *access.Requirer
 }
 
 // ProbeLimits resolves the result limits that apply in a workspace.
@@ -377,15 +375,6 @@ func New(deps Deps) *Service {
 		deps.SpecLookup = engine.ConnectionSpecFor
 	}
 	return &Service{deps: deps}
-}
-
-// requirer resolves the Requirer at call time so Store and Policy replaced on
-// a constructed Service are honored when no explicit Requirer was supplied.
-func (s *Service) requirer() *access.Requirer {
-	if s.deps.Requirer != nil {
-		return s.deps.Requirer
-	}
-	return access.NewRequirer(storeDirectory{store: s.deps.Store}, s.deps.Policy)
 }
 
 type discardWriter struct{}
@@ -1094,14 +1083,14 @@ func (s *Service) authorizeCreate(ctx context.Context, p access.Principal, orgID
 		}
 		resourceType, resourceID = "environment", *environmentID
 	}
-	if err := s.requirer().Authorize(ctx, p, orgID, ws.OwnerType, resourceType, resourceID, access.PermConnCreate); err != nil {
+	if err := s.deps.Requirer.Authorize(ctx, p, orgID, ws.OwnerType, resourceType, resourceID, access.PermConnCreate); err != nil {
 		return access.Workspace{}, err
 	}
 	return ws, nil
 }
 
 func (s *Service) loadWorkspace(ctx context.Context, p access.Principal, orgID, workspaceID int64) (access.Workspace, error) {
-	return s.requirer().Workspace(ctx, p, orgID, workspaceID, "")
+	return s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, "")
 }
 
 func (s *Service) requireEnvironmentOwnership(ctx context.Context, workspaceID, environmentID int64) error {
@@ -1112,7 +1101,7 @@ func (s *Service) requireEnvironmentOwnership(ctx context.Context, workspaceID, 
 // loadConnection authorizes through the Requirer, then reads the full row
 // because the Requirer returns only the facts it authorizes on.
 func (s *Service) loadConnection(ctx context.Context, p access.Principal, ref ConnRef, permission string) (database.Connection, access.Workspace, error) {
-	authorized, ws, err := s.requirer().Connection(ctx, p, ref, permission)
+	authorized, ws, err := s.deps.Requirer.Connection(ctx, p, ref, permission)
 	if err != nil {
 		return database.Connection{}, access.Workspace{}, err
 	}

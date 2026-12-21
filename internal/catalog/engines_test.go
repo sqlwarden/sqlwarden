@@ -24,7 +24,7 @@ func TestEngineToViewReportsShowAllDatabases(t *testing.T) {
 
 func TestEngineCatalogRequiresAccount(t *testing.T) {
 	ctx := context.Background()
-	service := New(Deps{})
+	service := New(Deps{Requirer: testRequirer(&fakeStore{})})
 	for name, p := range map[string]access.Principal{
 		"anonymous": {},
 		"team":      {Subject: access.SubjectRef{Kind: access.SubjectTeam, ID: 7}},
@@ -43,7 +43,7 @@ func TestEngineCatalogRequiresAccount(t *testing.T) {
 
 func TestEngineCatalog(t *testing.T) {
 	ctx := context.Background()
-	service := New(Deps{})
+	service := New(Deps{Requirer: testRequirer(&fakeStore{})})
 	p := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: 7}}
 
 	list, err := service.Engines(ctx, p)

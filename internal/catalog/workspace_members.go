@@ -35,7 +35,7 @@ func (s *Service) ListWorkspaceMembers(ctx context.Context, p access.Principal, 
 	workspaceID := in.WorkspaceID
 	params := in.Params
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
 		return pagination.Page[WorkspaceMember]{}, err
 	}
 	params.WorkspaceID = workspaceID
@@ -56,7 +56,7 @@ func (s *Service) ListWorkspaceEffectiveMembers(ctx context.Context, p access.Pr
 	workspaceID := in.WorkspaceID
 	params := in.Params
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
 		return pagination.Page[WorkspaceEffectiveMember]{}, err
 	}
 	params.WorkspaceID = workspaceID
@@ -76,7 +76,7 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, in
 	workspaceID := in.WorkspaceID
 	accountID := in.AccountID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return err
 	}
 	if accountID <= 0 {
@@ -113,7 +113,7 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	workspaceID := in.WorkspaceID
 	accountID := in.AccountID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return revocation.Status{}, err
 	}
 	removed, err := s.deps.Workspaces.RemoveWorkspaceMember(ctx, workspaceID, accountID)
@@ -142,7 +142,7 @@ func (s *Service) ListWorkspaceTeams(ctx context.Context, p access.Principal, in
 	workspaceID := in.WorkspaceID
 	params := in.Params
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyRead); err != nil {
 		return pagination.Page[WorkspaceTeam]{}, err
 	}
 	params.WorkspaceID = workspaceID
@@ -164,7 +164,7 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in A
 	workspaceID := in.WorkspaceID
 	teamID := in.TeamID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return 0, err
 	}
 	if teamID <= 0 {
@@ -211,7 +211,7 @@ func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, i
 	workspaceID := in.WorkspaceID
 	teamID := in.TeamID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermPolicyModify); err != nil {
 		return 0, revocation.Status{}, err
 	}
 	// Membership through the team is gone after the removal, so the affected

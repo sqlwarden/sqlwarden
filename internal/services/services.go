@@ -270,7 +270,6 @@ func Build(deps Deps) (*Services, *Infra, error) {
 	catalogDeps := catalog.Deps{
 		Store:        deps.DB,
 		Workspaces:   workspaceStore{DB: deps.DB, enforcer: deps.Enforcer},
-		Policy:       deps.Policy,
 		Requirer:     requirer,
 		Credentials:  deps.Credentials,
 		Writer:       deps.CredentialWriter,

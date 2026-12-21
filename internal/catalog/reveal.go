@@ -46,7 +46,7 @@ func (s *Service) RevealSecret(ctx context.Context, p access.Principal, in Revea
 	if !allowed {
 		return "", &ErrReveal{Code: RevealCodeDisabled}
 	}
-	if err := s.requirer().Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", ref.ConnectionID, access.PermConnRevealSecret); err != nil {
+	if err := s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", ref.ConnectionID, access.PermConnRevealSecret); err != nil {
 		return "", err
 	}
 	value, err := s.deps.Credentials.Reveal(ctx, credentialsRef(ref), name)
@@ -149,7 +149,7 @@ func (g *revealGate) evaluate(ctx context.Context) (bool, error) {
 	if err != nil || !allowed {
 		return false, err
 	}
-	return s.requirer().Can(ctx, g.principal, g.ref.OrgID, g.ownerType, "connection", g.ref.ConnectionID, access.PermConnRevealSecret), nil
+	return s.deps.Requirer.Can(ctx, g.principal, g.ref.OrgID, g.ownerType, "connection", g.ref.ConnectionID, access.PermConnRevealSecret), nil
 }
 
 func (s *Service) revealPolicyAllowed(ctx context.Context, p access.Principal, orgID int64) (bool, error) {
