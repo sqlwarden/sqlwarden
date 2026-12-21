@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/sqlwarden/internal/engine/explain"
 )
 
 func TestTransactionsManualRoundTrip(t *testing.T) {
@@ -125,5 +127,29 @@ func TestTransactionsForeignScope(t *testing.T) {
 		if foreign.Error() != unknown.Error() {
 			t.Fatalf("%s: foreign %q differs from unknown %q", name, foreign, unknown)
 		}
+	}
+}
+
+func TestExplainTeardownLeavesManualTransactionUntouched(t *testing.T) {
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+	ctx := context.Background()
+	if _, err := r.SetMode(ctx, baseScope, info.ID, TxModeManual); err != nil {
+		t.Fatal(err)
+	}
+	plan := explain.Plan{Statement: "EXPLAIN QUERY PLAN SELECT id FROM t", Teardown: []string{"PRAGMA foreign_keys = ON"}}
+
+	if _, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, Explain: &plan}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Execute(ctx, baseScope, ExecuteRequest{SessionID: info.ID, Explain: &plan}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.Status(ctx, baseScope, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Open || st.PendingStatements != 0 {
+		t.Fatalf("status = %+v, want no transaction opened and nothing pending after explain", st)
 	}
 }
