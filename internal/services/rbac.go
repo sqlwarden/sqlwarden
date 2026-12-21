@@ -38,11 +38,18 @@ func (s rbacStore) DeleteRole(ctx context.Context, roleID, orgID int64) error {
 	return s.enforcer.DeleteRole(ctx, roleID, orgID)
 }
 
-func (s rbacStore) BindRole(ctx context.Context, orgID, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
+func (s rbacStore) GrantRole(ctx context.Context, g database.RoleGrant) (bool, error) {
 	if s.enforcer == nil {
 		return false, errRBACEnforcerRequired
 	}
-	return s.enforcer.GrantRole(ctx, orgID, roleID, subjectType, subjectID, resourceType, resourceID, grantedBy)
+	created, err := s.GrantRoleChecked(ctx, g)
+	if err != nil {
+		return false, err
+	}
+	if created {
+		s.enforcer.InvalidateOrgPolicy(g.OrgID)
+	}
+	return created, nil
 }
 
 func (s rbacStore) UnbindRole(ctx context.Context, bindingID, orgID int64) error {

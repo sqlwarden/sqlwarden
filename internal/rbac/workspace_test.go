@@ -519,3 +519,29 @@ func TestListWorkspaceScopesToWorkspace(t *testing.T) {
 		t.Fatalf("catalog = %+v, %v", catalog, err)
 	}
 }
+
+func TestGrantWorkspacePolicySubjectRemovedBeforeBindIsNotFound(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	h.store.beforeGrant = func() { delete(h.store.members, readerID) }
+	_, err := h.svc.GrantWorkspacePolicy(context.Background(), account(actorID), grantWorkspacePolicyInputFor(testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID}))
+	accesstest.AssertNotFound(t, err, "GrantWorkspacePolicy")
+	if len(h.store.bound) != 0 || len(h.events) != 0 {
+		t.Fatalf("bound = %+v, events = %+v", h.store.bound, h.events)
+	}
+}
+
+func TestGrantWorkspacePolicyRoleChangedBeforeBindConflicts(t *testing.T) {
+	h := newWorkspaceHarness(t)
+	h.store.beforeGrant = func() {
+		role := h.store.roles[wsRoleID]
+		role.Permissions = append(slices.Clone(role.Permissions), access.PermOrgTransferOwnership)
+		h.store.roles[wsRoleID] = role
+	}
+	_, err := h.svc.GrantWorkspacePolicy(context.Background(), account(actorID), grantWorkspacePolicyInputFor(testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID}))
+	if !errors.Is(err, rbac.ErrRoleChanged) {
+		t.Fatalf("error = %v, want ErrRoleChanged", err)
+	}
+	if len(h.store.bound) != 0 || len(h.events) != 0 {
+		t.Fatalf("bound = %+v, events = %+v", h.store.bound, h.events)
+	}
+}

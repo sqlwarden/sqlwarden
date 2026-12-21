@@ -124,14 +124,16 @@ func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
 	defer cancel()
 
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if _, err := tx.NewDelete().
-			Model((*RoleBinding)(nil)).
-			Where("org_id = ? AND subject_type = ? AND subject_id = ?", orgID, "team", id).
-			Exec(ctx); err != nil {
+		// The team row goes first: its row lock makes a concurrent
+		// GrantRoleChecked either commit before the bindings below are
+		// deleted or see the team gone.
+		if _, err := tx.NewDelete().Model((*Team)(nil)).Where("id = ? AND org_id = ?", id, orgID).Exec(ctx); err != nil {
 			return err
 		}
-
-		_, err := tx.NewDelete().Model((*Team)(nil)).Where("id = ? AND org_id = ?", id, orgID).Exec(ctx)
+		_, err := tx.NewDelete().
+			Model((*RoleBinding)(nil)).
+			Where("org_id = ? AND subject_type = ? AND subject_id = ?", orgID, "team", id).
+			Exec(ctx)
 		return err
 	})
 }

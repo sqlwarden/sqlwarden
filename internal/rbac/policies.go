@@ -28,25 +28,7 @@ type ListWorkspacePoliciesParams = database.ListWorkspacePoliciesParams
 // Only an actor who already holds each of them may grant or revoke the role,
 // or add them to or remove them from a custom role.
 func PrivilegedPermissions(role Role) []string {
-	protected := make([]string, 0, 2)
-	seen := map[string]bool{}
-	add := func(permission string) {
-		if !seen[permission] {
-			protected = append(protected, permission)
-			seen[permission] = true
-		}
-	}
-	for _, permission := range role.Permissions {
-		switch permission {
-		case access.PermOrgDelete, access.PermOrgTransferOwnership:
-			add(permission)
-		}
-	}
-	if isOrgOwnerRole(role) {
-		add(access.PermOrgDelete)
-		add(access.PermOrgTransferOwnership)
-	}
-	return protected
+	return role.PrivilegedPermissions()
 }
 
 // ValidSubjectType reports whether subjectType names a subject an
@@ -147,7 +129,16 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantP
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
 	}
-	created, err := s.store.BindRole(ctx, orgID, role.ID, in.SubjectType, in.SubjectID, "org", orgID, p.Subject.ID)
+	created, err := s.grantRole(ctx, database.RoleGrant{
+		OrgID:        orgID,
+		RoleID:       role.ID,
+		SubjectType:  in.SubjectType,
+		SubjectID:    in.SubjectID,
+		ResourceType: "org",
+		ResourceID:   orgID,
+		GrantedBy:    p.Subject.ID,
+		Privileged:   PrivilegedPermissions(role),
+	})
 	if err != nil {
 		return err
 	}
@@ -205,6 +196,18 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in Revok
 	})
 	status := s.revokeBindingSessions(ctx, orgID, 0, binding)
 	return binding, status, nil
+}
+
+// grantRole writes a binding whose subject, resource, and role the caller
+// has validated. The store repeats those checks under lock, so a removal that
+// commits after the caller's checks is reported as ErrNotFound and a role
+// whose owner-level permissions changed as ErrRoleChanged.
+func (s *Service) grantRole(ctx context.Context, g database.RoleGrant) (bool, error) {
+	created, err := s.store.GrantRole(ctx, g)
+	if errors.Is(err, database.ErrGrantTargetNotFound) {
+		return false, ErrNotFound
+	}
+	return created, err
 }
 
 // loadOrgBinding returns a binding on the organization itself.
@@ -272,8 +275,4 @@ func (s *Service) subjectExists(ctx context.Context, orgID int64, subjectType st
 	default:
 		return false, nil
 	}
-}
-
-func isOrgOwnerRole(role Role) bool {
-	return role.IsBuiltin && role.Name == access.BuiltinOrgOwnerRole && role.ScopeType == "org" && role.WorkspaceID == nil
 }
