@@ -1,12 +1,12 @@
 import { useCallback, useRef } from 'react'
 import { runConnectionQuery } from '#/lib/api/query'
-import { runStatementBatch, type BatchExecutionDependencies } from './runStatementBatch'
+import type { BatchExecutionDependencies } from './runStatementBatch'
 import { useEnsureSession } from './sessionErrors'
 import { useRefreshTransactionState } from './transactionState'
 import { useBeginRun } from './useBeginRun'
-import { useCancelStatement } from './useCancelStatement'
 import { useHistoryRecorder } from './useHistoryRecorder'
 import { useIde } from './useIdeStore'
+import { useStatementRunner } from './useStatementRunner'
 
 export function useRunAllStatements(
   orgSlug: string,
@@ -29,22 +29,13 @@ export function useRunAllStatements(
   const setPendingConfirmation = useIde((state) => state.setPendingConfirmation)
   const setTransactionState = useIde((state) => state.setTransactionState)
   const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
-  const cancelStatement = useCancelStatement(orgSlug, workspaceId)
+  const { execute, cancel } = useStatementRunner(orgSlug, workspaceId, tabId)
 
   const sqlsRef = useRef<string[]>([])
   const runIdRef = useRef('')
 
-  const cancel = useCallback(
-    () => cancelStatement(connectionId, previousController),
-    [cancelStatement, connectionId, previousController],
-  )
-
   const executeBatch = useCallback(
-    (
-      sqls: string[],
-      controller: AbortController,
-      options: { runId: string; startAt?: number; confirmUnsafeAt?: number },
-    ) => {
+    (sqls: string[], options: { runId: string; startAt?: number; confirmUnsafeAt?: number }) => {
       if (!tabId || !connectionId) return Promise.resolve('')
       const deps: BatchExecutionDependencies = {
         ensureSession,
@@ -64,12 +55,13 @@ export function useRunAllStatements(
         setTransactionState,
         refreshTransactionState,
       }
-      return runStatementBatch({ tabId, connectionId, sqls, controller, ...options }, deps)
+      return execute({ tabId, connectionId, sqls, ...options }, deps)
     },
     [
       beginRun,
       connectionId,
       ensureSession,
+      execute,
       markRunRemainingSkipped,
       orgSlug,
       recordHistory,
@@ -91,10 +83,9 @@ export function useRunAllStatements(
       previousController?.abort()
       sqlsRef.current = sqls
 
-      const controller = new AbortController()
       const runId = beginRun(sqls)
       runIdRef.current = runId
-      await executeBatch(sqls, controller, { runId })
+      await executeBatch(sqls, { runId })
     },
     [beginRun, connectionId, executeBatch, isRunning, previousController, tabId],
   )
@@ -106,8 +97,7 @@ export function useRunAllStatements(
       const sqls = sqlsRef.current
       if (sqls.length === 0) return
 
-      const controller = new AbortController()
-      await executeBatch(sqls, controller, {
+      await executeBatch(sqls, {
         runId: runIdRef.current,
         startAt: index,
         confirmUnsafeAt: index,

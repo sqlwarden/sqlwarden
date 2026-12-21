@@ -2,6 +2,7 @@ import type { PropsWithChildren } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '#/lib/api/errors'
+import { cancelConnectionStatement } from '#/lib/api/query'
 import type { ResultSet } from '#/lib/api/types'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useRunAllStatements } from './useRunAllStatements'
@@ -130,16 +131,17 @@ describe('useRunAllStatements', () => {
     expect(mocks.runQuery).not.toHaveBeenCalled()
   })
 
-  it('cancels the in-flight batch by aborting its controller', () => {
+  it('ignores a controller owned by another runner', () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
     const controller = new AbortController()
-    store.setState({ abortControllers: { 'tab-1': controller } })
+    store.setState({ sessions: { 7: 'session-1' }, abortControllers: { 'tab-1': controller } })
     const { result: hook } = renderHook(() => useRunAllStatements('acme', 3, 'tab-1', 7), {
       wrapper: wrapper(store),
     })
 
     act(() => hook.current.cancel())
 
-    expect(controller.signal.aborted).toBe(true)
+    expect(controller.signal.aborted).toBe(false)
+    expect(cancelConnectionStatement).not.toHaveBeenCalled()
   })
 })
