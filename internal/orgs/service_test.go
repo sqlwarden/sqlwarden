@@ -46,6 +46,7 @@ type fakeStore struct {
 	removed          []int64
 	replaced         []replaceCall
 	replaceErr       error
+	roleNames        map[int64]string
 	removedRevokedBy *int64
 }
 
@@ -127,6 +128,8 @@ func (s *fakeStore) GetOrgMember(_ context.Context, orgID, accountID int64) (dat
 	role := access.BuiltinOrgMemberRole
 	if s.owners[accountID] {
 		role = access.BuiltinOrgOwnerRole
+	} else if named, ok := s.roleNames[accountID]; ok {
+		role = named
 	}
 	return database.OrgMemberListItem{OrgID: orgID, AccountID: accountID, Role: role}, true, nil
 }
@@ -152,13 +155,31 @@ func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID 
 	return nil
 }
 
-func (s *fakeStore) ListOrgRoles(context.Context, int64) ([]database.Role, error) {
+func fakeRoles() []database.Role {
 	return []database.Role{
 		{ID: ownerRoleID, Name: access.BuiltinOrgOwnerRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead, access.PermOrgWrite, access.PermOrgDelete}},
 		{ID: adminRoleID, Name: access.BuiltinOrgAdminRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead, access.PermOrgWrite}},
 		{ID: memberRoleID, Name: access.BuiltinOrgMemberRole, IsBuiltin: true, ScopeType: "org", Permissions: []string{access.PermOrgRead}},
 		{ID: customRoleID, Name: "Custom", ScopeType: "org"},
-	}, nil
+	}
+}
+
+// ListOrgRoles omits permissions like the real store; only GetRole loads them.
+func (s *fakeStore) ListOrgRoles(context.Context, int64) ([]database.Role, error) {
+	roles := fakeRoles()
+	for i := range roles {
+		roles[i].Permissions = nil
+	}
+	return roles, nil
+}
+
+func (s *fakeStore) GetRole(_ context.Context, id, _ int64) (database.Role, bool, error) {
+	for _, r := range fakeRoles() {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return database.Role{}, false, nil
 }
 
 func (s *fakeStore) ReplaceOrgMemberBuiltinRole(_ context.Context, _, accountID, roleID int64, replaced []int64, _ int64) error {
@@ -172,6 +193,14 @@ func (s *fakeStore) ReplaceOrgMemberBuiltinRole(_ context.Context, _, accountID,
 	delete(s.owners, accountID)
 	if roleID == ownerRoleID {
 		s.owners[accountID] = true
+	}
+	if s.roleNames == nil {
+		s.roleNames = map[int64]string{}
+	}
+	for _, r := range fakeRoles() {
+		if r.ID == roleID {
+			s.roleNames[accountID] = r.Name
+		}
 	}
 	return nil
 }

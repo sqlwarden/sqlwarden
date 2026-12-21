@@ -161,18 +161,25 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 	if err != nil {
 		return revocation.Status{}, err
 	}
-	var target database.Role
+	var targetID int64
 	var replaced []int64
 	for _, r := range roles {
 		if !r.IsBuiltin || !ValidMemberRole(r.Name) {
 			continue
 		}
 		replaced = append(replaced, r.ID)
-		if r.Name == role && target.ID == 0 {
-			target = r
+		if r.Name == role && targetID == 0 {
+			targetID = r.ID
 		}
 	}
-	if target.ID == 0 {
+	if targetID == 0 {
+		return revocation.Status{}, ErrNotFound
+	}
+	target, found, err := s.store.GetRole(ctx, targetID, orgID)
+	if err != nil {
+		return revocation.Status{}, err
+	}
+	if !found {
 		return revocation.Status{}, ErrNotFound
 	}
 	for _, permission := range rbac.PrivilegedPermissions(target) {
@@ -189,8 +196,15 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 	}
 	losesAccess := true
 	for _, r := range roles {
-		if r.IsBuiltin && r.Name == member.Role {
-			losesAccess = !containsAll(target.Permissions, r.Permissions)
+		if !r.IsBuiltin || r.Name != member.Role {
+			continue
+		}
+		current, ok, err := s.store.GetRole(ctx, r.ID, orgID)
+		if err != nil {
+			return revocation.Status{}, err
+		}
+		if ok {
+			losesAccess = !containsAll(target.Permissions, current.Permissions)
 		}
 	}
 

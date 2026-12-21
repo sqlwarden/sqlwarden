@@ -208,3 +208,34 @@ func TestListMembersScopesToOrgAndValidatesRole(t *testing.T) {
 		t.Fatalf("invalid role filter = %v", err)
 	}
 }
+
+func TestUpdateMemberRoleRevokesWhenDemotingAdministratorToBaseline(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	in := func(role string) orgs.UpdateMemberRoleInput {
+		return orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: role}
+	}
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), in(access.BuiltinOrgAdminRole)); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.revoker.calls) != 0 {
+		t.Fatalf("promotion revoked sessions: %v", h.revoker.calls)
+	}
+
+	h.revoker.pending = true
+	status, err := h.svc.UpdateMemberRole(ctx, account(ownerID), in(access.BuiltinOrgMemberRole))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !status.Pending {
+		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, status)
+	}
+
+	h.revoker.calls = nil
+	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), in(access.BuiltinOrgMemberRole)); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.revoker.calls) != 0 {
+		t.Fatalf("same-role change revoked sessions: %v", h.revoker.calls)
+	}
+}
