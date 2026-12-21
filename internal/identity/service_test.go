@@ -2,6 +2,7 @@ package identity_test
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"os"
@@ -408,19 +409,33 @@ func TestLoginSameErrorForUnknownAccountAndBadPassword(t *testing.T) {
 	}
 }
 
+func assertStoredRefreshToken(t *testing.T, store *fakeStore, raw string) database.RefreshToken {
+	t.Helper()
+	if _, err := hex.DecodeString(raw); err != nil || len(raw) != 64 {
+		t.Fatal("expected a 64-character hexadecimal refresh token")
+	}
+	hash := token.Hash(raw)
+	rt, ok := store.tokens[hash]
+	if !ok || rt.TokenHash != hash {
+		t.Fatal("stored hash does not match the issued refresh token")
+	}
+	if rt.Family == "" || rt.Family == raw {
+		t.Fatal("expected a separate refresh token family ID")
+	}
+	return rt
+}
+
 func TestLoginIssuesSessionAndAuditsSuccess(t *testing.T) {
 	h := newHarness(t)
 	issued := h.login(t, "alice@example.com", alicePass)
 	if issued.AccountID != alice || issued.AccessToken == "" || issued.RefreshToken == "" || issued.RefreshTTL != identity.RefreshTokenTTL {
-		t.Fatalf("issued = %+v", issued)
+		t.Fatal("unexpected account, missing tokens, or incorrect refresh TTL")
 	}
 	sess := h.store.sessions[issued.AuthSessionID]
 	if sess.AccountID != alice || sess.UserAgent != "test-agent" || sess.IPAddress != "192.0.2.7" || sess.AuthMethod != identity.MethodPassword {
 		t.Fatalf("session = %+v", sess)
 	}
-	if _, ok := h.store.tokens[token.Hash(issued.RefreshToken)]; !ok {
-		t.Fatal("refresh token not stored by hash")
-	}
+	assertStoredRefreshToken(t, h.store, issued.RefreshToken)
 	claims, err := token.Verify(issued.AccessToken, secret)
 	if err != nil || claims.AuthSessionID != issued.AuthSessionID {
 		t.Fatalf("claims = %+v, %v", claims, err)
@@ -465,14 +480,14 @@ func TestRefreshRotatesToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if second.RefreshToken == first.RefreshToken || second.AuthSessionID != first.AuthSessionID || second.AccessToken == "" {
-		t.Fatalf("second = %+v", second)
+		t.Fatal("expected new tokens for the same session")
 	}
 	if h.store.tokens[token.Hash(first.RefreshToken)].RevokedAt == nil {
 		t.Fatal("old refresh token not revoked")
 	}
-	rotated := h.store.tokens[token.Hash(second.RefreshToken)]
+	rotated := assertStoredRefreshToken(t, h.store, second.RefreshToken)
 	if rotated.Family != old.Family || rotated.RevokedAt != nil {
-		t.Fatalf("rotated = %+v", rotated)
+		t.Fatal("expected an active refresh token in the original family")
 	}
 
 	_, err = h.svc.Refresh(ctx, identity.RefreshInput{RefreshToken: first.RefreshToken}, attrs)
@@ -494,7 +509,7 @@ func TestRefreshRejectsExpiredTokenAndRevokesFamily(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(h.store.familyRevoke) != 1 || h.store.familyRevoke[0] != family {
-		t.Fatalf("family revocations = %v", h.store.familyRevoke)
+		t.Fatal("expected only the expired token's family to be revoked")
 	}
 }
 

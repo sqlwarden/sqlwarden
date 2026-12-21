@@ -264,10 +264,13 @@ func (s *Service) StartSession(ctx context.Context, account database.Account, au
 }
 
 func (s *Service) issue(ctx context.Context, account database.Account, auth database.SessionAuth, attrs access.RequestAttributes) (Issued, error) {
-	raw := database.NewID()
+	raw, hash, err := token.Generate()
+	if err != nil {
+		return Issued{}, err
+	}
 	authSession, _, err := s.store.CreateAuthSessionWithRefreshToken(
 		ctx, account.ID, s.now().Add(RefreshTokenTTL), attrs.UserAgent,
-		clientIP(attrs), token.Hash(raw), raw, auth,
+		clientIP(attrs), hash, database.NewID(), auth,
 	)
 	if err != nil {
 		return Issued{}, err
@@ -349,10 +352,13 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput, attrs access.Req
 	if err != nil {
 		return Issued{}, err
 	}
+	raw, hash, err := token.Generate()
+	if err != nil {
+		return Issued{}, err
+	}
 	// The rotated token keeps the family of the token it replaces, so reuse
 	// detection still revokes the whole chain.
-	raw := database.NewID()
-	if _, err := s.store.RotateRefreshToken(ctx, rt.ID, rt.AccountID, authSession.ID, token.Hash(raw), rt.Family,
+	if _, err := s.store.RotateRefreshToken(ctx, rt.ID, rt.AccountID, authSession.ID, hash, rt.Family,
 		now.Add(RefreshTokenTTL), attrs.UserAgent, clientIP(attrs)); err != nil {
 		return Issued{}, err
 	}
