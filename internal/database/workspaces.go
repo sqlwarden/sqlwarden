@@ -343,6 +343,16 @@ func (db *DB) DeleteWorkspace(ctx context.Context, id int64) error {
 	defer cancel()
 
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Writing the workspace row first takes its row lock, so a concurrent
+		// GrantRoleChecked either commits before the bindings below are
+		// deleted or sees the workspace gone.
+		if _, err := tx.NewUpdate().TableExpr("workspaces").
+			Set("updated_at = ?", time.Now()).
+			Where("id = ?", id).
+			Exec(ctx); err != nil {
+			return err
+		}
+
 		// Role bindings are policy assignments, so clean up bindings that target
 		// this workspace or its children before workspace-scoped roles cascade.
 		if _, err := tx.NewDelete().TableExpr("role_bindings").

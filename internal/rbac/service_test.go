@@ -70,6 +70,9 @@ type fakeStore struct {
 	unbound   []int64
 	createErr error
 	updateErr error
+	// beforeGrant runs at the start of GrantRole, after the service's
+	// up-front checks, to change state the way a concurrent request would.
+	beforeGrant func()
 }
 
 func newFakeStore() *fakeStore {
@@ -186,13 +189,29 @@ func (s *fakeStore) GetPolicyBindingItem(_ context.Context, orgID int64, b datab
 	return database.WorkspacePolicyListItem{BindingID: b.ID, ResourceID: orgID}, nil
 }
 
-func (s *fakeStore) BindRole(_ context.Context, _, roleID int64, subjectType string, subjectID int64, resourceType string, resourceID int64, grantedBy int64) (bool, error) {
+// GrantRole mirrors the store's bind-time checks: the account subject must
+// still be an org member, and the role's owner-level permissions must still
+// equal the set the grant was authorized against.
+func (s *fakeStore) GrantRole(_ context.Context, g database.RoleGrant) (bool, error) {
+	if s.beforeGrant != nil {
+		s.beforeGrant()
+	}
+	if g.SubjectType == access.SubjectTypeAccount && !s.members[g.SubjectID] {
+		return false, database.ErrGrantTargetNotFound
+	}
+	role, ok := s.roles[g.RoleID]
+	if !ok || role.OrgID != g.OrgID {
+		return false, database.ErrGrantTargetNotFound
+	}
+	if !slices.Equal(role.PrivilegedPermissions(), g.Privileged) {
+		return false, access.ErrRoleChanged
+	}
 	for _, b := range s.bound {
-		if b.roleID == roleID && b.subjectType == subjectType && b.subjectID == subjectID && b.resourceType == resourceType && b.resourceID == resourceID {
+		if b.roleID == g.RoleID && b.subjectType == g.SubjectType && b.subjectID == g.SubjectID && b.resourceType == g.ResourceType && b.resourceID == g.ResourceID {
 			return false, nil
 		}
 	}
-	s.bound = append(s.bound, bindCall{roleID: roleID, subjectType: subjectType, subjectID: subjectID, resourceType: resourceType, resourceID: resourceID, grantedBy: grantedBy})
+	s.bound = append(s.bound, bindCall{roleID: g.RoleID, subjectType: g.SubjectType, subjectID: g.SubjectID, resourceType: g.ResourceType, resourceID: g.ResourceID, grantedBy: g.GrantedBy})
 	return true, nil
 }
 
@@ -1000,5 +1019,31 @@ func TestPrivilegedPermissions(t *testing.T) {
 		if got := rbac.PrivilegedPermissions(tc.role); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: PrivilegedPermissions = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestGrantPolicySubjectRemovedBeforeBindIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	h.store.beforeGrant = func() { delete(h.store.members, readerID) }
+	err := h.svc.GrantPolicy(context.Background(), account(actorID), grantPolicyInputFor(testOrg, rbac.GrantPolicyInput{RoleID: adminRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID}))
+	accesstest.AssertNotFound(t, err, "GrantPolicy")
+	if len(h.store.bound) != 0 || len(h.events) != 0 {
+		t.Fatalf("bound = %+v, events = %v", h.store.bound, h.actions())
+	}
+}
+
+func TestGrantPolicyRoleChangedBeforeBindConflicts(t *testing.T) {
+	h := newHarness(t)
+	h.store.beforeGrant = func() {
+		role := h.store.roles[customRoleID]
+		role.Permissions = append(slices.Clone(role.Permissions), access.PermOrgDelete)
+		h.store.roles[customRoleID] = role
+	}
+	err := h.svc.GrantPolicy(context.Background(), account(actorID), grantPolicyInputFor(testOrg, rbac.GrantPolicyInput{RoleID: customRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID}))
+	if !errors.Is(err, rbac.ErrRoleChanged) {
+		t.Fatalf("error = %v, want ErrRoleChanged", err)
+	}
+	if len(h.store.bound) != 0 || len(h.events) != 0 {
+		t.Fatalf("bound = %+v, events = %v", h.store.bound, h.actions())
 	}
 }
