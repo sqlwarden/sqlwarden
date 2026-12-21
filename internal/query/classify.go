@@ -3,6 +3,7 @@ package query
 import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/errcode"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/safety"
 )
@@ -13,6 +14,7 @@ type Analyzers interface {
 	Classifier(driver string) classifier.Classifier
 	SafetyChecker(driver string) safety.Checker
 	Explainer(driver string) (explain.Explainer, bool)
+	ErrorCodes(driver string) (errcode.Extractor, bool)
 }
 
 // EngineAnalyzers resolves capabilities from the registered engines by
@@ -62,5 +64,16 @@ func (EngineAnalyzers) Explainer(driver string) (explain.Explainer, bool) {
 		return nil, false
 	}
 	e, ok := d.(explain.Explainer)
+	return e, ok
+}
+
+// ErrorCodes has no fallback: an engine either can extract a safe error code
+// from its driver errors or it cannot.
+func (EngineAnalyzers) ErrorCodes(driver string) (errcode.Extractor, bool) {
+	d, err := engine.New(driver)
+	if err != nil {
+		return nil, false
+	}
+	e, ok := d.(errcode.Extractor)
 	return e, ok
 }
