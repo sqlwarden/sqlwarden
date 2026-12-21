@@ -255,6 +255,13 @@ type runtimeHarness struct {
 	analyzers *fakeAnalyzers
 	settings  *fakeSettings
 	audit     *recordingAudit
+	denials   *recordingDenials
+}
+
+type recordingDenials struct{ denials []access.Denial }
+
+func (r *recordingDenials) RecordDenial(_ context.Context, d access.Denial) {
+	r.denials = append(r.denials, d)
 }
 
 func newRuntimeHarness() runtimeHarness {
@@ -263,10 +270,11 @@ func newRuntimeHarness() runtimeHarness {
 		analyzers: &fakeAnalyzers{explainer: fakeExplainer{analyze: true}},
 		settings:  &fakeSettings{policy: Policy{MaxRows: 100, MaxBytes: 1 << 20, CursorPageSize: 50}},
 		audit:     &recordingAudit{},
+		denials:   &recordingDenials{},
 	}
 	h.svc = New(Deps{
 		Settings:  h.settings,
-		Requirer:  access.NewRequirer(fakeDirectory{}, fakePolicy{}),
+		Requirer:  access.NewRequirer(fakeDirectory{}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
 		Runtime:   h.runtime,
 		Analyzers: h.analyzers,
 		Audit:     h.audit,
@@ -844,5 +852,61 @@ func TestExecuteFailureLogOmitsTargetMessage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStatementClassRefusalRecordsDenial(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		account int64
+		sql     string
+		want    string
+	}{
+		{"dml without conn:dml", dqlUser, "UPDATE t SET a = 1 WHERE id = 1", access.PermConnDML},
+		{"ddl without conn:ddl", dqlUser, "CREATE TABLE t (id INTEGER)", access.PermConnDDL},
+		{"unknown class without conn:execute", dqlUser, "VACUUM", access.PermConnExecute},
+	}
+	for _, tt := range tests {
+		t.Run("execute/"+tt.name, func(t *testing.T) {
+			h := newRuntimeHarness()
+			sid := h.addSession(tt.account)
+			_, err := h.svc.Execute(ctx, principal(tt.account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
+			if !errors.Is(err, ErrForbidden) {
+				t.Fatalf("err = %v, want ErrForbidden", err)
+			}
+			assertSingleDenial(t, h.denials, tt.want)
+		})
+	}
+	t.Run("cursor", func(t *testing.T) {
+		h := newRuntimeHarness()
+		_, err := h.svc.StartCursor(ctx, principal(dqlUser), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: "any", SQL: "UPDATE t SET a = 1"}})
+		if !errors.Is(err, ErrForbidden) {
+			t.Fatalf("err = %v, want ErrForbidden", err)
+		}
+		assertSingleDenial(t, h.denials, access.PermConnDML)
+	})
+	t.Run("allowed records nothing", func(t *testing.T) {
+		for _, account := range []int64{userA, dqlUser} {
+			h := newRuntimeHarness()
+			sid := h.addSession(account)
+			if _, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: "SELECT 1"})); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.denials.denials) != 0 {
+				t.Fatalf("account %d: denials = %+v, want none", account, h.denials.denials)
+			}
+		}
+	})
+}
+
+func assertSingleDenial(t *testing.T, rec *recordingDenials, permission string) {
+	t.Helper()
+	if len(rec.denials) != 1 {
+		t.Fatalf("denials = %+v, want exactly one", rec.denials)
+	}
+	d := rec.denials[0]
+	if d.Permission != permission || d.ResourceType != "connection" || d.ResourceID != testConn {
+		t.Fatalf("denial = %+v, want %s on connection %d", d, permission, testConn)
 	}
 }
