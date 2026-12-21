@@ -113,8 +113,12 @@ func (db *DB) GetInstanceSettings(ctx context.Context) (InstanceSettings, bool, 
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return getInstanceSettings(ctx, db)
+}
+
+func getInstanceSettings(ctx context.Context, idb bun.IDB) (InstanceSettings, bool, error) {
 	var settings InstanceSettings
-	err := db.NewSelect().Model(&settings).Where("id = 1").Scan(ctx)
+	err := idb.NewSelect().Model(&settings).Where("id = 1").Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InstanceSettings{}, false, nil
 	}
@@ -128,12 +132,51 @@ func (db *DB) UpsertInstanceSettings(ctx context.Context, settings InstanceSetti
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return upsertInstanceSettings(ctx, db, settings)
+}
+
+// UpdateInstanceSettings reads the instance settings, passes them to fn, and
+// stores what fn returns, in one transaction that holds the instance settings
+// write lock, so concurrent updates apply one after another instead of the
+// later one overwriting the earlier one with a stale read. found reports
+// whether the row exists. An error from fn rolls back and is returned as is.
+func (db *DB) UpdateInstanceSettings(ctx context.Context, fn func(current InstanceSettings, found bool) (InstanceSettings, error)) (InstanceSettings, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	lock, err := db.writeLock()
+	if err != nil {
+		return InstanceSettings{}, err
+	}
+	var stored InstanceSettings
+	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lock.InstanceSettings(ctx, tx); err != nil {
+			return err
+		}
+		current, found, err := getInstanceSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		next, err := fn(current, found)
+		if err != nil {
+			return err
+		}
+		stored, err = upsertInstanceSettings(ctx, tx, next)
+		return err
+	})
+	if err != nil {
+		return InstanceSettings{}, err
+	}
+	return stored, nil
+}
+
+func upsertInstanceSettings(ctx context.Context, idb bun.IDB, settings InstanceSettings) (InstanceSettings, error) {
 	settings.ID = 1
 	now := time.Now()
 	settings.CreatedAt = now
 	settings.UpdatedAt = now
 
-	_, err := db.NewInsert().
+	_, err := idb.NewInsert().
 		Model(&settings).
 		On("CONFLICT (id) DO UPDATE").
 		Set("instance_name = EXCLUDED.instance_name").
@@ -175,7 +218,7 @@ func (db *DB) UpsertInstanceSettings(ctx context.Context, settings InstanceSetti
 		return InstanceSettings{}, err
 	}
 
-	current, _, err := db.GetInstanceSettings(ctx)
+	current, _, err := getInstanceSettings(ctx, idb)
 	if err != nil {
 		return InstanceSettings{}, err
 	}
@@ -213,8 +256,12 @@ func (db *DB) GetOrganizationRuntimeSettings(ctx context.Context, orgID int64) (
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return getOrganizationRuntimeSettings(ctx, db, orgID)
+}
+
+func getOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, orgID int64) (OrganizationRuntimeSettings, bool, error) {
 	var settings OrganizationRuntimeSettings
-	err := db.NewSelect().Model(&settings).Where("org_id = ?", orgID).Scan(ctx)
+	err := idb.NewSelect().Model(&settings).Where("org_id = ?", orgID).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OrganizationRuntimeSettings{OrgID: orgID}, false, nil
 	}
@@ -228,10 +275,50 @@ func (db *DB) UpsertOrganizationRuntimeSettings(ctx context.Context, settings Or
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return upsertOrganizationRuntimeSettings(ctx, db, settings)
+}
+
+// UpdateOrganizationRuntimeSettings reads orgID's overrides, passes them to
+// fn, and stores what fn returns, in one transaction that holds orgID's
+// settings write lock. found reports whether a row exists; when it does not,
+// current carries only OrgID. An error from fn rolls back and is returned as
+// is.
+func (db *DB) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(current OrganizationRuntimeSettings, found bool) (OrganizationRuntimeSettings, error)) (OrganizationRuntimeSettings, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	lock, err := db.writeLock()
+	if err != nil {
+		return OrganizationRuntimeSettings{}, err
+	}
+	var stored OrganizationRuntimeSettings
+	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lock.OrgSettings(ctx, tx, orgID); err != nil {
+			return err
+		}
+		current, found, err := getOrganizationRuntimeSettings(ctx, tx, orgID)
+		if err != nil {
+			return err
+		}
+		next, err := fn(current, found)
+		if err != nil {
+			return err
+		}
+		next.OrgID = orgID
+		stored, err = upsertOrganizationRuntimeSettings(ctx, tx, next)
+		return err
+	})
+	if err != nil {
+		return OrganizationRuntimeSettings{}, err
+	}
+	return stored, nil
+}
+
+func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, settings OrganizationRuntimeSettings) (OrganizationRuntimeSettings, error) {
 	now := time.Now()
 	settings.CreatedAt = now
 	settings.UpdatedAt = now
-	_, err := db.NewInsert().Model(&settings).
+	_, err := idb.NewInsert().Model(&settings).
 		On("CONFLICT (org_id) DO UPDATE").
 		Set("query_max_result_rows = EXCLUDED.query_max_result_rows").
 		Set("query_max_result_bytes = EXCLUDED.query_max_result_bytes").
@@ -247,6 +334,6 @@ func (db *DB) UpsertOrganizationRuntimeSettings(ctx context.Context, settings Or
 	if err != nil {
 		return OrganizationRuntimeSettings{}, err
 	}
-	current, _, err := db.GetOrganizationRuntimeSettings(ctx, settings.OrgID)
+	current, _, err := getOrganizationRuntimeSettings(ctx, idb, settings.OrgID)
 	return current, err
 }

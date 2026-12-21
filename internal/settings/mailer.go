@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -95,33 +96,57 @@ func (l *LiveMailer) SendOnce(recipient string, data any, templates ...string) e
 	return l.current.SendOnce(recipient, data, templates...)
 }
 
+// errSMTPRotationSkipped ends the rotation transaction without a write when
+// no password is stored or it is already sealed with the primary key.
+var errSMTPRotationSkipped = errors.New("smtp password rotation skipped")
+
 // RotateSMTPPassword re-seals a stored SMTP password that is not sealed with
 // the primary key of keys and publishes the change when it does. scanned
 // reports whether a password is stored at all.
 func (s *Service) RotateSMTPPassword(ctx context.Context, keys KeyRotator) (scanned, rotated bool, err error) {
-	in, err := s.Instance(ctx)
+	if s == nil || s.store == nil {
+		return false, false, ErrUnavailable
+	}
+	var stepErr error
+	_, err = s.store.UpdateInstanceSettings(ctx, func(row database.InstanceSettings, found bool) (database.InstanceSettings, error) {
+		next, err := rotateStoredSMTPPassword(row, found, keys, &scanned)
+		stepErr = err
+		return next, err
+	})
+	if errors.Is(err, errSMTPRotationSkipped) {
+		return scanned, false, nil
+	}
 	if err != nil {
-		return false, false, fmt.Errorf("rotate SMTP password: get settings: %w", err)
-	}
-	if in.SMTPPasswordEncrypted == "" {
-		return false, false, nil
-	}
-	if !keys.NeedsRotation(in.SMTPPasswordEncrypted) {
-		return true, false, nil
-	}
-	plaintext, err := keys.Decrypt(in.SMTPPasswordEncrypted)
-	if err != nil {
-		return true, false, fmt.Errorf("rotate SMTP password: decrypt: %w", err)
-	}
-	in.SMTPPasswordEncrypted, err = keys.Encrypt(plaintext)
-	if err != nil {
-		return true, false, fmt.Errorf("rotate SMTP password: encrypt: %w", err)
-	}
-	if _, err := s.store.UpsertInstanceSettings(ctx, database.InstanceSettings(in)); err != nil {
-		return true, false, fmt.Errorf("rotate SMTP password: update: %w", err)
+		if stepErr != nil {
+			return scanned, false, err
+		}
+		return scanned, false, fmt.Errorf("rotate SMTP password: update: %w", err)
 	}
 	s.publishInstanceChange(ctx)
 	return true, true, nil
+}
+
+func rotateStoredSMTPPassword(row database.InstanceSettings, found bool, keys KeyRotator, scanned *bool) (database.InstanceSettings, error) {
+	in, err := storedInstance(row, found)
+	if err != nil {
+		return database.InstanceSettings{}, fmt.Errorf("rotate SMTP password: get settings: %w", err)
+	}
+	if in.SMTPPasswordEncrypted == "" {
+		return database.InstanceSettings{}, errSMTPRotationSkipped
+	}
+	*scanned = true
+	if !keys.NeedsRotation(in.SMTPPasswordEncrypted) {
+		return database.InstanceSettings{}, errSMTPRotationSkipped
+	}
+	plaintext, err := keys.Decrypt(in.SMTPPasswordEncrypted)
+	if err != nil {
+		return database.InstanceSettings{}, fmt.Errorf("rotate SMTP password: decrypt: %w", err)
+	}
+	in.SMTPPasswordEncrypted, err = keys.Encrypt(plaintext)
+	if err != nil {
+		return database.InstanceSettings{}, fmt.Errorf("rotate SMTP password: encrypt: %w", err)
+	}
+	return database.InstanceSettings(in), nil
 }
 
 // SMTPRotation binds a keyring to a service's SMTP password rotation, giving

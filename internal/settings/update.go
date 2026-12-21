@@ -183,25 +183,29 @@ func (s *Service) UpdateInstance(ctx context.Context, p access.Principal, in Upd
 		return Instance{}, &ValidationError{Validator: v}
 	}
 
-	current, err := s.Instance(ctx)
-	if err != nil {
-		return Instance{}, err
+	if s == nil || s.store == nil {
+		return Instance{}, ErrUnavailable
 	}
-	next, err := s.applyInstanceInput(current, in)
-	if err != nil {
-		return Instance{}, err
-	}
-	if err := Validate(next); err != nil {
-		v.AddError(err.Error())
-	}
-	if s.fileStorageMode == config.FilesStorageModeFile && next.FileRevisionsEnabled {
-		v.AddFieldError("file_revisions_enabled", "File revisions are not supported with file storage mode.")
-	}
-	if v.HasErrors() {
-		return Instance{}, &ValidationError{Validator: v}
-	}
-
-	stored, err := s.store.UpsertInstanceSettings(ctx, database.InstanceSettings(next))
+	stored, err := s.store.UpdateInstanceSettings(ctx, func(row database.InstanceSettings, found bool) (database.InstanceSettings, error) {
+		current, err := storedInstance(row, found)
+		if err != nil {
+			return database.InstanceSettings{}, err
+		}
+		next, err := s.applyInstanceInput(current, in)
+		if err != nil {
+			return database.InstanceSettings{}, err
+		}
+		if err := Validate(next); err != nil {
+			v.AddError(err.Error())
+		}
+		if s.fileStorageMode == config.FilesStorageModeFile && next.FileRevisionsEnabled {
+			v.AddFieldError("file_revisions_enabled", "File revisions are not supported with file storage mode.")
+		}
+		if v.HasErrors() {
+			return database.InstanceSettings{}, &ValidationError{Validator: v}
+		}
+		return database.InstanceSettings(next), nil
+	})
 	if err != nil {
 		return Instance{}, err
 	}
@@ -491,32 +495,30 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOr
 		return OrgUpdate{}, &ValidationError{Validator: v}
 	}
 
-	row, _, err := s.store.GetOrganizationRuntimeSettings(ctx, orgID)
-	if err != nil {
-		return OrgUpdate{}, err
-	}
-	overrides := OrgOverrides(row)
-	overrides.OrgID = orgID
-	applyPatch(&overrides.QueryMaxResultRows, in.QueryMaxResultRows)
-	applyPatch(&overrides.QueryMaxResultBytes, in.QueryMaxResultBytes)
-	applyPatch(&overrides.ExportsSyncMaxBytes, in.ExportsSyncMaxBytes)
-	applyPatch(&overrides.ExportsBackgroundMaxBytes, in.ExportsBackgroundMaxBytes)
-	applyPatch(&overrides.FileRevisionsEnabled, in.FileRevisionsEnabled)
-	applyPatch(&overrides.FileRevisionsKeepLatest, in.FileRevisionsKeepLatest)
-	applyPatch(&overrides.QueryHistoryMode, in.QueryHistoryMode)
-	applyPatch(&overrides.QueryHistoryRetentionCount, in.QueryHistoryRetentionCount)
-	applyPatch(&overrides.QueryFavoritesMode, in.QueryFavoritesMode)
-
 	instance, err := s.Instance(ctx)
 	if err != nil {
 		return OrgUpdate{}, err
 	}
-	validateOrgOverrides(&v, overrides, instance)
-	if v.HasErrors() {
-		return OrgUpdate{}, &ValidationError{Validator: v}
-	}
-	previous := applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(row))
-	stored, err := s.store.UpsertOrganizationRuntimeSettings(ctx, database.OrganizationRuntimeSettings(overrides))
+	var previous Effective
+	stored, err := s.store.UpdateOrganizationRuntimeSettings(ctx, orgID, func(row database.OrganizationRuntimeSettings, _ bool) (database.OrganizationRuntimeSettings, error) {
+		overrides := OrgOverrides(row)
+		overrides.OrgID = orgID
+		applyPatch(&overrides.QueryMaxResultRows, in.QueryMaxResultRows)
+		applyPatch(&overrides.QueryMaxResultBytes, in.QueryMaxResultBytes)
+		applyPatch(&overrides.ExportsSyncMaxBytes, in.ExportsSyncMaxBytes)
+		applyPatch(&overrides.ExportsBackgroundMaxBytes, in.ExportsBackgroundMaxBytes)
+		applyPatch(&overrides.FileRevisionsEnabled, in.FileRevisionsEnabled)
+		applyPatch(&overrides.FileRevisionsKeepLatest, in.FileRevisionsKeepLatest)
+		applyPatch(&overrides.QueryHistoryMode, in.QueryHistoryMode)
+		applyPatch(&overrides.QueryHistoryRetentionCount, in.QueryHistoryRetentionCount)
+		applyPatch(&overrides.QueryFavoritesMode, in.QueryFavoritesMode)
+		validateOrgOverrides(&v, overrides, instance)
+		if v.HasErrors() {
+			return database.OrganizationRuntimeSettings{}, &ValidationError{Validator: v}
+		}
+		previous = applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(row))
+		return database.OrganizationRuntimeSettings(overrides), nil
+	})
 	if err != nil {
 		return OrgUpdate{}, err
 	}
