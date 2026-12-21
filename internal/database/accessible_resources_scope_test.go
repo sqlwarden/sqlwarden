@@ -43,6 +43,24 @@ func newDiscoveryFixture(t *testing.T, driver string) discoveryFixture {
 	return discoveryFixture{db: db, orgID: org.ID, userID: userID, workspace: ws, connection: conn, bindingID: binding.ID}
 }
 
+func (f discoveryFixture) setPermissions(t *testing.T, permissions ...string) {
+	t.Helper()
+	ctx := context.Background()
+	var roleID int64
+	if err := f.db.NewSelect().TableExpr("role_bindings").Column("role_id").Where("id = ?", f.bindingID).Scan(ctx, &roleID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.NewDelete().TableExpr("role_permissions").Where("role_id = ?", roleID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, permission := range permissions {
+		row := map[string]any{"role_id": roleID, "permission": permission}
+		if _, err := f.db.NewInsert().TableExpr("role_permissions").Model(&row).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (f discoveryFixture) setExpiry(t *testing.T, expiresAt *time.Time) {
 	t.Helper()
 	if _, err := f.db.NewUpdate().TableExpr("role_bindings").Set("expires_at = ?", expiresAt).Where("id = ?", f.bindingID).Exec(context.Background()); err != nil {
@@ -187,6 +205,58 @@ func TestDiscoveryCeilingLimitsOrgWideRole(t *testing.T) {
 			}
 			if !contains(connIDs(conns), conn.ID) {
 				t.Fatalf("conn:read ceiling hid the connection: %v", connIDs(conns))
+			}
+		})
+	}
+}
+
+func TestDiscoveryListsConnectionsByReadOrRuntimePermission(t *testing.T) {
+	cases := []struct {
+		name        string
+		permissions []string
+		want        bool
+	}{
+		{"read", []string{access.PermConnRead}, true},
+		{"dql", []string{access.PermConnDQL}, true},
+		{"dml", []string{access.PermConnDML}, true},
+		{"ddl", []string{access.PermConnDDL}, true},
+		{"execute", []string{access.PermConnExecute}, true},
+		{"update", []string{access.PermConnUpdate}, false},
+		{"delete", []string{access.PermConnDelete}, false},
+		{"reveal", []string{access.PermConnRevealSecret}, false},
+	}
+	for _, driver := range testDrivers() {
+		for _, tc := range cases {
+			t.Run(driver+"/"+tc.name, func(t *testing.T) {
+				f := newDiscoveryFixture(t, driver)
+				f.setPermissions(t, tc.permissions...)
+				assertDiscovered(t, f, access.DiscoveryScope{Now: time.Now()}, tc.want)
+			})
+		}
+	}
+}
+
+func TestDiscoveryCeilingWithoutGrantedRuntimePermissionHidesConnection(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			f := newDiscoveryFixture(t, driver)
+			f.setPermissions(t, access.PermConnDQL)
+			now := time.Now()
+			assertDiscovered(t, f, access.DiscoveryScope{Now: now, Permissions: []string{access.PermConnDQL}}, true)
+			assertDiscovered(t, f, access.DiscoveryScope{Now: now, Permissions: []string{access.PermConnRead, access.PermConnDML}}, false)
+		})
+	}
+}
+
+func TestDiscoveryListsContainersForConnectionCreateGrant(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			f := newDiscoveryFixture(t, driver)
+			f.setPermissions(t)
+			insertTestScopedRoleBinding(t, f.db, f.orgID, &f.workspace.ID, "conn-creator", "workspace", []string{access.PermConnCreate}, "account", f.userID, "workspace", f.workspace.ID)
+			workspace, environment, connection := f.visible(t, access.DiscoveryScope{Now: time.Now()})
+			if !workspace || !environment || connection {
+				t.Fatalf("discovered workspace=%v environment=%v connection=%v, want true true false", workspace, environment, connection)
 			}
 		})
 	}

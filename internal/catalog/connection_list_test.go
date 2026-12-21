@@ -12,13 +12,13 @@ import (
 // countingPolicy grants every permission except those denied per connection,
 // and counts the checks made through it.
 type countingPolicy struct {
-	denied map[int64]string
+	denied map[int64][]string
 	calls  int
 }
 
 func (p *countingPolicy) Can(_ context.Context, _, _ int64, _, resourceType string, resourceID int64, permission string) bool {
 	p.calls++
-	return resourceType != "connection" || p.denied[resourceID] != permission
+	return resourceType != "connection" || !slices.Contains(p.denied[resourceID], permission)
 }
 
 func (*countingPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
@@ -55,22 +55,41 @@ func listedConnectionIDs(t *testing.T, service *Service, p access.Principal) []i
 }
 
 func TestListConnectionsOmitsConnectionsARestrictingPolicyDenies(t *testing.T) {
-	policy := &restrictingPolicy{countingPolicy{denied: map[int64]string{31: access.PermConnRead}}}
+	policy := &restrictingPolicy{countingPolicy{denied: map[int64][]string{31: access.ListableConnectionPermissions}}}
 	service, principal := listConnectionsFixture(policy)
 
 	if ids := listedConnectionIDs(t, service, principal); !slices.Equal(ids, []int64{30}) {
 		t.Fatalf("listed connections = %v, want [30]", ids)
 	}
-	if policy.calls != 2 {
-		t.Fatalf("policy checks = %d, want one per discovered connection", policy.calls)
+	if want := 1 + len(access.ListableConnectionPermissions); policy.calls != want {
+		t.Fatalf("policy checks = %d, want %d", policy.calls, want)
 	}
 	if _, err := service.Get(context.Background(), principal, ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 31}); err == nil {
 		t.Fatal("Get opened the connection the list omitted")
 	}
 }
 
+func TestListConnectionsKeepsConnectionsWithAnyListablePermission(t *testing.T) {
+	for _, held := range access.ListableConnectionPermissions {
+		t.Run(held, func(t *testing.T) {
+			var denied []string
+			for _, permission := range access.ListableConnectionPermissions {
+				if permission != held {
+					denied = append(denied, permission)
+				}
+			}
+			policy := &restrictingPolicy{countingPolicy{denied: map[int64][]string{31: denied}}}
+			service, principal := listConnectionsFixture(policy)
+
+			if ids := listedConnectionIDs(t, service, principal); !slices.Equal(ids, []int64{30, 31}) {
+				t.Fatalf("listed connections = %v, want [30 31]", ids)
+			}
+		})
+	}
+}
+
 func TestListConnectionsSkipsRecheckWithoutRestrictingPolicy(t *testing.T) {
-	policy := &countingPolicy{denied: map[int64]string{31: access.PermConnRead}}
+	policy := &countingPolicy{denied: map[int64][]string{31: access.ListableConnectionPermissions}}
 	service, principal := listConnectionsFixture(policy)
 
 	if ids := listedConnectionIDs(t, service, principal); !slices.Equal(ids, []int64{30, 31}) {

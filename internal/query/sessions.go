@@ -11,12 +11,7 @@ import (
 // runtimePermissions are the connection permissions that each grant the use
 // of a live session. Which statements a session may run is decided per
 // statement class on top of this gate.
-var runtimePermissions = []string{
-	access.PermConnExecute,
-	access.PermConnDQL,
-	access.PermConnDML,
-	access.PermConnDDL,
-}
+var runtimePermissions = access.RuntimeConnectionPermissions
 
 // scope is the execution scope of the principal on the routed connection. The
 // runtime re-checks it against every session it is asked to use, so a session

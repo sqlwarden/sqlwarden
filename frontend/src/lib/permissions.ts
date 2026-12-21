@@ -64,6 +64,13 @@ export const runnableConnectionPermissions = [
   permission.connDdl,
 ] as const satisfies readonly Permission[]
 
+export function canEditConnectionDetails(permissions: readonly string[] | undefined) {
+  return (
+    hasPermission(permissions, permission.connRead) &&
+    hasPermission(permissions, permission.connUpdate)
+  )
+}
+
 export const protectedOrgPolicyPermissions = [
   permission.orgDelete,
   permission.orgTransferOwnership,
@@ -94,6 +101,23 @@ export function protectedOrgPolicyMessage(
   }
 
   return 'Only users who already have organization deletion or ownership transfer permission can manage policies that grant those permissions.'
+}
+
+export function missingRequiredPermissions(
+  selected: readonly string[],
+  definitions: ReadonlyMap<string, PermissionDefinition>,
+) {
+  const chosen = new Set(selected)
+  const missing = new Map<string, string[]>()
+  for (const key of selected) {
+    const absent = (definitions.get(key)?.requires ?? []).filter(
+      (required) => !chosen.has(required),
+    )
+    if (absent.length > 0) {
+      missing.set(key, absent)
+    }
+  }
+  return missing
 }
 
 export function permissionDefinitionMap(definitions: readonly PermissionDefinition[] | undefined) {

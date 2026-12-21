@@ -56,6 +56,29 @@ type PermissionDefinition struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	Group       string `json:"group"`
+	// Requires lists permissions that must accompany this one for it to be
+	// usable; role authoring warns when they are missing but does not enforce it.
+	Requires []string `json:"requires,omitempty"`
+}
+
+// ListableConnectionPermissions are the connection permissions that each make a
+// connection discoverable: the right to read its metadata or to open a session
+// on it. Discovery queries and the restricting recheck both use this set.
+var ListableConnectionPermissions = []string{
+	PermConnRead,
+	PermConnExecute,
+	PermConnDQL,
+	PermConnDML,
+	PermConnDDL,
+}
+
+// RuntimeConnectionPermissions are the connection permissions that each grant
+// the use of a live session.
+var RuntimeConnectionPermissions = []string{
+	PermConnExecute,
+	PermConnDQL,
+	PermConnDML,
+	PermConnDDL,
 }
 
 var PermissionCatalog = []PermissionDefinition{
@@ -81,10 +104,10 @@ var PermissionCatalog = []PermissionDefinition{
 	{Key: PermEnvDeploy, Label: "Deploy to environments", Description: "Run deployment-oriented environment actions.", Group: "Environment"},
 
 	{Key: PermConnRead, Label: "View connections", Description: "View connection metadata without exposing the DSN.", Group: "Connection"},
-	{Key: PermConnUpdate, Label: "Manage connections", Description: "Update connection configuration, including sensitive DSN changes where allowed.", Group: "Connection"},
-	{Key: PermConnRevealSecret, Label: "Reveal connection secrets", Description: "Reveal stored secret values for database connections.", Group: "Connection"},
+	{Key: PermConnUpdate, Label: "Manage connections", Description: "Update connection configuration, including sensitive DSN changes where allowed.", Group: "Connection", Requires: []string{PermConnRead}},
+	{Key: PermConnRevealSecret, Label: "Reveal connection secrets", Description: "Reveal stored secret values for database connections.", Group: "Connection", Requires: []string{PermConnRead}},
 	{Key: PermConnCreate, Label: "Create connections", Description: "Create and test new database connections.", Group: "Connection"},
-	{Key: PermConnDelete, Label: "Delete connections", Description: "Delete database connections.", Group: "Connection"},
+	{Key: PermConnDelete, Label: "Delete connections", Description: "Delete database connections.", Group: "Connection", Requires: []string{PermConnRead}},
 	{Key: PermConnExecute, Label: "Execute all queries", Description: "Run DQL, DML, and DDL queries through accessible connections.", Group: "Connection"},
 	{Key: PermConnDQL, Label: "Run read queries", Description: "Run DQL read queries such as SELECT.", Group: "Connection"},
 	{Key: PermConnDML, Label: "Run data-change queries", Description: "Run DML queries such as INSERT, UPDATE, and DELETE.", Group: "Connection"},

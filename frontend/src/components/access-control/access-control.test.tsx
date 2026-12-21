@@ -54,6 +54,37 @@ describe('PermissionPicker', () => {
     fireEvent.click(screen.getByText('Modify policies'))
     expect(onPermissionChecked).toHaveBeenCalledWith('policy:modify', true)
   })
+
+  it('warns when a selected permission lacks a permission it requires', () => {
+    const details = [
+      { key: 'conn:read', label: 'View connections', description: '', group: 'Connection' },
+      {
+        key: 'conn:update',
+        label: 'Manage connections',
+        description: '',
+        group: 'Connection',
+        requires: ['conn:read'],
+      },
+    ]
+    const definitions = new Map(details.map((item) => [item.key, item]))
+    const props = {
+      description: 'Choose permissions',
+      idPrefix: 'test',
+      permissionDetails: details,
+      permissionDefinitions: definitions,
+      disabled: false,
+      onPermissionChecked: vi.fn(),
+    }
+    const { rerender } = render(
+      <PermissionPicker {...props} selectedPermissions={new Set(['conn:update'])} />,
+    )
+    expect(screen.getByText(/Manage connections needs View connections/)).toBeTruthy()
+
+    rerender(
+      <PermissionPicker {...props} selectedPermissions={new Set(['conn:update', 'conn:read'])} />,
+    )
+    expect(screen.queryByText(/needs View connections/)).toBeNull()
+  })
 })
 
 const policyBinding: PolicyBinding = {
