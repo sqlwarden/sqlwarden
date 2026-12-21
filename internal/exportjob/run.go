@@ -117,13 +117,15 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 
 	reader, writer := io.Pipe()
 	defer reader.Close()
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
 	var streamResult exports.StreamResult
 	streamErr := make(chan error, 1)
 	go func() {
 		defer writer.Close()
 		var lastProgress int64
 		var err error
-		streamResult, err = s.deps.Runtime.Stream(ctx, scope, session.ID, execution.StreamRequest{
+		streamResult, err = s.deps.Runtime.Stream(streamCtx, scope, session.ID, execution.StreamRequest{
 			Format: input.Format,
 			SQL:    input.SQL,
 			Limits: execution.Limits{MaxBytes: policy.BackgroundMaxBytes},
@@ -142,10 +144,15 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 	_, writeErr := fileService.WriteContent(ctx, principal, files.WriteContentInput{Scope: fileScope, FileID: file.ID, Content: reader})
 	if writeErr != nil {
 		_ = reader.Close()
-		// The stream fails with a closed-pipe error only because the write
-		// side was abandoned; the write failure is the root cause.
+		// Cancelling stops a target query that is not currently writing, so
+		// it cannot keep running until it next fills the pipe.
+		cancelStream()
+		// The stream fails with a closed-pipe or cancellation error only
+		// because the write side was abandoned; the write failure is the
+		// root cause.
 		if err := <-streamErr; err != nil {
-			if !errors.Is(err, io.ErrClosedPipe) {
+			abandoned := errors.Is(err, io.ErrClosedPipe) || (errors.Is(err, context.Canceled) && ctx.Err() == nil)
+			if !abandoned {
 				s.logStreamAbort(ctx, runtime.Job.ID, conn.ID, policy.BackgroundMaxBytes, err)
 				return nil, streamError(err)
 			}

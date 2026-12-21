@@ -784,6 +784,32 @@ func TestRunJobLogsEarlyPipeClose(t *testing.T) {
 	}
 }
 
+func TestRunJobCancelsStreamWhenFileWriteFails(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.files.writeF = func(io.Reader) error {
+		return errors.New("disk full")
+	}
+	f.runtime.streamF = func(ctx context.Context, _ io.Writer) (exports.StreamResult, error) {
+		<-ctx.Done()
+		return exports.StreamResult{}, ctx.Err()
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || err.Error() != "disk full" {
+			t.Fatalf("err = %v, want the file write failure", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunJob kept waiting on a stream whose file write had failed")
+	}
+}
+
 func TestRunJobLogsByteLimitAbort(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
