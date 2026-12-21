@@ -87,7 +87,6 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 
 	if req.Explain != nil {
 		rs, err := sess.ExecuteExplainPlan(ctx, *req.Explain, scanOptions(req.Limits.MaxRows, req.Limits))
-		r.runExplainTeardown(ctx, sess, req.Explain.Teardown)
 		if err != nil {
 			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
 		}
@@ -113,14 +112,6 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
 	return QueryResult{Result: rs, Exhausted: true, Transaction: txStatusOf(sess)}, nil
-}
-
-func (r *LocalRuntime) runExplainTeardown(ctx context.Context, sess *connection.Session, teardown []string) {
-	for _, stmt := range teardown {
-		if _, err := sess.Execute(context.WithoutCancel(ctx), stmt); err != nil {
-			r.logger.WarnContext(ctx, "explain teardown failed", slog.String("session_id", sess.ID))
-		}
-	}
 }
 
 func (r *LocalRuntime) queryWithCursor(ctx context.Context, sess *connection.Session, req QueryRequest, start time.Time) (QueryResult, error) {
@@ -271,7 +262,6 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 	var rs *result.ResultSet
 	if req.Explain != nil {
 		rs, err = sess.ExecuteExplainPlan(ctx, *req.Explain, opts)
-		r.runExplainTeardown(ctx, sess, req.Explain.Teardown)
 	} else {
 		rs, err = sess.ExecuteWithOptions(ctx, req.SQL, opts, req.Args...)
 	}
