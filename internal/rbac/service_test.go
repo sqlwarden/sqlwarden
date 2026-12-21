@@ -575,6 +575,16 @@ func TestStorePermissionErrorsBecomeValidation(t *testing.T) {
 	}
 }
 
+func TestCreateRoleDuplicateNameIsValidation(t *testing.T) {
+	h := newHarness(t)
+	h.store.createErr = errors.New("UNIQUE constraint failed: roles.org_id, roles.name")
+	_, err := h.svc.CreateRole(context.Background(), account(actorID), createRoleInputFor(testOrg, rbac.CreateRoleInput{Name: "Dup"}))
+	var validation *rbac.ValidationError
+	if !errors.As(err, &validation) || validation.Fields["name"] != "A role with this name already exists in this organization." {
+		t.Fatalf("duplicate error = %v", err)
+	}
+}
+
 func TestUpdateRoleValidation(t *testing.T) {
 	h := newHarness(t)
 	_, _, err := h.svc.UpdateRole(context.Background(), account(actorID), updateRoleInputFor(testOrg, customRoleID, rbac.UpdateRoleInput{}))
