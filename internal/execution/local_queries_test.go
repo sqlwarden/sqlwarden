@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/credentials"
@@ -286,6 +288,87 @@ func TestStreamWritesCSV(t *testing.T) {
 	}
 	if res.Rows != 3 || res.Bytes != int64(buf.Len()) || progressed != 3 {
 		t.Fatalf("result %+v progressed %d len %d", res, progressed, buf.Len())
+	}
+}
+
+type gateWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *gateWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() {
+		close(w.entered)
+		<-w.release
+	})
+	return len(p), nil
+}
+
+func TestStreamHoldsSessionUntilDone(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+
+	w := &gateWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	streamDone := make(chan error, 1)
+	go func() {
+		_, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{SQL: "select id, name from t", Format: exports.FormatCSV}, w)
+		streamDone <- err
+	}()
+	<-w.entered
+
+	queryDone := make(chan error, 1)
+	go func() {
+		_, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, SQL: "select 1"})
+		queryDone <- err
+	}()
+	select {
+	case err := <-queryDone:
+		t.Fatalf("query finished while the stream held the session: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(w.release)
+	if err := <-streamDone; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-queryDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("query did not run after the stream finished")
+	}
+}
+
+type cancelOnWrite struct {
+	cancel func()
+	once   sync.Once
+}
+
+func (w *cancelOnWrite) Write(p []byte) (int, error) {
+	w.once.Do(w.cancel)
+	return len(p), nil
+}
+
+func TestStreamStopsOnCancel(t *testing.T) {
+	ctx := context.Background()
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+
+	w := &cancelOnWrite{cancel: func() {
+		if err := r.Cancel(ctx, baseScope, info.ID); err != nil {
+			t.Error(err)
+		}
+	}}
+	res, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{
+		SQL:    "with recursive n(i) as (select 1 union all select i + 1 from n where i < 200000) select i from n",
+		Format: exports.FormatCSV,
+	}, w)
+	if err == nil {
+		t.Fatalf("stream finished with %d rows, want it stopped by cancel", res.Rows)
 	}
 }
 
