@@ -2,6 +2,7 @@ import type { PropsWithChildren } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '#/lib/api/errors'
+import { cancelConnectionStatement } from '#/lib/api/query'
 import type { ResultSet } from '#/lib/api/types'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useQueryExecution } from './useQueryExecution'
@@ -150,15 +151,16 @@ describe('useQueryExecution', () => {
     )
   })
 
-  it('cancels the active request and ignores unavailable or already-running tabs', async () => {
+  it('ignores foreign controllers and unavailable or already-running tabs', async () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
     const controller = new AbortController()
-    store.setState({ abortControllers: { query: controller } })
+    store.setState({ sessions: { 7: 'session-1' }, abortControllers: { query: controller } })
     const hook = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
       wrapper: wrapper(store),
     })
     act(() => hook.result.current.cancel())
-    expect(controller.signal.aborted).toBe(true)
+    expect(controller.signal.aborted).toBe(false)
+    expect(cancelConnectionStatement).not.toHaveBeenCalled()
 
     store.setState({ runningTabs: { query: true } })
     await waitFor(() => expect(hook.result.current.isRunning).toBe(true))
