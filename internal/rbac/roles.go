@@ -14,7 +14,10 @@ import (
 // Role is a builtin or custom role with its permissions.
 type Role = database.Role
 
-const invalidPermissionsMessage = "Permissions include a permission that is not valid for this scope."
+const (
+	invalidPermissionsMessage = "Permissions include a permission that is not valid for this scope."
+	duplicateOrgRoleMessage   = "A role with this name already exists in this organization."
+)
 
 // ListRolesInput filters and pages a role list. Builtin is the raw filter
 // value: empty, "true", or "false". Scope is empty, "all", "org", or
@@ -113,6 +116,9 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateR
 		if isPermissionError(err) {
 			return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 		}
+		if database.IsUniqueViolation(err) {
+			return Role{}, &ValidationError{Fields: map[string]string{"name": duplicateOrgRoleMessage}}
+		}
 		return Role{}, err
 	}
 	role, err := s.loadRole(ctx, orgID, roleID)
@@ -179,7 +185,7 @@ func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateR
 	case isPermissionError(err):
 		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 	case database.IsUniqueViolation(err):
-		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": "A role with this name already exists in this organization."}}
+		return Role{}, revocation.Status{}, &ValidationError{Fields: map[string]string{"name": duplicateOrgRoleMessage}}
 	default:
 		return Role{}, revocation.Status{}, err
 	}
