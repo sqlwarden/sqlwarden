@@ -25,7 +25,9 @@ type Store interface {
 	ListAccountTeamsPage(ctx context.Context, params database.ListTeamsParams, accountID int64) (pagination.Page[database.Team], error)
 	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error
 
+	// ListOrgRoles returns roles without their permissions; GetRole loads them.
 	ListOrgRoles(ctx context.Context, orgID int64) ([]database.Role, error)
+	GetRole(ctx context.Context, id, orgID int64) (database.Role, bool, error)
 	// ReplaceOrgMemberBuiltinRole removes the account's org bindings to
 	// replacedRoleIDs and binds roleID in one transaction.
 	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error
