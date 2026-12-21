@@ -531,9 +531,10 @@ func TestConvertLegacyReportsUnconvertibleRowsByID(t *testing.T) {
 	kr := mustKeyring(t, "k")
 	other := mustKeyring(t, "unrelated")
 	cases := map[string]*fakeLegacyRow{
-		"unknown driver": {driver: "no-such-engine", dsn: seal(t, kr, "x://y")},
-		"undecryptable":  {driver: "postgres", dsn: seal(t, other, engineFixtures[0].dsn)},
-		"bad tls doc":    {driver: "postgres", dsn: seal(t, kr, engineFixtures[0].dsn), tlsDoc: seal(t, kr, "{not json")},
+		"unknown driver":            {driver: "no-such-engine", dsn: seal(t, kr, "x://y")},
+		"undecryptable":             {driver: "postgres", dsn: seal(t, other, engineFixtures[0].dsn)},
+		"sqlite path with fragment": {driver: "sqlite", dsn: seal(t, kr, "file:/data/report%231.db")},
+		"bad tls doc":               {driver: "postgres", dsn: seal(t, kr, engineFixtures[0].dsn), tlsDoc: seal(t, kr, "{not json")},
 	}
 	for name, row := range cases {
 		store := newFakeRotationStore()
