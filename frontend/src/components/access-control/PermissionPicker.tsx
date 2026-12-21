@@ -1,6 +1,11 @@
 import { useState } from 'react'
 import type { PermissionDefinition } from '#/lib/api/types'
-import { permissionDescription, permissionDisplayName, type Permission } from '#/lib/permissions'
+import {
+  missingRequiredPermissions,
+  permissionDescription,
+  permissionDisplayName,
+  type Permission,
+} from '#/lib/permissions'
 import { Checkbox } from '#/components/ui/checkbox'
 import { Label } from '#/components/ui/label'
 import { ScrollArea } from '#/components/ui/scroll-area'
@@ -36,6 +41,10 @@ export function PermissionPicker({
   const [search, setSearch] = useState('')
   const groupedPermissions = groupPermissionDetails(permissionDetails)
   const query = search.toLowerCase()
+  const missingRequirements = missingRequiredPermissions(
+    Array.from(selectedPermissions),
+    permissionDefinitions,
+  )
   const filteredGroups = search
     ? groupedPermissions
         .map((group) => ({
@@ -123,6 +132,13 @@ export function PermissionPicker({
           </div>
         </ScrollArea>
       </div>
+      {Array.from(missingRequirements, ([key, required]) => (
+        <p key={key} className="text-sm text-warning">
+          {permissionDisplayName(key, permissionDefinitions)} needs{' '}
+          {required.map((item) => permissionDisplayName(item, permissionDefinitions)).join(', ')} to
+          be usable on its own.
+        </p>
+      ))}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
     </div>
   )

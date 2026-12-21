@@ -352,17 +352,20 @@ func (r *Requirer) DiscoveryScope(p Principal) DiscoveryScope {
 }
 
 // FilterDiscovered keeps the discovered items whose resource the principal
-// holds permission on, without recording denials. Discovery queries already
+// holds any of anyOf on, without recording denials. Discovery queries already
 // apply role bindings, their expiry, and the principal's DiscoveryScope, so
 // unless the Requirer's evaluator is Restricting the items are returned
 // unchanged and none is evaluated.
-func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgID int64, ownerType, resourceType, permission string, items []T, resourceID func(T) int64) []T {
+func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgID int64, ownerType, resourceType string, anyOf []string, items []T, resourceID func(T) int64) []T {
 	if _, ok := r.policy.(Restricting); !ok {
 		return items
 	}
 	kept := make([]T, 0, len(items))
 	for _, item := range items {
-		if r.can(ctx, p, orgID, ownerType, resourceType, resourceID(item), permission) {
+		id := resourceID(item)
+		if slices.ContainsFunc(anyOf, func(permission string) bool {
+			return r.can(ctx, p, orgID, ownerType, resourceType, id, permission)
+		}) {
 			kept = append(kept, item)
 		}
 	}

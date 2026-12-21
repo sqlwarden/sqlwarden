@@ -95,11 +95,12 @@ func newDiscoveryParityFixture(t *testing.T) discoveryParityFixture {
 
 // assertListsMatchOpenPaths checks every workspace, environment, and
 // connection in the fixture: it is listed exactly when its open path admits
-// the principal. It returns the listed connection ids.
+// the principal, which for a connection is any listable permission. It returns the listed connection ids.
 func (f discoveryParityFixture) assertListsMatchOpenPaths(t *testing.T, p access.Principal) []int64 {
 	t.Helper()
 	ctx := context.Background()
 	cat := f.svc.Catalog
+	requirer := access.NewRequirer(directoryAdapter{store: f.svc.deps.DB}, f.svc.deps.Policy)
 
 	wsPage, err := cat.ListWorkspaces(ctx, p, catalog.ListWorkspacesInput{OrgID: f.orgID, Query: catalog.ListQuery{PageSize: 100}})
 	if err != nil {
@@ -138,7 +139,7 @@ func (f discoveryParityFixture) assertListsMatchOpenPaths(t *testing.T, p access
 		}
 		for _, conn := range f.conns[wsID] {
 			envID := conn.EnvironmentID
-			_, openErr := cat.Get(ctx, p, catalog.ConnRef{OrgID: f.orgID, WorkspaceID: wsID, EnvironmentID: &envID, ConnectionID: conn.ID})
+			_, _, openErr := requirer.Connection(ctx, p, catalog.ConnRef{OrgID: f.orgID, WorkspaceID: wsID, EnvironmentID: &envID, ConnectionID: conn.ID}, access.ListableConnectionPermissions...)
 			if listed := slices.Contains(wsConns, conn.ID); listed != (openErr == nil) {
 				t.Errorf("connection %d: listed=%v, open error=%v", conn.ID, listed, openErr)
 			}
@@ -173,4 +174,31 @@ func TestCatalogListsMatchOpenPathsWithExpiredBindingAndCeiling(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCatalogListsConnectionsByReadOrRuntimePermission(t *testing.T) {
+	f := newDiscoveryParityFixture(t)
+	unbound := f.conns[f.workspaces[1]]
+	bindTestRole(t, f.svc.deps, f.orgID, "query only", []string{access.PermConnDQL}, f.memberID, "connection", unbound[0].ID, nil)
+	bindTestRole(t, f.svc.deps, f.orgID, "detail only", []string{access.PermConnUpdate, access.PermConnDelete, access.PermConnRevealSecret}, f.memberID, "connection", unbound[1].ID, nil)
+	live := f.conns[f.workspaces[0]][0].ID
+
+	member := accountPrincipal(f.memberID)
+	got := f.assertListsMatchOpenPaths(t, member)
+	if want := []int64{live, unbound[0].ID}; !slices.Equal(sortedIDs(got), sortedIDs(want)) {
+		t.Fatalf("listed connections = %v, want %v", got, want)
+	}
+
+	scoped := member
+	scoped.Ceiling = &access.ScopeSet{Permissions: []string{access.PermConnRead}}
+	got = f.assertListsMatchOpenPaths(t, scoped)
+	if want := []int64{live}; !slices.Equal(got, want) {
+		t.Fatalf("listed connections under a conn:read ceiling = %v, want %v", got, want)
+	}
+}
+
+func sortedIDs(ids []int64) []int64 {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
+	return sorted
 }

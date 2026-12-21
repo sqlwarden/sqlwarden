@@ -586,6 +586,8 @@ Authorization service packages may not import `internal/web`, `internal/app`, or
 
 ### Scope And Discovery Rules
 
+A connection is listable when the principal holds `conn:read` or any runtime permission (`conn:execute`, `conn:dql`, `conn:dml`, `conn:ddl`), defined once as `access.ListableConnectionPermissions`. Workspace and environment discovery propagated from connection bindings uses the same set plus `conn:create` (so a creator can reach the workspace and environment before any connection exists); `conn:update`, `conn:delete`, or `conn:reveal_secret` alone never lists anything. The permission catalog marks those three `requires: [conn:read]`; role editors warn without blocking.
+
 Discovery uses parent/self/child semantics:
 
 - Parent binding check asks: "Does the user have any permission on this parent that would make this child visible?"

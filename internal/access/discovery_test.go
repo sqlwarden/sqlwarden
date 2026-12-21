@@ -56,7 +56,7 @@ func TestFilterDiscoveredReturnsItemsUncheckedWithoutRestrictingPolicy(t *testin
 	req := NewRequirer(nil, policy)
 	items := []int64{1, 2}
 
-	got := FilterDiscovered(context.Background(), req, Principal{}, 1, "org", "connection", PermConnRead, items, func(id int64) int64 { return id })
+	got := FilterDiscovered(context.Background(), req, Principal{}, 1, "org", "connection", ListableConnectionPermissions, items, func(id int64) int64 { return id })
 	if !slices.Equal(got, items) || policy.calls != 0 {
 		t.Fatalf("got %v after %d checks, want %v unchecked", got, policy.calls, items)
 	}
@@ -67,19 +67,63 @@ func TestFilterDiscoveredRechecksThroughRestrictingPolicy(t *testing.T) {
 	recorder := &recordedDenials{}
 	req := NewRequirer(nil, policy, WithDenialRecorder(recorder))
 
-	got := FilterDiscovered(context.Background(), req, Principal{}, 1, "org", "connection", PermConnRead, []int64{1, 2, 3}, func(id int64) int64 { return id })
+	got := FilterDiscovered(context.Background(), req, Principal{}, 1, "org", "connection", ListableConnectionPermissions, []int64{1, 2, 3}, func(id int64) int64 { return id })
 	if !slices.Equal(got, []int64{1, 3}) {
 		t.Fatalf("got %v, want [1 3]", got)
 	}
-	if policy.calls != 3 {
-		t.Fatalf("policy checks = %d, want 3", policy.calls)
+	if policy.calls != 1+len(ListableConnectionPermissions)+1 {
+		t.Fatalf("policy checks = %d, want one per attempted permission", policy.calls)
 	}
 	if len(recorder.denials) != 0 {
 		t.Fatalf("filtering recorded denials: %+v", recorder.denials)
 	}
 
-	scoped := Principal{Ceiling: &ScopeSet{Permissions: []string{PermConnExecute}}}
-	if got := FilterDiscovered(context.Background(), req, scoped, 1, "org", "connection", PermConnRead, []int64{1, 3}, func(id int64) int64 { return id }); len(got) != 0 {
+	scoped := Principal{Ceiling: &ScopeSet{Permissions: []string{PermConnUpdate}}}
+	if got := FilterDiscovered(context.Background(), req, scoped, 1, "org", "connection", ListableConnectionPermissions, []int64{1, 3}, func(id int64) int64 { return id }); len(got) != 0 {
 		t.Fatalf("ceiling without the permission kept %v", got)
 	}
 }
+
+func TestFilterDiscoveredKeepsItemsHoldingAnyListablePermission(t *testing.T) {
+	policy := &anyPermissionPolicy{grants: map[int64]string{1: PermConnDQL, 2: PermConnRead, 3: PermConnUpdate, 4: PermConnRevealSecret, 5: PermConnDelete}}
+	req := NewRequirer(nil, policy)
+
+	got := FilterDiscovered(context.Background(), req, Principal{}, 1, "org", "connection", ListableConnectionPermissions, []int64{1, 2, 3, 4, 5, 6}, func(id int64) int64 { return id })
+	if !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("got %v, want [1 2]", got)
+	}
+}
+
+func TestListableConnectionPermissionsAreReadPlusRuntime(t *testing.T) {
+	want := append([]string{PermConnRead}, RuntimeConnectionPermissions...)
+	if !slices.Equal(ListableConnectionPermissions, want) {
+		t.Fatalf("listable = %v, want conn:read plus runtime %v", ListableConnectionPermissions, RuntimeConnectionPermissions)
+	}
+}
+
+func TestPermissionCatalogRequiresReadForDetailPermissions(t *testing.T) {
+	for _, key := range []string{PermConnUpdate, PermConnRevealSecret, PermConnDelete} {
+		if !slices.Equal(PermissionDefinitions[key].Requires, []string{PermConnRead}) {
+			t.Errorf("%s requires %v, want [conn:read]", key, PermissionDefinitions[key].Requires)
+		}
+	}
+	for _, definition := range PermissionCatalog {
+		for _, required := range definition.Requires {
+			if !ValidPermission(required) {
+				t.Errorf("%s requires unknown permission %q", definition.Key, required)
+			}
+		}
+	}
+}
+
+type anyPermissionPolicy struct{ grants map[int64]string }
+
+func (p *anyPermissionPolicy) Can(_ context.Context, _, _ int64, _, _ string, resourceID int64, permission string) bool {
+	return p.grants[resourceID] == permission
+}
+
+func (*anyPermissionPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
+	return nil, nil
+}
+
+func (*anyPermissionPolicy) RestrictsRoleBindings() {}

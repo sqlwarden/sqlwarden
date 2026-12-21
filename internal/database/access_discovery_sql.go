@@ -2,6 +2,7 @@ package database
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,10 +32,22 @@ func concatFragments(parts ...sqlFragment) sqlFragment {
 	return sqlFragment{text: text.String(), args: args}
 }
 
+// permissionMatch selects the permissions a binding must hold: every
+// permission starting with one of prefixes, or exactly one of names.
+type permissionMatch struct {
+	prefixes []string
+	names    []string
+}
+
+// containerConnectionPermissions make a workspace or environment visible
+// through a connection grant: the listable set, plus conn:create so a
+// principal can reach the place to create a connection before any exists.
+var containerConnectionPermissions = append(slices.Clone(access.ListableConnectionPermissions), access.PermConnCreate)
+
 var (
-	workspaceDiscoveryPermissions   = []string{"ws:", "wsfile:", "env:", "conn:", "policy:"}
-	environmentDiscoveryPermissions = []string{"env:", "conn:"}
-	connectionDiscoveryPermissions  = []string{"conn:"}
+	workspaceDiscoveryPermissions   = permissionMatch{prefixes: []string{"ws:", "wsfile:", "env:", "policy:"}, names: containerConnectionPermissions}
+	environmentDiscoveryPermissions = permissionMatch{prefixes: []string{"env:"}, names: containerConnectionPermissions}
+	connectionDiscoveryPermissions  = permissionMatch{names: access.ListableConnectionPermissions}
 )
 
 // discovery builds the role binding predicates that decide which resources
@@ -82,12 +95,15 @@ my_workspace_memberships AS (
 
 // bindingExists is an EXISTS predicate for a live role binding of the account
 // on resourceType/resourceID whose role holds a permission starting with one
-// of prefixes. alias must be unique within the query.
-func (d discovery) bindingExists(alias, resourceType string, resourceID sqlFragment, prefixes []string) sqlFragment {
+// of match. alias must be unique within the query.
+func (d discovery) bindingExists(alias, resourceType string, resourceID sqlFragment, match permissionMatch) sqlFragment {
 	role, permission := alias+"_role", alias+"_perm"
-	matches := make([]string, 0, len(prefixes))
-	for _, prefix := range prefixes {
+	matches := make([]string, 0, len(match.prefixes)+len(match.names))
+	for _, prefix := range match.prefixes {
 		matches = append(matches, fmt.Sprintf("%s.permission LIKE '%s%%'", permission, prefix))
+	}
+	for _, name := range match.names {
+		matches = append(matches, fmt.Sprintf("%s.permission = '%s'", permission, name))
 	}
 	ceiling := fragment("")
 	if d.scope.Permissions != nil {
