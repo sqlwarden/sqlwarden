@@ -4,6 +4,7 @@ import { ApiError } from '#/lib/api/errors'
 import { downloadExport } from '#/lib/api/exports'
 import { useEnsureSession } from '../sessionErrors'
 import { saveBlobAs } from '../saveFile'
+import { registerActiveDownload } from './activeDownloads'
 
 export interface DownloadNowState {
   isDownloading: boolean
@@ -32,6 +33,7 @@ export function useDownloadNow(orgSlug: string, workspaceId: number) {
       const controller = new AbortController()
       controllerRef.current = controller
       setState({ isDownloading: true, bytesDownloaded: 0 })
+      const unregister = registerActiveDownload(connectionId, () => controller.abort())
       try {
         const response = await ensureSession(
           connectionId,
@@ -80,6 +82,7 @@ export function useDownloadNow(orgSlug: string, workspaceId: number) {
           toast.error('Export exceeded the size limit — try Export to workspace instead.')
         }
       } finally {
+        unregister()
         controllerRef.current = null
         setState({ isDownloading: false, bytesDownloaded: 0 })
       }

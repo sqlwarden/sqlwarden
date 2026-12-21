@@ -4,6 +4,7 @@ import {
   type BatchExecutionDependencies,
   type BatchExecutionRequest,
 } from './runStatementBatch'
+import { notifyIfDownloadActive } from './exports/activeDownloads'
 import { useCancelStatement } from './useCancelStatement'
 import { useIdeStoreApi } from './useIdeStore'
 
@@ -21,6 +22,7 @@ export function useStatementRunner(
       request: Omit<BatchExecutionRequest, 'controller'>,
       deps: BatchExecutionDependencies,
     ) => {
+      notifyIfDownloadActive(request.connectionId)
       const controller = new AbortController()
       owned.current.set(controller, request.connectionId)
       try {

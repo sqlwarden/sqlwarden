@@ -6,6 +6,7 @@ import {
   setConnectionTransactionMode,
 } from '#/lib/api/queries/database'
 import { errorMessage } from '#/lib/api/errors'
+import { notifyIfDownloadActive } from './exports/activeDownloads'
 import { useRefreshTransactionState } from './transactionState'
 import { useIde, useIdeStoreApi, type TransactionState } from './useIdeStore'
 
@@ -114,10 +115,12 @@ export function useTransactionMode(
   }
 
   async function commit() {
+    notifyIfDownloadActive(connectionId)
     await commitMutation.mutateAsync()
   }
 
   async function rollback() {
+    notifyIfDownloadActive(connectionId)
     await rollbackMutation.mutateAsync()
   }
 

@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '#/lib/api/errors'
 import { cancelConnectionStatement } from '#/lib/api/query'
 import type { ResultSet } from '#/lib/api/types'
+import { toast } from 'sonner'
+import { registerActiveDownload } from './exports/activeDownloads'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useQueryExecution } from './useQueryExecution'
 
@@ -20,6 +22,7 @@ vi.mock('#/lib/api/query', () => ({
   runConnectionQuery: mocks.runQuery,
 }))
 vi.mock('./sessionErrors', () => ({ useEnsureSession: () => mocks.ensureSession }))
+vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
 vi.mock('./useHistoryRecorder', () => ({ useHistoryRecorder: () => mocks.recordHistory }))
 
 const result: ResultSet = {
@@ -37,6 +40,7 @@ describe('useQueryExecution', () => {
     mocks.closeCursor.mockReset().mockResolvedValue(undefined)
     mocks.runQuery.mockReset().mockResolvedValue(result)
     mocks.recordHistory.mockReset()
+    vi.mocked(toast.info).mockReset()
     mocks.ensureSession
       .mockReset()
       .mockImplementation(
@@ -50,6 +54,31 @@ describe('useQueryExecution', () => {
       return <IdeStoreContext.Provider value={store}>{children}</IdeStoreContext.Provider>
     }
   }
+
+  it('toasts once when a download is active on the connection and still runs the statement', async () => {
+    const unregister = registerActiveDownload(7, vi.fn())
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+      wrapper: wrapper(store),
+    })
+
+    await act(async () => hook.current.run('select 1'))
+    unregister()
+
+    expect(toast.info).toHaveBeenCalledTimes(1)
+    expect(mocks.runQuery).toHaveBeenCalled()
+  })
+
+  it('does not toast when no download is active', async () => {
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+      wrapper: wrapper(store),
+    })
+
+    await act(async () => hook.current.run('select 1'))
+
+    expect(toast.info).not.toHaveBeenCalled()
+  })
 
   it('begins a run and executes the statement through the ensured session', async () => {
     const store = createIdeStore('acme', 1, 'ephemeral')

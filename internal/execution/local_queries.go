@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/connection"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/pkg/result"
@@ -301,13 +302,13 @@ func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) er
 	return nil
 }
 
-// Stream writes the statement's full result to w in req.Format. It reads
-// through the session's driver on its own cursor without holding the session
-// lock for the duration, so the caller must not run other statements on the
-// session while it streams. Background exports open a private (Ephemeral)
-// session for that reason; the synchronous download streams on its pooled
-// session and relies on the request being the only user. Callers must classify
-// req.SQL as a single read statement beforehand.
+// Stream writes the statement's full result to w in req.Format. It runs as
+// one statement on the session (see connection.Session.Stream): other
+// statements on the session wait until it finishes, Cancel stops it, and in
+// manual mode it reads inside the open transaction. A slow writer therefore
+// holds the session; background exports open a private (Ephemeral) session so
+// they never block the user's. Callers must classify req.SQL as a single read
+// statement beforehand.
 func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (exports.StreamResult, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -316,16 +317,21 @@ func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, re
 	touch := func() { r.manager.Get(sess.ID) }
 	touch()
 
-	res, err := exports.NewService().Stream(ctx, sess.Conn, w, exports.StreamOptions{
-		Format:   req.Format,
-		SQL:      req.SQL,
-		MaxBytes: req.Limits.MaxBytes,
-		OnProgress: func(rows, bytes int64) {
-			touch()
-			if req.OnProgress != nil {
-				req.OnProgress(rows, bytes)
-			}
-		},
+	var res exports.StreamResult
+	err = sess.Stream(ctx, req.SQL, func(ctx context.Context, driver engine.Driver) error {
+		var streamErr error
+		res, streamErr = exports.NewService().Stream(ctx, driver, w, exports.StreamOptions{
+			Format:   req.Format,
+			SQL:      req.SQL,
+			MaxBytes: req.Limits.MaxBytes,
+			OnProgress: func(rows, bytes int64) {
+				touch()
+				if req.OnProgress != nil {
+					req.OnProgress(rows, bytes)
+				}
+			},
+		})
+		return streamErr
 	})
 	if err != nil {
 		return res, mapError(err, opStream)
