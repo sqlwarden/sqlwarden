@@ -21,7 +21,7 @@ function Harness({
   spec?: typeof standardTlsSpec
 }) {
   const [value, setValue] = useState<TlsFormState>({ ...emptyTlsState, ...initial })
-  const { bind, load } = useSecretFields()
+  const { bind, load } = useSecretFields({ reveal: () => Promise.resolve('client-key-pem') })
   useEffect(() => load(secrets), [load, secrets])
   return (
     <ConnectionTlsFields
@@ -77,5 +77,18 @@ describe('ConnectionTlsFields', () => {
     expect(screen.getByText(/saved client key will be removed on save/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /keep it/i }))
     expect(screen.getByLabelText(/client key/i)).toBeEnabled()
+  })
+  it('drops a revealed client key when TLS is disabled', async () => {
+    const revealable: ConnectionSecretViews = {
+      tls_client_key: { set: true, source: 'stored', revealable: true },
+    }
+    render(<Harness initial={{ mode: 'verify-full' }} secrets={revealable} />)
+    await userEvent.click(screen.getByRole('button', { name: /show saved client key/i }))
+    expect(await screen.findByDisplayValue('client-key-pem')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('combobox', { name: /tls mode/i }))
+    await userEvent.click(screen.getByRole('option', { name: /^disable/i }))
+    expect(screen.getByLabelText(/client key/i)).toBeDisabled()
+    expect(screen.queryByDisplayValue('client-key-pem')).not.toBeInTheDocument()
   })
 })
