@@ -252,3 +252,12 @@ func LegacyTLSMode(native string) engine.TLSMode {
 }
 
 func (*Driver) LegacyTLSMode(native string) engine.TLSMode { return LegacyTLSMode(native) }
+
+// NormalizeLegacyDSN fills an absent database with the user name, the libpq
+// default that a legacy DSN without a database path relied on.
+func NormalizeLegacyDSN(params engine.Params) engine.Params {
+	if params["database"] == "" && params["username"] != "" {
+		params["database"] = params["username"]
+	}
+	return params
+}

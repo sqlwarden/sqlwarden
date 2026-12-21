@@ -66,6 +66,13 @@ type LegacyTLSMapper interface {
 	LegacyTLSMode(native string) TLSMode
 }
 
+// LegacyDSNNormalizer is implemented by connection specs whose legacy DSNs
+// carry connection semantics that structured Params must state explicitly. It
+// adjusts the result of ParseDSN so BuildDSN accepts it.
+type LegacyDSNNormalizer interface {
+	NormalizeLegacyDSN(params Params, secrets Secrets) (Params, Secrets)
+}
+
 // RejectUnsupportedDSNParameters fails when a DSN query carries a parameter
 // outside allowed. ParseDSN converts a DSN into structured fields and then the
 // original is discarded, so a parameter that no field models would be lost

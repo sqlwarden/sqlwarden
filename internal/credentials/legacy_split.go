@@ -68,6 +68,12 @@ func splitLegacy(specs SpecLookup, driver, dsn string, tlsDoc TLSDocument, hasTL
 		if err != nil {
 			return out, errors.New("dsn is malformed")
 		}
+		if normalizer, ok := spec.(engine.LegacyDSNNormalizer); ok {
+			parsed, secrets = normalizer.NormalizeLegacyDSN(parsed, secrets)
+		}
+		if _, err := spec.BuildDSN(parsed, secrets); err != nil {
+			return out, errors.New("dsn cannot be represented as structured parameters")
+		}
 		params = parsed
 		if password := secrets[string(SecretPassword)]; password != "" {
 			out.secrets[SecretPassword] = password
