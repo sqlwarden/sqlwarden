@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { createTestQueryClient } from '#/test/render'
+import { registerActiveDownload } from './exports/activeDownloads'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useTransactionMode } from './useTransactionMode'
 
@@ -318,5 +319,32 @@ describe('useTransactionMode', () => {
       'session-7',
       'manual',
     )
+  })
+
+  it('commit and rollback toast when a download is active on the connection', async () => {
+    store.getState().setSession(7, 'session-7')
+    const response = { mode: 'manual', open: false, pending_statements: 0, statements: [] }
+    mocks.commitConnectionTransaction.mockResolvedValue(response)
+    mocks.rollbackConnectionTransaction.mockResolvedValue(response)
+    const { result } = renderHook(() => useTransactionMode('acme', 3, 7, 'session-7'), {
+      wrapper,
+    })
+
+    await act(async () => {
+      await result.current.commit()
+      await result.current.rollback()
+    })
+    expect(toast.info).not.toHaveBeenCalled()
+
+    const unregister = registerActiveDownload(7, vi.fn())
+    await act(async () => {
+      await result.current.commit()
+    })
+    expect(toast.info).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await result.current.rollback()
+    })
+    unregister()
+    expect(toast.info).toHaveBeenCalledTimes(2)
   })
 })

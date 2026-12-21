@@ -355,6 +355,20 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 	return rs, err
 }
 
+// Stream runs fn as one statement on the session: it holds the session mutex
+// for fn's whole duration, so other statements, commit and rollback wait for
+// it; it can be stopped by CancelStatement; and in manual mode it runs inside
+// the session's transaction like Query. description is recorded the same way
+// as a Query's SQL.
+func (s *Session) Stream(ctx context.Context, description string, fn func(ctx context.Context, driver engine.Driver) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touch()
+	return s.runInTransaction(ctx, description, true, func(ctx context.Context) error {
+		return fn(ctx, s.Conn)
+	})
+}
+
 // RunPinned runs fn with a driver guaranteed to execute every statement fn
 // issues on the same physical connection — needed when a sequence of
 // statements depends on connection-scoped state set by an earlier statement

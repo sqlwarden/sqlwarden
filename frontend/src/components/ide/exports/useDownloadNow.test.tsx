@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '#/lib/api/errors'
+import { getActiveDownloadCancel } from './activeDownloads'
 import { useDownloadNow } from './useDownloadNow'
 
 const mocks = vi.hoisted(() => ({
@@ -90,5 +91,45 @@ describe('useDownloadNow', () => {
 
     expect(mocks.toastError).toHaveBeenCalledWith('Export is not allowed.')
     expect(mocks.saveBlobAs).not.toHaveBeenCalled()
+  })
+
+  it('registers the active download and unregisters when it is cancelled', async () => {
+    mocks.downloadExport.mockImplementation(
+      (
+        _org: string,
+        _workspace: number,
+        _connection: number,
+        _session: string,
+        _input: unknown,
+        signal: AbortSignal,
+      ) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }),
+    )
+    const { result } = renderHook(() => useDownloadNow('acme', 3))
+
+    let download: Promise<void>
+    act(() => {
+      download = result.current.download(7, 'select 1')
+    })
+    await waitFor(() => expect(getActiveDownloadCancel(7)).toBeDefined())
+    act(() => getActiveDownloadCancel(7)?.())
+    await act(async () => download!)
+
+    expect(mocks.toastInfo).toHaveBeenCalledWith('Export cancelled.')
+    expect(getActiveDownloadCancel(7)).toBeUndefined()
+  })
+
+  it('unregisters the active download after a failure and after success', async () => {
+    mocks.downloadExport.mockRejectedValueOnce(new ApiError('Export is not allowed.', 403))
+    const { result } = renderHook(() => useDownloadNow('acme', 3))
+
+    await act(async () => result.current.download(7, 'select 1'))
+    expect(getActiveDownloadCancel(7)).toBeUndefined()
+
+    mocks.downloadExport.mockResolvedValueOnce(new Response('a\n'))
+    await act(async () => result.current.download(7, 'select 1'))
+    expect(getActiveDownloadCancel(7)).toBeUndefined()
   })
 })
