@@ -5,7 +5,10 @@ import (
 	"github.com/sqlwarden/internal/engine/engines/postgres"
 )
 
-var _ engine.ConnectionSpec = (*driver)(nil)
+var (
+	_ engine.ConnectionSpec      = (*driver)(nil)
+	_ engine.LegacyDSNNormalizer = (*driver)(nil)
+)
 
 func (*driver) Fields() []engine.FieldSpec {
 	return postgres.ConnectionFields("5432", true, "", "")
@@ -20,3 +23,7 @@ func (*driver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 }
 
 func (*driver) LegacyTLSMode(native string) engine.TLSMode { return postgres.LegacyTLSMode(native) }
+
+func (*driver) NormalizeLegacyDSN(params engine.Params, secrets engine.Secrets) (engine.Params, engine.Secrets) {
+	return postgres.NormalizeLegacyDSN(params), secrets
+}
