@@ -19,11 +19,11 @@ const (
 )
 
 type fakeTeamStore struct {
-	teams        []database.Team
-	members      map[int64]map[int64]bool
-	workspaceIDs map[int64][]int64
-	insertErr    error
-	addErr       error
+	teams     []database.Team
+	members   map[int64]map[int64]bool
+	scopes    map[int64]database.TeamAccessScope
+	insertErr error
+	addErr    error
 
 	inserted []string
 	updated  []string
@@ -39,8 +39,8 @@ func newFakeTeamStore() *fakeTeamStore {
 			{ID: coreTeamID, OrgID: testOrg, Slug: "core", Name: "Core"},
 			{ID: foreignTeamID, OrgID: foreignOrg, Slug: "other", Name: "Other"},
 		},
-		members:      map[int64]map[int64]bool{coreTeamID: {readerID: true}},
-		workspaceIDs: map[int64][]int64{coreTeamID: {70, 71}},
+		members: map[int64]map[int64]bool{coreTeamID: {readerID: true}},
+		scopes:  map[int64]database.TeamAccessScope{coreTeamID: {WorkspaceIDs: []int64{70, 71}}},
 	}
 }
 
@@ -113,8 +113,8 @@ func (s *fakeTeamStore) ListTeamMemberAccountIDs(_ context.Context, teamID int64
 	return ids, nil
 }
 
-func (s *fakeTeamStore) ListWorkspaceIDsForTeam(_ context.Context, teamID int64) ([]int64, error) {
-	return s.workspaceIDs[teamID], nil
+func (s *fakeTeamStore) GetTeamAccessScope(_ context.Context, _, teamID int64) (database.TeamAccessScope, error) {
+	return s.scopes[teamID], nil
 }
 
 // teamCalls runs every team method against slug.
@@ -358,6 +358,24 @@ func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 	}
 	if len(h.cache.principals) != 1 || h.cache.principals[0] != [2]int64{testOrg, readerID} {
 		t.Fatalf("principals = %v", h.cache.principals)
+	}
+}
+
+func TestRemoveTeamMemberRevokesOrgSessionsForOrgWideTeam(t *testing.T) {
+	h := newHarness(t)
+	h.teams.scopes[coreTeamID] = database.TeamAccessScope{OrgWide: true, WorkspaceIDs: []int64{70}}
+	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if affected != 0 || status.Revoked != 1 {
+		t.Fatalf("affected = %d status = %+v, want 0 workspaces and 1 revocation", affected, status)
+	}
+	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} {
+		t.Fatalf("org revocations = %v, want one for the member", h.revoker.calls)
+	}
+	if len(h.revoker.workspaceCalls) != 0 {
+		t.Fatalf("workspace revocations = %v, want none", h.revoker.workspaceCalls)
 	}
 }
 
