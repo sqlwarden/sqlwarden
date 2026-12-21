@@ -28,6 +28,12 @@ type WriteLock interface {
 	// OrgMember reports whether accountID is a member of orgID and, when it
 	// is, keeps the membership from being removed until tx ends.
 	OrgMember(ctx context.Context, tx bun.Tx, orgID, accountID int64) (bool, error)
+	// InstanceSettings blocks until tx holds the lock on the instance
+	// settings row.
+	InstanceSettings(ctx context.Context, tx bun.Tx) error
+	// OrgSettings blocks until tx holds the lock on orgID's runtime settings,
+	// whether or not its settings row exists yet.
+	OrgSettings(ctx context.Context, tx bun.Tx, orgID int64) error
 }
 
 // postgresWriteLock locks the organization row for its owner set, and takes a
@@ -54,6 +60,23 @@ func (postgresWriteLock) OrgMember(ctx context.Context, tx bun.Tx, orgID, accoun
 	return orgMemberExists(ctx, tx, orgID, accountID, " FOR SHARE")
 }
 
+func (postgresWriteLock) InstanceSettings(ctx context.Context, tx bun.Tx) error {
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM instance_settings WHERE id = 1 FOR UPDATE"); err != nil {
+		return fmt.Errorf("lock instance settings: %w", err)
+	}
+	return nil
+}
+
+// OrgSettings locks the organization row, which exists before its settings
+// row does. FOR NO KEY UPDATE still lets other transactions insert rows that
+// reference the organization.
+func (postgresWriteLock) OrgSettings(ctx context.Context, tx bun.Tx, orgID int64) error {
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM organizations WHERE id = ? FOR NO KEY UPDATE", orgID); err != nil {
+		return fmt.Errorf("lock organization settings: %w", err)
+	}
+	return nil
+}
+
 func orgMemberExists(ctx context.Context, tx bun.Tx, orgID, accountID int64, lockClause string) (bool, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT account_id FROM org_members WHERE org_id = ? AND account_id = ?"+lockClause, orgID, accountID)
 	if err != nil {
@@ -71,6 +94,10 @@ type sqliteWriteLock struct{}
 
 func (sqliteWriteLock) OrgOwners(context.Context, bun.Tx, int64) error { return nil }
 func (sqliteWriteLock) InstanceAdmins(context.Context, bun.Tx) error   { return nil }
+func (sqliteWriteLock) InstanceSettings(context.Context, bun.Tx) error { return nil }
+func (sqliteWriteLock) OrgSettings(context.Context, bun.Tx, int64) error {
+	return nil
+}
 func (sqliteWriteLock) OrgMember(ctx context.Context, tx bun.Tx, orgID, accountID int64) (bool, error) {
 	return orgMemberExists(ctx, tx, orgID, accountID, "")
 }

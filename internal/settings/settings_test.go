@@ -59,6 +59,30 @@ func (s *fakeStore) UpsertInstanceSettings(_ context.Context, in database.Instan
 	return in, nil
 }
 
+func (s *fakeStore) UpdateInstanceSettings(ctx context.Context, fn func(database.InstanceSettings, bool) (database.InstanceSettings, error)) (database.InstanceSettings, error) {
+	if s.instanceErr != nil {
+		return database.InstanceSettings{}, s.instanceErr
+	}
+	next, err := fn(s.instance, s.instanceFound)
+	if err != nil {
+		return database.InstanceSettings{}, err
+	}
+	return s.UpsertInstanceSettings(ctx, next)
+}
+
+func (s *fakeStore) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(database.OrganizationRuntimeSettings, bool) (database.OrganizationRuntimeSettings, error)) (database.OrganizationRuntimeSettings, error) {
+	row, found := s.orgs[orgID]
+	if !found {
+		row = database.OrganizationRuntimeSettings{OrgID: orgID}
+	}
+	next, err := fn(row, found)
+	if err != nil {
+		return database.OrganizationRuntimeSettings{}, err
+	}
+	next.OrgID = orgID
+	return s.UpsertOrganizationRuntimeSettings(ctx, next)
+}
+
 func (s *fakeStore) GetOrganizationRuntimeSettings(_ context.Context, orgID int64) (database.OrganizationRuntimeSettings, bool, error) {
 	row, ok := s.orgs[orgID]
 	return row, ok, nil
@@ -679,5 +703,73 @@ func TestValidateInvariant(t *testing.T) {
 	invalid.instance.QueryMaxResultRows = 0
 	if err := settings.ValidateInvariant(ctx, invalid); err == nil {
 		t.Fatal("invalid row was accepted")
+	}
+}
+
+// concurrentChangeStore models another writer that commits between a plain
+// read and the update: GetInstanceSettings and GetOrganizationRuntimeSettings
+// return the row as it was, and the update callbacks see the row as it is.
+type concurrentChangeStore struct {
+	*fakeStore
+	before    database.InstanceSettings
+	orgBefore database.OrganizationRuntimeSettings
+}
+
+func (s *concurrentChangeStore) GetInstanceSettings(context.Context) (database.InstanceSettings, bool, error) {
+	return s.before, true, nil
+}
+
+func (s *concurrentChangeStore) GetOrganizationRuntimeSettings(context.Context, int64) (database.OrganizationRuntimeSettings, bool, error) {
+	return s.orgBefore, true, nil
+}
+
+func TestUpdateInstanceAppliesToCurrentRow(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeStore()
+	store := &concurrentChangeStore{fakeStore: base, before: base.instance}
+	base.instance.InstanceName = "Changed elsewhere"
+	svc := settings.New(settings.Deps{Store: store, Requirer: access.NewRequirer(fakeDirectory{}, fakePolicy{}), Sealer: fakeSealer{}})
+
+	out, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{SupportEmail: ptr("support@example.com")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.InstanceName != "Changed elsewhere" || out.SupportEmail != "support@example.com" {
+		t.Fatalf("stored instance_name=%q support_email=%q", out.InstanceName, out.SupportEmail)
+	}
+}
+
+func TestUpdateOrgAppliesToCurrentRow(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeStore()
+	store := &concurrentChangeStore{fakeStore: base, before: base.instance, orgBefore: database.OrganizationRuntimeSettings{OrgID: testOrg}}
+	revisions := false
+	base.orgs[testOrg] = database.OrganizationRuntimeSettings{OrgID: testOrg, FileRevisionsEnabled: &revisions}
+	svc := settings.New(settings.Deps{Store: store, Requirer: access.NewRequirer(fakeDirectory{}, fakePolicy{}), Sealer: fakeSealer{}})
+
+	out, err := svc.UpdateOrg(ctx, account(writerID), settings.UpdateOrgInput{OrgID: testOrg, QueryMaxResultRows: set(100)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Overrides.FileRevisionsEnabled == nil || *out.Overrides.FileRevisionsEnabled || out.Overrides.QueryMaxResultRows == nil || *out.Overrides.QueryMaxResultRows != 100 {
+		t.Fatalf("stored overrides = %+v", out.Overrides)
+	}
+}
+
+func TestRotateSMTPPasswordKeepsPasswordChangedConcurrently(t *testing.T) {
+	ctx := context.Background()
+	base := newFakeStore()
+	before := base.instance
+	before.SMTPPasswordEncrypted = "old:previous"
+	base.instance.SMTPPasswordEncrypted = "old:replacement"
+	store := &concurrentChangeStore{fakeStore: base, before: before}
+	svc := settings.New(settings.Deps{Store: store, Requirer: access.NewRequirer(fakeDirectory{}, fakePolicy{}), Sealer: fakeSealer{}})
+
+	scanned, rotated, err := svc.RotateSMTPPassword(ctx, fakeRotator{stale: true})
+	if err != nil || !scanned || !rotated {
+		t.Fatalf("scanned=%v rotated=%v err=%v", scanned, rotated, err)
+	}
+	if base.instance.SMTPPasswordEncrypted != "sealed:replacement" {
+		t.Fatalf("stored password = %q, want the concurrent replacement re-sealed", base.instance.SMTPPasswordEncrypted)
 	}
 }
