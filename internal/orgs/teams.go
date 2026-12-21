@@ -245,8 +245,10 @@ type RemoveTeamMemberInput struct {
 }
 
 // RemoveTeamMember removes the account from the team and closes its live
-// sessions in every workspace the team grants access to. It returns the team
-// the number of those workspaces, and the outcome of the session revocation.
+// sessions wherever the team grants access: the whole organization when the
+// team holds an organization binding, else every workspace it is attached to
+// or holds a binding in. It returns the team, the number of those workspaces
+// (0 for the whole organization), and the outcome of the session revocation.
 func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in RemoveTeamMemberInput) (Team, int, revocation.Status, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -263,20 +265,26 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
-	workspaceIDs, err := s.teams.ListWorkspaceIDsForTeam(ctx, team.ID)
+	scope, err := s.teams.GetTeamAccessScope(ctx, orgID, team.ID)
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
-	targets := make([]revocation.Target, 0, len(workspaceIDs))
-	for _, workspaceID := range workspaceIDs {
-		targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
+	var targets []revocation.Target
+	affected := 0
+	if scope.OrgWide {
+		targets = append(targets, revocation.OrgAccount(orgID, accountID))
+	} else {
+		affected = len(scope.WorkspaceIDs)
+		for _, workspaceID := range scope.WorkspaceIDs {
+			targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
+		}
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	s.invalidatePrincipals(orgID, accountID)
 	if removed {
 		s.emit(ctx, p, orgID, ActionTeamMemberRemoved, "team", team.ID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	}
-	return team, len(workspaceIDs), status, nil
+	return team, affected, status, nil
 }
 
 func (s *Service) loadTeam(ctx context.Context, orgID int64, slug string) (Team, error) {
