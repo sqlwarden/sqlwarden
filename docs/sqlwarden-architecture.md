@@ -491,7 +491,7 @@ Binding fields:
 - `subject_id`: account ID, team ID, org ID for `org_members`, or workspace ID for `workspace_members`.
 - `resource_type`: `org`, `workspace`, `environment`, or `connection`.
 - `resource_id`: resource ID of that type.
-- `expires_at`: optional expiry. A binding stops granting at `expires_at`. The enforcer caches the timestamp with the binding and compares it to the current time on every check, so the policy cache TTL never extends an expired grant.
+- `expires_at`: optional expiry. A binding stops granting at `expires_at`. The enforcer compares it to the current time on every check, so the optional memory cache TTL never extends an expired grant.
 - `created_by`: actor account.
 
 Bindings are unique on `(role_id, subject_type, subject_id, resource_type, resource_id)`, making grant operations idempotent.
@@ -613,15 +613,15 @@ The discovery queries intentionally check only permissions that make sense for t
 
 ### Caching
 
-RBAC caches are process-local and TTL-based. They improve hot-path request performance. Cross-process invalidation goes through the invalidation port described below.
+The enforcer reads org policy, principals and ancestry from the metadata database on every check, so a committed access change applies to the next check in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.
 
-Cache categories:
+Memory cache categories:
 
 - Org policy cache keyed by org ID.
 - Principal cache keyed by org ID/account ID.
 - Ancestry cache keyed by resource type/resource ID.
 
-Policy changes invalidate org policy cache. Team membership changes invalidate principal cache. Resource deletion invalidates ancestry cache when relevant. Each invalidation deletes locally first and then publishes on the `authz` topic.
+Policy changes and member removal invalidate org policy cache. Team membership changes and team deletion invalidate principal cache. Resource deletion invalidates ancestry cache when relevant. Each invalidation deletes locally first and then publishes on the `authz` topic.
 
 ### Cache Invalidation
 
@@ -629,11 +629,11 @@ Policy changes invalidate org policy cache. Team membership changes invalidate p
 
 | Topic | Publishers | Subscribers | TTL ceiling |
 | --- | --- | --- | --- |
-| `authz` | `access.MemoryAuthorizationCache` (key `org:<id>`, `principals:<org>:<account>`, `ancestry:<type>:<id>`) | the same cache, in every process | 15 min |
+| `authz` | `access.MemoryAuthorizationCache` when `WithMemoryCache` is on (key `org:<id>`, `principals:<org>:<account>`, `ancestry:<type>:<id>`) | the same cache, in every process | 15 min |
 | `schema`, `completion` | `schema.Navigator` on `Refresh`, `Invalidate`, and `PurgeConnection` (key `<connectionID>/<originID>`) | `schema.Navigator`; `schema` drops a connection's listings, objects, and relationships, `completion` drops its session scopes and decode memo | 15 min navigator memory and decode memo; 30 s session scopes |
 | `instance_settings` | `settings.Service` on `UpdateInstance` and a re-sealing `RotateSMTPPassword` | `settings.Watcher` | 2 s poll |
 
-Navigator messages carry a random per-instance origin id, and a navigator ignores its own origin so a self-delivered message does not wipe freshly loaded memory. An unparseable key clears the whole cache for that topic. Only topics with a subscriber are declared; authentication reads the database per request, and the policy cache is covered by `authz`. A future cache adds its topic together with its subscriber.
+Navigator messages carry a random per-instance origin id, and a navigator ignores its own origin so a self-delivered message does not wipe freshly loaded memory. An unparseable key clears the whole cache for that topic. Only topics with a subscriber are declared; authentication reads the database per request, and the optional enforcer memory cache is covered by `authz`. A future cache adds its topic together with its subscriber.
 
 PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future work (SQLW-164). Until then a multi-process deployment relies on the TTL ceilings above for cross-process convergence of `authz`, `schema`, and `completion`.
 

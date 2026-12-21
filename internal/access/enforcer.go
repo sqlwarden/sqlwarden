@@ -33,13 +33,22 @@ type PolicyEvaluator interface {
 type Option func(*options)
 
 type options struct {
+	memoryCache bool
 	invalidator invalidate.Invalidator
 	logger      *slog.Logger
 }
 
-// WithInvalidator connects the authorization cache to inv on
+// WithMemoryCache keeps org policies, principals and ancestry in a
+// process-local TTL cache. Without it every check reads the metadata
+// database, so a committed access change applies to the next check in every
+// process.
+func WithMemoryCache() Option {
+	return func(o *options) { o.memoryCache = true }
+}
+
+// WithInvalidator connects the memory cache to inv on
 // invalidate.TopicAuthz: local invalidations are published and published
-// invalidations are applied. Without it the cache is process-local.
+// invalidations are applied. Without it the memory cache is process-local.
 func WithInvalidator(inv invalidate.Invalidator) Option {
 	return func(o *options) { o.invalidator = inv }
 }
@@ -59,7 +68,10 @@ func New(db *bun.DB, opts ...Option) (*Enforcer, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	cache := newMemoryAuthorizationCache(o.invalidator, o.logger, time.Now)
+	var cache AuthorizationCache = uncachedAuthorization{}
+	if o.memoryCache {
+		cache = newMemoryAuthorizationCache(o.invalidator, o.logger, time.Now)
+	}
 	return &Enforcer{db: db, cache: cache, now: time.Now}, nil
 }
 
