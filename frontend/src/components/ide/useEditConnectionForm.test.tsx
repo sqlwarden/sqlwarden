@@ -109,6 +109,40 @@ describe('useEditConnectionForm', () => {
     expect(result.current.loading).toBe(false)
   })
 
+  it('omits access_mode when the list says open and the detail says restricted', async () => {
+    server.use(detailHandler(connectionDetailFixture({ access_mode: 'restricted' })))
+    const patch = capturePatch()
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.requiredFieldsFilled).toBe(true))
+
+    act(() => result.current.submit())
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(patch.body).not.toHaveProperty('access_mode')
+  })
+
+  it('displays and submits the name, scope and visibility settings from detail over a stale list row', async () => {
+    const settings = {
+      name: 'renamed-pg',
+      default_scope: [{ kind: 'database', name: 'analytics' }],
+      show_system_schemas: true,
+      show_all_databases: false,
+    }
+    server.use(detailHandler(connectionDetailFixture(settings)))
+    const patch = capturePatch()
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.requiredFieldsFilled).toBe(true))
+
+    expect(result.current.name).toBe(settings.name)
+    expect(result.current.defaultScope).toEqual(settings.default_scope)
+    expect(result.current.showSystemSchemas).toBe(settings.show_system_schemas)
+    expect(result.current.showAllDatabases).toBe(settings.show_all_databases)
+    act(() => result.current.submit())
+
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(patch.body).toMatchObject(settings)
+  })
+
   it('hydrates TLS state and sends it in the update payload', async () => {
     server.use(
       detailHandler(
@@ -518,6 +552,7 @@ describe('useEditConnectionForm', () => {
     const { result } = renderForm()
     await waitFor(() => expect(result.current.bindSecret('password').state.kind).toBe('saved'))
 
+    act(() => result.current.changeName('edited-pg'))
     act(() => result.current.changeField('host', 'edited.example.test'))
     act(() => result.current.bindSecret('password').dispatch({ type: 'edit', value: 'new-secret' }))
     act(() => result.current.bindSecret('ssh_password').dispatch({ type: 'clear' }))
@@ -526,7 +561,7 @@ describe('useEditConnectionForm', () => {
     server.use(
       http.get(connectionPath, () => {
         detailRequests += 1
-        return HttpResponse.json(connectionDetailFixture())
+        return HttpResponse.json(connectionDetailFixture({ name: 'refetched-pg' }))
       }),
     )
     await act(() =>
@@ -534,6 +569,7 @@ describe('useEditConnectionForm', () => {
     )
     await waitFor(() => expect(detailRequests).toBeGreaterThan(0))
 
+    expect(result.current.name).toBe('edited-pg')
     expect(result.current.fields.host).toBe('edited.example.test')
     expect(result.current.bindSecret('password').state).toMatchObject({
       kind: 'replaced',

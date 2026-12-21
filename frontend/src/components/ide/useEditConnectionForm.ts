@@ -128,6 +128,10 @@ export function useEditConnectionForm({
   useEffect(() => {
     if (!open || !detail.data || hydrated.current) return
     hydrated.current = true
+    setName(detail.data.name)
+    setDefaultScope(detail.data.default_scope ?? [])
+    setShowSystemSchemas(detail.data.show_system_schemas)
+    setShowAllDatabases(detail.data.show_all_databases)
     setFields(detail.data.params)
     setTls(tlsConfigToState(detail.data.tls_config))
     setSsh(sshConfigToState(detail.data.ssh_config))
@@ -308,7 +312,6 @@ export function useEditConnectionForm({
       updateConnectionRequest(orgSlug, workspaceId, connection?.id ?? '', {
         ...connectionPayload(),
         name: name.trim(),
-        access_mode: connection?.access_mode ?? 'open',
         default_scope: defaultScope,
         show_system_schemas: showSystemSchemas,
         show_all_databases: effectiveShowAllDatabases,
