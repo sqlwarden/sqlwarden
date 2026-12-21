@@ -120,6 +120,7 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 		return revocation.Status{}, lastOwnerError(err)
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
+	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
 	s.emit(ctx, p, orgID, ActionMemberRemoved, "account", accountID, nil)
 	return status, nil

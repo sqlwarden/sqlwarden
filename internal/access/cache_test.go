@@ -168,7 +168,7 @@ func TestAuthorizationCacheWithoutBusInvalidatesLocally(t *testing.T) {
 
 func TestNewWithInvalidatorSubscribesTheEnforcerCache(t *testing.T) {
 	bus := invalidate.NewMemory(discardLogger())
-	e, err := New(new(bun.DB), WithInvalidator(bus), WithLogger(discardLogger()))
+	e, err := New(new(bun.DB), WithMemoryCache(), WithInvalidator(bus), WithLogger(discardLogger()))
 	if err != nil {
 		t.Fatal(err)
 	}

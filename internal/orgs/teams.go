@@ -166,6 +166,7 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteT
 	s.invalidateOrgPolicy(orgID)
 	targets := make([]revocation.Target, 0, len(members))
 	for _, accountID := range members {
+		s.invalidatePrincipals(orgID, accountID)
 		targets = append(targets, revocation.OrgAccount(orgID, accountID))
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
