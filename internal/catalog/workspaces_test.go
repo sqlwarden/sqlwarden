@@ -32,6 +32,7 @@ type fakeWorkspaceStore struct {
 	workspaceTeams   map[[2]int64]bool
 	addMemberCreator *int64
 	memberParams     database.ListWorkspaceMembersParams
+	scopes           map[string]access.DiscoveryScope
 }
 
 func newFakeWorkspaceStore(store *fakeStore) *fakeWorkspaceStore {
@@ -45,10 +46,12 @@ func newFakeWorkspaceStore(store *fakeStore) *fakeWorkspaceStore {
 		teams:          map[int64]database.Team{},
 		teamMembers:    map[int64][]int64{},
 		workspaceTeams: map[[2]int64]bool{},
+		scopes:         map[string]access.DiscoveryScope{},
 	}
 }
 
-func (f *fakeWorkspaceStore) ListAccessibleWorkspaces(_ context.Context, _, orgID int64) ([]database.Workspace, error) {
+func (f *fakeWorkspaceStore) ListAccessibleWorkspaces(_ context.Context, _, orgID int64, scope access.DiscoveryScope) ([]database.Workspace, error) {
+	f.scopes["list workspaces"] = scope
 	var out []database.Workspace
 	for id, ws := range f.store.workspaces {
 		if f.accessible[id] && ws.OrgID != nil && *ws.OrgID == orgID {
@@ -57,7 +60,8 @@ func (f *fakeWorkspaceStore) ListAccessibleWorkspaces(_ context.Context, _, orgI
 	}
 	return out, nil
 }
-func (f *fakeWorkspaceStore) HasAccessibleWorkspace(_ context.Context, _, _, workspaceID int64) (bool, error) {
+func (f *fakeWorkspaceStore) HasAccessibleWorkspace(_ context.Context, _, _, workspaceID int64, scope access.DiscoveryScope) (bool, error) {
+	f.scopes["get workspace"] = scope
 	return f.accessible[workspaceID], nil
 }
 func (f *fakeWorkspaceStore) PopulateWorkspaceCounts(_ context.Context, workspaces []database.Workspace) error {
@@ -85,7 +89,8 @@ func (f *fakeWorkspaceStore) DeleteWorkspace(_ context.Context, id int64) error 
 	delete(f.store.workspaces, id)
 	return nil
 }
-func (f *fakeWorkspaceStore) ListAccessibleEnvironments(_ context.Context, _, _, workspaceID int64) ([]database.Environment, error) {
+func (f *fakeWorkspaceStore) ListAccessibleEnvironments(_ context.Context, _, _, workspaceID int64, scope access.DiscoveryScope) ([]database.Environment, error) {
+	f.scopes["list environments"] = scope
 	var out []database.Environment
 	for id, env := range f.store.environments {
 		if f.accessibleEnvs[id] && env.WorkspaceID == workspaceID {
@@ -94,7 +99,8 @@ func (f *fakeWorkspaceStore) ListAccessibleEnvironments(_ context.Context, _, _,
 	}
 	return out, nil
 }
-func (f *fakeWorkspaceStore) HasAccessibleEnvironment(_ context.Context, _, _, _, environmentID int64) (bool, error) {
+func (f *fakeWorkspaceStore) HasAccessibleEnvironment(_ context.Context, _, _, _, environmentID int64, scope access.DiscoveryScope) (bool, error) {
+	f.scopes["get environment"] = scope
 	return f.accessibleEnvs[environmentID], nil
 }
 func (f *fakeWorkspaceStore) InsertEnvironment(_ context.Context, workspaceID int64, name, _ string) (database.Environment, error) {
@@ -125,7 +131,8 @@ func (f *fakeWorkspaceStore) ListConnectionIDsInWorkspace(_ context.Context, wor
 func (f *fakeWorkspaceStore) ListConnectionIDsByEnvironment(_ context.Context, environmentID int64) ([]int64, error) {
 	return f.envConnections[environmentID], nil
 }
-func (f *fakeWorkspaceStore) ListAccessibleConnections(_ context.Context, _, _, workspaceID int64) ([]database.Connection, error) {
+func (f *fakeWorkspaceStore) ListAccessibleConnections(_ context.Context, _, _, workspaceID int64, scope access.DiscoveryScope) ([]database.Connection, error) {
+	f.scopes["list connections"] = scope
 	var out []database.Connection
 	for _, conn := range f.store.connections {
 		if conn.WorkspaceID == workspaceID {

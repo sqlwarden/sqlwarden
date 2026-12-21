@@ -30,10 +30,12 @@ type ListConnectionsInput struct {
 }
 
 // ListConnections returns a page of the workspace's connections the
-// principal can access. A routed environment outside the workspace is
-// ErrNotFound.
+// principal can access. A listed connection is one Get would open: the list
+// is rechecked for access.PermConnRead when the policy evaluator restricts
+// role bindings. A routed environment outside the workspace is ErrNotFound.
 func (s *Service) ListConnections(ctx context.Context, p access.Principal, in ListConnectionsInput) (pagination.Page[database.Connection], error) {
-	if _, err := s.deps.Requirer.Workspace(ctx, p, in.OrgID, in.WorkspaceID, ""); err != nil {
+	ws, err := s.deps.Requirer.Workspace(ctx, p, in.OrgID, in.WorkspaceID, "")
+	if err != nil {
 		return pagination.Page[database.Connection]{}, err
 	}
 	if in.RouteEnvironmentID != nil {
@@ -42,10 +44,11 @@ func (s *Service) ListConnections(ctx context.Context, p access.Principal, in Li
 		}
 		in.EnvironmentID = in.RouteEnvironmentID
 	}
-	conns, err := s.deps.Workspaces.ListAccessibleConnections(ctx, p.Subject.ID, in.OrgID, in.WorkspaceID)
+	conns, err := s.deps.Workspaces.ListAccessibleConnections(ctx, p.Subject.ID, in.OrgID, in.WorkspaceID, s.deps.Requirer.DiscoveryScope(p))
 	if err != nil {
 		return pagination.Page[database.Connection]{}, err
 	}
+	conns = access.FilterDiscovered(ctx, s.deps.Requirer, p, in.OrgID, ws.OwnerType, "connection", access.PermConnRead, conns, func(c database.Connection) int64 { return c.ID })
 	return filterConnections(conns, in), nil
 }
 

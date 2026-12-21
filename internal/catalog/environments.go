@@ -29,7 +29,7 @@ func (s *Service) ListEnvironments(ctx context.Context, p access.Principal, in L
 	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return pagination.Page[Environment]{}, err
 	}
-	envs, err := s.deps.Workspaces.ListAccessibleEnvironments(ctx, p.Subject.ID, orgID, workspaceID)
+	envs, err := s.deps.Workspaces.ListAccessibleEnvironments(ctx, p.Subject.ID, orgID, workspaceID, s.deps.Requirer.DiscoveryScope(p))
 	if err != nil {
 		return pagination.Page[Environment]{}, err
 	}
@@ -91,7 +91,7 @@ func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, in Get
 	if err != nil {
 		return Environment{}, err
 	}
-	ok, err := s.deps.Workspaces.HasAccessibleEnvironment(ctx, p.Subject.ID, orgID, workspaceID, environmentID)
+	ok, err := s.deps.Workspaces.HasAccessibleEnvironment(ctx, p.Subject.ID, orgID, workspaceID, environmentID, s.deps.Requirer.DiscoveryScope(p))
 	if err != nil {
 		return Environment{}, err
 	}
