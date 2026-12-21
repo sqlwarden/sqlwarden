@@ -4,7 +4,9 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Workspace } from '#/lib/api/types'
+import { sessionFixture } from '#/test/fixtures'
 import { createTestQueryClient } from '#/test/render'
+import { sessionHandler } from '#/test/handlers'
 import { server } from '#/test/server'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useSessionSync } from './useSessionSync'
@@ -27,6 +29,7 @@ describe('useSessionSync', () => {
   beforeEach(() => {
     store = createIdeStore('acme', 1, 'ephemeral')
     store.setState({ sessions: { 7: 'stale', 99: 'other-workspace' } })
+    server.use(sessionHandler())
   })
 
   function wrapper({ children }: PropsWithChildren) {
@@ -72,7 +75,7 @@ describe('useSessionSync', () => {
       http.get('/api/v1/orgs/acme/workspaces/3/connections', connectionsResponse),
       http.get('/api/v1/orgs/acme/workspaces/3/sessions', () =>
         HttpResponse.json({
-          items: [{ connection_id: 8, session_id: 'session-8' }],
+          items: [{ connection_id: 8, account_id: 1, session_id: 'session-8' }],
         }),
       ),
     )
@@ -97,6 +100,43 @@ describe('useSessionSync', () => {
     )
 
     renderHook(() => useSessionSync('acme', workspace), { wrapper })
+    expect(store.getState().sessions).toEqual({ 7: 'stale', 99: 'other-workspace' })
+    await waitFor(() => expect(store.getState().sessions).toEqual({ 99: 'other-workspace' }))
+  })
+  it("ignores other accounts' sessions returned to policy readers", async () => {
+    store.setState({ sessions: { 7: 'previous', 99: 'other-workspace' } })
+    server.use(
+      http.get('/api/v1/orgs/acme/workspaces/3/connections', connectionsResponse),
+      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () =>
+        HttpResponse.json({
+          items: [
+            { connection_id: 7, account_id: 1, session_id: 'mine' },
+            { connection_id: 7, account_id: 2, session_id: 'colleague-7' },
+            { connection_id: 8, account_id: 2, session_id: 'colleague-8' },
+          ],
+        }),
+      ),
+    )
+
+    renderHook(() => useSessionSync('acme', workspace), { wrapper })
+
+    await waitFor(() =>
+      expect(store.getState().sessions).toEqual({ 7: 'mine', 99: 'other-workspace' }),
+    )
+  })
+
+  it('waits for the signed-in account before changing persisted state', async () => {
+    server.use(
+      http.get('/api/v1/session', async () => {
+        await delay(80)
+        return HttpResponse.json(sessionFixture())
+      }),
+      http.get('/api/v1/orgs/acme/workspaces/3/connections', connectionsResponse),
+      http.get('/api/v1/orgs/acme/workspaces/3/sessions', () => HttpResponse.json({ items: [] })),
+    )
+
+    renderHook(() => useSessionSync('acme', workspace), { wrapper })
+    await delay(40)
     expect(store.getState().sessions).toEqual({ 7: 'stale', 99: 'other-workspace' })
     await waitFor(() => expect(store.getState().sessions).toEqual({ 99: 'other-workspace' }))
   })

@@ -406,7 +406,7 @@ export function workspaceSessionsQueryOptions(slug: string, workspaceId: string 
   return queryOptions({
     queryKey: queryKeys.workspaceSessions(slug, workspaceId),
     queryFn: () =>
-      api.get<{ items: { connection_id: number; session_id: string }[] }>(
+      api.get<{ items: { connection_id: number; account_id: number; session_id: string }[] }>(
         `${workspaceBase(slug, workspaceId)}/sessions`,
       ),
     staleTime: 0,
