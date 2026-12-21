@@ -3,38 +3,31 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { EditorView } from '@codemirror/view'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '#/lib/api/errors'
+import { cancelConnectionStatement, runConnectionQuery } from '#/lib/api/query'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { Connection, EngineView, Workspace } from '#/lib/api/types'
 import { createTestQueryClient } from '#/test/render'
 import { createEditorViewRegistry, EditorViewRegistryContext } from './useEditorViewRegistry'
 import { createIdeStore, IdeStoreContext, type EditorTab } from './useIdeStore'
+import * as useQueryExecutionModule from './useQueryExecution'
+import * as useRunAllStatementsModule from './useRunAllStatements'
 import { createQueryRunRegistry, QueryRunRegistryContext } from './useQueryRunRegistry'
 import { createYDocRegistry, YDocRegistryContext } from './useYDocRegistry'
 import { resolveEditorSql, useToolbarQueryAction } from './useToolbarQueryAction'
 
 const mocks = vi.hoisted(() => ({
-  cancel: vi.fn(),
   run: vi.fn(() => Promise.resolve()),
   warning: vi.fn(),
   connect: vi.fn(),
   sessions: {} as Record<number, string>,
 }))
-vi.mock('./useQueryExecution', () => ({
-  useQueryExecution: () => ({
-    cancel: mocks.cancel,
-    confirmAt: vi.fn(),
-    isRunning: false,
-    run: mocks.run,
-  }),
+vi.mock('#/lib/api/query', () => ({
+  cancelConnectionStatement: vi.fn().mockResolvedValue(undefined),
+  runConnectionQuery: vi.fn(),
 }))
-vi.mock('./useRunAllStatements', () => ({
-  useRunAllStatements: () => ({
-    runAll: vi.fn(),
-    confirmAt: vi.fn(),
-    cancel: vi.fn(),
-    isRunning: false,
-  }),
-}))
+vi.mock('./useHistoryRecorder', () => ({ useHistoryRecorder: () => vi.fn() }))
+vi.mock('./transactionState', () => ({ useRefreshTransactionState: () => vi.fn() }))
 vi.mock('./useConnectionActions', () => ({
   useConnectionActions: () => ({ connect: mocks.connect, sessions: mocks.sessions }),
 }))
@@ -128,6 +121,18 @@ describe('useToolbarQueryAction', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.spyOn(useQueryExecutionModule, 'useQueryExecution').mockReturnValue({
+      cancel: vi.fn(),
+      confirmAt: vi.fn(),
+      isRunning: false,
+      run: mocks.run,
+    })
+    vi.spyOn(useRunAllStatementsModule, 'useRunAllStatements').mockReturnValue({
+      cancel: vi.fn(),
+      confirmAt: vi.fn(),
+      isRunning: false,
+      runAll: vi.fn(),
+    })
     store = createIdeStore('acme', 1, 'ephemeral')
     store.getState().setMaximizedPane('editor')
     // Run/Explain require a live session; give the fixture connection one so
@@ -157,6 +162,62 @@ describe('useToolbarQueryAction', () => {
       </QueryClientProvider>
     )
   }
+
+  it.each([
+    { mode: 'Run', resume: false },
+    { mode: 'Run All', resume: false },
+    { mode: 'Run', resume: true },
+    { mode: 'Run All', resume: true },
+  ])('cancels $mode exactly once (resumed: $resume)', async ({ mode, resume }) => {
+    vi.mocked(useQueryExecutionModule.useQueryExecution).mockRestore()
+    vi.mocked(useRunAllStatementsModule.useRunAllStatements).mockRestore()
+    store.setState({ sessions: mocks.sessions })
+    const { result } = renderHook(
+      () =>
+        useToolbarQueryAction({
+          orgSlug: 'acme',
+          workspace,
+          activeTab: tab,
+          activeConnection: connection,
+          hasConnections: true,
+        }),
+      { wrapper },
+    )
+    const start = () =>
+      mode === 'Run'
+        ? result.current.run('delete from widgets')
+        : result.current.runAll(['delete from widgets', 'select 1'])
+    if (resume) {
+      vi.mocked(runConnectionQuery).mockRejectedValueOnce(
+        new ApiError('Confirm', 422, { code: 'unsafe_query_confirmation_required', details: [] }),
+      )
+      await act(start)
+    }
+    act(() => result.current.cancel())
+    expect(cancelConnectionStatement).not.toHaveBeenCalled()
+
+    vi.mocked(runConnectionQuery).mockImplementationOnce(
+      (_org, _workspace, _connection, _session, _sql, options) =>
+        new Promise((_, reject) => {
+          options?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Cancelled', 'AbortError')),
+          )
+        }),
+    )
+    let pending: Promise<void>
+    act(() => {
+      pending = resume ? result.current.confirmAt(0) : start()
+    })
+    const signal = vi.mocked(runConnectionQuery).mock.lastCall?.[5]?.signal
+    expect(signal?.aborted).toBe(false)
+    act(() => result.current.cancel())
+    expect(signal?.aborted).toBe(true)
+    expect(cancelConnectionStatement).toHaveBeenCalledTimes(1)
+    expect(cancelConnectionStatement).toHaveBeenCalledWith('acme', 3, 7, 'session-7')
+    act(() => result.current.cancel())
+    await act(async () => pending)
+    expect(cancelConnectionStatement).toHaveBeenCalledTimes(1)
+  })
 
   it('runs the current SQL from the keyboard shortcut and restores the results pane', async () => {
     const { unmount } = renderHook(
