@@ -102,10 +102,11 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		plan = &built
 	}
 
-	required, allowed := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute)
-	if !allowed {
-		s.deps.Logger.WarnContext(ctx, "query permission denied", append(logAttrs, "required_permission", required)...)
-		return ExecuteOutput{}, ErrForbidden
+	if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			s.deps.Logger.WarnContext(ctx, "query permission denied", append(logAttrs, "required_permission", required)...)
+		}
+		return ExecuteOutput{}, err
 	}
 	// Plain EXPLAIN only plans the statement and never runs it, so the
 	// no-WHERE confirmation gate, which exists to stop real mutations, does
@@ -205,10 +206,11 @@ func validateExecute(in ExecuteInput) error {
 	return nil
 }
 
-// kindPermission reports the permission a statement class requires and
-// whether the principal holds it. conn:execute covers every class; a class
-// the classifier cannot determine requires it.
-func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, kind classifier.Kind, hasBroadExecute bool) (string, bool) {
+// kindPermission refuses, and records the denial, unless the principal holds
+// the permission a statement class requires; it returns that permission.
+// conn:execute covers every class, and a class the classifier cannot
+// determine requires it.
+func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, kind classifier.Kind, hasBroadExecute bool) (string, error) {
 	required := access.PermConnExecute
 	switch kind {
 	case classifier.KindDQL:
@@ -219,12 +221,9 @@ func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref ac
 		required = access.PermConnDDL
 	}
 	if hasBroadExecute {
-		return required, true
+		return required, nil
 	}
-	if required == access.PermConnExecute {
-		return required, false
-	}
-	return required, s.can(ctx, p, ref, ws, conn, required)
+	return required, s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, required)
 }
 
 func (s *Service) can(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, permission string) bool {
