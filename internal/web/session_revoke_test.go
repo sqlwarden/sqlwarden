@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -322,5 +323,38 @@ func TestSessionRevokeSuccessfulRemovalAnswersNoContent(t *testing.T) {
 	}
 	if got := sessionRevokeJobs(t, app); len(got) != 0 {
 		t.Fatalf("session_revoke jobs = %d, want 0", len(got))
+	}
+}
+
+func TestSessionRevokeOrgMemberDemotionClosesSessions(t *testing.T) {
+	t.Parallel()
+	fake := &fakeRevoker{}
+	app := newTestAppWith(t, testAppOptions{revoker: fake})
+
+	_, ownerTok, slug := registerAndLogin(t, app, "owner-demote@example.com", "Owner", "securepass99")
+	memberID, _, _ := registerAndLogin(t, app, "member-demote@example.com", "Member", "securepass99")
+	addOrgMemberDirect(t, app, slug, "member-demote@example.com")
+	path := "/api/v1/orgs/" + slug + "/members/" + memberID
+
+	baseline := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, ownerTok), app.routes())
+	if baseline.StatusCode != http.StatusNoContent {
+		t.Fatalf("baseline status = %d, want 204", baseline.StatusCode)
+	}
+	fake.calls = nil
+
+	promote := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgAdminRole}, ownerTok), app.routes())
+	if promote.StatusCode != http.StatusNoContent {
+		t.Fatalf("promote status = %d, want 204", promote.StatusCode)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("promotion revoked sessions: %v", fake.calls)
+	}
+
+	demote := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, ownerTok), app.routes())
+	if demote.StatusCode != http.StatusNoContent {
+		t.Fatalf("demote status = %d, want 204", demote.StatusCode)
+	}
+	if len(fake.calls) != 1 || !strings.HasPrefix(fake.calls[0], "org_account:") || !strings.HasSuffix(fake.calls[0], ":"+memberID) {
+		t.Fatalf("demotion revoker calls = %v, want one org_account revocation for the member", fake.calls)
 	}
 }
