@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/sqlwarden/internal/access"
@@ -69,8 +70,11 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartC
 		if err != nil {
 			return CursorPage{}, err
 		}
-		if _, allowed := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, false); !allowed {
-			return CursorPage{}, ErrForbidden
+		if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, false); err != nil {
+			if errors.Is(err, ErrForbidden) {
+				s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, ref, ws, conn, classification), "required_permission", required)...)
+			}
+			return CursorPage{}, err
 		}
 	}
 	if in.SessionID == "" {
