@@ -320,6 +320,25 @@ func TestPolicyDecoratorCannotBypassCoreAndMayRestrict(t *testing.T) {
 	}
 }
 
+func TestRestrictivePolicyEffectivePermissionsDoesNotMutateBaseline(t *testing.T) {
+	baseline := fixedPolicy{permissions: []string{"c", "a", "b"}}
+	policy := restrictivePolicy{
+		baseline:  baseline,
+		extension: fixedPolicy{permissions: []string{"b"}},
+	}
+
+	permissions, err := policy.EffectivePermissions(context.Background(), 0, 0, "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(permissions, []string{"b"}) {
+		t.Errorf("permissions = %v, want [b]", permissions)
+	}
+	if !reflect.DeepEqual(baseline.permissions, []string{"c", "a", "b"}) {
+		t.Errorf("baseline permissions = %v, want [c a b]", baseline.permissions)
+	}
+}
+
 func TestComposeDelegatesLicenserError(t *testing.T) {
 	want := errors.New("license unavailable")
 	_, err := Compose(context.Background(), testEdition{name: editionNameForTest, licenser: LicenserFunc(func(context.Context) (License, error) {
@@ -417,5 +436,5 @@ func (p fixedPolicy) Can(context.Context, int64, int64, string, string, int64, s
 	return p.allow
 }
 func (p fixedPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
-	return append([]string(nil), p.permissions...), nil
+	return p.permissions, nil
 }

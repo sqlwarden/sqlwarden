@@ -481,7 +481,7 @@ func (p restrictivePolicy) EffectivePermissions(ctx context.Context, accountID, 
 	for _, permission := range extension {
 		allowed[permission] = struct{}{}
 	}
-	result := baseline[:0]
+	result := make([]string, 0, len(baseline))
 	for _, permission := range baseline {
 		if _, ok := allowed[permission]; ok {
 			result = append(result, permission)
