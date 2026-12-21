@@ -55,6 +55,11 @@ type WriteLock interface {
 	Connection(ctx context.Context, tx bun.Tx, workspaceID, connectionID int64) (bool, error)
 	// Role returns roleID of orgID without its permissions.
 	Role(ctx context.Context, tx bun.Tx, orgID, roleID int64) (Role, bool, error)
+
+	// ConnectionRow blocks until tx holds the lock on connectionID's row, so
+	// a read of the row and its secrets after it sees every connection write
+	// committed before it.
+	ConnectionRow(ctx context.Context, tx bun.Tx, connectionID int64) error
 }
 
 // postgresWriteLock locks the organization row for its owner set, and takes a
@@ -124,6 +129,13 @@ func (postgresWriteLock) Role(ctx context.Context, tx bun.Tx, orgID, roleID int6
 	return lockedRole(ctx, tx, orgID, roleID, " FOR SHARE")
 }
 
+func (postgresWriteLock) ConnectionRow(ctx context.Context, tx bun.Tx, connectionID int64) error {
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM connections WHERE id = ? FOR UPDATE", connectionID); err != nil {
+		return fmt.Errorf("lock connection: %w", err)
+	}
+	return nil
+}
+
 func orgMemberExists(ctx context.Context, tx bun.Tx, orgID, accountID int64, lockClause string) (bool, error) {
 	return rowExists(ctx, tx, "SELECT account_id FROM org_members WHERE org_id = ? AND account_id = ?"+lockClause, orgID, accountID)
 }
@@ -177,6 +189,9 @@ type sqliteWriteLock struct{}
 func (sqliteWriteLock) OrgOwners(context.Context, bun.Tx, int64) error { return nil }
 func (sqliteWriteLock) InstanceAdmins(context.Context, bun.Tx) error   { return nil }
 func (sqliteWriteLock) InstanceSettings(context.Context, bun.Tx) error { return nil }
+func (sqliteWriteLock) ConnectionRow(context.Context, bun.Tx, int64) error {
+	return nil
+}
 func (sqliteWriteLock) OrgSettings(context.Context, bun.Tx, int64) error {
 	return nil
 }

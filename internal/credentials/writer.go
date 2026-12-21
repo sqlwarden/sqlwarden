@@ -11,6 +11,22 @@ type Writer interface {
 	Clear(ctx context.Context, ref ConnectionRef, name SecretName) error
 }
 
+// TransactionalWriter is a Writer whose secrets live in the metadata
+// database, so its writes can join the transaction that changes the
+// connection row.
+type TransactionalWriter interface {
+	Writer
+	// WithStore returns a Writer that reads and writes only through store,
+	// such as a metadata transaction. The receiver is left unchanged.
+	WithStore(store Store) Writer
+}
+
+// WithStore returns a provider that reads and writes through store with the
+// same sealer and specs.
+func (p *EncryptedColumnProvider) WithStore(store Store) Writer {
+	return &EncryptedColumnProvider{store: store, sealer: p.sealer, specs: p.specs}
+}
+
 // Set seals and stores one secret as a stored-source value.
 func (p *EncryptedColumnProvider) Set(ctx context.Context, ref ConnectionRef, name SecretName, value string) error {
 	if !knownSecretName(name) {
@@ -47,4 +63,4 @@ func (p *EncryptedColumnProvider) Clear(ctx context.Context, ref ConnectionRef, 
 	return nil
 }
 
-var _ Writer = (*EncryptedColumnProvider)(nil)
+var _ TransactionalWriter = (*EncryptedColumnProvider)(nil)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -209,6 +210,36 @@ func newColumnFixture() (*credentials.EncryptedColumnProvider, *memoryColumnStor
 func TestEncryptedColumnProviderContract(t *testing.T) {
 	provider, _, fixture := newColumnFixture()
 	credentialstest.RunProviderContract(t, provider, fixture)
+}
+
+// clone copies the store so a transaction can write to it in isolation.
+func (s *memoryColumnStore) clone() *memoryColumnStore {
+	cp := *s
+	cp.secrets = make(map[int64]map[string]secretRecord, len(s.secrets))
+	for id, secrets := range s.secrets {
+		cp.secrets[id] = maps.Clone(secrets)
+	}
+	return &cp
+}
+
+func TestEncryptedColumnProviderTransactionalWriterContract(t *testing.T) {
+	provider, store, fixture := newColumnFixture()
+	credentialstest.RunTransactionalWriterContract(t, provider, credentialstest.TransactionalFixture{
+		Begin: func(*testing.T) (credentials.Store, func(), func()) {
+			tx := store.clone()
+			return tx, func() { store.secrets = tx.secrets }, func() {}
+		},
+		Reader:     provider,
+		Ref:        fixture.Ref,
+		UnsetName:  credentials.SecretSSHPassword,
+		StoredName: credentials.SecretPassword,
+		Missing:    fixture.Missing,
+		WrongOrg:   fixture.WrongOrg,
+	})
+}
+
+func TestConnectionTxIsACredentialsStore(t *testing.T) {
+	var _ credentials.Store = database.ConnectionTx(nil)
 }
 
 func TestEncryptedColumnProviderBuildsStructuredCredentials(t *testing.T) {
