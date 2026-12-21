@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { Connection, ConnectionDetail } from '#/lib/api/types'
 import { connectionDetailFixture } from '#/test/fixtures'
-import { connectionFieldsHandler } from '#/test/handlers'
+import { apiErrorHandler, connectionFieldsHandler } from '#/test/handlers'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
 import { useEditConnectionForm } from './useEditConnectionForm'
@@ -107,6 +107,32 @@ describe('useEditConnectionForm', () => {
       revealable: true,
     })
     expect(result.current.loading).toBe(false)
+  })
+
+  it('blocks submission before the detail loads', () => {
+    const { result } = renderForm()
+    expect(result.current.requiredFieldsFilled).toBe(false)
+
+    act(() => result.current.submit())
+
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0)
+  })
+
+  it('blocks submission when the connection fields fail to load', async () => {
+    server.use(apiErrorHandler('get', '/api/v1/engines/:driver/connection-fields', 503, 'Down.'))
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.loadFailed).toBe(true))
+    act(() => result.current.changeName('Renamed'))
+
+    expect(result.current.canSubmit).toBe(false)
+    act(() => result.current.submit())
+
+    expect(queryClient.getMutationCache().getAll()).toHaveLength(0)
+  })
+
+  it('allows submission once the detail and connection fields have loaded', async () => {
+    const { result } = renderForm()
+    await waitFor(() => expect(result.current.canSubmit).toBe(true))
   })
 
   it('omits access_mode when the list says open and the detail says restricted', async () => {

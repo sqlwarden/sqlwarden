@@ -214,7 +214,7 @@ export function EditConnectionDialog({
               <DialogClose render={<Button type="button" variant="ghost" disabled={isPending} />}>
                 Cancel
               </DialogClose>
-              <Button type="submit" disabled={isPending}>
+              <Button type="submit" disabled={isPending || !form.canSubmit}>
                 {isPending ? 'Saving…' : 'Save'}
               </Button>
             </div>

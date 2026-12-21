@@ -339,8 +339,10 @@ export function useEditConnectionForm({
     },
   })
 
+  const canSubmit = active && detail.isSuccess && fieldSpec.isSuccess
+
   function submit(force = false) {
-    if (!validate()) return
+    if (!canSubmit || !hydrated.current || !validate()) return
     void updateConnection.mutateAsync(force).catch(() => {})
   }
 
@@ -353,6 +355,7 @@ export function useEditConnectionForm({
 
   return {
     bindSecret: secrets.bind,
+    canSubmit,
     loading,
     loadFailed,
     resolvedFields,

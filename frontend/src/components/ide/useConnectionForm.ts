@@ -320,7 +320,7 @@ export function useConnectionForm({
   })
 
   function submit() {
-    if (stage !== 'form' || !validate()) return
+    if (stage !== 'form' || !fieldSpec.isSuccess || !validate()) return
     void createConnection.mutateAsync().catch(() => {})
   }
 
