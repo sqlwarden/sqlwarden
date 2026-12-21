@@ -9,10 +9,12 @@ function Harness({
   initial,
   reveal,
   multiline,
+  disabled,
 }: {
   initial: SecretFieldState
   reveal?: () => Promise<string>
   multiline?: boolean
+  disabled?: boolean
 }) {
   const [state, dispatch] = useReducer(reduceSecret, initial)
   return (
@@ -22,6 +24,7 @@ function Harness({
         noun="password"
         label="Password"
         multiline={multiline}
+        disabled={disabled}
       />
       <output data-testid="kind">{state.kind}</output>
     </>
@@ -90,6 +93,37 @@ describe('SecretField', () => {
     expect(screen.queryByRole('button', { name: /remove saved/i })).not.toBeInTheDocument()
     await userEvent.type(screen.getByLabelText('Password'), 'x')
     expect(screen.queryByRole('button', { name: /remove saved/i })).not.toBeInTheDocument()
+  })
+
+  it('drops a revealed saved value when the field becomes disabled', async () => {
+    const reveal = vi.fn().mockResolvedValue('hunter2')
+    const { rerender } = render(
+      <Harness initial={{ kind: 'saved', revealable: true }} reveal={reveal} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: /show saved password/i }))
+    await waitFor(() => expect(screen.getByLabelText('Password')).toHaveValue('hunter2'))
+
+    rerender(<Harness initial={{ kind: 'saved', revealable: true }} reveal={reveal} disabled />)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+
+    rerender(<Harness initial={{ kind: 'saved', revealable: true }} reveal={reveal} />)
+    expect(screen.getByLabelText('Password')).toHaveValue('')
+    expect(screen.getByRole('button', { name: /show saved password/i })).toBeInTheDocument()
+  })
+
+  it('re-masks a shown typed value when the field becomes disabled and keeps the value', async () => {
+    const { rerender } = render(<Harness initial={{ kind: 'empty' }} />)
+    await userEvent.type(screen.getByLabelText('Password'), 'abc')
+    await userEvent.click(screen.getByRole('button', { name: /show password/i }))
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text')
+
+    rerender(<Harness initial={{ kind: 'empty' }} disabled />)
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText('Password')).toHaveValue('abc')
+
+    rerender(<Harness initial={{ kind: 'empty' }} />)
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
   })
 
   it('renders a textarea for multiline secrets', () => {
