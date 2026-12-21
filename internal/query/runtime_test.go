@@ -1,8 +1,10 @@
 package query
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/errcode"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/safety"
 	"github.com/sqlwarden/internal/execution"
@@ -183,12 +186,17 @@ type fakeAnalyzers struct {
 	classifyCalls int
 	safetyCalls   int
 	explainer     explain.Explainer
+	errorCodes    errcode.Extractor
 }
 
 func (f *fakeAnalyzers) Classifier(string) classifier.Classifier { return fakeClassifier{f} }
 func (f *fakeAnalyzers) SafetyChecker(string) safety.Checker     { return fakeChecker{f} }
 func (f *fakeAnalyzers) Explainer(string) (explain.Explainer, bool) {
 	return f.explainer, f.explainer != nil
+}
+
+func (f *fakeAnalyzers) ErrorCodes(string) (errcode.Extractor, bool) {
+	return f.errorCodes, f.errorCodes != nil
 }
 
 type fakeClassifier struct{ a *fakeAnalyzers }
@@ -777,5 +785,64 @@ func TestExecuteAuditsNonReadStatements(t *testing.T) {
 	h.audit.err = errors.New("audit store down")
 	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "UPDATE t SET a = 1 WHERE id = 1"})); err != nil {
 		t.Fatalf("err = %v, want the audit failure not to fail a statement that already ran", err)
+	}
+}
+
+type sentinelExtractor struct{}
+
+func (sentinelExtractor) ErrorCode(err error) (string, bool) {
+	var coded *codedError
+	if errors.As(err, &coded) {
+		return coded.code, true
+	}
+	return "", false
+}
+
+type codedError struct{ code, msg string }
+
+func (e *codedError) Error() string { return e.msg }
+
+func TestExecuteFailureLogOmitsTargetMessage(t *testing.T) {
+	const leaked = "jane@acme.com"
+	targetErr := &execution.TargetError{Err: &codedError{code: "23505", msg: "duplicate key: Key (email)=(" + leaked + ") already exists"}}
+	for _, tt := range []struct {
+		name      string
+		err       error
+		extractor errcode.Extractor
+		wantAttrs []string
+		wantNot   []string
+	}{
+		{"target error with code", targetErr, sentinelExtractor{}, []string{"failure_code=target_error", "error_code=23505"}, nil},
+		{"target error without extractor", targetErr, nil, []string{"failure_code=target_error"}, []string{"error_code"}},
+		{"runtime failure", &execution.Failure{Code: execution.FailureLimitExceeded, Err: targetErr}, sentinelExtractor{}, []string{"failure_code=limit_exceeded", "error_code=23505"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRuntimeHarness()
+			var buf bytes.Buffer
+			h.svc.deps.Logger = slog.New(slog.NewTextHandler(&buf, nil))
+			h.analyzers.errorCodes = tt.extractor
+			h.runtime.queryErr = tt.err
+			_, err := h.svc.Execute(context.Background(), principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "SELECT 1"}))
+			if err == nil || !strings.Contains(err.Error(), leaked) {
+				t.Fatalf("returned error = %v, want the unchanged target error", err)
+			}
+			logs := buf.String()
+			if strings.Contains(logs, leaked) {
+				t.Fatalf("log output leaks the target message: %s", logs)
+			}
+			if !strings.Contains(logs, "query execution failed") {
+				t.Fatalf("missing failure log: %s", logs)
+			}
+			for _, want := range tt.wantAttrs {
+				if !strings.Contains(logs, want) {
+					t.Errorf("log output missing %q: %s", want, logs)
+				}
+			}
+			for _, not := range tt.wantNot {
+				if strings.Contains(logs, not) {
+					t.Errorf("log output has unexpected %q: %s", not, logs)
+				}
+			}
+		})
 	}
 }

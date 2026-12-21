@@ -149,7 +149,7 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		if (errors.As(err, &failure) && failure.Code == execution.FailureExecutionOutcomeUnknown) || isCanceled(ctx, err) {
 			s.deps.Logger.WarnContext(ctx, "query cancelled", append(logAttrs, "duration_ms", time.Since(start).Milliseconds())...)
 		} else {
-			s.deps.Logger.WarnContext(ctx, "query execution failed", append(logAttrs, "duration_ms", time.Since(start).Milliseconds(), "error", err.Error())...)
+			s.deps.Logger.WarnContext(ctx, "query execution failed", append(logAttrs, s.failureAttrs(conn.Driver, err, start)...)...)
 		}
 		return ExecuteOutput{}, err
 	}
@@ -169,6 +169,23 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		s.emitExecuted(ctx, p, ref, conn, classification.Kind)
 	}
 	return out, nil
+}
+
+// failureAttrs describes a failed execution without its message: target errors
+// can quote row values or SQL fragments, so only stable codes are logged.
+func (s *Service) failureAttrs(driver string, err error, start time.Time) []any {
+	failureCode := "target_error"
+	var failure *execution.Failure
+	if errors.As(err, &failure) {
+		failureCode = string(failure.Code)
+	}
+	attrs := []any{"duration_ms", time.Since(start).Milliseconds(), "failure_code", failureCode}
+	if extractor, ok := s.deps.Analyzers.ErrorCodes(driver); ok {
+		if code, ok := extractor.ErrorCode(err); ok {
+			attrs = append(attrs, "error_code", code)
+		}
+	}
+	return attrs
 }
 
 func validateExecute(in ExecuteInput) error {
