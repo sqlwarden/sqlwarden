@@ -45,7 +45,7 @@ func TestRevealSecretDeniesReferenceBeforePolicyAndPermission(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceReference}
 	service.deps.RevealPolicy = fakeRevealPolicy{err: errors.New("policy must not run")}
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 
 	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	var revealErr *ErrReveal
@@ -60,7 +60,7 @@ func TestRevealSecretDeniesReferenceBeforePolicyAndPermission(t *testing.T) {
 func TestRevealSecretDeniesDisabledPolicyBeforePermission(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
 	service.deps.RevealPolicy = fakeRevealPolicy{allowed: false}
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 
 	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	var revealErr *ErrReveal
@@ -72,9 +72,34 @@ func TestRevealSecretDeniesDisabledPolicyBeforePermission(t *testing.T) {
 	}
 }
 
+type recordingDenials struct{ denials []access.Denial }
+
+func (r *recordingDenials) RecordDenial(_ context.Context, d access.Denial) {
+	r.denials = append(r.denials, d)
+}
+
+func TestRevealSecretRecordsDenial(t *testing.T) {
+	service, _, _, _, principal, ref := revealFixture()
+	recorder := &recordingDenials{}
+	policy := fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	service.deps.Requirer = access.NewRequirer(storeDirectory{store: service.deps.Store}, policy, access.WithDenialRecorder(recorder))
+
+	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("RevealSecret error = %v, want ErrForbidden", err)
+	}
+	if len(recorder.denials) != 1 {
+		t.Fatalf("denials = %+v, want exactly one", recorder.denials)
+	}
+	d := recorder.denials[0]
+	if d.Permission != access.PermConnRevealSecret || d.OrgID != ref.OrgID || d.ResourceType != "connection" || d.ResourceID != ref.ConnectionID || d.Principal.Subject != principal.Subject {
+		t.Fatalf("unexpected reveal denial: %+v", d)
+	}
+}
+
 func TestRevealSecretDeniesMissingPermission(t *testing.T) {
 	service, provider, recorder, _, principal, ref := revealFixture()
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 
 	_, err := service.RevealSecret(context.Background(), principal, RevealSecretInput{Ref: ref, Name: credentials.SecretPassword})
 	if !errors.Is(err, ErrForbidden) {
@@ -170,7 +195,7 @@ func TestRevealSecretRejectsUnknownSecretName(t *testing.T) {
 
 func TestRevealableFalseForMissingPermissionAndReferenceSource(t *testing.T) {
 	service, _, _, _, principal, ref := revealFixture()
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{access.PermConnRead: true}}
+	setPermissions(service, access.PermConnRead)
 	allowed, err := service.Revealable(context.Background(), principal, RevealableInput{Ref: ref, Name: credentials.SecretPassword})
 	if err != nil || allowed {
 		t.Fatalf("missing permission: Revealable = %v, %v", allowed, err)

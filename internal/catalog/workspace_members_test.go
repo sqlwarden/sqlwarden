@@ -181,7 +181,7 @@ func TestWorkspaceMethodsRequireExactlyTheirPermission(t *testing.T) {
 		t.Run(label+"/only expected permission", func(t *testing.T) {
 			f := workspaceFixture()
 			seed(f)
-			f.service.deps.Policy = fakePolicy{permissions: map[string]bool{permission: true}}
+			setPermissions(f.service, permission)
 			if err := calls[label](f.service, f.principal); err != nil {
 				t.Fatalf("error = %v, want success with only %s", err, permission)
 			}
@@ -189,13 +189,13 @@ func TestWorkspaceMethodsRequireExactlyTheirPermission(t *testing.T) {
 		t.Run(label+"/every other permission", func(t *testing.T) {
 			f := workspaceFixture()
 			seed(f)
-			others := map[string]bool{}
+			var others []string
 			for _, p := range required {
 				if p != permission {
-					others[p] = true
+					others = append(others, p)
 				}
 			}
-			f.service.deps.Policy = fakePolicy{permissions: others}
+			setPermissions(f.service, others...)
 			if err := calls[label](f.service, f.principal); !errors.Is(err, ErrForbidden) {
 				t.Fatalf("error = %v, want ErrForbidden without %s", err, permission)
 			}

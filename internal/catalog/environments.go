@@ -26,7 +26,7 @@ func (s *Service) ListEnvironments(ctx context.Context, p access.Principal, in L
 	workspaceID := in.WorkspaceID
 	q := in.Query
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return pagination.Page[Environment]{}, err
 	}
 	envs, err := s.deps.Workspaces.ListAccessibleEnvironments(ctx, p.Subject.ID, orgID, workspaceID)
@@ -53,7 +53,7 @@ func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, in 
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermEnvCreate); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermEnvCreate); err != nil {
 		return Environment{}, err
 	}
 	if in.Name == "" {
@@ -84,7 +84,7 @@ func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, in Get
 	workspaceID := in.WorkspaceID
 	environmentID := in.EnvironmentID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Environment{}, err
 	}
 	env, err := s.loadEnvironment(ctx, workspaceID, environmentID)
@@ -184,7 +184,7 @@ func (s *Service) DeleteEnvironment(ctx context.Context, p access.Principal, in 
 // requireEnvironment resolves the workspace's environment and requires
 // permission on it. An environment of another workspace is ErrNotFound.
 func (s *Service) requireEnvironment(ctx context.Context, p access.Principal, orgID, workspaceID, environmentID int64, permission string) (Environment, error) {
-	requirer := s.requirer()
+	requirer := s.deps.Requirer
 	ws, err := requirer.Workspace(ctx, p, orgID, workspaceID, "")
 	if err != nil {
 		return Environment{}, err
