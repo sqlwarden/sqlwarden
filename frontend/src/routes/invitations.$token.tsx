@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errorMessage, isApiError } from '#/lib/api/errors'
-import type { OrganizationInvitationDetails } from '#/lib/api/types'
 import { getAccessToken, setAccessToken } from '#/lib/auth/access-token'
 import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
 import { useSession } from '#/hooks/use-session'
@@ -62,7 +61,19 @@ function InvitationPage() {
 
   const details = invitation.data
   if (details.status === 'accepted') {
-    return <AcceptedInvitationRedirect details={details} />
+    const destination = acceptedInvitationDestination(details, {
+      token,
+      signedIn: Boolean(session.data),
+    })
+    if (destination === null) {
+      return (
+        <InvitationShell
+          title="Invitation already accepted"
+          description={`This invitation was accepted by ${details.email}. You are signed in with a different account. Sign out and use ${details.email} to open ${details.organization.name}.`}
+        />
+      )
+    }
+    return <AcceptedInvitationRedirect destination={destination} />
   }
   if (details.status === 'expired') {
     return (
@@ -174,8 +185,7 @@ function InvitationPage() {
   )
 }
 
-function AcceptedInvitationRedirect({ details }: { details: OrganizationInvitationDetails }) {
-  const destination = acceptedInvitationDestination(details)
+function AcceptedInvitationRedirect({ destination }: { destination: string }) {
   useEffect(() => {
     window.location.replace(destination)
   }, [destination])

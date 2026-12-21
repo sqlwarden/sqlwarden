@@ -1,11 +1,23 @@
 import { screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { setAccessToken } from '#/lib/auth/access-token'
 import { renderRoute } from '#/test/render'
 import { server } from '#/test/server'
 import { setupStatusHandler } from '#/test/handlers'
 import { organizationFixture, sessionFixture, setupStatusFixture } from '#/test/fixtures'
+
+function stubLocationReplace() {
+  const replace = vi.fn()
+  vi.stubGlobal('location', { ...window.location, replace })
+  return replace
+}
+
+const originalLocation = window.location
+
+afterEach(() => {
+  vi.stubGlobal('location', originalLocation)
+})
 
 describe('authentication route behavior', () => {
   it('renders the login form for a configured instance', async () => {
@@ -279,10 +291,77 @@ describe('authentication route behavior', () => {
       ),
     )
 
+    const replace = stubLocationReplace()
     renderRoute('/invitations/accepted-token')
 
     expect(await screen.findByText('Invitation already accepted')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign in to accept' })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith('/login?redirect=%2Finvitations%2Faccepted-token'),
+    )
+  })
+
+  it('keeps a different signed-in account on an accepted invitation', async () => {
+    setAccessToken('other-account-token')
+    server.use(
+      setupStatusHandler(),
+      http.get('/api/v1/session', () =>
+        HttpResponse.json({
+          account: { id: 2, email: 'sam@example.com', name: 'Sam Lee', is_active: true },
+          organizations: [],
+          is_instance_admin: false,
+        }),
+      ),
+      http.get('/api/v1/invitations/accepted-token', () =>
+        HttpResponse.json({
+          organization: { id: 4, slug: 'acme', name: 'Acme', created_at: '', updated_at: '' },
+          email: 'invitee@example.com',
+          expires_at: '2026-08-11T00:00:00Z',
+          status: 'accepted',
+          account_exists: true,
+          authenticated_as_invitee: false,
+        }),
+      ),
+    )
+
+    const replace = stubLocationReplace()
+    renderRoute('/invitations/accepted-token')
+
+    expect(
+      await screen.findByText(
+        /accepted by invitee@example\.com\. You are signed in with a different account/,
+      ),
+    ).toBeInTheDocument()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('opens the organization for the invitee of an accepted invitation', async () => {
+    setAccessToken('invitee-token')
+    server.use(
+      setupStatusHandler(),
+      http.get('/api/v1/session', () =>
+        HttpResponse.json({
+          account: { id: 3, email: 'invitee@example.com', name: 'Invitee', is_active: true },
+          organizations: [],
+          is_instance_admin: false,
+        }),
+      ),
+      http.get('/api/v1/invitations/accepted-token', () =>
+        HttpResponse.json({
+          organization: { id: 4, slug: 'acme', name: 'Acme', created_at: '', updated_at: '' },
+          email: 'invitee@example.com',
+          expires_at: '2026-08-11T00:00:00Z',
+          status: 'accepted',
+          account_exists: true,
+          authenticated_as_invitee: true,
+        }),
+      ),
+    )
+
+    const replace = stubLocationReplace()
+    renderRoute('/invitations/accepted-token')
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/orgs/acme'))
   })
 
   it('shows account creation fields for a new invited email', async () => {

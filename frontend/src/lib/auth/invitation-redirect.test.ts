@@ -5,14 +5,29 @@ const organization = { id: 4, slug: 'acme', name: 'Acme', created_at: '', update
 
 describe('acceptedInvitationDestination', () => {
   it('opens the organization for the invited account', () => {
-    expect(acceptedInvitationDestination({ organization, authenticated_as_invitee: true })).toBe(
-      '/orgs/acme',
-    )
+    expect(
+      acceptedInvitationDestination(
+        { organization, authenticated_as_invitee: true },
+        { token: 'abc', signedIn: true },
+      ),
+    ).toBe('/orgs/acme')
   })
 
-  it('sends signed-out and other accounts to login with the organization as destination', () => {
-    expect(acceptedInvitationDestination({ organization, authenticated_as_invitee: false })).toBe(
-      '/login?redirect=%2Forgs%2Facme',
-    )
+  it('sends a signed-out visitor to login and back to the invitation', () => {
+    expect(
+      acceptedInvitationDestination(
+        { organization, authenticated_as_invitee: false },
+        { token: 'abc', signedIn: false },
+      ),
+    ).toBe('/login?redirect=%2Finvitations%2Fabc')
+  })
+
+  it('keeps a different signed-in account on the invitation', () => {
+    expect(
+      acceptedInvitationDestination(
+        { organization, authenticated_as_invitee: false },
+        { token: 'abc', signedIn: true },
+      ),
+    ).toBeNull()
   })
 })
