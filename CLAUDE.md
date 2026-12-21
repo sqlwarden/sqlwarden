@@ -141,6 +141,7 @@ Configuration uses spf13/viper through `internal/config`.
 - Permission catalog API is the backend source of truth for permission labels, descriptions, role scope maps, and resource applicability.
 - Org owner-level policy grants such as `org:delete` and `org:transfer_ownership` require the actor to already hold the privileged permission. Only these two are protected; any other permission can be granted by a holder of `policy:modify`.
 - Discovery queries must defensively ignore invalid role/resource scope combinations.
+- Discovery/list queries honor binding expiry, the principal Ceiling, and edition policy decorators so lists match the open path.
 - Role bindings with an `expires_at` at or before the current time grant nothing. Expiry is evaluated at check time, not when the policy is cached.
 - Services authorize through the composed `access.PolicyEvaluator`. Edition policy decorators may deny but never grant.
 - Org outsiders, non-account subjects, and credentials bound to another org get `ErrNotFound` (404); org members without the permission get `ErrForbidden` (403).

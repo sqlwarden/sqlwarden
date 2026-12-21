@@ -611,6 +611,8 @@ Invalid role scope/resource combinations should be ignored defensively by discov
 
 The discovery queries intentionally check only permissions that make sense for the level being discovered. For example, connection discovery checks `conn:*` only. Workspace discovery can consider child-level environment/connection permissions because a user may need to see a workspace as navigation context to reach a permitted child.
 
+Lists honor the same limits as the open path. Discovery skips bindings whose `expires_at` is at or before the current time and counts only permissions the principal's `Ceiling` admits (an empty ceiling lists nothing without querying), using the `access.DiscoveryScope` from `Requirer.DiscoveryScope`. `GetWorkspace` and `GetEnvironment` use the same scoped existence queries. When the composed policy evaluator is `access.Restricting` (edition policy decorators are installed), `catalog.ListConnections` rechecks each discovered connection for `conn:read` through `access.FilterDiscovered`; with the plain enforcer the recheck is skipped.
+
 ### Caching
 
 The enforcer reads org policy, principals and ancestry from the metadata database on every check, so a committed access change applies to the next check in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.

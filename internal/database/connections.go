@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 
@@ -352,107 +353,30 @@ func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsPar
 	}, nil
 }
 
-// ListAccessibleConnections returns connections in workspaceID that accountID can discover.
-func (db *DB) ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64) ([]Connection, error) {
+// ListAccessibleConnections returns connections in workspaceID that accountID can
+// discover within scope.
+func (db *DB) ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]Connection, error) {
+	if scope.Empty() {
+		return []Connection{}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	q := `
-WITH my_teams AS (
-    SELECT team_id FROM team_members WHERE account_id = ?
-),
-my_org_memberships AS (
-    SELECT org_id FROM org_members WHERE account_id = ?
-),
-my_workspace_memberships AS (
-    SELECT wm.workspace_id
-    FROM workspace_members wm
-    JOIN workspaces wm_w ON wm_w.id = wm.workspace_id
-    JOIN org_members wm_om ON wm_om.org_id = wm_w.owner_id AND wm_om.account_id = wm.account_id
-    WHERE wm.account_id = ? AND wm_w.owner_type = 'org' AND wm_w.owner_id = ?
-  UNION
-    SELECT wt.workspace_id
-    FROM workspace_teams wt
-    JOIN team_members tm ON tm.team_id = wt.team_id
-    JOIN workspaces wt_w ON wt_w.id = wt.workspace_id
-    JOIN org_members wt_om ON wt_om.org_id = wt_w.owner_id AND wt_om.account_id = tm.account_id
-    WHERE tm.account_id = ? AND wt_w.owner_type = 'org' AND wt_w.owner_id = ?
-)
+	d := newDiscovery(accountID, orgID, scope)
+	q := concatFragments(
+		d.principals(),
+		fragment(`
 SELECT DISTINCT c.*
 FROM connections c
 WHERE c.workspace_id = ?
-  AND (
-    ` + discoveryRoleBindingExists("rb", "r", "rp", "org", "?", connectionDiscoveryPermissionExpr) + `
-    OR ` + discoveryRoleBindingExists("rb2", "r2", "rp", "workspace", "?", connectionDiscoveryPermissionExpr) + `
-    OR ` + discoveryRoleBindingExists("rb4", "r4", "rp", "environment", "c.environment_id", connectionDiscoveryPermissionExpr) + `
-    OR ` + discoveryRoleBindingExists("rb3", "r3", "rp", "connection", "c.id", connectionDiscoveryPermissionExpr) + `
-  )
-ORDER BY c.name ASC`
+  AND `, workspaceID),
+		d.connectionVisible(workspaceID),
+		fragment("\nORDER BY c.name ASC"),
+	)
 
 	var conns []Connection
-	err := db.NewRaw(q,
-		accountID,                          // my_teams CTE
-		accountID,                          // my_org_memberships CTE
-		accountID, orgID, accountID, orgID, // my_workspace_memberships CTE
-		workspaceID, // c.workspace_id
-		orgID, orgID, accountID,
-		orgID, workspaceID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-	).Scan(ctx, &conns)
+	err := db.NewRaw(q.text, q.args...).Scan(ctx, &conns)
 	return conns, err
-}
-
-func (db *DB) HasAccessibleConnection(ctx context.Context, accountID, orgID, workspaceID, connectionID int64) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	q := `
-WITH my_teams AS (
-    SELECT team_id FROM team_members WHERE account_id = ?
-),
-my_org_memberships AS (
-    SELECT org_id FROM org_members WHERE account_id = ?
-),
-my_workspace_memberships AS (
-    SELECT wm.workspace_id
-    FROM workspace_members wm
-    JOIN workspaces wm_w ON wm_w.id = wm.workspace_id
-    JOIN org_members wm_om ON wm_om.org_id = wm_w.owner_id AND wm_om.account_id = wm.account_id
-    WHERE wm.account_id = ? AND wm_w.owner_type = 'org' AND wm_w.owner_id = ?
-  UNION
-    SELECT wt.workspace_id
-    FROM workspace_teams wt
-    JOIN team_members tm ON tm.team_id = wt.team_id
-    JOIN workspaces wt_w ON wt_w.id = wt.workspace_id
-    JOIN org_members wt_om ON wt_om.org_id = wt_w.owner_id AND wt_om.account_id = tm.account_id
-    WHERE tm.account_id = ? AND wt_w.owner_type = 'org' AND wt_w.owner_id = ?
-)
-SELECT EXISTS (
-    SELECT 1
-    FROM connections c
-    WHERE c.id = ?
-      AND c.workspace_id = ?
-      AND (
-        ` + discoveryRoleBindingExists("rb", "r", "rp", "org", "?", connectionDiscoveryPermissionExpr) + `
-        OR ` + discoveryRoleBindingExists("rb2", "r2", "rp", "workspace", "?", connectionDiscoveryPermissionExpr) + `
-        OR ` + discoveryRoleBindingExists("rb4", "r4", "rp", "environment", "c.environment_id", connectionDiscoveryPermissionExpr) + `
-        OR ` + discoveryRoleBindingExists("rb3", "r3", "rp", "connection", "c.id", connectionDiscoveryPermissionExpr) + `
-      )
-)`
-
-	var ok bool
-	err := db.NewRaw(q,
-		accountID,
-		accountID,
-		accountID, orgID, accountID, orgID,
-		connectionID, workspaceID,
-		orgID, orgID, accountID,
-		orgID, workspaceID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-	).Scan(ctx, &ok)
-	return ok, err
 }
 
 // ListConnectionIDsByEnvironment returns the IDs of all connections tagged to the given environment.

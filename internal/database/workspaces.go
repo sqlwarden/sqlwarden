@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
@@ -199,129 +200,59 @@ func (db *DB) PopulateWorkspaceCounts(ctx context.Context, workspaces []Workspac
 	return nil
 }
 
-// ListAccessibleWorkspaces returns workspaces within orgID that accountID can discover.
-// Discovery includes direct workspace access and ancestor visibility propagated from
-// accessible descendant environments and connections.
-func (db *DB) ListAccessibleWorkspaces(ctx context.Context, accountID, orgID int64) ([]Workspace, error) {
+// ListAccessibleWorkspaces returns workspaces within orgID that accountID can discover
+// within scope. Discovery includes direct workspace access and ancestor visibility
+// propagated from accessible descendant environments and connections.
+func (db *DB) ListAccessibleWorkspaces(ctx context.Context, accountID, orgID int64, scope access.DiscoveryScope) ([]Workspace, error) {
+	if scope.Empty() {
+		return []Workspace{}, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	q := `
-WITH my_teams AS (
-    SELECT team_id FROM team_members WHERE account_id = ?
-),
-my_org_memberships AS (
-    SELECT org_id FROM org_members WHERE account_id = ?
-),
-my_workspace_memberships AS (
-    SELECT wm.workspace_id
-    FROM workspace_members wm
-    JOIN workspaces wm_w ON wm_w.id = wm.workspace_id
-    JOIN org_members wm_om ON wm_om.org_id = wm_w.owner_id AND wm_om.account_id = wm.account_id
-    WHERE wm.account_id = ? AND wm_w.owner_type = 'org' AND wm_w.owner_id = ?
-  UNION
-    SELECT wt.workspace_id
-    FROM workspace_teams wt
-    JOIN team_members tm ON tm.team_id = wt.team_id
-    JOIN workspaces wt_w ON wt_w.id = wt.workspace_id
-    JOIN org_members wt_om ON wt_om.org_id = wt_w.owner_id AND wt_om.account_id = tm.account_id
-    WHERE tm.account_id = ? AND wt_w.owner_type = 'org' AND wt_w.owner_id = ?
-)
+	d := newDiscovery(accountID, orgID, scope)
+	q := concatFragments(
+		d.principals(),
+		fragment(`
 SELECT DISTINCT w.*
 FROM workspaces w
 WHERE w.owner_type = 'org' AND w.owner_id = ?
-  AND (
-    ` + discoveryRoleBindingExists("rb", "r", "rp", "org", "?", workspaceDiscoveryOrgPermissionExpr) + `
-    OR ` + discoveryRoleBindingExists("rb2", "r2", "rp", "workspace", "w.id", workspaceDiscoveryWorkspacePermissionExpr) + `
-    OR EXISTS (
-        SELECT 1
-        FROM environments e
-        WHERE e.workspace_id = w.id
-          AND ` + discoveryRoleBindingExists("rb3", "r3", "rp", "environment", "e.id", workspaceDiscoveryEnvironmentPermissionExpr) + `
-    )
-    OR EXISTS (
-        SELECT 1
-        FROM connections c
-        WHERE c.workspace_id = w.id
-          AND ` + discoveryRoleBindingExists("rb4", "r4", "rp", "connection", "c.id", workspaceDiscoveryConnectionPermissionExpr) + `
-    )
-  )
-ORDER BY w.name ASC`
+  AND `, orgID),
+		d.workspaceVisible(),
+		fragment("\nORDER BY w.name ASC"),
+	)
 
 	var wss []Workspace
-	err := db.NewRaw(q,
-		accountID,                          // my_teams CTE
-		accountID,                          // my_org_memberships CTE
-		accountID, orgID, accountID, orgID, // my_workspace_memberships CTE
-		orgID, // w.owner_id
-		orgID, orgID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-	).Scan(ctx, &wss)
+	err := db.NewRaw(q.text, q.args...).Scan(ctx, &wss)
 	return wss, err
 }
 
-func (db *DB) HasAccessibleWorkspace(ctx context.Context, accountID, orgID, workspaceID int64) (bool, error) {
+// HasAccessibleWorkspace reports whether ListAccessibleWorkspaces would
+// include workspaceID.
+func (db *DB) HasAccessibleWorkspace(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) (bool, error) {
+	if scope.Empty() {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	q := `
-WITH my_teams AS (
-    SELECT team_id FROM team_members WHERE account_id = ?
-),
-my_org_memberships AS (
-    SELECT org_id FROM org_members WHERE account_id = ?
-),
-my_workspace_memberships AS (
-    SELECT wm.workspace_id
-    FROM workspace_members wm
-    JOIN workspaces wm_w ON wm_w.id = wm.workspace_id
-    JOIN org_members wm_om ON wm_om.org_id = wm_w.owner_id AND wm_om.account_id = wm.account_id
-    WHERE wm.account_id = ? AND wm_w.owner_type = 'org' AND wm_w.owner_id = ?
-  UNION
-    SELECT wt.workspace_id
-    FROM workspace_teams wt
-    JOIN team_members tm ON tm.team_id = wt.team_id
-    JOIN workspaces wt_w ON wt_w.id = wt.workspace_id
-    JOIN org_members wt_om ON wt_om.org_id = wt_w.owner_id AND wt_om.account_id = tm.account_id
-    WHERE tm.account_id = ? AND wt_w.owner_type = 'org' AND wt_w.owner_id = ?
-)
+	d := newDiscovery(accountID, orgID, scope)
+	q := concatFragments(
+		d.principals(),
+		fragment(`
 SELECT EXISTS (
     SELECT 1
     FROM workspaces w
     WHERE w.id = ?
       AND w.owner_type = 'org'
       AND w.owner_id = ?
-      AND (
-        ` + discoveryRoleBindingExists("rb", "r", "rp", "org", "?", workspaceDiscoveryOrgPermissionExpr) + `
-        OR ` + discoveryRoleBindingExists("rb2", "r2", "rp", "workspace", "w.id", workspaceDiscoveryWorkspacePermissionExpr) + `
-        OR EXISTS (
-            SELECT 1
-            FROM environments e
-            WHERE e.workspace_id = w.id
-              AND ` + discoveryRoleBindingExists("rb3", "r3", "rp", "environment", "e.id", workspaceDiscoveryEnvironmentPermissionExpr) + `
-        )
-        OR EXISTS (
-            SELECT 1
-            FROM connections c
-            WHERE c.workspace_id = w.id
-              AND ` + discoveryRoleBindingExists("rb4", "r4", "rp", "connection", "c.id", workspaceDiscoveryConnectionPermissionExpr) + `
-        )
-      )
-)`
+      AND `, workspaceID, orgID),
+		d.workspaceVisible(),
+		fragment("\n)"),
+	)
 
 	var ok bool
-	err := db.NewRaw(q,
-		accountID,
-		accountID,
-		accountID, orgID, accountID, orgID,
-		workspaceID, orgID,
-		orgID, orgID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-		orgID, accountID,
-	).Scan(ctx, &ok)
+	err := db.NewRaw(q.text, q.args...).Scan(ctx, &ok)
 	return ok, err
 }
 

@@ -313,6 +313,62 @@ func (r *Requirer) EffectivePermissions(ctx context.Context, p Principal, orgID 
 	}), nil
 }
 
+// Restricting is implemented by a PolicyEvaluator that can deny permissions
+// the role bindings grant, such as one composed with edition policy
+// decorators. Discovery queries reproduce role bindings only, so
+// FilterDiscovered rechecks their results through such an evaluator.
+type Restricting interface {
+	PolicyEvaluator
+	RestrictsRoleBindings()
+}
+
+// DiscoveryScope bounds a discovery query, which lists resources straight from
+// role bindings, to what the Requirer would admit.
+type DiscoveryScope struct {
+	// Now is the instant role binding expiry is evaluated at.
+	Now time.Time
+	// Permissions limits the permissions a role binding contributes. Nil
+	// imposes no limit; an empty non-nil slice admits nothing.
+	Permissions []string
+}
+
+// Empty reports whether the scope admits no permission, so a discovery query
+// bounded by it finds nothing.
+func (s DiscoveryScope) Empty() bool {
+	return s.Permissions != nil && len(s.Permissions) == 0
+}
+
+// DiscoveryScope returns the bounds for the principal's discovery queries:
+// binding expiry evaluated at the Requirer's clock and permissions limited to
+// the principal's Ceiling. It does not check org membership or OrgBinding;
+// callers must already have entered the organization through another
+// Requirer method.
+func (r *Requirer) DiscoveryScope(p Principal) DiscoveryScope {
+	scope := DiscoveryScope{Now: r.now()}
+	if p.Ceiling != nil {
+		scope.Permissions = append(make([]string, 0, len(p.Ceiling.Permissions)), p.Ceiling.Permissions...)
+	}
+	return scope
+}
+
+// FilterDiscovered keeps the discovered items whose resource the principal
+// holds permission on, without recording denials. Discovery queries already
+// apply role bindings, their expiry, and the principal's DiscoveryScope, so
+// unless the Requirer's evaluator is Restricting the items are returned
+// unchanged and none is evaluated.
+func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgID int64, ownerType, resourceType, permission string, items []T, resourceID func(T) int64) []T {
+	if _, ok := r.policy.(Restricting); !ok {
+		return items
+	}
+	kept := make([]T, 0, len(items))
+	for _, item := range items {
+		if r.can(ctx, p, orgID, ownerType, resourceType, resourceID(item), permission) {
+			kept = append(kept, item)
+		}
+	}
+	return kept
+}
+
 // ConnectionMember returns the connection and its workspace when the principal
 // is a member of the workspace, directly or through a workspace team. It
 // requires no connection permission, for per-user data attached to a

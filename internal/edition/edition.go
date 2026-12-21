@@ -463,6 +463,10 @@ type restrictivePolicy struct {
 	extension access.PolicyEvaluator
 }
 
+var _ access.Restricting = restrictivePolicy{}
+
+func (restrictivePolicy) RestrictsRoleBindings() {}
+
 func (p restrictivePolicy) Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
 	return p.baseline.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission) &&
 		p.extension.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission)
