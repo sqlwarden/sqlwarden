@@ -320,6 +320,27 @@ func TestPolicyDecoratorCannotBypassCoreAndMayRestrict(t *testing.T) {
 	}
 }
 
+func TestPolicyIsRestrictingOnlyWithDecorators(t *testing.T) {
+	undecorated, err := Compose(context.Background(), testEdition{name: editionNameForTest, licenser: licensed(Catalog[0].Key)}, Dependencies{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := undecorated.Policy(fixedPolicy{}).(access.Restricting); ok {
+		t.Fatal("policy without decorators reports that it restricts role bindings")
+	}
+
+	module := testModule{name: "audit", feature: Catalog[0].Key, register: func(r *Registrar) error {
+		return r.DecoratePolicy(func(core access.PolicyEvaluator) access.PolicyEvaluator { return core })
+	}}
+	decorated, err := Compose(context.Background(), testEdition{name: editionNameForTest, licenser: licensed(Catalog[0].Key), modules: []Module{module}}, Dependencies{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decorated.Policy(fixedPolicy{}).(access.Restricting); !ok {
+		t.Fatal("decorated policy does not report that it restricts role bindings")
+	}
+}
+
 func TestRestrictivePolicyEffectivePermissionsDoesNotMutateBaseline(t *testing.T) {
 	baseline := fixedPolicy{permissions: []string{"c", "a", "b"}}
 	policy := restrictivePolicy{

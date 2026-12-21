@@ -34,8 +34,8 @@ const (
 // WorkspaceStore is the workspace, environment, and workspace membership
 // metadata the service reads and writes.
 type WorkspaceStore interface {
-	ListAccessibleWorkspaces(ctx context.Context, accountID, orgID int64) ([]database.Workspace, error)
-	HasAccessibleWorkspace(ctx context.Context, accountID, orgID, workspaceID int64) (bool, error)
+	ListAccessibleWorkspaces(ctx context.Context, accountID, orgID int64, scope access.DiscoveryScope) ([]database.Workspace, error)
+	HasAccessibleWorkspace(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) (bool, error)
 	PopulateWorkspaceCounts(ctx context.Context, workspaces []database.Workspace) error
 	// CreateOwnedWorkspace inserts the workspace with its hierarchy rows and
 	// default environment, and seeds its builtin roles with the creator bound
@@ -44,8 +44,8 @@ type WorkspaceStore interface {
 	UpdateWorkspace(ctx context.Context, id int64, name, description string) error
 	DeleteWorkspace(ctx context.Context, id int64) error
 
-	ListAccessibleEnvironments(ctx context.Context, accountID, orgID, workspaceID int64) ([]database.Environment, error)
-	HasAccessibleEnvironment(ctx context.Context, accountID, orgID, workspaceID, environmentID int64) (bool, error)
+	ListAccessibleEnvironments(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]database.Environment, error)
+	HasAccessibleEnvironment(ctx context.Context, accountID, orgID, workspaceID, environmentID int64, scope access.DiscoveryScope) (bool, error)
 	// InsertEnvironment inserts the environment with its hierarchy rows.
 	InsertEnvironment(ctx context.Context, workspaceID int64, name, description string) (database.Environment, error)
 	UpdateEnvironment(ctx context.Context, id int64, name, description string) error
@@ -53,7 +53,7 @@ type WorkspaceStore interface {
 	// ListConnectionIDsInWorkspace narrows to one environment when
 	// environmentID is set.
 	ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int64, environmentID *int64) ([]int64, error)
-	ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64) ([]database.Connection, error)
+	ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]database.Connection, error)
 	// DeleteEnvironment refuses an environment that still holds connections
 	// with database.ErrEnvironmentHasConnections.
 	DeleteEnvironment(ctx context.Context, id int64) error
@@ -94,7 +94,7 @@ func (s *Service) ListWorkspaces(ctx context.Context, p access.Principal, in Lis
 	if _, err := s.deps.Requirer.Org(ctx, p, orgID); err != nil {
 		return pagination.Page[Workspace]{}, err
 	}
-	workspaces, err := s.deps.Workspaces.ListAccessibleWorkspaces(ctx, p.Subject.ID, orgID)
+	workspaces, err := s.deps.Workspaces.ListAccessibleWorkspaces(ctx, p.Subject.ID, orgID, s.deps.Requirer.DiscoveryScope(p))
 	if err != nil {
 		return pagination.Page[Workspace]{}, err
 	}
@@ -157,7 +157,7 @@ func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, in GetWo
 	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Workspace{}, err
 	}
-	ok, err := s.deps.Workspaces.HasAccessibleWorkspace(ctx, p.Subject.ID, orgID, workspaceID)
+	ok, err := s.deps.Workspaces.HasAccessibleWorkspace(ctx, p.Subject.ID, orgID, workspaceID, s.deps.Requirer.DiscoveryScope(p))
 	if err != nil {
 		return Workspace{}, err
 	}

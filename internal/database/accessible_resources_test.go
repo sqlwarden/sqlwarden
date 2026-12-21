@@ -126,7 +126,7 @@ func TestListAccessibleWorkspaces_NoBindings(t *testing.T) {
 	seedWorkspace(t, db, e, org.ID, ownerID, "Beta")
 
 	userID := newAccount(t, db, "user-ws-none@example.com")
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestListAccessibleWorkspaces_OrgRoleGrantsAll(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "account", userID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestListAccessibleWorkspaces_WsRoleBinding(t *testing.T) {
 	wsMemberRoleID := findWsRoleID(t, db, org.ID, ws1.ID, access.BuiltinWorkspaceMemberRole)
 	_ = e.BindRole(context.Background(), org.ID, wsMemberRoleID, "account", userID, "workspace", ws1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestListAccessibleWorkspaces_DirectWsPermBinding(t *testing.T) {
 	userID := newAccount(t, db, "user-ws-dirperm@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws1.ID, "ws-read-bound", "workspace", []string{access.PermWsRead}, "account", userID, "workspace", ws1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestListAccessibleWorkspaces_DirectWsPermBinding(t *testing.T) {
 		t.Fatalf("expected only ws1, got %v", wsIDs(wss))
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,14 +234,14 @@ func TestListAccessibleWorkspaces_SharedFilePermissionDoesNotRevealChildren(t *t
 	}
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "shared-files-only", "workspace", []string{access.PermWsFileRead}, "account", userID, "workspace", ws.ID, ownerID)
 
-	workspaces, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	workspaces, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(workspaces) != 1 || workspaces[0].ID != ws.ID {
 		t.Fatalf("expected shared file permission to discover workspace %d, got %v", ws.ID, wsIDs(workspaces))
 	}
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestListAccessibleWorkspaces_OrgPermBinding(t *testing.T) {
 	userID := newAccount(t, db, "user-ws-orgperm@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "org-ws-read-all", "org", []string{access.PermWsRead}, "account", userID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestListAccessibleWorkspaces_OrgReadDoesNotGrantWorkspaceDiscovery(t *testi
 	userID := newAccount(t, db, "user-ws-orgread-only@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "org-read-only", "org", []string{access.PermOrgRead}, "account", userID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestListAccessibleWorkspaces_OrgMembersBinding(t *testing.T) {
 	}
 	grantScopedRole(t, db, e, org.ID, nil, "all-members-ws-read", "org", []string{access.PermWsRead}, access.SubjectTypeOrgMembers, org.ID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestListAccessibleWorkspaces_TeamOrgBinding(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "team", team.ID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestListAccessibleWorkspaces_TeamWsBinding(t *testing.T) {
 	wsMemberRoleID := findWsRoleID(t, db, org.ID, ws1.ID, access.BuiltinWorkspaceMemberRole)
 	_ = e.BindRole(context.Background(), org.ID, wsMemberRoleID, "team", team.ID, "workspace", ws1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestListAccessibleWorkspaces_TeamNotMember(t *testing.T) {
 
 	// userID is NOT added to the team
 	userID := newAccount(t, db, "user-ws-nonmember@example.com")
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,7 +433,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersDirectPrincipal(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersDirectPrincipal(t *testing.T) 
 		t.Fatalf("expected only direct workspace member workspace, got %v; unbound=%d", wsIDs(wss), ws2.ID)
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersTeamPrincipal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersRequiresOrgMembership(t *testi
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func TestListAccessibleWorkspaces_WorkspaceMembersRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestListAccessibleWorkspaces_CrossOrgIsolation(t *testing.T) {
 	adminRoleB := findOrgRoleID(t, db, orgB.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), orgB.ID, adminRoleB, "account", userID, "org", orgB.ID, ownerB)
 
-	wssA, err := db.ListAccessibleWorkspaces(context.Background(), userID, orgA.ID)
+	wssA, err := db.ListAccessibleWorkspaces(context.Background(), userID, orgA.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestListAccessibleWorkspaces_CrossOrgIsolation(t *testing.T) {
 		t.Fatalf("cross-org leak: expected 0 in org A, got %d", len(wssA))
 	}
 
-	wssB, err := db.ListAccessibleWorkspaces(context.Background(), userID, orgB.ID)
+	wssB, err := db.ListAccessibleWorkspaces(context.Background(), userID, orgB.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,12 +602,12 @@ func TestListAccessibleWorkspaces_TwoUsersIsolation(t *testing.T) {
 	_ = e.BindRole(context.Background(), org.ID, findWsRoleID(t, db, org.ID, ws1.ID, access.BuiltinWorkspaceMemberRole), "account", aliceID, "workspace", ws1.ID, ownerID)
 	_ = e.BindRole(context.Background(), org.ID, findWsRoleID(t, db, org.ID, ws2.ID, access.BuiltinWorkspaceMemberRole), "account", bobID, "workspace", ws2.ID, ownerID)
 
-	aliceWss, _ := db.ListAccessibleWorkspaces(context.Background(), aliceID, org.ID)
+	aliceWss, _ := db.ListAccessibleWorkspaces(context.Background(), aliceID, org.ID, access.DiscoveryScope{})
 	if len(aliceWss) != 1 || aliceWss[0].ID != ws1.ID {
 		t.Fatalf("alice should only see ws1, got %v", wsIDs(aliceWss))
 	}
 
-	bobWss, _ := db.ListAccessibleWorkspaces(context.Background(), bobID, org.ID)
+	bobWss, _ := db.ListAccessibleWorkspaces(context.Background(), bobID, org.ID, access.DiscoveryScope{})
 	if len(bobWss) != 1 || bobWss[0].ID != ws2.ID {
 		t.Fatalf("bob should only see ws2, got %v", wsIDs(bobWss))
 	}
@@ -626,7 +626,7 @@ func TestListAccessibleWorkspaces_OwnerSeesAll(t *testing.T) {
 	ws2 := seedWorkspace(t, db, e, org.ID, ownerID, "Beta")
 	ws3 := seedWorkspace(t, db, e, org.ID, ownerID, "Gamma")
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), ownerID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), ownerID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +654,7 @@ func TestListAccessibleWorkspaces_EmptyOrg(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "account", userID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func TestListAccessibleConnections_NoBindings(t *testing.T) {
 	db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
 
 	userID := newAccount(t, db, "user-conn-none@example.com")
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,7 +706,7 @@ func TestListAccessibleConnections_OrgRoleGrantsAll(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "account", userID, "org", org.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,7 +747,7 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,7 +756,7 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatalf("expected both workspaces visible via org conn role, got %v", workspaceIDs)
 	}
 
-	envsWs1, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws1.ID)
+	envsWs1, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -765,7 +765,7 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatalf("expected ws1 environments including Default visible via org conn role, got %v", envIDsWs1)
 	}
 
-	envsWs2, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws2.ID)
+	envsWs2, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws2.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatalf("expected ws2 environments including Default, got %v", envIDsWs2)
 	}
 
-	connsWs1, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws1.ID)
+	connsWs1, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +783,7 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatalf("expected both ws1 connections visible via org conn role, got %v", connIDsWs1)
 	}
 
-	connsWs2, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws2.ID)
+	connsWs2, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws2.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +808,7 @@ func TestListAccessibleConnections_WorkspaceRoleWithConnReadGrantsAllInWorkspace
 	userID := newAccount(t, db, "user-conn-wsrole@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "workspace-conn-read", "workspace", []string{access.PermConnRead}, "account", userID, "workspace", ws.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +837,7 @@ func TestListAccessibleConnections_WorkspaceMemberRoleDoesNotRevealConnections(t
 	wsMemberRoleID := findWsRoleID(t, db, org.ID, ws.ID, access.BuiltinWorkspaceMemberRole)
 	_ = e.BindRole(context.Background(), org.ID, wsMemberRoleID, "account", userID, "workspace", ws.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -861,7 +861,7 @@ func TestListAccessibleConnections_DirectConnRoleBinding(t *testing.T) {
 	userID := newAccount(t, db, "user-conn-dirconn@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "direct-conn-read", "connection", []string{access.PermConnRead}, "account", userID, "connection", c1.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,20 +885,12 @@ func TestListAccessibleConnections_DirectConnPermBinding(t *testing.T) {
 	userID := newAccount(t, db, "user-conn-dirperm@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "conn-read-c1", "connection", []string{access.PermConnRead}, "account", userID, "connection", c1.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(conns) != 1 || conns[0].ID != c1.ID {
 		t.Fatalf("expected only c1, got %v", connIDs(conns))
-	}
-
-	ok, err := db.HasAccessibleConnection(context.Background(), userID, org.ID, ws.ID, c1.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("expected c1 to be directly accessible")
 	}
 }
 
@@ -917,7 +909,7 @@ func TestListAccessibleConnections_WsReadDoesNotRevealConnections(t *testing.T) 
 	userID := newAccount(t, db, "user-conn-wsperm@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "ws-read-access", "workspace", []string{access.PermWsRead}, "account", userID, "workspace", ws.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -945,7 +937,7 @@ func TestListAccessibleConnections_TeamOrgBinding(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "team", team.ID, "org", org.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -976,7 +968,7 @@ func TestListAccessibleConnections_TeamConnBinding(t *testing.T) {
 
 	grantScopedRole(t, db, e, org.ID, nil, "team-conn-read", "connection", []string{access.PermConnRead}, "team", team.ID, "connection", c1.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1003,7 +995,7 @@ func TestListAccessibleConnections_TeamNotMember(t *testing.T) {
 
 	// userID is NOT in the team
 	userID := newAccount(t, db, "user-conn-nonmember@example.com")
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1032,7 +1024,7 @@ func TestListAccessibleConnections_CrossOrgIsolation(t *testing.T) {
 	adminRoleB := findOrgRoleID(t, db, orgB.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), orgB.ID, adminRoleB, "account", userID, "org", orgB.ID, ownerB)
 
-	connsA, err := db.ListAccessibleConnections(context.Background(), userID, orgA.ID, wsA.ID)
+	connsA, err := db.ListAccessibleConnections(context.Background(), userID, orgA.ID, wsA.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1040,7 +1032,7 @@ func TestListAccessibleConnections_CrossOrgIsolation(t *testing.T) {
 		t.Fatalf("cross-org leak: expected 0 connections in org A, got %d", len(connsA))
 	}
 
-	connsB, err := db.ListAccessibleConnections(context.Background(), userID, orgB.ID, wsB.ID)
+	connsB, err := db.ListAccessibleConnections(context.Background(), userID, orgB.ID, wsB.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1067,12 +1059,12 @@ func TestListAccessibleConnections_TwoUsersIsolation(t *testing.T) {
 	grantScopedRole(t, db, e, org.ID, nil, "alice-conn-read", "connection", []string{access.PermConnRead}, "account", aliceID, "connection", c1.ID, ownerID)
 	grantScopedRole(t, db, e, org.ID, nil, "bob-conn-read", "connection", []string{access.PermConnRead}, "account", bobID, "connection", c2.ID, ownerID)
 
-	aliceConns, _ := db.ListAccessibleConnections(context.Background(), aliceID, org.ID, ws.ID)
+	aliceConns, _ := db.ListAccessibleConnections(context.Background(), aliceID, org.ID, ws.ID, access.DiscoveryScope{})
 	if len(aliceConns) != 1 || aliceConns[0].ID != c1.ID {
 		t.Fatalf("alice should only see c1, got %v", connIDs(aliceConns))
 	}
 
-	bobConns, _ := db.ListAccessibleConnections(context.Background(), bobID, org.ID, ws.ID)
+	bobConns, _ := db.ListAccessibleConnections(context.Background(), bobID, org.ID, ws.ID, access.DiscoveryScope{})
 	if len(bobConns) != 1 || bobConns[0].ID != c2.ID {
 		t.Fatalf("bob should only see c2, got %v", connIDs(bobConns))
 	}
@@ -1094,7 +1086,7 @@ func TestListAccessibleConnections_WsBindingDoesNotLeakToOtherWs(t *testing.T) {
 	userID := newAccount(t, db, "user-conn-wsscope@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws1.ID, "workspace-conn-read-ws1", "workspace", []string{access.PermConnRead}, "account", userID, "workspace", ws1.ID, ownerID)
 
-	connsWs2, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws2.ID)
+	connsWs2, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws2.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1102,7 +1094,7 @@ func TestListAccessibleConnections_WsBindingDoesNotLeakToOtherWs(t *testing.T) {
 		t.Fatalf("ws1 binding should not leak to ws2, got %d connections", len(connsWs2))
 	}
 
-	connsWs1, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws1.ID)
+	connsWs1, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1125,7 +1117,7 @@ func TestListAccessibleConnections_OwnerSeesAll(t *testing.T) {
 	c2, _ := db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
 	c3, _ := db.InsertConnection(context.Background(), ws.ID, nil, "db3", "postgres", "open")
 
-	conns, err := db.ListAccessibleConnections(context.Background(), ownerID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), ownerID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1171,7 +1163,7 @@ func TestListAccessibleConnections_EnvPermBinding(t *testing.T) {
 	// Grant permission at environment scope only.
 	grantScopedRole(t, db, e, org.ID, nil, "env-conn-execute", "environment", []string{"conn:execute"}, "account", userID, "environment", env.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1201,7 +1193,7 @@ func TestListAccessibleConnections_EnvReadDoesNotRevealConnections(t *testing.T)
 	userID := newAccount(t, db, "user-conn-envread@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "env-read-only", "environment", []string{access.PermEnvRead}, "account", userID, "environment", env.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1230,7 +1222,7 @@ func TestListAccessibleConnections_EnvRoleBinding(t *testing.T) {
 	roleID, _ := e.CreateRole(context.Background(), org.ID, nil, "env-viewer", "", "environment", []string{"conn:execute", "conn:read"})
 	_ = e.BindRole(context.Background(), org.ID, roleID, "account", userID, "environment", envA.ID, ownerID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1260,7 +1252,7 @@ func TestListAccessibleEnvironments_NoBindings(t *testing.T) {
 	db.InsertEnvironment(context.Background(), ws.ID, "prod", "")
 
 	userID := newAccount(t, db, "user-env-none@example.com")
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1285,7 +1277,7 @@ func TestListAccessibleEnvironments_OrgRoleGrantsAll(t *testing.T) {
 	adminRoleID := findOrgRoleID(t, db, org.ID, access.BuiltinOrgAdminRole)
 	_ = e.BindRole(context.Background(), org.ID, adminRoleID, "account", userID, "org", org.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1313,7 +1305,7 @@ func TestListAccessibleEnvironments_WorkspaceRoleWithEnvReadGrantsAll(t *testing
 	userID := newAccount(t, db, "user-env-wsrole@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "workspace-env-read", "workspace", []string{access.PermEnvRead}, "account", userID, "workspace", ws.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1338,7 +1330,7 @@ func TestListAccessibleEnvironments_WorkspaceMemberRoleDoesNotRevealEnvironments
 	wsMemberID := findWsRoleID(t, db, org.ID, ws.ID, access.BuiltinWorkspaceMemberRole)
 	_ = e.BindRole(context.Background(), org.ID, wsMemberID, "account", userID, "workspace", ws.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1361,7 +1353,7 @@ func TestListAccessibleEnvironments_WsReadDoesNotRevealEnvironments(t *testing.T
 	userID := newAccount(t, db, "user-env-wsread@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "ws-read-only", "workspace", []string{access.PermWsRead}, "account", userID, "workspace", ws.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1386,7 +1378,7 @@ func TestListAccessibleEnvironments_DirectEnvBinding(t *testing.T) {
 	// Grant access only to env A.
 	grantScopedRole(t, db, e, org.ID, nil, "env-read-a", "environment", []string{"env:read"}, "account", userID, "environment", envA.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1398,7 +1390,7 @@ func TestListAccessibleEnvironments_DirectEnvBinding(t *testing.T) {
 		t.Errorf("env B should NOT be accessible — no binding for it")
 	}
 
-	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID)
+	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1425,13 +1417,13 @@ func TestListAccessibleEnvironments_IsolatedAcrossOrgs(t *testing.T) {
 	env2, _ := db.InsertEnvironment(context.Background(), ws2.ID, "prod", "")
 
 	// ownerID1 has org1 bindings; should not see env2.
-	envs1, _ := db.ListAccessibleEnvironments(context.Background(), ownerID1, org1.ID, ws1.ID)
+	envs1, _ := db.ListAccessibleEnvironments(context.Background(), ownerID1, org1.ID, ws1.ID, access.DiscoveryScope{})
 	ids1 := envIDs(envs1)
 	if !contains(ids1, env1.ID) {
 		t.Errorf("owner1 should see env1")
 	}
 
-	envs2, _ := db.ListAccessibleEnvironments(context.Background(), ownerID1, org2.ID, ws2.ID)
+	envs2, _ := db.ListAccessibleEnvironments(context.Background(), ownerID1, org2.ID, ws2.ID, access.DiscoveryScope{})
 	ids2 := envIDs(envs2)
 	if contains(ids2, env2.ID) {
 		t.Errorf("owner1 should NOT see env2 in org2")
@@ -1455,7 +1447,7 @@ func TestListAccessibleWorkspaces_EnvPermissionPropagatesVisibility(t *testing.T
 	userID := newAccount(t, db, "user-ws-env-prop@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "env-read-1", "environment", []string{access.PermEnvRead}, "account", userID, "environment", env1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1463,7 +1455,7 @@ func TestListAccessibleWorkspaces_EnvPermissionPropagatesVisibility(t *testing.T
 		t.Fatalf("expected only ws1 from env binding, got %v", wsIDs(wss))
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1490,7 +1482,7 @@ func TestListAccessibleWorkspaces_ConnPermissionPropagatesVisibility(t *testing.
 	userID := newAccount(t, db, "user-ws-conn-prop@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "conn-read-1", "connection", []string{access.PermConnRead}, "account", userID, "connection", conn1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1498,7 +1490,7 @@ func TestListAccessibleWorkspaces_ConnPermissionPropagatesVisibility(t *testing.
 		t.Fatalf("expected only ws1 from conn binding, got %v", wsIDs(wss))
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1522,7 +1514,7 @@ func TestListAccessibleWorkspaces_OrgPolicyPermissionPropagatesVisibility(t *tes
 	userID := newAccount(t, db, "user-ws-org-policy-prop@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "org-policy-read", "org", []string{access.PermPolicyRead}, "account", userID, "org", org.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1531,7 +1523,7 @@ func TestListAccessibleWorkspaces_OrgPolicyPermissionPropagatesVisibility(t *tes
 		t.Fatalf("expected both workspaces from org policy binding, got %v", ids)
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1555,7 +1547,7 @@ func TestListAccessibleWorkspaces_WorkspacePolicyPermissionPropagatesVisibility(
 	userID := newAccount(t, db, "user-ws-policy-prop@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws1.ID, "workspace-policy-read", "workspace", []string{access.PermPolicyRead}, "account", userID, "workspace", ws1.ID, ownerID)
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1563,7 +1555,7 @@ func TestListAccessibleWorkspaces_WorkspacePolicyPermissionPropagatesVisibility(
 		t.Fatalf("expected only ws1 from workspace policy binding, got %v", wsIDs(wss))
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1571,7 +1563,7 @@ func TestListAccessibleWorkspaces_WorkspacePolicyPermissionPropagatesVisibility(
 		t.Fatal("expected workspace visibility to propagate from workspace policy access")
 	}
 
-	ok, err = db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws2.ID)
+	ok, err = db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws2.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1607,7 +1599,7 @@ func TestListAccessibleWorkspaces_ConnRolePropagatesVisibilityForTeam(t *testing
 		t.Fatal(err)
 	}
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1615,7 +1607,7 @@ func TestListAccessibleWorkspaces_ConnRolePropagatesVisibilityForTeam(t *testing
 		t.Fatalf("expected only ws1 from team conn role, got %v", wsIDs(wss))
 	}
 
-	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID)
+	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1641,7 +1633,7 @@ func TestListAccessibleWorkspaces_IgnoresInvalidConnectionScopedEnvPermission(t 
 	binding := insertTestScopedRoleBinding(t, db, org.ID, &ws.ID, "invalid-conn-env", "connection", []string{access.PermEnvRead}, "account", userID, "connection", conn.ID)
 	_ = binding
 
-	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID)
+	wss, err := db.ListAccessibleWorkspaces(context.Background(), userID, org.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1667,7 +1659,7 @@ func TestListAccessibleEnvironments_ConnPermissionPropagatesVisibility(t *testin
 	userID := newAccount(t, db, "user-env-conn-prop@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "conn-read-a", "connection", []string{access.PermConnRead}, "account", userID, "connection", connA.ID, ownerID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1675,7 +1667,7 @@ func TestListAccessibleEnvironments_ConnPermissionPropagatesVisibility(t *testin
 		t.Fatalf("expected only envA from conn binding, got %v", envIDs(envs))
 	}
 
-	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID)
+	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1710,7 +1702,7 @@ func TestListAccessibleEnvironments_ConnRolePropagatesVisibilityForTeam(t *testi
 		t.Fatal(err)
 	}
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1718,7 +1710,7 @@ func TestListAccessibleEnvironments_ConnRolePropagatesVisibilityForTeam(t *testi
 		t.Fatalf("expected only envA from team conn role, got %v", envIDs(envs))
 	}
 
-	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID)
+	ok, err := db.HasAccessibleEnvironment(context.Background(), userID, org.ID, ws.ID, envA.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1742,7 +1734,7 @@ func TestListAccessibleEnvironments_IgnoresInvalidConnectionScopedEnvPermission(
 	userID := newAccount(t, db, "user-env-invalid-conn-env@example.com")
 	_ = insertTestScopedRoleBinding(t, db, org.ID, &ws.ID, "invalid-conn-env", "connection", []string{access.PermEnvRead}, "account", userID, "connection", connA.ID)
 
-	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID)
+	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1767,7 +1759,7 @@ func TestListAccessibleConnections_IgnoresInvalidWorkspaceScopedEnvPermission(t 
 	userID := newAccount(t, db, "user-conn-invalid-ws-env@example.com")
 	_ = insertTestScopedRoleBinding(t, db, org.ID, &ws.ID, "invalid-ws-env", "workspace", []string{access.PermEnvRead}, "account", userID, "workspace", ws.ID)
 
-	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID)
+	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
