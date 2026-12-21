@@ -33,7 +33,7 @@ type ListConnectionsInput struct {
 // principal can access. A routed environment outside the workspace is
 // ErrNotFound.
 func (s *Service) ListConnections(ctx context.Context, p access.Principal, in ListConnectionsInput) (pagination.Page[database.Connection], error) {
-	if _, err := s.requirer().Workspace(ctx, p, in.OrgID, in.WorkspaceID, ""); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, in.OrgID, in.WorkspaceID, ""); err != nil {
 		return pagination.Page[database.Connection]{}, err
 	}
 	if in.RouteEnvironmentID != nil {

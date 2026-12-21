@@ -233,11 +233,7 @@ func workspaceFixture() workspaceFixtureParts {
 	service.deps.Ancestry = ancestry
 	service.deps.Revoker = revoker
 	service.deps.Audit = recorder
-	service.deps.Policy = fakePolicy{permissions: map[string]bool{
-		access.PermWsCreate: true, access.PermWsWrite: true, access.PermWsDelete: true,
-		access.PermEnvCreate: true, access.PermEnvWrite: true, access.PermEnvDelete: true,
-		access.PermPolicyRead: true, access.PermPolicyModify: true,
-	}}
+	setPermissions(service, access.PermWsCreate, access.PermWsWrite, access.PermWsDelete, access.PermEnvCreate, access.PermEnvWrite, access.PermEnvDelete, access.PermPolicyRead, access.PermPolicyModify)
 	return workspaceFixtureParts{service, store, workspaces, cache, ancestry, revoker, recorder, principal}
 }
 
@@ -334,7 +330,7 @@ func TestWorkspaceServiceDenyMatrix(t *testing.T) {
 	}
 	t.Run("create workspace/no permission", func(t *testing.T) {
 		f := workspaceFixture()
-		f.service.deps.Policy = fakePolicy{permissions: map[string]bool{}}
+		setPermissions(f.service)
 		if err := orgCalls["create workspace"](f.service, f.principal); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("error = %v, want ErrForbidden", err)
 		}
@@ -380,7 +376,7 @@ func TestWorkspaceServiceDenyMatrix(t *testing.T) {
 	} {
 		t.Run(label+"/no permission", func(t *testing.T) {
 			f := workspaceFixture()
-			f.service.deps.Policy = fakePolicy{permissions: map[string]bool{}}
+			setPermissions(f.service)
 			if err := workspaceCalls(1, 10, 20)[label](f.service, f.principal); !errors.Is(err, ErrForbidden) {
 				t.Fatalf("error = %v, want ErrForbidden", err)
 			}

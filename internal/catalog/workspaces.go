@@ -91,7 +91,7 @@ func (s *Service) ListWorkspaces(ctx context.Context, p access.Principal, in Lis
 	orgID := in.OrgID
 	q := in.Query
 
-	if _, err := s.requirer().Org(ctx, p, orgID); err != nil {
+	if _, err := s.deps.Requirer.Org(ctx, p, orgID); err != nil {
 		return pagination.Page[Workspace]{}, err
 	}
 	workspaces, err := s.deps.Workspaces.ListAccessibleWorkspaces(ctx, p.Subject.ID, orgID)
@@ -117,7 +117,7 @@ type CreateWorkspaceInput struct {
 func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, in CreateWorkspaceInput) (Workspace, error) {
 	orgID := in.OrgID
 
-	if _, err := s.requirer().OrgPermission(ctx, p, orgID, access.PermWsCreate); err != nil {
+	if _, err := s.deps.Requirer.OrgPermission(ctx, p, orgID, access.PermWsCreate); err != nil {
 		return Workspace{}, err
 	}
 	if in.Name == "" {
@@ -154,7 +154,7 @@ func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, in GetWo
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Workspace{}, err
 	}
 	ok, err := s.deps.Workspaces.HasAccessibleWorkspace(ctx, p.Subject.ID, orgID, workspaceID)
@@ -195,7 +195,7 @@ func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in Up
 	orgID := in.ScopeOrgID
 	workspaceID := in.WorkspaceID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermWsWrite); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermWsWrite); err != nil {
 		return err
 	}
 	fields := map[string]string{}
@@ -233,7 +233,7 @@ func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, in De
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
 
-	if _, err := s.requirer().Workspace(ctx, p, orgID, workspaceID, access.PermWsDelete); err != nil {
+	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermWsDelete); err != nil {
 		return revocation.Status{}, err
 	}
 	connections, err := s.deps.Workspaces.ListConnectionIDsInWorkspace(ctx, workspaceID, nil)
