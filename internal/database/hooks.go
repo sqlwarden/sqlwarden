@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -26,12 +27,34 @@ func (s *slowQueryDetectorHook) AfterQuery(ctx context.Context, event *bun.Query
 
 	attrs := []slog.Attr{
 		slog.String("duration", duration.String()),
-		slog.String("query", traceQuery(event)),
+		slog.String("operation", slowQueryOperation(event)),
+	}
+	// GetTableName can render a TableExpr with bound values.
+	model, ok := event.Model.(bun.TableModel)
+	if !ok && event.IQuery != nil {
+		model, ok = event.IQuery.GetModel().(bun.TableModel)
+	}
+	if ok && model.Table() != nil && model.Table().Name != "" {
+		attrs = append(attrs, slog.String("table", model.Table().Name))
 	}
 	if requestID := observability.RequestID(ctx); requestID != "" {
 		attrs = append(attrs, slog.String("request_id", requestID))
 	}
 	s.logger.LogAttrs(ctx, slog.LevelWarn, "slow query detected", attrs...)
+}
+
+func slowQueryOperation(event *bun.QueryEvent) string {
+	op := event.Operation()
+	if event.IQuery != nil {
+		return op
+	}
+	// For raw SQL, Bun can return the first 16 bytes of the statement.
+	switch strings.ToUpper(op) {
+	case "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "WITH", "VALUES", "EXPLAIN",
+		"CREATE", "ALTER", "DROP", "TRUNCATE", "BEGIN", "COMMIT", "ROLLBACK", "SET", "PRAGMA":
+		return op
+	}
+	return "UNKNOWN"
 }
 
 // BeforeQuery implements [bun.QueryHook].
@@ -78,9 +101,7 @@ func (d *debugQueryLoggerHook) BeforeQuery(ctx context.Context, event *bun.Query
 
 var _ bun.QueryHook = (*debugQueryLoggerHook)(nil) // enforce that debugQueryLoggerHook implements bun.QueryHook
 
-// traceQuery intentionally prefers Bun's full executed query while SQLWarden
-// is under development. Production hardening must replace this with a
-// placeholder-bearing or redacted representation.
+// traceQuery returns SQL including bound values only for opt-in debug tracing.
 func traceQuery(event *bun.QueryEvent) string {
 	if event.Query != "" {
 		return event.Query

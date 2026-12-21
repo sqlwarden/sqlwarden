@@ -761,8 +761,8 @@ function SettingsInstancePage() {
                     <FieldContent>
                       <FieldLabel>Enable database query tracing</FieldLabel>
                       <FieldDescription>
-                        Logs queries executed against SQLWarden's application database at debug
-                        level. Set the log level to Debug and enable only temporarily.
+                        Logs full SQL for SQLWarden's application database, including bound values,
+                        at debug level. Set the log level to Debug and enable only temporarily.
                       </FieldDescription>
                       <FieldError>{fieldErrors.database_query_tracing_enabled}</FieldError>
                     </FieldContent>
