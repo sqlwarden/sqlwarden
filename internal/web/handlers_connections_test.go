@@ -2754,3 +2754,49 @@ func TestCancelDatabaseStatement_KeepsIdleSession(t *testing.T) {
 	queryReq.Header.Set("X-Warden-Session", sessionID)
 	assert.Equal(t, send(t, queryReq, app.routes()).StatusCode, http.StatusOK)
 }
+
+func TestQueryCursorRefusesWriteStatements(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+
+	_, tok, slug := registerAndLogin(t, app, uniqueEmail(t, "query-cursor-write"), "Query Cursor Write", "securepass99")
+	wsRes := send(t, newAuthRequest(t, http.MethodPost,
+		"/api/v1/orgs/"+slug+"/workspaces",
+		map[string]any{"name": "Query Cursor Write WS"}, tok), app.routes())
+	assert.Equal(t, wsRes.StatusCode, http.StatusCreated)
+	wsIDInt, _ := strconv.ParseInt(fmt.Sprintf("%v", wsRes.BodyFields["id"]), 10, 64)
+	envID := defaultEnvironmentID(t, app, wsIDInt)
+
+	createRes := send(t, newAuthRequest(t, http.MethodPost,
+		orgEnvConnectionsURL(slug, wsIDInt, envID),
+		map[string]any{"name": "Query Cursor Write Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
+	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
+	connectionURL := orgConnectionURL(slug, wsIDInt, envID, fmt.Sprintf("%v", createRes.BodyFields["id"]))
+	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
+	sessionID := connectRes.BodyFields["session_id"].(string)
+
+	for _, sql := range []string{
+		"CREATE TABLE t (id INTEGER)",
+		"INSERT INTO t (id) VALUES (1), (2), (3)",
+	} {
+		req := newAuthRequest(t, http.MethodPost, connectionURL+"/query", map[string]any{"sql": sql}, tok)
+		req.Header.Set("X-Warden-Session", sessionID)
+		assert.Equal(t, send(t, req, app.routes()).StatusCode, http.StatusOK)
+	}
+
+	startReq := newAuthRequest(t, http.MethodPost, connectionURL+"/query-cursors", map[string]any{"sql": "DELETE FROM t"}, tok)
+	startReq.Header.Set("X-Warden-Session", sessionID)
+	startRes := send(t, startReq, app.routes())
+	assert.Equal(t, startRes.StatusCode, http.StatusUnprocessableEntity)
+	fieldErrors := startRes.BodyFields["error"].(map[string]any)["field_errors"].(map[string]any)
+	if _, ok := fieldErrors["sql"]; !ok {
+		t.Fatalf("expected sql field error, got %+v", fieldErrors)
+	}
+
+	countReq := newAuthRequest(t, http.MethodPost, connectionURL+"/query", map[string]any{"sql": "SELECT id FROM t"}, tok)
+	countReq.Header.Set("X-Warden-Session", sessionID)
+	countRes := send(t, countReq, app.routes())
+	assert.Equal(t, countRes.StatusCode, http.StatusOK)
+	assert.Equal(t, countRes.BodyFields["rows_returned"], any(float64(3)))
+}

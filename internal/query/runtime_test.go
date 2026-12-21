@@ -541,14 +541,29 @@ func TestCursorPageSizeClamp(t *testing.T) {
 	}
 }
 
+func TestStartCursorRefusesNonReadStatements(t *testing.T) {
+	ctx := context.Background()
+	for _, sql := range []string{"UPDATE t SET a = 1", "DELETE FROM t", "CREATE TABLE t (id INTEGER)", "VACUUM"} {
+		h := newRuntimeHarness()
+		_, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: sql}})
+		var validation *ValidationError
+		if !errors.As(err, &validation) || validation.Fields["sql"] == "" {
+			t.Fatalf("%q: err = %v, want a validation error on sql", sql, err)
+		}
+		if h.runtime.calls != 0 {
+			t.Fatalf("%q: runtime calls = %d, want the statement refused before it runs", sql, h.runtime.calls)
+		}
+		if len(h.denials.denials) != 0 {
+			t.Fatalf("%q: denials = %v, want none for a principal holding the permission", sql, h.denials.denials)
+		}
+	}
+}
+
 func TestStartCursorPermission(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
-	if _, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: "VACUUM"}}); err != nil {
+	if _, err := h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: ownerSID, SQL: "SELECT 1"}}); err != nil {
 		t.Fatal(err)
-	}
-	if h.analyzers.classifyCalls != 0 {
-		t.Fatal("broad execute must not classify")
 	}
 	for _, tt := range []struct {
 		account int64
