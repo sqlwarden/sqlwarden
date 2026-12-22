@@ -16,7 +16,7 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/database/databasetest"
-	"github.com/sqlwarden/internal/filestore"
+	"github.com/sqlwarden/internal/files/filestore"
 )
 
 type serviceFixture struct {

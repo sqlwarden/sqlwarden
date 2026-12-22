@@ -17,7 +17,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/filestore"
+	"github.com/sqlwarden/internal/files/filestore"
 )
 
 const (

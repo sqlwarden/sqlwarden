@@ -193,7 +193,7 @@ internal/connection/          Live target database sessions
 internal/database/            Bun models and database setup
 internal/engine/              Target database engine integrations and capabilities
 internal/files/               Workspace file service
-internal/filestore/           File content storage backend
+internal/files/filestore/     File content storage backend
 internal/web/                 HTTP app, config, routes, middleware, handlers
 ```
 

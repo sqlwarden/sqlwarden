@@ -27,13 +27,13 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/settings`, `internal/orgs`, `internal/rbac`, `internal/identity`, `internal/keyrotation`, `internal/catalog`, `internal/query`, `internal/files`, `internal/exports`, and `internal/jobs` are authorization services. Exported `Service` methods take `context.Context` and `access.Principal`, with reasoned exemptions in `internal/architecture/authz_contract_test.go`. The auth chain sets `Principal.InstanceAdmin` per request. `rotate-keys` authorizes through `keyrotation.OperatorPrincipal()`.
 - `internal/database` stores SQLWarden metadata through Bun against SQLite/PostgreSQL.
 - `internal/access` owns the RBAC enforcer and `Requirer` (`Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, `ResolveConnection`, `OrgPermission`, and the resolve-free `Authorize`, `Can`, and `EffectivePermissions`), the `DenialRecorder` port, shared `ErrForbidden`/`ErrNotFound`, and the `CredentialJob` principal kind.
-- `internal/execution` owns live target database sessions behind the `Runtime` interfaces; handlers never touch `internal/connection`, which is internal to execution (and `internal/credentials`).
+- `internal/execution` owns live target database sessions behind the `Runtime` interfaces; handlers never touch `internal/connection`, which is internal to execution (and `internal/credentials`). `internal/execution/resultstream` formats the rows behind `Runtime.Stream` and authorizes nothing.
 - `internal/credentials` owns connection secret values behind the `Provider`, `Writer`, `Sealer`, and `RevealPolicy` ports; `EncryptedColumnProvider` is the only built-in provider and `credentialstest` is its contract suite. Nothing else reads secret values; editions wrap the provider through `edition.CredentialDecorator`.
 - `internal/catalog` owns connections (validation against the engine `ConnectionSpec`, secret writes, reveal), workspaces, environments, and workspace members and teams.
 - `internal/query` owns authorized connect/disconnect, classified execution and per-class permissions, cursors, transactions, session list/revoke, schema navigation, DDL, statements, completion, history, and favorites. `internal/query/completion` is its connectionless completion coordinator: it depends only on `internal/engine` packages, and engines never import it.
 - `internal/exports` owns export requests, bounded downloads, and background export jobs; `internal/jobs.Service` owns user job list/get/events/cancel routes.
 - `internal/engine` contains external data-system integrations and capabilities; current engines support PostgreSQL, MySQL, and SQLite.
-- `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/filestore` implements content storage.
+- `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/files/filestore` implements content storage.
 - `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code, no `slog.Default()` in components, no `internal/response` in services, no `internal/assert` or `*test` support packages in production code, `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
 - `deploy/experimental/helm` is an experimental, unpublished Helm chart (modes `all` and `split`; split requires PostgreSQL).
 - `frontend/` is the React app using TanStack Router, TanStack Query, Tailwind CSS, shadcn/ui, Base UI, CodeMirror, Zustand, IndexedDB, Y.js, and BroadcastChannel.
@@ -219,7 +219,7 @@ Backend:
 - Handler/middleware/API tests: `internal/web/*_test.go`.
 - RBAC tests: `internal/access/*_test.go`.
 - DB behavior tests: `internal/database/*_test.go`.
-- File service/storage tests: `internal/files/*_test.go`, `internal/filestore/*_test.go`.
+- File service/storage tests: `internal/files/*_test.go`, `internal/files/filestore/*_test.go`.
 
 Frontend:
 

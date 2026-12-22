@@ -23,7 +23,7 @@ import (
 	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
-	"github.com/sqlwarden/internal/filestore"
+	"github.com/sqlwarden/internal/files/filestore"
 	"github.com/sqlwarden/internal/jobs"
 )
 
