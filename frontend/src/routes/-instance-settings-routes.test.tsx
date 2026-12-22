@@ -375,7 +375,7 @@ describe('instance settings route', () => {
     await user.click(screen.getByRole('tab', { name: 'Operations' }))
 
     await user.click(screen.getByRole('combobox', { name: 'Log level' }))
-    await user.click(screen.getByRole('option', { name: 'Debug' }))
+    await user.click(await screen.findByRole('option', { name: 'Debug' }))
 
     await user.click(screen.getByRole('checkbox', { name: 'Enable database query tracing' }))
     await user.click(screen.getByRole('checkbox', { name: 'Enable HTTP access logs' }))
