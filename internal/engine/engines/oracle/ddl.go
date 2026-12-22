@@ -109,38 +109,46 @@ func oracleDDLSQL(request ddl.Request) (string, error) {
 	case ddl.OperationAddColumn:
 		return "ALTER TABLE " + oracleDDLRef(request) + " ADD (" + oracleDDLColumns([]ddl.ColumnDefinition{*request.Column}) + ")", nil
 	case ddl.OperationAlterColumn:
-		parts := []string{oracleQuoteIdent(request.Name)}
-		if request.Changes.DataType != nil {
-			dataType, _ := oracleDDLSpec.CanonicalColumnType(*request.Changes.DataType)
-			parts = append(parts, dataType)
-		}
-		if request.Changes.Default != nil {
-			parts = append(parts, "DEFAULT ("+strings.TrimSpace(*request.Changes.Default)+")")
-		}
-		if request.Changes.Nullable != nil {
-			if *request.Changes.Nullable {
-				parts = append(parts, "NULL")
-			} else {
-				parts = append(parts, "NOT NULL")
-			}
-		}
-		return "ALTER TABLE " + oracleDDLRef(request) + " MODIFY (" + strings.Join(parts, " ") + ")", nil
+		return oracleAlterColumnSQL(request), nil
 	case ddl.OperationCreateIndex:
-		prefix := "CREATE "
-		if request.Unique {
-			prefix += "UNIQUE "
-		}
-		columns := make([]string, len(request.IndexColumns))
-		for i, column := range request.IndexColumns {
-			columns[i] = oracleQuoteIdent(column.Name)
-			if column.Descending {
-				columns[i] += " DESC"
-			}
-		}
-		return prefix + "INDEX " + oracleQualified(request.Ref.Scope.Name("schema"), request.Name) + " ON " + oracleDDLRef(request) + " (" + strings.Join(columns, ", ") + ")", nil
+		return oracleCreateIndexSQL(request), nil
 	default:
 		return "", fmt.Errorf("%w: operation %q", ddl.ErrUnsupported, request.Operation)
 	}
+}
+
+func oracleAlterColumnSQL(request ddl.Request) string {
+	parts := []string{oracleQuoteIdent(request.Name)}
+	if request.Changes.DataType != nil {
+		dataType, _ := oracleDDLSpec.CanonicalColumnType(*request.Changes.DataType)
+		parts = append(parts, dataType)
+	}
+	if request.Changes.Default != nil {
+		parts = append(parts, "DEFAULT ("+strings.TrimSpace(*request.Changes.Default)+")")
+	}
+	if request.Changes.Nullable != nil {
+		if *request.Changes.Nullable {
+			parts = append(parts, "NULL")
+		} else {
+			parts = append(parts, "NOT NULL")
+		}
+	}
+	return "ALTER TABLE " + oracleDDLRef(request) + " MODIFY (" + strings.Join(parts, " ") + ")"
+}
+
+func oracleCreateIndexSQL(request ddl.Request) string {
+	prefix := "CREATE "
+	if request.Unique {
+		prefix += "UNIQUE "
+	}
+	columns := make([]string, len(request.IndexColumns))
+	for i, column := range request.IndexColumns {
+		columns[i] = oracleQuoteIdent(column.Name)
+		if column.Descending {
+			columns[i] += " DESC"
+		}
+	}
+	return prefix + "INDEX " + oracleQualified(request.Ref.Scope.Name("schema"), request.Name) + " ON " + oracleDDLRef(request) + " (" + strings.Join(columns, ", ") + ")"
 }
 
 func oracleDDLColumns(columns []ddl.ColumnDefinition) string {

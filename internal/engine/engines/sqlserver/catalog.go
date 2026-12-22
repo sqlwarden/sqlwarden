@@ -111,24 +111,52 @@ func RelationalObjects(ctx context.Context, db metadata.Querier, refs []metadata
 	}
 
 	values, args := sqlServerValuesFilter(refs)
+	queries := relationalQueries{db: db, b: b, refFor: refFor, values: values, args: args}
+	if err := queries.addColumns(ctx); err != nil {
+		return nil, err
+	}
+	if err := queries.addPrimaryKeys(ctx); err != nil {
+		return nil, err
+	}
+	if err := queries.addForeignKeys(ctx); err != nil {
+		return nil, err
+	}
+	if err := queries.addIndexes(ctx); err != nil {
+		return nil, err
+	}
 
+	return b.Build(), nil
+}
+
+// relationalQueries adds table and view detail to b, one catalog query at a
+// time. refFor maps a scanned schema and relation name to the requested ref.
+type relationalQueries struct {
+	db     metadata.Querier
+	b      *build.RelationalBuilder
+	refFor func(schema, name string) metadata.ObjectRef
+	values string
+	args   []any
+}
+
+func (q relationalQueries) addColumns(ctx context.Context) error {
 	colQ := `
 SELECT s.name, o.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable,
        c.column_id, dc.definition, c.is_identity, ic.seed_value, ic.increment_value, cc.definition
 FROM sys.columns c
 JOIN sys.objects o ON o.object_id = c.object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id
-JOIN (VALUES ` + values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
+JOIN (VALUES ` + q.values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
 LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
 ORDER BY s.name, o.name, c.column_id`
-	crows, err := db.QueryContext(ctx, colQ, args...)
+	rows, err := q.db.QueryContext(ctx, colQ, q.args...)
 	if err != nil {
-		return nil, fmt.Errorf("sqlserver: object columns: %w", err)
+		return fmt.Errorf("sqlserver: object columns: %w", err)
 	}
-	for crows.Next() {
+	defer rows.Close()
+	for rows.Next() {
 		var schema, table, col, typeName string
 		var maxLength int
 		var precision, scale int
@@ -137,10 +165,9 @@ ORDER BY s.name, o.name, c.column_id`
 		var def, computedDef sql.NullString
 		var isIdentity bool
 		var seed, increment sql.NullInt64
-		if err := crows.Scan(&schema, &table, &col, &typeName, &maxLength, &precision, &scale,
+		if err := rows.Scan(&schema, &table, &col, &typeName, &maxLength, &precision, &scale,
 			&nullable, &ordinal, &def, &isIdentity, &seed, &increment, &computedDef); err != nil {
-			crows.Close()
-			return nil, fmt.Errorf("sqlserver: object columns scan: %w", err)
+			return fmt.Errorf("sqlserver: object columns scan: %w", err)
 		}
 		c := metadata.Column{
 			Name:     col,
@@ -158,14 +185,15 @@ ORDER BY s.name, o.name, c.column_id`
 		if computedDef.Valid {
 			setColumnAttr(&c, "computed", computedDef.String)
 		}
-		b.AddColumn(refFor(schema, table), c)
+		q.b.AddColumn(q.refFor(schema, table), c)
 	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return nil, fmt.Errorf("sqlserver: object columns rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlserver: object columns rows: %w", err)
 	}
-	crows.Close()
+	return nil
+}
 
+func (q relationalQueries) addPrimaryKeys(ctx context.Context) error {
 	pkQ := `
 SELECT s.name, o.name, col.name
 FROM sys.key_constraints kc
@@ -173,27 +201,28 @@ JOIN sys.objects o ON o.object_id = kc.parent_object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id
 JOIN sys.index_columns ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id
 JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
-JOIN (VALUES ` + values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
+JOIN (VALUES ` + q.values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
 WHERE kc.type = 'PK'
 ORDER BY s.name, o.name, ic.key_ordinal`
-	prows, err := db.QueryContext(ctx, pkQ, args...)
+	rows, err := q.db.QueryContext(ctx, pkQ, q.args...)
 	if err != nil {
-		return nil, fmt.Errorf("sqlserver: object pk: %w", err)
+		return fmt.Errorf("sqlserver: object pk: %w", err)
 	}
-	for prows.Next() {
+	defer rows.Close()
+	for rows.Next() {
 		var schema, table, col string
-		if err := prows.Scan(&schema, &table, &col); err != nil {
-			prows.Close()
-			return nil, fmt.Errorf("sqlserver: object pk scan: %w", err)
+		if err := rows.Scan(&schema, &table, &col); err != nil {
+			return fmt.Errorf("sqlserver: object pk scan: %w", err)
 		}
-		b.AddPrimaryKeyColumn(refFor(schema, table), col)
+		q.b.AddPrimaryKeyColumn(q.refFor(schema, table), col)
 	}
-	if err := prows.Err(); err != nil {
-		prows.Close()
-		return nil, fmt.Errorf("sqlserver: object pk rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlserver: object pk rows: %w", err)
 	}
-	prows.Close()
+	return nil
+}
 
+func (q relationalQueries) addForeignKeys(ctx context.Context) error {
 	fkQ := `
 SELECT s.name, o.name, fk.name, col.name, rs.name, ro.name, rcol.name
 FROM sys.foreign_keys fk
@@ -204,27 +233,28 @@ JOIN sys.columns col ON col.object_id = fkc.parent_object_id AND col.column_id =
 JOIN sys.objects ro ON ro.object_id = fk.referenced_object_id
 JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
 JOIN sys.columns rcol ON rcol.object_id = fkc.referenced_object_id AND rcol.column_id = fkc.referenced_column_id
-JOIN (VALUES ` + values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
+JOIN (VALUES ` + q.values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
 ORDER BY s.name, o.name, fk.name, fkc.constraint_column_id`
-	frows, err := db.QueryContext(ctx, fkQ, args...)
+	rows, err := q.db.QueryContext(ctx, fkQ, q.args...)
 	if err != nil {
-		return nil, fmt.Errorf("sqlserver: object fk: %w", err)
+		return fmt.Errorf("sqlserver: object fk: %w", err)
 	}
-	for frows.Next() {
+	defer rows.Close()
+	for rows.Next() {
 		var schema, table, name, col, refSchema, refTable, refCol string
-		if err := frows.Scan(&schema, &table, &name, &col, &refSchema, &refTable, &refCol); err != nil {
-			frows.Close()
-			return nil, fmt.Errorf("sqlserver: object fk scan: %w", err)
+		if err := rows.Scan(&schema, &table, &name, &col, &refSchema, &refTable, &refCol); err != nil {
+			return fmt.Errorf("sqlserver: object fk scan: %w", err)
 		}
-		b.AddForeignKeyColumn(refFor(schema, table), name, col,
-			metadata.ObjectRef{Scope: refFor(schema, table).Scope.With("schema", refSchema), Kind: "table", Name: refTable}, refCol)
+		q.b.AddForeignKeyColumn(q.refFor(schema, table), name, col,
+			metadata.ObjectRef{Scope: q.refFor(schema, table).Scope.With("schema", refSchema), Kind: "table", Name: refTable}, refCol)
 	}
-	if err := frows.Err(); err != nil {
-		frows.Close()
-		return nil, fmt.Errorf("sqlserver: object fk rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlserver: object fk rows: %w", err)
 	}
-	frows.Close()
+	return nil
+}
 
+func (q relationalQueries) addIndexes(ctx context.Context) error {
 	idxQ := `
 SELECT s.name, o.name, i.name, i.is_unique, col.name, ic.key_ordinal
 FROM sys.indexes i
@@ -232,23 +262,23 @@ JOIN sys.objects o ON o.object_id = i.object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 JOIN sys.columns col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
-JOIN (VALUES ` + values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
+JOIN (VALUES ` + q.values + `) AS f(schema_name, object_name) ON f.schema_name = s.name AND f.object_name = o.name
 WHERE i.is_primary_key = 0 AND i.name IS NOT NULL AND ic.is_included_column = 0
 ORDER BY s.name, o.name, i.name, ic.key_ordinal`
-	irows, err := db.QueryContext(ctx, idxQ, args...)
+	rows, err := q.db.QueryContext(ctx, idxQ, q.args...)
 	if err != nil {
-		return nil, fmt.Errorf("sqlserver: object indexes: %w", err)
+		return fmt.Errorf("sqlserver: object indexes: %w", err)
 	}
+	defer rows.Close()
 	type idxKey struct{ schema, table, name string }
 	indexes := map[idxKey]*metadata.SecondaryIndex{}
 	var indexOrder []idxKey
-	for irows.Next() {
+	for rows.Next() {
 		var schema, table, name, col string
 		var unique bool
 		var ordinal int
-		if err := irows.Scan(&schema, &table, &name, &unique, &col, &ordinal); err != nil {
-			irows.Close()
-			return nil, fmt.Errorf("sqlserver: object index scan: %w", err)
+		if err := rows.Scan(&schema, &table, &name, &unique, &col, &ordinal); err != nil {
+			return fmt.Errorf("sqlserver: object index scan: %w", err)
 		}
 		key := idxKey{schema: schema, table: table, name: name}
 		ix, ok := indexes[key]
@@ -259,16 +289,13 @@ ORDER BY s.name, o.name, i.name, ic.key_ordinal`
 		}
 		ix.Columns = append(ix.Columns, col)
 	}
-	if err := irows.Err(); err != nil {
-		irows.Close()
-		return nil, fmt.Errorf("sqlserver: object index rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlserver: object index rows: %w", err)
 	}
-	irows.Close()
 	for _, key := range indexOrder {
-		b.AddIndex(refFor(key.schema, key.table), *indexes[key])
+		q.b.AddIndex(q.refFor(key.schema, key.table), *indexes[key])
 	}
-
-	return b.Build(), nil
+	return nil
 }
 
 // sqlServerFormatType renders a sys.types name plus length/precision/scale

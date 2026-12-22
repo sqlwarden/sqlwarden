@@ -58,33 +58,9 @@ func (d *Driver) Complete(ctx context.Context, req completion.Request) (completi
 	}
 
 	completionSQL, completionCursor := postgresCompletionStatement(req.SQL, req.CursorOffset)
-	candidates, cursorContext, err := corepostgres.Complete(
-		ctx,
-		completionSQL,
-		completionCursor,
-		metadataResolver,
-	)
+	candidates, cursorContext, err := completeWithRecovery(ctx, completionSQL, completionCursor, metadataResolver)
 	if err != nil {
 		return completion.Result{}, err
-	}
-	if len(candidates) == 0 {
-		if recoverySQL, recoveryCursor, ok := postgresCompletionRecoveryStatement(
-			completionSQL,
-			completionCursor,
-		); ok {
-			recoveryCandidates, recoveryContext, err := corepostgres.Complete(
-				ctx,
-				recoverySQL,
-				recoveryCursor,
-				metadataResolver,
-			)
-			if err != nil {
-				return completion.Result{}, err
-			}
-			if len(recoveryCandidates) > 0 {
-				candidates, cursorContext = recoveryCandidates, recoveryContext
-			}
-		}
 	}
 	start := completionReplaceStart(req.SQL, req.CursorOffset, '"')
 	suggestions := make([]completion.Suggestion, 0, len(candidates))
@@ -128,6 +104,27 @@ func (d *Driver) Complete(ctx context.Context, req completion.Request) (completi
 		result.Demands = resolver.Demands()
 	}
 	return result, nil
+}
+
+// completeWithRecovery completes the statement. If the parser offers nothing, it
+// tries the recovery form of the statement.
+func completeWithRecovery(ctx context.Context, sql string, cursor int, resolver core.MetadataResolver) ([]core.Candidate, core.Context, error) {
+	candidates, cursorContext, err := corepostgres.Complete(ctx, sql, cursor, resolver)
+	if err != nil || len(candidates) > 0 {
+		return candidates, cursorContext, err
+	}
+	recoverySQL, recoveryCursor, ok := postgresCompletionRecoveryStatement(sql, cursor)
+	if !ok {
+		return candidates, cursorContext, nil
+	}
+	recoveryCandidates, recoveryContext, err := corepostgres.Complete(ctx, recoverySQL, recoveryCursor, resolver)
+	if err != nil {
+		return nil, core.Context{}, err
+	}
+	if len(recoveryCandidates) == 0 {
+		return candidates, cursorContext, nil
+	}
+	return recoveryCandidates, recoveryContext, nil
 }
 
 func postgresCompletionStatement(sql string, cursor int) (string, int) {

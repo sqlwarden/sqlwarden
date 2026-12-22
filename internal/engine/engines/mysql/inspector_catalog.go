@@ -374,16 +374,8 @@ ORDER BY tc.table_name, kcu.ordinal_position`, schema, ref.Name, ref.Scope.Name(
 		return "", fmt.Errorf("mysql: constraint definition: %w", err)
 	}
 	defer rows.Close()
-	type con struct {
-		table                  string
-		ctype                  string
-		columns                []string
-		refSchema, refTable    string
-		refColumns             []string
-		updateRule, deleteRule string
-	}
-	var order []*con
-	byTable := map[string]*con{}
+	var order []*mysqlConstraint
+	byTable := map[string]*mysqlConstraint{}
 	for rows.Next() {
 		var table, ctype string
 		var column, refSchema, refTable, refColumn, updateRule, deleteRule sql.NullString
@@ -392,7 +384,7 @@ ORDER BY tc.table_name, kcu.ordinal_position`, schema, ref.Name, ref.Scope.Name(
 		}
 		entry, ok := byTable[table]
 		if !ok {
-			entry = &con{table: table, ctype: ctype, updateRule: updateRule.String, deleteRule: deleteRule.String}
+			entry = &mysqlConstraint{table: table, ctype: ctype, updateRule: updateRule.String, deleteRule: deleteRule.String}
 			byTable[table] = entry
 			order = append(order, entry)
 		}
@@ -419,38 +411,55 @@ ORDER BY tc.table_name, kcu.ordinal_position`, schema, ref.Name, ref.Scope.Name(
 
 	stmts := make([]string, 0, len(order))
 	for _, entry := range order {
-		alter := fmt.Sprintf("ALTER TABLE %s.%s ADD ", mysqlQuoteIdent(schema), mysqlQuoteIdent(entry.table))
-		switch entry.ctype {
-		case "PRIMARY KEY":
-			alter += fmt.Sprintf("PRIMARY KEY (%s)", strings.Join(entry.columns, ", "))
-		case "UNIQUE":
-			alter += fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", mysqlQuoteIdent(ref.Name), strings.Join(entry.columns, ", "))
-		case "FOREIGN KEY":
-			alter += fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s.%s (%s)",
-				mysqlQuoteIdent(ref.Name), strings.Join(entry.columns, ", "),
-				mysqlQuoteIdent(entry.refSchema), mysqlQuoteIdent(entry.refTable),
-				strings.Join(entry.refColumns, ", "))
-			if r := entry.deleteRule; r != "" && r != "NO ACTION" && r != "RESTRICT" {
-				alter += " ON DELETE " + r
-			}
-			if r := entry.updateRule; r != "" && r != "NO ACTION" && r != "RESTRICT" {
-				alter += " ON UPDATE " + r
-			}
-		case "CHECK":
-			clause := checkClauses[entry.table]
-			if clause == "" {
-				continue
-			}
-			alter += fmt.Sprintf("CONSTRAINT %s CHECK %s", mysqlQuoteIdent(ref.Name), normalizeCheckClause(clause))
-		default:
+		clause := entry.definition(ref.Name, checkClauses[entry.table])
+		if clause == "" {
 			continue
 		}
-		stmts = append(stmts, alter+";")
+		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s.%s ADD %s;", mysqlQuoteIdent(schema), mysqlQuoteIdent(entry.table), clause))
 	}
 	if len(stmts) == 0 {
 		return "", nil
 	}
 	return strings.Join(stmts, "\n\n"), nil
+}
+
+type mysqlConstraint struct {
+	table                  string
+	ctype                  string
+	columns                []string
+	refSchema, refTable    string
+	refColumns             []string
+	updateRule, deleteRule string
+}
+
+// definition renders the constraint as an ADD clause. It returns "" for an
+// unknown constraint type and for a CHECK without a readable check clause.
+func (entry *mysqlConstraint) definition(name, checkClause string) string {
+	switch entry.ctype {
+	case "PRIMARY KEY":
+		return fmt.Sprintf("PRIMARY KEY (%s)", strings.Join(entry.columns, ", "))
+	case "UNIQUE":
+		return fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", mysqlQuoteIdent(name), strings.Join(entry.columns, ", "))
+	case "FOREIGN KEY":
+		clause := fmt.Sprintf("CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s.%s (%s)",
+			mysqlQuoteIdent(name), strings.Join(entry.columns, ", "),
+			mysqlQuoteIdent(entry.refSchema), mysqlQuoteIdent(entry.refTable),
+			strings.Join(entry.refColumns, ", "))
+		if r := entry.deleteRule; r != "" && r != "NO ACTION" && r != "RESTRICT" {
+			clause += " ON DELETE " + r
+		}
+		if r := entry.updateRule; r != "" && r != "NO ACTION" && r != "RESTRICT" {
+			clause += " ON UPDATE " + r
+		}
+		return clause
+	case "CHECK":
+		if checkClause == "" {
+			return ""
+		}
+		return fmt.Sprintf("CONSTRAINT %s CHECK %s", mysqlQuoteIdent(name), normalizeCheckClause(checkClause))
+	default:
+		return ""
+	}
 }
 
 // normalizeCheckClause reduces a check_clause to exactly one layer of outer

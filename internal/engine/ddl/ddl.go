@@ -167,136 +167,180 @@ func Validate(request Request, spec Spec) error {
 	if !spec.Supports(request.Operation) {
 		return fmt.Errorf("%w: operation %q", ErrUnsupported, request.Operation)
 	}
+	var err error
 	switch request.Operation {
 	case OperationCreateTable:
-		if err := validateScope(request.Scope); err != nil {
-			return err
-		}
-		last, _ := request.Scope.Last()
-		if !contains(spec.CreatableTableScopeKinds, last.Kind) {
-			return fmt.Errorf("%w: tables in scope kind %q", ErrUnsupported, last.Kind)
-		}
-		if err := ValidateIdentifier(request.Name, "table name"); err != nil {
-			return err
-		}
-		if len(request.Columns) == 0 {
-			return errors.New("at least one column is required")
-		}
-		seen := make(map[string]struct{}, len(request.Columns))
-		for index, column := range request.Columns {
-			if err := ValidateIdentifier(column.Name, fmt.Sprintf("column %d name", index+1)); err != nil {
-				return err
-			}
-			folded := strings.ToLower(column.Name)
-			if _, exists := seen[folded]; exists {
-				return fmt.Errorf("column name %q is duplicated", column.Name)
-			}
-			seen[folded] = struct{}{}
-			if _, ok := spec.CanonicalColumnType(column.DataType); !ok {
-				return fmt.Errorf("column %q has unsupported data type %q", column.Name, column.DataType)
-			}
-			if err := validateDefault(column.Default, spec); err != nil {
-				return err
-			}
-		}
+		err = validateCreateTable(request, spec)
 	case OperationAddColumn:
-		if err := validateTableRef(request.Ref, spec); err != nil {
-			return err
-		}
-		if request.Column == nil {
-			return errors.New("column definition is required")
-		}
-		if err := ValidateIdentifier(request.Column.Name, "column name"); err != nil {
-			return err
-		}
-		if _, ok := spec.CanonicalColumnType(request.Column.DataType); !ok {
-			return errors.New("unsupported column data type")
-		}
-		if err := validateDefault(request.Column.Default, spec); err != nil {
-			return err
-		}
+		err = validateAddColumn(request, spec)
 	case OperationAlterColumn:
-		if err := validateTableRef(request.Ref, spec); err != nil {
-			return err
-		}
-		if err := ValidateIdentifier(request.Name, "column name"); err != nil {
-			return err
-		}
-		changes := request.Changes
-		if changes == nil || (changes.DataType == nil && changes.Nullable == nil && changes.Default == nil) {
-			return errors.New("at least one column change is required")
-		}
-		if changes.DataType != nil {
-			if _, ok := spec.CanonicalColumnType(*changes.DataType); !ok {
-				return errors.New("unsupported column data type")
-			}
-		}
-		if err := validateDefault(changes.Default, spec); err != nil {
-			return err
-		}
+		err = validateAlterColumn(request, spec)
 	case OperationCreateIndex:
-		if err := validateTableRef(request.Ref, spec); err != nil {
-			return err
-		}
-		if err := ValidateIdentifier(request.Name, "index name"); err != nil {
-			return err
-		}
-		if len(request.IndexColumns) == 0 {
-			return errors.New("at least one index column is required")
-		}
-		seen := make(map[string]bool, len(request.IndexColumns))
-		for _, column := range request.IndexColumns {
-			if err := ValidateIdentifier(column.Name, "index column name"); err != nil {
-				return err
-			}
-			if seen[column.Name] {
-				return fmt.Errorf("index column %q is duplicated", column.Name)
-			}
-			seen[column.Name] = true
-		}
+		err = validateCreateIndex(request, spec)
 	case OperationDropObject:
-		if err := validateRef(request.Ref, "object"); err != nil {
-			return err
-		}
-		if err := validateObjectScope(request.Ref, spec); err != nil {
-			return err
-		}
-		if !spec.SupportsObjectKind(request.Ref.Kind) {
-			return fmt.Errorf("%w: object kind %q", ErrUnsupported, request.Ref.Kind)
-		}
+		err = validateDropObject(request, spec)
 	case OperationDropScope:
-		if err := validateScope(request.Scope); err != nil {
-			return err
-		}
-		last, _ := request.Scope.Last()
-		if !spec.SupportsScopeKind(last.Kind) {
-			return fmt.Errorf("%w: scope kind %q", ErrUnsupported, last.Kind)
-		}
+		err = validateDropScope(request, spec)
 	case OperationRenameColumn:
-		if err := validateTableRef(request.Ref, spec); err != nil {
-			return err
-		}
-		if err := ValidateIdentifier(request.Name, "column name"); err != nil {
-			return err
-		}
-		if err := ValidateIdentifier(request.NewName, "new column name"); err != nil {
-			return err
-		}
-		if request.Name == request.NewName {
-			return errors.New("new column name must be different")
-		}
+		err = validateRenameColumn(request, spec)
 	case OperationDropColumn, OperationDropIndex:
-		if err := validateTableRef(request.Ref, spec); err != nil {
-			return err
-		}
-		if err := ValidateIdentifier(request.Name, "name"); err != nil {
-			return err
-		}
+		err = validateDropMember(request, spec)
 	default:
 		return fmt.Errorf("%w: operation %q", ErrUnsupported, request.Operation)
 	}
+	if err != nil {
+		return err
+	}
 	if request.Cascade && !spec.SupportsCascade {
 		return fmt.Errorf("%w: cascade", ErrUnsupported)
+	}
+	return nil
+}
+
+func validateCreateTable(request Request, spec Spec) error {
+	if err := validateScope(request.Scope); err != nil {
+		return err
+	}
+	last, _ := request.Scope.Last()
+	if !contains(spec.CreatableTableScopeKinds, last.Kind) {
+		return fmt.Errorf("%w: tables in scope kind %q", ErrUnsupported, last.Kind)
+	}
+	if err := ValidateIdentifier(request.Name, "table name"); err != nil {
+		return err
+	}
+	if len(request.Columns) == 0 {
+		return errors.New("at least one column is required")
+	}
+	seen := make(map[string]struct{}, len(request.Columns))
+	for index, column := range request.Columns {
+		if err := ValidateIdentifier(column.Name, fmt.Sprintf("column %d name", index+1)); err != nil {
+			return err
+		}
+		folded := strings.ToLower(column.Name)
+		if _, exists := seen[folded]; exists {
+			return fmt.Errorf("column name %q is duplicated", column.Name)
+		}
+		seen[folded] = struct{}{}
+		if _, ok := spec.CanonicalColumnType(column.DataType); !ok {
+			return fmt.Errorf("column %q has unsupported data type %q", column.Name, column.DataType)
+		}
+		if err := validateDefault(column.Default, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAddColumn(request Request, spec Spec) error {
+	if err := validateTableRef(request.Ref, spec); err != nil {
+		return err
+	}
+	if request.Column == nil {
+		return errors.New("column definition is required")
+	}
+	if err := ValidateIdentifier(request.Column.Name, "column name"); err != nil {
+		return err
+	}
+	if _, ok := spec.CanonicalColumnType(request.Column.DataType); !ok {
+		return errors.New("unsupported column data type")
+	}
+	if err := validateDefault(request.Column.Default, spec); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateAlterColumn(request Request, spec Spec) error {
+	if err := validateTableRef(request.Ref, spec); err != nil {
+		return err
+	}
+	if err := ValidateIdentifier(request.Name, "column name"); err != nil {
+		return err
+	}
+	changes := request.Changes
+	if changes == nil || (changes.DataType == nil && changes.Nullable == nil && changes.Default == nil) {
+		return errors.New("at least one column change is required")
+	}
+	if changes.DataType != nil {
+		if _, ok := spec.CanonicalColumnType(*changes.DataType); !ok {
+			return errors.New("unsupported column data type")
+		}
+	}
+	if err := validateDefault(changes.Default, spec); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateCreateIndex(request Request, spec Spec) error {
+	if err := validateTableRef(request.Ref, spec); err != nil {
+		return err
+	}
+	if err := ValidateIdentifier(request.Name, "index name"); err != nil {
+		return err
+	}
+	if len(request.IndexColumns) == 0 {
+		return errors.New("at least one index column is required")
+	}
+	seen := make(map[string]bool, len(request.IndexColumns))
+	for _, column := range request.IndexColumns {
+		if err := ValidateIdentifier(column.Name, "index column name"); err != nil {
+			return err
+		}
+		if seen[column.Name] {
+			return fmt.Errorf("index column %q is duplicated", column.Name)
+		}
+		seen[column.Name] = true
+	}
+	return nil
+}
+
+func validateDropObject(request Request, spec Spec) error {
+	if err := validateRef(request.Ref, "object"); err != nil {
+		return err
+	}
+	if err := validateObjectScope(request.Ref, spec); err != nil {
+		return err
+	}
+	if !spec.SupportsObjectKind(request.Ref.Kind) {
+		return fmt.Errorf("%w: object kind %q", ErrUnsupported, request.Ref.Kind)
+	}
+	return nil
+}
+
+func validateDropScope(request Request, spec Spec) error {
+	if err := validateScope(request.Scope); err != nil {
+		return err
+	}
+	last, _ := request.Scope.Last()
+	if !spec.SupportsScopeKind(last.Kind) {
+		return fmt.Errorf("%w: scope kind %q", ErrUnsupported, last.Kind)
+	}
+	return nil
+}
+
+func validateRenameColumn(request Request, spec Spec) error {
+	if err := validateTableRef(request.Ref, spec); err != nil {
+		return err
+	}
+	if err := ValidateIdentifier(request.Name, "column name"); err != nil {
+		return err
+	}
+	if err := ValidateIdentifier(request.NewName, "new column name"); err != nil {
+		return err
+	}
+	if request.Name == request.NewName {
+		return errors.New("new column name must be different")
+	}
+	return nil
+}
+
+func validateDropMember(request Request, spec Spec) error {
+	if err := validateTableRef(request.Ref, spec); err != nil {
+		return err
+	}
+	if err := ValidateIdentifier(request.Name, "name"); err != nil {
+		return err
 	}
 	return nil
 }
