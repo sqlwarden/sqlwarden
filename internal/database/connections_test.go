@@ -42,24 +42,6 @@ func TestConnectionCRUD(t *testing.T) {
 		t.Fatalf("expected 1 connection, got %d", len(conns.Items))
 	}
 
-	env, err := db.InsertEnvironment(context.Background(), ws.ID, "prod", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	connInEnv, err := db.InsertConnection(context.Background(), ws.ID, &env.ID, "reporting-db", "postgres", "open")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ids, err := db.ListConnectionIDsByEnvironment(context.Background(), env.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ids) != 1 || ids[0] != connInEnv.ID {
-		t.Fatalf("expected only env-tagged connection ID %d, got %v", connInEnv.ID, ids)
-	}
-
 	err = db.UpdateConnectionWithScopeAndPolicy(context.Background(), conn.ID, "my-db-updated", "restricted", SchemaSnapshotPolicyInherit, conn.DefaultScope, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +75,34 @@ func TestConnectionCRUD(t *testing.T) {
 	if ok {
 		t.Fatal("expected connection to be deleted")
 	}
+}
 
+func TestListConnectionIDsByEnvironment(t *testing.T) {
+	db := newTestDB(t)
+
+	org, _ := db.InsertOrg(context.Background(), "conn-env-org", "Conn Env Org")
+	ws, _ := db.InsertWorkspace(context.Background(), &org.ID, "org", org.ID, "Main", "")
+	if _, err := db.InsertConnection(context.Background(), ws.ID, nil, "my-db", "postgres", "open"); err != nil {
+		t.Fatal(err)
+	}
+
+	env, err := db.InsertEnvironment(context.Background(), ws.ID, "prod", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	connInEnv, err := db.InsertConnection(context.Background(), ws.ID, &env.ID, "reporting-db", "postgres", "open")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ids, err := db.ListConnectionIDsByEnvironment(context.Background(), env.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != connInEnv.ID {
+		t.Fatalf("expected only env-tagged connection ID %d, got %v", connInEnv.ID, ids)
+	}
 	err = db.DeleteConnection(context.Background(), connInEnv.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -376,52 +377,7 @@ func TestInspectObjects(t *testing.T) {
 	d := newConnectedDriver(t)
 	ctx := context.Background()
 
-	_, _ = d.Execute(ctx, "DROP VIEW IF EXISTS introspect_child_view")
-	_, _ = d.Execute(ctx, "DROP TRIGGER IF EXISTS introspect_child_bi")
-	_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS introspect_double")
-	_, _ = d.Execute(ctx, "DROP PROCEDURE IF EXISTS introspect_noop")
-	_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_child")
-	_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_parent")
-	t.Cleanup(func() {
-		_, _ = d.Execute(ctx, "DROP VIEW IF EXISTS introspect_child_view")
-		_, _ = d.Execute(ctx, "DROP TRIGGER IF EXISTS introspect_child_bi")
-		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS introspect_double")
-		_, _ = d.Execute(ctx, "DROP PROCEDURE IF EXISTS introspect_noop")
-		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_child")
-		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_parent")
-	})
-
-	if _, err := d.Execute(ctx, `
-		CREATE TABLE introspect_parent (
-			id INT PRIMARY KEY,
-			name VARCHAR(64) NOT NULL
-		)
-	`); err != nil {
-		t.Fatalf("create parent: %v", err)
-	}
-	if _, err := d.Execute(ctx, `
-		CREATE TABLE introspect_child (
-			id INT PRIMARY KEY,
-			parent_id INT NOT NULL,
-			label VARCHAR(64),
-			INDEX idx_child_label (label),
-			CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES introspect_parent(id)
-		)
-	`); err != nil {
-		t.Fatalf("create child: %v", err)
-	}
-	if _, err := d.Execute(ctx, `CREATE VIEW introspect_child_view AS SELECT id, label FROM introspect_child`); err != nil {
-		t.Fatalf("create view: %v", err)
-	}
-	if _, err := d.Execute(ctx, `CREATE FUNCTION introspect_double(n INT) RETURNS INT DETERMINISTIC RETURN n * 2`); err != nil {
-		t.Fatalf("create function: %v", err)
-	}
-	if _, err := d.Execute(ctx, `CREATE PROCEDURE introspect_noop() BEGIN SELECT 1; END`); err != nil {
-		t.Fatalf("create procedure: %v", err)
-	}
-	if _, err := d.Execute(ctx, `CREATE TRIGGER introspect_child_bi BEFORE INSERT ON introspect_child FOR EACH ROW SET NEW.label = COALESCE(NEW.label, 'untitled')`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
+	createIntrospectionObjects(t, d)
 
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "testdb"})
 	objects, err := d.InspectObjects(ctx, []metadata.ObjectRef{{Scope: scope, Kind: "table", Name: "introspect_child"}})
@@ -466,100 +422,77 @@ func TestInspectObjects(t *testing.T) {
 	}
 }
 
+func createIntrospectionObjects(t *testing.T, d *Driver) {
+	t.Helper()
+	ctx := context.Background()
+	drop := func() {
+		_, _ = d.Execute(ctx, "DROP VIEW IF EXISTS introspect_child_view")
+		_, _ = d.Execute(ctx, "DROP TRIGGER IF EXISTS introspect_child_bi")
+		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS introspect_double")
+		_, _ = d.Execute(ctx, "DROP PROCEDURE IF EXISTS introspect_noop")
+		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_child")
+		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS introspect_parent")
+	}
+	drop()
+	t.Cleanup(drop)
+
+	if _, err := d.Execute(ctx, `
+		CREATE TABLE introspect_parent (
+			id INT PRIMARY KEY,
+			name VARCHAR(64) NOT NULL
+		)
+	`); err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	if _, err := d.Execute(ctx, `
+		CREATE TABLE introspect_child (
+			id INT PRIMARY KEY,
+			parent_id INT NOT NULL,
+			label VARCHAR(64),
+			INDEX idx_child_label (label),
+			CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES introspect_parent(id)
+		)
+	`); err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	if _, err := d.Execute(ctx, `CREATE VIEW introspect_child_view AS SELECT id, label FROM introspect_child`); err != nil {
+		t.Fatalf("create view: %v", err)
+	}
+	if _, err := d.Execute(ctx, `CREATE FUNCTION introspect_double(n INT) RETURNS INT DETERMINISTIC RETURN n * 2`); err != nil {
+		t.Fatalf("create function: %v", err)
+	}
+	if _, err := d.Execute(ctx, `CREATE PROCEDURE introspect_noop() BEGIN SELECT 1; END`); err != nil {
+		t.Fatalf("create procedure: %v", err)
+	}
+	if _, err := d.Execute(ctx, `CREATE TRIGGER introspect_child_bi BEFORE INSERT ON introspect_child FOR EACH ROW SET NEW.label = COALESCE(NEW.label, 'untitled')`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+}
+
 func TestToValue(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	tests := []struct {
 		name  string
 		input any
-		check func(t *testing.T, got result.Value)
+		want  result.Value
 	}{
-		{
-			name:  "nil",
-			input: nil,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeNull {
-					t.Fatalf("expected null type, got %v", got.Type)
-				}
-			},
-		},
-		{
-			name:  "int64",
-			input: int64(42),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeInteger || got.Integer != 42 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "float64",
-			input: 3.14,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeFloat || got.Float != 3.14 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bool",
-			input: true,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBool || !got.Bool {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "time",
-			input: now,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeTime || got.Time == nil || !got.Time.Equal(now) {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes text",
-			input: []byte("hello"),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text != "hello" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes binary",
-			input: []byte{0xff, 0xfe},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBytes || len(got.Bytes) != 2 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "string",
-			input: "sqlwarden",
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text != "sqlwarden" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "fallback",
-			input: struct{ N int }{N: 7},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text == "" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
+		{"nil", nil, result.Value{Type: result.ValueTypeNull}},
+		{"int64", int64(42), result.Value{Type: result.ValueTypeInteger, Integer: 42}},
+		{"float64", 3.14, result.Value{Type: result.ValueTypeFloat, Float: 3.14}},
+		{"bool", true, result.Value{Type: result.ValueTypeBool, Bool: true}},
+		{"time", now, result.Value{Type: result.ValueTypeTime, Time: &now}},
+		{"bytes text", []byte("hello"), result.Value{Type: result.ValueTypeText, Text: "hello"}},
+		{"bytes binary", []byte{0xff, 0xfe}, result.Value{Type: result.ValueTypeBytes, Bytes: []byte{0xff, 0xfe}}},
+		{"string", "sqlwarden", result.Value{Type: result.ValueTypeText, Text: "sqlwarden"}},
+		{"fallback", struct{ N int }{N: 7}, result.Value{Type: result.ValueTypeText, Text: "{7}"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.check(t, cursor.NormalizeValue(tc.input))
+			if got := cursor.NormalizeValue(tc.input); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("NormalizeValue = %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }
@@ -617,49 +550,7 @@ func TestMySQLInspectDefinition(t *testing.T) {
 	ctx := context.Background()
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "testdb"})
 
-	exec := func(stmt string) {
-		t.Helper()
-		if _, err := d.Execute(ctx, stmt); err != nil {
-			t.Fatalf("exec %q: %v", stmt, err)
-		}
-	}
-	for _, stmt := range []string{
-		`DROP TRIGGER IF EXISTS idef_bi`,
-		`DROP VIEW IF EXISTS idef_v`,
-		`DROP FUNCTION IF EXISTS idef_fn`,
-		`DROP PROCEDURE IF EXISTS idef_proc`,
-		`DROP TABLE IF EXISTS idef_c`,
-		`DROP TABLE IF EXISTS idef_parent`,
-		`DROP TABLE IF EXISTS idef_t`,
-	} {
-		exec(stmt)
-	}
-	exec("CREATE TABLE idef_t (id INT PRIMARY KEY, label VARCHAR(40)) ENGINE=InnoDB")
-	exec("CREATE VIEW idef_v AS SELECT id, label FROM idef_t")
-	exec("CREATE FUNCTION idef_fn(n INT) RETURNS INT DETERMINISTIC RETURN n + 1")
-	exec("CREATE PROCEDURE idef_proc() BEGIN SELECT 1; END")
-	exec("CREATE TRIGGER idef_bi BEFORE INSERT ON idef_t FOR EACH ROW SET NEW.label = COALESCE(NEW.label, 'x')")
-	exec("CREATE TABLE idef_parent (id INT PRIMARY KEY) ENGINE=InnoDB")
-	exec(`CREATE TABLE idef_c (
-		id INT PRIMARY KEY,
-		parent_id INT,
-		qty INT,
-		code VARCHAR(20),
-		INDEX idef_ix (code, qty),
-		CONSTRAINT idef_uq UNIQUE (code),
-		CONSTRAINT idef_fk FOREIGN KEY (parent_id) REFERENCES idef_parent (id) ON DELETE CASCADE,
-		CONSTRAINT idef_chk CHECK (qty > 0)
-	) ENGINE=InnoDB`)
-	t.Cleanup(func() {
-		for _, stmt := range []string{
-			`DROP TRIGGER IF EXISTS idef_bi`, `DROP VIEW IF EXISTS idef_v`,
-			`DROP FUNCTION IF EXISTS idef_fn`, `DROP PROCEDURE IF EXISTS idef_proc`,
-			`DROP TABLE IF EXISTS idef_c`, `DROP TABLE IF EXISTS idef_parent`,
-			`DROP TABLE IF EXISTS idef_t`,
-		} {
-			_, _ = d.Execute(ctx, stmt)
-		}
-	})
+	createDefinitionObjects(t, d)
 
 	cases := []struct {
 		kind, name, title string
@@ -731,22 +622,75 @@ func TestMySQLInspectDefinition(t *testing.T) {
 		{"constraint", "idef_chk", "ALTER TABLE idef_c DROP CHECK idef_chk"},
 	} {
 		t.Run("round-trip/"+rt.name, func(t *testing.T) {
-			ref := metadata.ObjectRef{Scope: scope, Kind: rt.kind, Name: rt.name}
-			first, err := d.InspectDefinition(ctx, ref)
-			if err != nil || first == nil {
-				t.Fatalf("reconstruct %s: %v / %+v", rt.name, err, first)
-			}
-			exec(rt.drop)
-			exec(strings.TrimSuffix(strings.TrimSpace(first.Source.Body), ";"))
-			second, err := d.InspectDefinition(ctx, ref)
-			if err != nil || second == nil {
-				t.Fatalf("re-reconstruct %s: %v / %+v", rt.name, err, second)
-			}
-			if first.Source.Body != second.Source.Body {
-				t.Errorf("%s DDL not stable across round-trip:\nfirst:\n%s\nsecond:\n%s",
-					rt.name, first.Source.Body, second.Source.Body)
-			}
+			testDefinitionRoundTrip(t, d, metadata.ObjectRef{Scope: scope, Kind: rt.kind, Name: rt.name}, rt.drop)
 		})
+	}
+}
+
+func testDefinitionRoundTrip(t *testing.T, d *Driver, ref metadata.ObjectRef, drop string) {
+	ctx := context.Background()
+	first, err := d.InspectDefinition(ctx, ref)
+	if err != nil || first == nil {
+		t.Fatalf("reconstruct %s: %v / %+v", ref.Name, err, first)
+	}
+	mustExecute(t, d, drop)
+	mustExecute(t, d, strings.TrimSuffix(strings.TrimSpace(first.Source.Body), ";"))
+	second, err := d.InspectDefinition(ctx, ref)
+	if err != nil || second == nil {
+		t.Fatalf("re-reconstruct %s: %v / %+v", ref.Name, err, second)
+	}
+	if first.Source.Body != second.Source.Body {
+		t.Errorf("%s DDL not stable across round-trip:\nfirst:\n%s\nsecond:\n%s",
+			ref.Name, first.Source.Body, second.Source.Body)
+	}
+}
+
+func createDefinitionObjects(t *testing.T, d *Driver) {
+	t.Helper()
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`DROP TRIGGER IF EXISTS idef_bi`,
+		`DROP VIEW IF EXISTS idef_v`,
+		`DROP FUNCTION IF EXISTS idef_fn`,
+		`DROP PROCEDURE IF EXISTS idef_proc`,
+		`DROP TABLE IF EXISTS idef_c`,
+		`DROP TABLE IF EXISTS idef_parent`,
+		`DROP TABLE IF EXISTS idef_t`,
+	} {
+		mustExecute(t, d, stmt)
+	}
+	mustExecute(t, d, "CREATE TABLE idef_t (id INT PRIMARY KEY, label VARCHAR(40)) ENGINE=InnoDB")
+	mustExecute(t, d, "CREATE VIEW idef_v AS SELECT id, label FROM idef_t")
+	mustExecute(t, d, "CREATE FUNCTION idef_fn(n INT) RETURNS INT DETERMINISTIC RETURN n + 1")
+	mustExecute(t, d, "CREATE PROCEDURE idef_proc() BEGIN SELECT 1; END")
+	mustExecute(t, d, "CREATE TRIGGER idef_bi BEFORE INSERT ON idef_t FOR EACH ROW SET NEW.label = COALESCE(NEW.label, 'x')")
+	mustExecute(t, d, "CREATE TABLE idef_parent (id INT PRIMARY KEY) ENGINE=InnoDB")
+	mustExecute(t, d, `CREATE TABLE idef_c (
+		id INT PRIMARY KEY,
+		parent_id INT,
+		qty INT,
+		code VARCHAR(20),
+		INDEX idef_ix (code, qty),
+		CONSTRAINT idef_uq UNIQUE (code),
+		CONSTRAINT idef_fk FOREIGN KEY (parent_id) REFERENCES idef_parent (id) ON DELETE CASCADE,
+		CONSTRAINT idef_chk CHECK (qty > 0)
+	) ENGINE=InnoDB`)
+	t.Cleanup(func() {
+		for _, stmt := range []string{
+			`DROP TRIGGER IF EXISTS idef_bi`, `DROP VIEW IF EXISTS idef_v`,
+			`DROP FUNCTION IF EXISTS idef_fn`, `DROP PROCEDURE IF EXISTS idef_proc`,
+			`DROP TABLE IF EXISTS idef_c`, `DROP TABLE IF EXISTS idef_parent`,
+			`DROP TABLE IF EXISTS idef_t`,
+		} {
+			_, _ = d.Execute(ctx, stmt)
+		}
+	})
+}
+
+func mustExecute(t *testing.T, d *Driver, stmt string) {
+	t.Helper()
+	if _, err := d.Execute(context.Background(), stmt); err != nil {
+		t.Fatalf("exec %q: %v", stmt, err)
 	}
 }
 

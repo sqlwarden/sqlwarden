@@ -31,8 +31,8 @@ func TestListEngines(t *testing.T) {
 		byID[m["id"].(string)] = m
 	}
 	pg := byID["postgres"]
-	if pg == nil {
-		t.Fatalf("postgres engine missing from %v", engines)
+	if pg == nil || byID["oracle"] == nil {
+		t.Fatalf("postgres or oracle engine missing from %v", engines)
 	}
 	assert.Equal(t, pg["display_name"], "PostgreSQL")
 	caps := pg["capabilities"].(map[string]any)
@@ -51,56 +51,27 @@ func TestListEngines(t *testing.T) {
 	assert.Equal(t, sqliteCaps["connection.ssh_tunnel"], false)
 
 	assert.Equal(t, caps["sql.explain"], true)
-	pgExplain, ok := pg["explain"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected postgres explain spec in %v", pg)
-	}
-	assert.Equal(t, pgExplain["supports_analyze"], true)
-
-	mysqlExplain, ok := byID["mysql"]["explain"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected mysql explain spec in %v", byID["mysql"])
-	}
-	assert.Equal(t, mysqlExplain["supports_analyze"], true)
-
-	sqliteExplain, ok := byID["sqlite"]["explain"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected sqlite explain spec in %v", byID["sqlite"])
-	}
-	assert.Equal(t, sqliteExplain["supports_analyze"], false)
-
-	oracle := byID["oracle"]
-	if oracle == nil {
-		t.Fatalf("oracle engine missing from %v", engines)
-	}
-	assert.Equal(t, oracle["display_name"], "Oracle")
-	assert.Equal(t, oracle["capabilities"].(map[string]any)["sql.explain"], true)
-	oracleExplain, ok := oracle["explain"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected oracle explain spec in %v", oracle)
-	}
-	assert.Equal(t, oracleExplain["supports_analyze"], true)
-
-	neon := byID["neon"]
-	if neon == nil {
-		t.Fatalf("neon engine missing from %v", engines)
-	}
-	assert.Equal(t, neon["display_name"], "Neon")
-	assert.Equal(t, neon["dialect"], "postgres")
-	neonCaps := neon["capabilities"].(map[string]any)
-	for _, capID := range []string{"schema.navigator", "schema.objects", "sql.complete", "sql.explain", "connection.tls", "connection.ssh_tunnel"} {
-		assert.Equal(t, neonCaps[capID], caps[capID])
+	assert.Equal(t, byID["oracle"]["display_name"], "Oracle")
+	assert.Equal(t, byID["oracle"]["capabilities"].(map[string]any)["sql.explain"], true)
+	for id, supportsAnalyze := range map[string]bool{"postgres": true, "mysql": true, "sqlite": false, "oracle": true} {
+		explain, ok := byID[id]["explain"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected %s explain spec in %v", id, byID[id])
+		}
+		assert.Equal[any](t, explain["supports_analyze"], supportsAnalyze)
 	}
 
-	supabase := byID["supabase"]
-	if supabase == nil {
-		t.Fatalf("supabase engine missing from %v", engines)
-	}
-	assert.Equal(t, supabase["display_name"], "Supabase")
-	assert.Equal(t, supabase["dialect"], "postgres")
-	supabaseCaps := supabase["capabilities"].(map[string]any)
-	for _, capID := range []string{"schema.navigator", "schema.objects", "sql.complete", "sql.explain", "connection.tls", "connection.ssh_tunnel"} {
-		assert.Equal(t, supabaseCaps[capID], caps[capID])
+	for id, displayName := range map[string]string{"neon": "Neon", "supabase": "Supabase"} {
+		engine := byID[id]
+		if engine == nil {
+			t.Fatalf("%s engine missing from %v", id, engines)
+		}
+		assert.Equal[any](t, engine["display_name"], displayName)
+		assert.Equal(t, engine["dialect"], "postgres")
+		engineCaps := engine["capabilities"].(map[string]any)
+		for _, capID := range []string{"schema.navigator", "schema.objects", "sql.complete", "sql.explain", "connection.tls", "connection.ssh_tunnel"} {
+			assert.Equal(t, engineCaps[capID], caps[capID])
+		}
 	}
 }
 

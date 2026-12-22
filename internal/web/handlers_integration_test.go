@@ -1,10 +1,8 @@
 package web
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"testing"
 
 	"github.com/sqlwarden/internal/assert"
@@ -21,7 +19,6 @@ func TestFullWorkflow(t *testing.T) {
 
 	memberRes := registerTestUser(t, app, "flow-member@example.com", "Flow Member", "securepass99")
 	assert.Equal(t, memberRes.StatusCode, http.StatusCreated)
-	memberID := fmt.Sprintf("%v", memberRes.BodyFields["id"])
 
 	// ── Step 3: Create org ───────────────────────────────────────────────────
 	orgRes := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/orgs",
@@ -56,20 +53,14 @@ func TestFullWorkflow(t *testing.T) {
 			"permissions": []string{"ws:read", "env:read", "conn:read"},
 		}, ownerTok), app.routes())
 	assert.Equal(t, roleRes.StatusCode, http.StatusCreated)
-	roleID := fmt.Sprintf("%v", roleRes.BodyFields["id"])
 
 	// ── Step 8: Bind the custom role to the member at workspace scope ────────
-	memberIDInt, err := strconv.Atoi(memberID)
-	assert.Nil(t, err)
-	roleIDInt, err := strconv.Atoi(roleID)
-	assert.Nil(t, err)
-
 	bindRes := send(t, newAuthRequest(t, http.MethodPost,
 		"/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID+"/policies",
 		map[string]any{
-			"role_id":      roleIDInt,
+			"role_id":      roleRes.BodyFields["id"],
 			"subject_type": "account",
-			"subject_id":   memberIDInt,
+			"subject_id":   memberRes.BodyFields["id"],
 		}, ownerTok), app.routes())
 	assert.Equal(t, bindRes.StatusCode, http.StatusNoContent)
 
@@ -87,34 +78,13 @@ func TestFullWorkflow(t *testing.T) {
 	assert.Equal(t, patchRes.StatusCode, http.StatusForbidden)
 
 	// ── Step 10: List org members ────────────────────────────────────────────
-	membersRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/members", nil, ownerTok), app.routes())
-	assert.Equal(t, membersRes.StatusCode, http.StatusOK)
-
-	var members struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(membersRes.BodyBytes, &members); err != nil {
-		t.Fatal(err)
-	}
+	members := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/members", ownerTok)
 	if members.Total < 2 {
 		t.Fatalf("expected at least 2 members, got %d", members.Total)
 	}
 
 	// ── Step 11: List environments ───────────────────────────────────────────
-	listEnvRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID+"/environments",
-		nil, ownerTok), app.routes())
-	assert.Equal(t, listEnvRes.StatusCode, http.StatusOK)
-
-	var envs struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(listEnvRes.BodyBytes, &envs); err != nil {
-		t.Fatal(err)
-	}
+	envs := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID+"/environments", ownerTok)
 	if envs.Total != 2 {
 		t.Fatalf("expected 2 environments including Default, got %d", envs.Total)
 	}

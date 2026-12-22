@@ -31,23 +31,15 @@ func TestWorkspaceCRUD(t *testing.T) {
 		t.Fatalf("name mismatch: %s", found.Name)
 	}
 
-	wss, err := db.ListWorkspacesPage(context.Background(), ListWorkspacesParams{
-		OwnerType: "org",
-		OwnerID:   org.ID,
-		Page:      1,
-		PageSize:  25,
-	})
-	if err != nil {
-		t.Fatal(err)
+	wss := listOrgWorkspaces(t, db, org.ID)
+	if len(wss) != 1 {
+		t.Fatalf("expected 1 workspace, got %d", len(wss))
 	}
-	if len(wss.Items) != 1 {
-		t.Fatalf("expected 1 workspace, got %d", len(wss.Items))
+	if wss[0].EnvironmentCount != 1 {
+		t.Fatalf("expected default environment count 1, got %d", wss[0].EnvironmentCount)
 	}
-	if wss.Items[0].EnvironmentCount != 1 {
-		t.Fatalf("expected default environment count 1, got %d", wss.Items[0].EnvironmentCount)
-	}
-	if wss.Items[0].ConnectionCount != 0 {
-		t.Fatalf("expected connection count 0, got %d", wss.Items[0].ConnectionCount)
+	if wss[0].ConnectionCount != 0 {
+		t.Fatalf("expected connection count 0, got %d", wss[0].ConnectionCount)
 	}
 
 	env, err := db.InsertEnvironment(context.Background(), ws.ID, "Staging", "")
@@ -58,20 +50,12 @@ func TestWorkspaceCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wss, err = db.ListWorkspacesPage(context.Background(), ListWorkspacesParams{
-		OwnerType: "org",
-		OwnerID:   org.ID,
-		Page:      1,
-		PageSize:  25,
-	})
-	if err != nil {
-		t.Fatal(err)
+	wss = listOrgWorkspaces(t, db, org.ID)
+	if wss[0].EnvironmentCount != 2 {
+		t.Fatalf("expected environment count 2, got %d", wss[0].EnvironmentCount)
 	}
-	if wss.Items[0].EnvironmentCount != 2 {
-		t.Fatalf("expected environment count 2, got %d", wss.Items[0].EnvironmentCount)
-	}
-	if wss.Items[0].ConnectionCount != 1 {
-		t.Fatalf("expected connection count 1, got %d", wss.Items[0].ConnectionCount)
+	if wss[0].ConnectionCount != 1 {
+		t.Fatalf("expected connection count 1, got %d", wss[0].ConnectionCount)
 	}
 
 	err = db.UpdateWorkspace(context.Background(), ws.ID, "Production Updated", "updated description")
@@ -98,6 +82,20 @@ func TestWorkspaceCRUD(t *testing.T) {
 	if ok {
 		t.Fatal("expected workspace to be deleted")
 	}
+}
+
+func listOrgWorkspaces(t *testing.T, db *DB, orgID int64) []Workspace {
+	t.Helper()
+	page, err := db.ListWorkspacesPage(context.Background(), ListWorkspacesParams{
+		OwnerType: "org",
+		OwnerID:   orgID,
+		Page:      1,
+		PageSize:  25,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Items
 }
 
 func TestListWorkspaces_SupportsPaginationSearchFilterAndSort(t *testing.T) {
@@ -171,36 +169,7 @@ func TestDeleteWorkspace_RemovesDependentResourcesRolesPoliciesAndHierarchy(t *t
 				t.Fatal(err)
 			}
 
-			now := time.Now()
-			role := Role{
-				OrgID:       org.ID,
-				WorkspaceID: &ws.ID,
-				Name:        "Workspace Delete Test Role",
-				Description: "verifies workspace delete cleanup",
-				ScopeType:   "workspace",
-				CreatedAt:   now,
-				UpdatedAt:   now,
-			}
-			if _, err := db.NewInsert().Model(&role).Returning("id").Exec(ctx); err != nil {
-				t.Fatal(err)
-			}
-			rolePermission := map[string]any{
-				"role_id":    role.ID,
-				"permission": "ws:read",
-			}
-			if _, err := db.NewInsert().TableExpr("role_permissions").Model(&rolePermission).Exec(ctx); err != nil {
-				t.Fatal(err)
-			}
-
-			for _, binding := range []RoleBinding{
-				{OrgID: org.ID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "workspace", ResourceID: ws.ID, CreatedAt: now},
-				{OrgID: org.ID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "environment", ResourceID: extraEnv.ID, CreatedAt: now},
-				{OrgID: org.ID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "connection", ResourceID: extraConn.ID, CreatedAt: now},
-			} {
-				if _, err := db.NewInsert().Model(&binding).Exec(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
+			role := seedWorkspaceDeleteRole(t, db, org.ID, ws.ID, extraEnv.ID, extraConn.ID)
 
 			if got := countTableRows(t, db, "environments", "workspace_id = ?", ws.ID); got != 2 {
 				t.Fatalf("expected 2 environments before delete, got %d", got)
@@ -247,6 +216,44 @@ func TestDeleteWorkspace_RemovesDependentResourcesRolesPoliciesAndHierarchy(t *t
 			}
 		})
 	}
+}
+
+// seedWorkspaceDeleteRole creates a workspace role with a permission and binds
+// it on the workspace, the environment and the connection.
+func seedWorkspaceDeleteRole(t *testing.T, db *DB, orgID, workspaceID, environmentID, connectionID int64) Role {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now()
+	role := Role{
+		OrgID:       orgID,
+		WorkspaceID: &workspaceID,
+		Name:        "Workspace Delete Test Role",
+		Description: "verifies workspace delete cleanup",
+		ScopeType:   "workspace",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if _, err := db.NewInsert().Model(&role).Returning("id").Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rolePermission := map[string]any{
+		"role_id":    role.ID,
+		"permission": "ws:read",
+	}
+	if _, err := db.NewInsert().TableExpr("role_permissions").Model(&rolePermission).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, binding := range []RoleBinding{
+		{OrgID: orgID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "workspace", ResourceID: workspaceID, CreatedAt: now},
+		{OrgID: orgID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "environment", ResourceID: environmentID, CreatedAt: now},
+		{OrgID: orgID, RoleID: role.ID, SubjectType: "account", SubjectID: testUsers["alice"].id, ResourceType: "connection", ResourceID: connectionID, CreatedAt: now},
+	} {
+		if _, err := db.NewInsert().Model(&binding).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return role
 }
 
 func countTableRows(t *testing.T, db *DB, tableExpr string, where string, args ...any) int {

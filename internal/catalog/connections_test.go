@@ -1472,6 +1472,11 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 			t.Fatalf("Update: %v", err)
 		}
 	})
+}
+
+func TestUpdateSSHTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+
 	t.Run("ssh host change rejects kept secret and revokes sessions once resupplied", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
@@ -1501,75 +1506,30 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 	})
 }
 
+// usePostgresConnection gives connection 30 of the fixture real PostgreSQL
+// parameters.
+func usePostgresConnection(store *fakeStore, tls *TLSConfig, ssh *SSHConfig) {
+	conn := store.connections[30]
+	conn.Driver = "postgres"
+	conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
+	if tls != nil {
+		conn.TLSConfig, _ = json.Marshal(tls)
+	}
+	if ssh != nil {
+		conn.SSHConfig, _ = json.Marshal(ssh)
+	}
+	store.connections[30] = conn
+}
+
 func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
-	postgres := func(store *fakeStore, tls *TLSConfig, ssh *SSHConfig) {
-		conn := store.connections[30]
-		conn.Driver = "postgres"
-		conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
-		if tls != nil {
-			conn.TLSConfig, _ = json.Marshal(tls)
-		}
-		if ssh != nil {
-			conn.SSHConfig, _ = json.Marshal(ssh)
-		}
-		store.connections[30] = conn
-	}
 	stored := credentials.SecretState{Set: true, Source: credentials.SourceStored}
-
-	t.Run("tls downgrade keeps database password", func(t *testing.T) {
-		service, store, provider, principal := catalogFixture()
-		postgres(store, &TLSConfig{Mode: "verify-full"}, nil)
-		service.deps.SpecLookup = engine.ConnectionSpecFor
-		provider.states[credentials.SecretPassword] = stored
-		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "disable"}})); err != nil {
-			t.Fatalf("Update: %v", err)
-		}
-		var saved TLSConfig
-		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.Mode != "disable" {
-			t.Fatalf("saved TLS config = %+v, %v", saved, err)
-		}
-		if !provider.states[credentials.SecretPassword].Set {
-			t.Fatal("database password state was cleared")
-		}
-	})
-
-	t.Run("ca change keeps database password", func(t *testing.T) {
-		service, store, provider, principal := catalogFixture()
-		postgres(store, &TLSConfig{Mode: "verify-ca", CAPEM: "old-ca"}, nil)
-		service.deps.SpecLookup = engine.ConnectionSpecFor
-		provider.states[credentials.SecretPassword] = stored
-		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-ca", CAPEM: "new-ca"}})); err != nil {
-			t.Fatalf("Update: %v", err)
-		}
-		var saved TLSConfig
-		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.Mode != "verify-ca" || saved.CAPEM != "new-ca" {
-			t.Fatalf("saved TLS config = %+v, %v", saved, err)
-		}
-		if !provider.states[credentials.SecretPassword].Set {
-			t.Fatal("database password state was cleared")
-		}
-	})
-
-	t.Run("tls server name change requires client key", func(t *testing.T) {
-		service, store, provider, principal := catalogFixture()
-		setPermissions(service, access.PermConnUpdate)
-		postgres(store, &TLSConfig{Mode: "verify-full", ServerName: "db-a", ClientCertPEM: "cert"}, nil)
-		service.deps.SpecLookup = engine.ConnectionSpecFor
-		provider.states[credentials.SecretTLSClientKey] = stored
-		provider.values[credentials.SecretTLSClientKey] = "key"
-		_, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}}))
-		var validation *ValidationError
-		if !errors.As(err, &validation) || validation.Fields["secrets.tls_client_key"] == "" {
-			t.Fatalf("Update error = %v, want tls client key field error", err)
-		}
-	})
 
 	t.Run("ssh host change requires database password", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion-a", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
-		postgres(store, nil, ssh)
+		usePostgresConnection(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
 		provider.states[credentials.SecretSSHPassword] = stored
@@ -1587,7 +1547,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 	t.Run("database host change requires password", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
-		postgres(store, nil, nil)
+		usePostgresConnection(store, nil, nil)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
 		_, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{Params: engine.Params{"host": "other", "port": "5432", "username": "user"}}))
@@ -1601,7 +1561,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion-a", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
-		postgres(store, nil, ssh)
+		usePostgresConnection(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretSSHPassword] = stored
 		provider.values[credentials.SecretSSHPassword] = "old-ssh"
@@ -1613,12 +1573,17 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 			t.Fatalf("Update error = %v, want ssh password field error", err)
 		}
 	})
+}
+
+func TestUpdateDisablingTunnelNeedsNoSecretReentry(t *testing.T) {
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+	stored := credentials.SecretState{Set: true, Source: credentials.SourceStored}
 
 	t.Run("clear ssh secret while disabling tunnel", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
 		ssh := &SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
-		postgres(store, nil, ssh)
+		usePostgresConnection(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretSSHPassword] = stored
 		provider.values[credentials.SecretSSHPassword] = "old-ssh"
@@ -1635,7 +1600,7 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 	t.Run("disabling tunnel keeps database password", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		ssh := &SSHConfig{Enabled: true, Host: "bastion", Port: 22, User: "deploy", AuthMethod: "password", InsecureSkipHostKey: true}
-		postgres(store, nil, ssh)
+		usePostgresConnection(store, nil, ssh)
 		service.deps.SpecLookup = engine.ConnectionSpecFor
 		provider.states[credentials.SecretPassword] = stored
 		provider.values[credentials.SecretPassword] = "db-password"
@@ -1648,6 +1613,59 @@ func TestUpdateSecretReentryIsScopedBySecretTarget(t *testing.T) {
 		}
 		if !provider.states[credentials.SecretPassword].Set {
 			t.Fatal("database password was cleared")
+		}
+	})
+}
+
+func TestUpdateTLSSecretReentryIsScopedBySecretTarget(t *testing.T) {
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+	stored := credentials.SecretState{Set: true, Source: credentials.SourceStored}
+
+	t.Run("tls downgrade keeps database password", func(t *testing.T) {
+		service, store, provider, principal := catalogFixture()
+		usePostgresConnection(store, &TLSConfig{Mode: "verify-full"}, nil)
+		service.deps.SpecLookup = engine.ConnectionSpecFor
+		provider.states[credentials.SecretPassword] = stored
+		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "disable"}})); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		var saved TLSConfig
+		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.Mode != "disable" {
+			t.Fatalf("saved TLS config = %+v, %v", saved, err)
+		}
+		if !provider.states[credentials.SecretPassword].Set {
+			t.Fatal("database password state was cleared")
+		}
+	})
+
+	t.Run("ca change keeps database password", func(t *testing.T) {
+		service, store, provider, principal := catalogFixture()
+		usePostgresConnection(store, &TLSConfig{Mode: "verify-ca", CAPEM: "old-ca"}, nil)
+		service.deps.SpecLookup = engine.ConnectionSpecFor
+		provider.states[credentials.SecretPassword] = stored
+		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-ca", CAPEM: "new-ca"}})); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		var saved TLSConfig
+		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.Mode != "verify-ca" || saved.CAPEM != "new-ca" {
+			t.Fatalf("saved TLS config = %+v, %v", saved, err)
+		}
+		if !provider.states[credentials.SecretPassword].Set {
+			t.Fatal("database password state was cleared")
+		}
+	})
+
+	t.Run("tls server name change requires client key", func(t *testing.T) {
+		service, store, provider, principal := catalogFixture()
+		setPermissions(service, access.PermConnUpdate)
+		usePostgresConnection(store, &TLSConfig{Mode: "verify-full", ServerName: "db-a", ClientCertPEM: "cert"}, nil)
+		service.deps.SpecLookup = engine.ConnectionSpecFor
+		provider.states[credentials.SecretTLSClientKey] = stored
+		provider.values[credentials.SecretTLSClientKey] = "key"
+		_, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}}))
+		var validation *ValidationError
+		if !errors.As(err, &validation) || validation.Fields["secrets.tls_client_key"] == "" {
+			t.Fatalf("Update error = %v, want tls client key field error", err)
 		}
 	})
 }
@@ -1727,6 +1745,34 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 		}
 	})
 
+	t.Run("tls server name", func(t *testing.T) {
+		service, store, provider, principal := catalogFixture()
+		conn := store.connections[30]
+		conn.Driver = "postgres"
+		conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
+		conn.TLSConfig = json.RawMessage(`{"mode":"verify-full","server_name":"db-a","client_cert_pem":"cert"}`)
+		store.connections[30] = conn
+		service.deps.SpecLookup = engine.ConnectionSpecFor
+		provider.states[credentials.SecretTLSClientKey] = stored
+		provider.values[credentials.SecretTLSClientKey] = "client-key"
+		next := &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}
+		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: next})); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		var saved TLSConfig
+		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.ServerName != "db-b" {
+			t.Fatalf("saved TLS config = %+v, %v", saved, err)
+		}
+		if !provider.states[credentials.SecretTLSClientKey].Set || provider.values[credentials.SecretTLSClientKey] != "client-key" {
+			t.Fatal("TLS client key was not preserved")
+		}
+	})
+}
+
+func TestUpdateSSHChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
+	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+	stored := credentials.SecretState{Set: true, Source: credentials.SourceStored}
+
 	t.Run("ssh repoint", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		conn := store.connections[30]
@@ -1757,29 +1803,6 @@ func TestUpdateTargetChangesKeepStoredSecretsForRevealingUser(t *testing.T) {
 			if !provider.states[name].Set || provider.values[name] != value || len(provider.setCalls[name]) != 0 || provider.clearCalls[name] != 0 {
 				t.Fatalf("%s was changed: state=%+v sets=%v clears=%d", name, provider.states[name], provider.setCalls[name], provider.clearCalls[name])
 			}
-		}
-	})
-
-	t.Run("tls server name", func(t *testing.T) {
-		service, store, provider, principal := catalogFixture()
-		conn := store.connections[30]
-		conn.Driver = "postgres"
-		conn.Params = json.RawMessage(`{"host":"db","port":"5432","username":"user"}`)
-		conn.TLSConfig = json.RawMessage(`{"mode":"verify-full","server_name":"db-a","client_cert_pem":"cert"}`)
-		store.connections[30] = conn
-		service.deps.SpecLookup = engine.ConnectionSpecFor
-		provider.states[credentials.SecretTLSClientKey] = stored
-		provider.values[credentials.SecretTLSClientKey] = "client-key"
-		next := &TLSConfig{Mode: "verify-full", ServerName: "db-b", ClientCertPEM: "cert"}
-		if _, err := service.Update(context.Background(), principal, updateInputFor(ref, UpdateInput{TLSConfig: next})); err != nil {
-			t.Fatalf("Update: %v", err)
-		}
-		var saved TLSConfig
-		if err := json.Unmarshal(store.connections[30].TLSConfig, &saved); err != nil || saved.ServerName != "db-b" {
-			t.Fatalf("saved TLS config = %+v, %v", saved, err)
-		}
-		if !provider.states[credentials.SecretTLSClientKey].Set || provider.values[credentials.SecretTLSClientKey] != "client-key" {
-			t.Fatal("TLS client key was not preserved")
 		}
 	})
 

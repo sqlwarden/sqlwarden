@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -223,39 +224,13 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	setConnectionSecretRevealForTest(t, app, org.Slug, false)
 
-	const passphraseCanary = "zq-canary-ssh-passphrase-5d1e"
-	canaries := map[string]string{
-		"password":        "zq-canary-password-7f3a91",
-		"ssh_password":    "zq-canary-ssh-password-2b8c40",
-		"ssh_private_key": newSSHKeyPEM(t, passphraseCanary),
-		"ssh_passphrase":  passphraseCanary,
-		"tls_client_key":  "zq-canary-tls-client-key-9e6d13",
-	}
-	secretsBody := func() map[string]any {
-		out := map[string]any{}
-		for name, value := range canaries {
-			out[name] = value
-		}
-		return out
-	}
+	canaries := newSecretCanaries(t)
 	params := map[string]any{"host": "127.0.0.1", "port": "1", "database": "test", "username": "test"}
-	sshConfig := map[string]any{"enabled": true, "host": "127.0.0.1", "port": 1, "user": "u", "auth_method": "private_key", "insecure_skip_host_key": true}
-	tlsConfig := map[string]any{"mode": "require", "client_cert_pem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"}
-	full := func(extra map[string]any) map[string]any {
-		body := map[string]any{"params": params, "ssh_config": sshConfig, "tls_config": tlsConfig, "secrets": secretsBody()}
-		for k, v := range extra {
-			body[k] = v
-		}
-		return body
-	}
+	full := func(extra map[string]any) map[string]any { return connectionBodyWithSecrets(params, canaries, extra) }
 
-	type checked struct {
-		label string
-		res   testResponse
-	}
-	var all []checked
+	var all []labeledResponse
 	record := func(label string, res testResponse) testResponse {
-		all = append(all, checked{label, res})
+		all = append(all, labeledResponse{label, res})
 		return res
 	}
 	base := orgEnvConnectionsURL(org.Slug, ws.ID, envID)
@@ -271,48 +246,88 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 	record("test", send(t, newAuthRequest(t, http.MethodPost, base+"/test", full(map[string]any{"driver": "postgres"}), tok), app.routes()))
 	record("test stored", send(t, newAuthRequest(t, http.MethodPost, base+"/test", map[string]any{"driver": "postgres", "connection_id": createRes.BodyFields["id"], "params": params}, tok), app.routes()))
 
-	invalidCreate := record("create invalid params", send(t, newAuthRequest(t, http.MethodPost, base,
-		full(map[string]any{"name": "Bad", "driver": "postgres", "params": map[string]any{"bogus": "x"}}), tok), app.routes()))
-	assert.Equal(t, invalidCreate.StatusCode, http.StatusUnprocessableEntity)
-	invalidDriver := record("create unknown driver", send(t, newAuthRequest(t, http.MethodPost, base,
-		full(map[string]any{"name": "Bad", "driver": "db2"}), tok), app.routes()))
-	assert.Equal(t, invalidDriver.StatusCode, http.StatusUnprocessableEntity)
-	invalidTest := record("test unknown driver", send(t, newAuthRequest(t, http.MethodPost, base+"/test", full(map[string]any{"driver": "db2"}), tok), app.routes()))
-	assert.Equal(t, invalidTest.StatusCode, http.StatusUnprocessableEntity)
-	wrongType := record("create wrong type", send(t, newAuthRequest(t, http.MethodPost, base,
-		full(map[string]any{"name": "Bad", "driver": "postgres", "params": map[string]any{"host": 5}}), tok), app.routes()))
-	assert.Equal(t, wrongType.StatusCode, http.StatusBadRequest)
-	failedUpdate := record("failed update", send(t, newAuthRequest(t, http.MethodPatch, connURL,
-		full(map[string]any{"params": map[string]any{"bogus": "x"}}), tok), app.routes()))
-	assert.Equal(t, failedUpdate.StatusCode, http.StatusUnprocessableEntity)
-	badSecretName := record("unknown secret name", send(t, newAuthRequest(t, http.MethodPatch, connURL,
-		map[string]any{"secrets": map[string]any{"password": canaries["password"], "nope": canaries["ssh_password"]}}, tok), app.routes()))
-	assert.Equal(t, badSecretName.StatusCode, http.StatusUnprocessableEntity)
+	for _, tc := range []struct {
+		label, method, url string
+		body               map[string]any
+		want               int
+	}{
+		{"create invalid params", http.MethodPost, base, full(map[string]any{"name": "Bad", "driver": "postgres", "params": map[string]any{"bogus": "x"}}), http.StatusUnprocessableEntity},
+		{"create unknown driver", http.MethodPost, base, full(map[string]any{"name": "Bad", "driver": "db2"}), http.StatusUnprocessableEntity},
+		{"test unknown driver", http.MethodPost, base + "/test", full(map[string]any{"driver": "db2"}), http.StatusUnprocessableEntity},
+		{"create wrong type", http.MethodPost, base, full(map[string]any{"name": "Bad", "driver": "postgres", "params": map[string]any{"host": 5}}), http.StatusBadRequest},
+		{"failed update", http.MethodPatch, connURL, full(map[string]any{"params": map[string]any{"bogus": "x"}}), http.StatusUnprocessableEntity},
+		{"unknown secret name", http.MethodPatch, connURL, map[string]any{"secrets": map[string]any{"password": canaries["password"], "nope": canaries["ssh_password"]}}, http.StatusUnprocessableEntity},
+	} {
+		res := record(tc.label, send(t, newAuthRequest(t, tc.method, tc.url, tc.body, tok), app.routes()))
+		if res.StatusCode != tc.want {
+			t.Errorf("%s status = %d, want %d", tc.label, res.StatusCode, tc.want)
+		}
+	}
 
 	for name := range canaries {
-		revealURL := connURL + "/secrets/" + name + "/reveal"
-		disabled := record("reveal disabled "+name, send(t, newAuthRequest(t, http.MethodPost, revealURL, nil, tok), app.routes()))
+		disabled := record("reveal disabled "+name, revealSecret(t, app, connURL, name, tok))
 		assert.Equal(t, disabled.StatusCode, http.StatusForbidden)
 		assert.Equal(t, disabled.ErrorCode(), "reveal_disabled")
-		assert.Equal(t, disabled.Header.Get("Cache-Control"), "no-store")
 	}
 
 	setConnectionSecretRevealForTest(t, app, org.Slug, true)
 	for name := range canaries {
-		denied := record("reveal denied "+name, send(t, newAuthRequest(t, http.MethodPost, connURL+"/secrets/"+name+"/reveal", nil, memberTok), app.routes()))
+		denied := record("reveal denied "+name, revealSecret(t, app, connURL, name, memberTok))
 		assert.Equal(t, denied.StatusCode, http.StatusForbidden)
-		assert.Equal(t, denied.Header.Get("Cache-Control"), "no-store")
 	}
 
 	revealed := map[string]testResponse{}
 	for name := range canaries {
-		res := send(t, newAuthRequest(t, http.MethodPost, connURL+"/secrets/"+name+"/reveal", nil, tok), app.routes())
+		res := revealSecret(t, app, connURL, name, tok)
 		assert.Equal(t, res.StatusCode, http.StatusOK)
-		assert.Equal(t, res.Header.Get("Cache-Control"), "no-store")
 		assert.Equal[any](t, res.BodyFields["value"], canaries[name])
 		revealed[name] = res
 	}
 
+	assertResponsesCarryNoCanary(t, all, revealed, canaries)
+	assertLogsAndAuditCarryNoCanary(t, app, logs.String(), canaries)
+}
+
+// newSecretCanaries returns a recognizable value for every connection secret.
+func newSecretCanaries(t *testing.T) map[string]string {
+	t.Helper()
+	const passphraseCanary = "zq-canary-ssh-passphrase-5d1e"
+	return map[string]string{
+		"password":        "zq-canary-password-7f3a91",
+		"ssh_password":    "zq-canary-ssh-password-2b8c40",
+		"ssh_private_key": newSSHKeyPEM(t, passphraseCanary),
+		"ssh_passphrase":  passphraseCanary,
+		"tls_client_key":  "zq-canary-tls-client-key-9e6d13",
+	}
+}
+
+// connectionBodyWithSecrets returns a request body that carries every secret.
+// extra replaces its fields.
+func connectionBodyWithSecrets(params map[string]any, secrets map[string]string, extra map[string]any) map[string]any {
+	sshConfig := map[string]any{"enabled": true, "host": "127.0.0.1", "port": 1, "user": "u", "auth_method": "private_key", "insecure_skip_host_key": true}
+	tlsConfig := map[string]any{"mode": "require", "client_cert_pem": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"}
+	body := map[string]any{"params": params, "ssh_config": sshConfig, "tls_config": tlsConfig, "secrets": secrets}
+	maps.Copy(body, extra)
+	return body
+}
+
+// revealSecret requests a reveal and checks that nothing may cache the answer.
+func revealSecret(t *testing.T, app *application, connURL, name, token string) testResponse {
+	t.Helper()
+	res := send(t, newAuthRequest(t, http.MethodPost, connURL+"/secrets/"+name+"/reveal", nil, token), app.routes())
+	assert.Equal(t, res.Header.Get("Cache-Control"), "no-store")
+	return res
+}
+
+type labeledResponse struct {
+	label string
+	res   testResponse
+}
+
+// assertResponsesCarryNoCanary checks that no response in all holds a secret and
+// that each reveal response, keyed by secret name, holds only its own.
+func assertResponsesCarryNoCanary(t *testing.T, all []labeledResponse, revealed map[string]testResponse, canaries map[string]string) {
+	t.Helper()
 	for _, item := range all {
 		for name, canary := range canaries {
 			if strings.Contains(string(item.res.BodyBytes), canary) {
@@ -327,7 +342,11 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 			}
 		}
 	}
+}
 
+// assertLogsAndAuditCarryNoCanary also checks that every reveal was audited.
+func assertLogsAndAuditCarryNoCanary(t *testing.T, app *application, logs string, canaries map[string]string) {
+	t.Helper()
 	events, err := audit.NewSQLStore(testDB(app).DB).Events(context.Background(), 200)
 	if err != nil {
 		t.Fatal(err)
@@ -345,7 +364,7 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 	}
 	auditText := string(auditJSON)
 	for name, canary := range canaries {
-		if strings.Contains(logs.String(), canary) {
+		if strings.Contains(logs, canary) {
 			t.Errorf("logs leaked %s", name)
 		}
 		if strings.Contains(auditText, canary) {

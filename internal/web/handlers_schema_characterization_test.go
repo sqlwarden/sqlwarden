@@ -27,7 +27,7 @@ type schemaCharacterizationCase struct {
 	want      accessExpect
 }
 
-func TestSchemaRoutesCharacterization(t *testing.T) {
+func TestSchemaRoutesCharacterization(t *testing.T) { //nolint:funlen // one declarative row per route
 	t.Parallel()
 	tableScope := navDB("main")
 	tableRef := map[string]any{
@@ -145,68 +145,72 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
-			fixture := newQueryCharacterizationFixture(t)
-			app := fixture.app
-			run := func(token, url, sessionID string, body map[string]any, noSession bool) testResponse {
-				req := newAuthRequest(t, route.method, url, body, token)
-				if !noSession {
-					req.Header.Set("X-Warden-Session", sessionID)
-				}
-				return send(t, req, app.routes())
-			}
-			check := func(t *testing.T, res testResponse, want accessExpect) {
-				t.Helper()
-				if res.StatusCode != want.status {
-					t.Fatalf("status = %d, want %d, body %s", res.StatusCode, want.status, res.BodyBytes)
-				}
-				if got := res.ErrorCode(); got != want.code {
-					t.Fatalf("error code = %q, want %q", got, want.code)
-				}
-			}
-			url := fixture.targetURL + route.suffix
-
-			t.Run("unauthenticated", func(t *testing.T) {
-				check(t, run("", url, fixture.ownerSessionID, route.body, false), expectInvalidToken)
-			})
-			t.Run("non-member of org", func(t *testing.T) {
-				check(t, run(fixture.nonMemberToken, url, fixture.ownerSessionID, route.body, false), expectNotFound)
-			})
-			t.Run("org member without workspace access", func(t *testing.T) {
-				check(t, run(fixture.memberToken, url, fixture.ownerSessionID, route.body, false), expectNotPermitted)
-			})
-			t.Run("permission on a different connection", func(t *testing.T) {
-				check(t, run(fixture.differentConnToken, url, fixture.differentConnSessionID, route.body, false), expectNotPermitted)
-			})
-			t.Run("connection of another workspace", func(t *testing.T) {
-				foreign := fixture.foreignConnectionURL + route.suffix
-				check(t, run(fixture.ownerToken, foreign, fixture.ownerSessionID, route.body, false), expectNotFound)
-			})
-			t.Run("unknown session", func(t *testing.T) {
-				res := run(fixture.ownerToken, url, "no-such-session", route.body, false)
-				check(t, res, route.unknown)
-			})
-			for _, tc := range route.extra {
-				t.Run(tc.name, func(t *testing.T) {
-					path := url
-					if tc.suffix != "" {
-						path = fixture.targetURL + tc.suffix
-					}
-					body := route.body
-					if tc.body != nil {
-						body = tc.body
-					}
-					session := fixture.ownerSessionID
-					if tc.sessionID != "" {
-						session = tc.sessionID
-					}
-					check(t, run(fixture.ownerToken, path, session, body, tc.noSession), tc.want)
-				})
-			}
-			t.Run("allowed", func(t *testing.T) {
-				check(t, run(fixture.ownerToken, url, fixture.ownerSessionID, route.body, false), route.allow)
-			})
+			runSchemaCharacterization(t, route)
 		})
 	}
+}
+
+func runSchemaCharacterization(t *testing.T, route schemaCharacterizationRoute) {
+	fixture := newQueryCharacterizationFixture(t)
+	app := fixture.app
+	run := func(token, url, sessionID string, body map[string]any, noSession bool) testResponse {
+		req := newAuthRequest(t, route.method, url, body, token)
+		if !noSession {
+			req.Header.Set("X-Warden-Session", sessionID)
+		}
+		return send(t, req, app.routes())
+	}
+	check := func(t *testing.T, res testResponse, want accessExpect) {
+		t.Helper()
+		if res.StatusCode != want.status {
+			t.Fatalf("status = %d, want %d, body %s", res.StatusCode, want.status, res.BodyBytes)
+		}
+		if got := res.ErrorCode(); got != want.code {
+			t.Fatalf("error code = %q, want %q", got, want.code)
+		}
+	}
+	url := fixture.targetURL + route.suffix
+
+	t.Run("unauthenticated", func(t *testing.T) {
+		check(t, run("", url, fixture.ownerSessionID, route.body, false), expectInvalidToken)
+	})
+	t.Run("non-member of org", func(t *testing.T) {
+		check(t, run(fixture.nonMemberToken, url, fixture.ownerSessionID, route.body, false), expectNotFound)
+	})
+	t.Run("org member without workspace access", func(t *testing.T) {
+		check(t, run(fixture.memberToken, url, fixture.ownerSessionID, route.body, false), expectNotPermitted)
+	})
+	t.Run("permission on a different connection", func(t *testing.T) {
+		check(t, run(fixture.differentConnToken, url, fixture.differentConnSessionID, route.body, false), expectNotPermitted)
+	})
+	t.Run("connection of another workspace", func(t *testing.T) {
+		foreign := fixture.foreignConnectionURL + route.suffix
+		check(t, run(fixture.ownerToken, foreign, fixture.ownerSessionID, route.body, false), expectNotFound)
+	})
+	t.Run("unknown session", func(t *testing.T) {
+		res := run(fixture.ownerToken, url, "no-such-session", route.body, false)
+		check(t, res, route.unknown)
+	})
+	for _, tc := range route.extra {
+		t.Run(tc.name, func(t *testing.T) {
+			path := url
+			if tc.suffix != "" {
+				path = fixture.targetURL + tc.suffix
+			}
+			body := route.body
+			if tc.body != nil {
+				body = tc.body
+			}
+			session := fixture.ownerSessionID
+			if tc.sessionID != "" {
+				session = tc.sessionID
+			}
+			check(t, run(fixture.ownerToken, path, session, body, tc.noSession), tc.want)
+		})
+	}
+	t.Run("allowed", func(t *testing.T) {
+		check(t, run(fixture.ownerToken, url, fixture.ownerSessionID, route.body, false), route.allow)
+	})
 }
 
 func TestSchemaStatementGenerationAllowedCharacterization(t *testing.T) {

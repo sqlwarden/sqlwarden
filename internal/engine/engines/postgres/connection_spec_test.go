@@ -28,7 +28,7 @@ func TestConnectionSpecAlias(t *testing.T) {
 	}
 }
 
-func TestConnectionSpecParseLegacyDSN(t *testing.T) {
+func TestConnectionSpecParseLegacyDSN(t *testing.T) { //nolint:funlen // declarative table of DSNs and their parsed values
 	spec, ok := engine.ConnectionSpecFor("postgres")
 	if !ok {
 		t.Fatal("postgres ConnectionSpec not found")

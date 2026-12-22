@@ -88,28 +88,7 @@ func TestOracleInspectCatalogObjectKinds(t *testing.T) {
 		{Scope: itScope(), Kind: "constraint", Name: "CATALOG_CHECK"},
 		{Scope: itScope(), Kind: "queue", Name: "CATALOG_QUEUE"},
 	}
-	q, err := d.Querier(context.Background(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	links, err := ListDBLinks(context.Background(), q, []metadata.ScopePath{itScope()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Oracle can append DB_DOMAIN to the database link name.
-	var link string
-	for _, child := range links[itScope()] {
-		if child.Kind == "db_link" && strings.HasPrefix(child.Name, "CATALOG_LINK") {
-			link = child.Name
-			if child.Attributes["username"] != "REMOTE_USER" {
-				t.Errorf("db link username = %v, want REMOTE_USER", child.Attributes["username"])
-			}
-		}
-	}
-	if link == "" {
-		t.Fatalf("database link was not listed: %+v", links[itScope()])
-	}
-	refs = append(refs, metadata.ObjectRef{Scope: itScope(), Kind: "db_link", Name: link})
+	refs = append(refs, metadata.ObjectRef{Scope: itScope(), Kind: "db_link", Name: catalogDBLinkName(t, d)})
 	objects, err := d.InspectObjects(context.Background(), refs)
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +130,33 @@ func TestOracleInspectCatalogObjectKinds(t *testing.T) {
 	if err != nil || len(missing) != 0 {
 		t.Errorf("missing synonym = %+v, err = %v", missing, err)
 	}
+}
+
+// catalogDBLinkName returns the full name of the test's database link. Oracle
+// can append DB_DOMAIN to the name.
+func catalogDBLinkName(t *testing.T, d *oracleDriver) string {
+	t.Helper()
+	q, err := d.Querier(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := ListDBLinks(context.Background(), q, []metadata.ScopePath{itScope()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var link string
+	for _, child := range links[itScope()] {
+		if child.Kind == "db_link" && strings.HasPrefix(child.Name, "CATALOG_LINK") {
+			link = child.Name
+			if child.Attributes["username"] != "REMOTE_USER" {
+				t.Errorf("db link username = %v, want REMOTE_USER", child.Attributes["username"])
+			}
+		}
+	}
+	if link == "" {
+		t.Fatalf("database link was not listed: %+v", links[itScope()])
+	}
+	return link
 }
 
 func TestOracleInspectTableStorage(t *testing.T) {

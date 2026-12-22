@@ -777,23 +777,24 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossAllAncestors(t *testing.T) {
 		t.Fatalf("expected ws2 environments including Default, got %v", envIDsWs2)
 	}
 
-	connsWs1, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	connIDsWs1 := connIDs(connsWs1)
+	connIDsWs1 := accessibleConnectionIDs(t, db, userID, org.ID, ws1.ID)
 	if len(connIDsWs1) != 2 || !contains(connIDsWs1, connA1.ID) || !contains(connIDsWs1, connA2.ID) {
 		t.Fatalf("expected both ws1 connections visible via org conn role, got %v", connIDsWs1)
 	}
 
-	connsWs2, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws2.ID, access.DiscoveryScope{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	connIDsWs2 := connIDs(connsWs2)
+	connIDsWs2 := accessibleConnectionIDs(t, db, userID, org.ID, ws2.ID)
 	if len(connIDsWs2) != 2 || !contains(connIDsWs2, connB1.ID) || !contains(connIDsWs2, connB2.ID) {
 		t.Fatalf("expected both ws2 connections visible via org conn role, got %v", connIDsWs2)
 	}
+}
+
+func accessibleConnectionIDs(t *testing.T, db *DB, accountID, orgID, workspaceID int64) []int64 {
+	t.Helper()
+	conns, err := db.ListAccessibleConnections(context.Background(), accountID, orgID, workspaceID, access.DiscoveryScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return connIDs(conns)
 }
 
 func TestListAccessibleConnections_WorkspaceRoleWithConnReadGrantsAllInWorkspace(t *testing.T) {

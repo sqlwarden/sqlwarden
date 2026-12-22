@@ -125,49 +125,8 @@ func TestCompletionHonorsGrantsOfNonRootUser(t *testing.T) {
 		c.Passwd = "readerpass"
 		c.DBName = ""
 	})
-	complete := func(t *testing.T, loader completionTestLoader, sql string) (enginecompletion.Result, querycompletion.Outcome) {
-		t.Helper()
-		result, outcome, err := querycompletion.NewCoordinator().CompleteWithMetadata(ctx, "mysql", enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
-		if err != nil {
-			t.Fatalf("%q: %v", sql, err)
-		}
-		return result, outcome
-	}
 
-	t.Run("default scope shop2", func(t *testing.T) {
-		loader := completionTestLoader{
-			nav:  schema.NewNavigator(nil, nil),
-			conn: schema.Connection{ID: 1, DefaultScope: navDatabase("shop2"), ShowAllDatabases: true},
-			tree: reader.Tree(),
-			live: reader,
-		}
-		result, outcome := complete(t, loader, "select * from ")
-		if !outcome.Loaded || !hasCompletionLabel(result, "products") {
-			t.Fatalf("missing products (outcome %+v, suggestions %+v)", outcome, result.Suggestions)
-		}
-		if hasCompletionLabel(result, "secrets") || hasCompletionLabel(result, "hidden_db") {
-			t.Fatalf("ungranted objects offered: %+v", result.Suggestions)
-		}
-
-		result, outcome = complete(t, loader, "select * from hidden_db.")
-		if hasCompletionLabel(result, "secrets") {
-			t.Fatalf("hidden_db.secrets offered (outcome %+v)", outcome)
-		}
-		if outcome.Status == querycompletion.MetadataDegraded {
-			t.Fatalf("outcome = %+v", outcome)
-		}
-
-		listing, err := loader.nav.Children(ctx, loader.conn, loader.tree, schematest.Live(reader), "", "databases")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := childNamed(listing.Items, "database", "hidden_db"); ok {
-			t.Fatalf("root listing surfaced hidden_db: %+v", listing.Items)
-		}
-		if _, ok := childNamed(listing.Items, "database", "shop2"); !ok {
-			t.Fatalf("root listing missing shop2: %+v", listing.Items)
-		}
-	})
+	t.Run("default scope shop2", func(t *testing.T) { testCompletionWithDefaultScope(t, reader) })
 
 	t.Run("no default scope and no session database", func(t *testing.T) {
 		var current sql.NullString
@@ -184,7 +143,7 @@ func TestCompletionHonorsGrantsOfNonRootUser(t *testing.T) {
 				tree: reader.Tree(),
 				live: reader,
 			}
-			result, outcome := complete(t, loader, "select * from ")
+			result, outcome := completeMySQL(t, loader, "select * from ")
 			if outcome.Status == querycompletion.MetadataDegraded {
 				t.Fatalf("show all %v: outcome = %+v", showAll, outcome)
 			}
@@ -192,12 +151,57 @@ func TestCompletionHonorsGrantsOfNonRootUser(t *testing.T) {
 				t.Fatalf("show all %v: hidden_db.secrets offered", showAll)
 			}
 
-			result, outcome = complete(t, loader, "select * from shop2.")
+			result, outcome = completeMySQL(t, loader, "select * from shop2.")
 			if !hasCompletionLabel(result, "products") {
 				t.Fatalf("show all %v: shop2. missing products (outcome %+v, suggestions %+v)", showAll, outcome, result.Suggestions)
 			}
 		}
 	})
+}
+
+func testCompletionWithDefaultScope(t *testing.T, reader *Driver) {
+	ctx := context.Background()
+	loader := completionTestLoader{
+		nav:  schema.NewNavigator(nil, nil),
+		conn: schema.Connection{ID: 1, DefaultScope: navDatabase("shop2"), ShowAllDatabases: true},
+		tree: reader.Tree(),
+		live: reader,
+	}
+	result, outcome := completeMySQL(t, loader, "select * from ")
+	if !outcome.Loaded || !hasCompletionLabel(result, "products") {
+		t.Fatalf("missing products (outcome %+v, suggestions %+v)", outcome, result.Suggestions)
+	}
+	if hasCompletionLabel(result, "secrets") || hasCompletionLabel(result, "hidden_db") {
+		t.Fatalf("ungranted objects offered: %+v", result.Suggestions)
+	}
+
+	result, outcome = completeMySQL(t, loader, "select * from hidden_db.")
+	if hasCompletionLabel(result, "secrets") {
+		t.Fatalf("hidden_db.secrets offered (outcome %+v)", outcome)
+	}
+	if outcome.Status == querycompletion.MetadataDegraded {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+
+	listing, err := loader.nav.Children(ctx, loader.conn, loader.tree, schematest.Live(reader), "", "databases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := childNamed(listing.Items, "database", "hidden_db"); ok {
+		t.Fatalf("root listing surfaced hidden_db: %+v", listing.Items)
+	}
+	if _, ok := childNamed(listing.Items, "database", "shop2"); !ok {
+		t.Fatalf("root listing missing shop2: %+v", listing.Items)
+	}
+}
+
+func completeMySQL(t *testing.T, loader completionTestLoader, sql string) (enginecompletion.Result, querycompletion.Outcome) {
+	t.Helper()
+	result, outcome, err := querycompletion.NewCoordinator().CompleteWithMetadata(context.Background(), "mysql", enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
+	if err != nil {
+		t.Fatalf("%q: %v", sql, err)
+	}
+	return result, outcome
 }
 
 func TestCurrentScopeReportsSessionDatabase(t *testing.T) {

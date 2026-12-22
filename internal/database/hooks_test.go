@@ -101,19 +101,19 @@ func TestSlowQueryDetectorHook(t *testing.T) {
 		output := buf.String()
 		assert.Equal(t, "", output) // Should not log anything
 	})
+}
 
-	t.Run("BeforeQuery returns context unchanged", func(t *testing.T) {
-		hook := &slowQueryDetectorHook{
-			threshold: 100,
-			logger:    slog.New(slog.NewTextHandler(os.Stdout, nil)),
-		}
+func TestSlowQueryDetectorHookBeforeQuery(t *testing.T) {
+	hook := &slowQueryDetectorHook{
+		threshold: 100,
+		logger:    slog.New(slog.NewTextHandler(os.Stdout, nil)),
+	}
 
-		ctx := context.Background()
-		event := &bun.QueryEvent{}
+	ctx := context.Background()
+	event := &bun.QueryEvent{}
 
-		returnedCtx := hook.BeforeQuery(ctx, event)
-		assert.Equal(t, ctx, returnedCtx)
-	})
+	returnedCtx := hook.BeforeQuery(ctx, event)
+	assert.Equal(t, ctx, returnedCtx)
 }
 
 func TestDebugQueryLoggerHook(t *testing.T) {
@@ -185,43 +185,43 @@ func TestDebugQueryLoggerHook(t *testing.T) {
 		assert.True(t, strings.Contains(output, "error"))
 		assert.True(t, strings.Contains(output, "table does not exist"))
 	})
+}
 
-	t.Run("BeforeQuery returns context unchanged", func(t *testing.T) {
-		hook := &debugQueryLoggerHook{
-			logger: slog.New(slog.NewTextHandler(os.Stdout, nil)),
+func TestDebugQueryLoggerHookNilResult(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	hook := &debugQueryLoggerHook{
+		logger: logger,
+	}
+
+	event := &bun.QueryEvent{
+		StartTime:     time.Now().Add(-5 * time.Millisecond),
+		QueryTemplate: "SELECT EXISTS(SELECT 1)",
+		Result:        nil,
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("AfterQuery panicked with nil result: %v", r)
 		}
+	}()
+	hook.AfterQuery(context.Background(), event)
 
-		ctx := context.Background()
-		event := &bun.QueryEvent{}
+	output := buf.String()
+	assert.True(t, strings.Contains(output, "executed query"))
+}
 
-		returnedCtx := hook.BeforeQuery(ctx, event)
-		assert.Equal(t, ctx, returnedCtx)
-	})
+func TestDebugQueryLoggerHookBeforeQuery(t *testing.T) {
+	hook := &debugQueryLoggerHook{
+		logger: slog.New(slog.NewTextHandler(os.Stdout, nil)),
+	}
 
-	t.Run("Does not panic when query result is nil", func(t *testing.T) {
-		var buf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := context.Background()
+	event := &bun.QueryEvent{}
 
-		hook := &debugQueryLoggerHook{
-			logger: logger,
-		}
-
-		event := &bun.QueryEvent{
-			StartTime:     time.Now().Add(-5 * time.Millisecond),
-			QueryTemplate: "SELECT EXISTS(SELECT 1)",
-			Result:        nil,
-		}
-
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("AfterQuery panicked with nil result: %v", r)
-			}
-		}()
-		hook.AfterQuery(context.Background(), event)
-
-		output := buf.String()
-		assert.True(t, strings.Contains(output, "executed query"))
-	})
+	returnedCtx := hook.BeforeQuery(ctx, event)
+	assert.Equal(t, ctx, returnedCtx)
 }
 
 func TestHooksIntegration(t *testing.T) {

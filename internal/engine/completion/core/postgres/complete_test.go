@@ -12,7 +12,7 @@ import (
 	corepostgres "github.com/sqlwarden/internal/engine/completion/core/postgres"
 )
 
-func TestScopeScenarios(t *testing.T) {
+func TestScopeScenarios(t *testing.T) { //nolint:funlen // declarative scenario table
 	catalog := completiontest.Metadata("postgres", "app", "public")
 	column := core.CandidateColumn
 	completiontest.Run(t, func(ctx context.Context, sql string, cursor int, metadata core.MetadataResolver) ([]core.Candidate, error) {

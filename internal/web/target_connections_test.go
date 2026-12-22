@@ -111,7 +111,7 @@ func TestConnectFailureResponsesAndLogCategories(t *testing.T) {
 	}
 }
 
-func TestTargetPolicySQLiteFilePolicy(t *testing.T) {
+func TestTargetPolicySQLiteFilePolicy(t *testing.T) { //nolint:funlen // declarative policy table
 	t.Parallel()
 
 	tests := []struct {

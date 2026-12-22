@@ -76,13 +76,18 @@ func TestQueryResultWireJSON(t *testing.T) {
 	record("truncated by rows", post("/query", map[string]any{"sql": selectSQL, "use_cursor": false}))
 	record("cursor truncated by bytes", post("/query-cursors", map[string]any{"sql": "SELECT hex(zeroblob(400)) AS v UNION ALL SELECT hex(zeroblob(401))"}))
 
-	want, err := os.ReadFile("testdata/query_result_wire.golden")
+	assertGoldenLines(t, "testdata/query_result_wire.golden", got.String())
+}
+
+func assertGoldenLines(t *testing.T, path, got string) {
+	t.Helper()
+	want, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotLines, wantLines := strings.Split(got.String(), "\n"), strings.Split(string(want), "\n")
+	gotLines, wantLines := strings.Split(got, "\n"), strings.Split(string(want), "\n")
 	if len(gotLines) != len(wantLines) {
-		t.Fatalf("recorded %d lines, golden has %d:\n%s", len(gotLines), len(wantLines), got.String())
+		t.Fatalf("recorded %d lines, golden has %d:\n%s", len(gotLines), len(wantLines), got)
 	}
 	for i := range gotLines {
 		if gotLines[i] != wantLines[i] {

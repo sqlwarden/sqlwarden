@@ -117,23 +117,23 @@ func TestTLSConfigBuild(t *testing.T) {
 			t.Fatalf("want CA parse error, got %v", err)
 		}
 	})
+}
 
-	t.Run("client cert without key errors and vice versa", func(t *testing.T) {
-		_, certPEM, keyPEM := genTestCA(t)
-		if _, err := (&TLSConfig{Mode: TLSModeRequire, ClientCertPEM: certPEM}).Build(); err == nil {
-			t.Fatal("cert-without-key: want error")
-		}
-		if _, err := (&TLSConfig{Mode: TLSModeRequire, ClientKeyPEM: keyPEM}).Build(); err == nil {
-			t.Fatal("key-without-cert: want error")
-		}
-		got, err := (&TLSConfig{Mode: TLSModeRequire, ClientCertPEM: certPEM, ClientKeyPEM: keyPEM}).Build()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(got.Certificates) != 1 {
-			t.Fatalf("want 1 client cert, got %d", len(got.Certificates))
-		}
-	})
+func TestTLSConfigBuildClientCertificate(t *testing.T) {
+	_, certPEM, keyPEM := genTestCA(t)
+	if _, err := (&TLSConfig{Mode: TLSModeRequire, ClientCertPEM: certPEM}).Build(); err == nil {
+		t.Fatal("cert-without-key: want error")
+	}
+	if _, err := (&TLSConfig{Mode: TLSModeRequire, ClientKeyPEM: keyPEM}).Build(); err == nil {
+		t.Fatal("key-without-cert: want error")
+	}
+	got, err := (&TLSConfig{Mode: TLSModeRequire, ClientCertPEM: certPEM, ClientKeyPEM: keyPEM}).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Certificates) != 1 {
+		t.Fatalf("want 1 client cert, got %d", len(got.Certificates))
+	}
 }
 
 // testPKI is a throwaway CA used to sign server and client leaf certificates
@@ -342,27 +342,29 @@ func TestTLSConfigHandshake(t *testing.T) {
 		}
 	})
 
-	t.Run("client certificate satisfies a server that requires mTLS", func(t *testing.T) {
-		clientPEM, clientKeyPEM := pki.leaf(t, 4, "handshake-test-client", nil, x509.ExtKeyUsageClientAuth, future)
-		clientCAs := x509.NewCertPool()
-		if !clientCAs.AppendCertsFromPEM([]byte(pki.caPEM)) {
-			t.Fatal("failed to build client CA pool")
-		}
-		mtlsAddr := startTLSServer(t, goodCert, goodKey, clientCAs)
+	t.Run("client certificate satisfies a server that requires mTLS", func(t *testing.T) { testMutualTLSHandshake(t, pki, goodCert, goodKey) })
+}
 
-		if err := handshake(t, mtlsAddr, &TLSConfig{
-			Mode: TLSModeVerifyFull, CAPEM: pki.caPEM, ServerName: "127.0.0.1",
-			ClientCertPEM: clientPEM, ClientKeyPEM: clientKeyPEM,
-		}); err != nil {
-			t.Fatalf("mTLS handshake with a client certificate failed: %v", err)
-		}
+func testMutualTLSHandshake(t *testing.T, pki *testPKI, serverCert, serverKey string) {
+	clientPEM, clientKeyPEM := pki.leaf(t, 4, "handshake-test-client", nil, x509.ExtKeyUsageClientAuth, time.Now().Add(time.Hour))
+	clientCAs := x509.NewCertPool()
+	if !clientCAs.AppendCertsFromPEM([]byte(pki.caPEM)) {
+		t.Fatal("failed to build client CA pool")
+	}
+	mtlsAddr := startTLSServer(t, serverCert, serverKey, clientCAs)
 
-		if err := handshake(t, mtlsAddr, &TLSConfig{
-			Mode: TLSModeVerifyFull, CAPEM: pki.caPEM, ServerName: "127.0.0.1",
-		}); err == nil {
-			t.Fatal("mTLS: want handshake failure when the client sends no certificate")
-		}
-	})
+	if err := handshake(t, mtlsAddr, &TLSConfig{
+		Mode: TLSModeVerifyFull, CAPEM: pki.caPEM, ServerName: "127.0.0.1",
+		ClientCertPEM: clientPEM, ClientKeyPEM: clientKeyPEM,
+	}); err != nil {
+		t.Fatalf("mTLS handshake with a client certificate failed: %v", err)
+	}
+
+	if err := handshake(t, mtlsAddr, &TLSConfig{
+		Mode: TLSModeVerifyFull, CAPEM: pki.caPEM, ServerName: "127.0.0.1",
+	}); err == nil {
+		t.Fatal("mTLS: want handshake failure when the client sends no certificate")
+	}
 }
 
 func TestValidTLSMode(t *testing.T) {

@@ -12,41 +12,11 @@ func TestWorkspaceFilesValidateTreeAndContentPolicy(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
-			org, err := db.InsertOrg(ctx, "files-"+driver, "Files")
-			if err != nil {
-				t.Fatal(err)
-			}
 			ownerID := testUsers["alice"].id
-			ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Workspace", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			ws := insertFileTestWorkspace(t, db, "files-"+driver)
 
-			folder := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFolder,
-				Name:           "queries",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &folder); err != nil {
-				t.Fatal(err)
-			}
-			file := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				ParentID:       &folder.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "query.sql",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &file); err != nil {
-				t.Fatal(err)
-			}
+			folder := insertPrivateTestFile(t, db, ws.ID, ownerID, nil, FileObjectTypeFolder, "queries")
+			file := insertPrivateTestFile(t, db, ws.ID, ownerID, &folder.ID, FileObjectTypeFile, "query.sql")
 
 			shared := WorkspaceFile{
 				WorkspaceID: ws.ID,
@@ -104,29 +74,37 @@ func TestWorkspaceFilesValidateTreeAndContentPolicy(t *testing.T) {
 			if len(backendIDs) != 2 || backendIDs[0] != "archive" || backendIDs[1] != "cold" {
 				t.Fatalf("storage backend IDs = %+v, want [archive cold]", backendIDs)
 			}
-			ancestors, err := db.WorkspaceFileAncestors(ctx, file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(ancestors) != 2 || ancestors[0].ID != folder.ID || ancestors[1].ID != file.ID {
-				t.Fatalf("ancestors = %+v, want folder then file", ancestors)
-			}
-			recent, err := db.ListRecentWorkspaceFiles(ctx, ws.ID, FileVisibilityPrivate, &ownerID, 10)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(recent) != 1 || recent[0].ID != file.ID {
-				t.Fatalf("recent private files = %+v, want only query.sql", recent)
-			}
-			bobID := testUsers["bob"].id
-			bobRecent, err := db.ListRecentWorkspaceFiles(ctx, ws.ID, FileVisibilityPrivate, &bobID, 10)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(bobRecent) != 0 {
-				t.Fatalf("recent files for another owner = %+v, want none", bobRecent)
-			}
+			assertPrivateFileListings(t, db, ownerID, folder, file)
 		})
+	}
+}
+
+// assertPrivateFileListings checks that file is in folder and that only its
+// owner sees it among recent files.
+func assertPrivateFileListings(t *testing.T, db *DB, ownerID int64, folder, file WorkspaceFile) {
+	t.Helper()
+	ctx := context.Background()
+	ancestors, err := db.WorkspaceFileAncestors(ctx, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ancestors) != 2 || ancestors[0].ID != folder.ID || ancestors[1].ID != file.ID {
+		t.Fatalf("ancestors = %+v, want folder then file", ancestors)
+	}
+	recent, err := db.ListRecentWorkspaceFiles(ctx, file.WorkspaceID, FileVisibilityPrivate, &ownerID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != 1 || recent[0].ID != file.ID {
+		t.Fatalf("recent private files = %+v, want only query.sql", recent)
+	}
+	bobID := testUsers["bob"].id
+	bobRecent, err := db.ListRecentWorkspaceFiles(ctx, file.WorkspaceID, FileVisibilityPrivate, &bobID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bobRecent) != 0 {
+		t.Fatalf("recent files for another owner = %+v, want none", bobRecent)
 	}
 }
 
@@ -135,39 +113,10 @@ func TestWorkspaceFileContentRetentionCandidates(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
-			org, err := db.InsertOrg(ctx, "retention-"+driver, "Retention")
-			if err != nil {
-				t.Fatal(err)
-			}
 			ownerID := testUsers["alice"].id
-			ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Workspace", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			file := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "query.sql",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &file); err != nil {
-				t.Fatal(err)
-			}
-			other := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "other.sql",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &other); err != nil {
-				t.Fatal(err)
-			}
+			ws := insertFileTestWorkspace(t, db, "retention-"+driver)
+			file := insertPrivateTestFile(t, db, ws.ID, ownerID, nil, FileObjectTypeFile, "query.sql")
+			other := insertPrivateTestFile(t, db, ws.ID, ownerID, nil, FileObjectTypeFile, "other.sql")
 
 			var versions []WorkspaceFileContent
 			for i := 1; i <= 5; i++ {
@@ -346,67 +295,15 @@ func TestListAllWorkspaceFiles(t *testing.T) {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
-			org, err := db.InsertOrg(ctx, "all-files-"+driver, "AllFiles")
-			if err != nil {
-				t.Fatal(err)
-			}
 			ownerID := testUsers["alice"].id
-			ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Workspace", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			ws := insertFileTestWorkspace(t, db, "all-files-"+driver)
 
-			folder := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFolder,
-				Name:           "reports",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &folder); err != nil {
-				t.Fatal(err)
-			}
-			nested := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				ParentID:       &folder.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "orders.sql",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &nested); err != nil {
-				t.Fatal(err)
-			}
-			root := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &ownerID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "customers.sql",
-				CreatedBy:      ownerID,
-				UpdatedBy:      ownerID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &root); err != nil {
-				t.Fatal(err)
-			}
+			folder := insertPrivateTestFile(t, db, ws.ID, ownerID, nil, FileObjectTypeFolder, "reports")
+			nested := insertPrivateTestFile(t, db, ws.ID, ownerID, &folder.ID, FileObjectTypeFile, "orders.sql")
+			root := insertPrivateTestFile(t, db, ws.ID, ownerID, nil, FileObjectTypeFile, "customers.sql")
 
 			bobID := testUsers["bob"].id
-			bobFile := WorkspaceFile{
-				WorkspaceID:    ws.ID,
-				Visibility:     FileVisibilityPrivate,
-				OwnerAccountID: &bobID,
-				ObjectType:     FileObjectTypeFile,
-				Name:           "bob-only.sql",
-				CreatedBy:      bobID,
-				UpdatedBy:      bobID,
-			}
-			if err := db.InsertWorkspaceFile(ctx, &bobFile); err != nil {
-				t.Fatal(err)
-			}
+			bobFile := insertPrivateTestFile(t, db, ws.ID, bobID, nil, FileObjectTypeFile, "bob-only.sql")
 
 			shared := WorkspaceFile{
 				WorkspaceID: ws.ID,
@@ -502,4 +399,36 @@ func TestListWorkspaceFileContents(t *testing.T) {
 			}
 		})
 	}
+}
+
+func insertFileTestWorkspace(t *testing.T, db *DB, orgSlug string) Workspace {
+	t.Helper()
+	ctx := context.Background()
+	org, err := db.InsertOrg(ctx, orgSlug, "Files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Workspace", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws
+}
+
+func insertPrivateTestFile(t *testing.T, db *DB, workspaceID, ownerID int64, parentID *int64, objectType, name string) WorkspaceFile {
+	t.Helper()
+	file := WorkspaceFile{
+		WorkspaceID:    workspaceID,
+		ParentID:       parentID,
+		Visibility:     FileVisibilityPrivate,
+		OwnerAccountID: &ownerID,
+		ObjectType:     objectType,
+		Name:           name,
+		CreatedBy:      ownerID,
+		UpdatedBy:      ownerID,
+	}
+	if err := db.InsertWorkspaceFile(context.Background(), &file); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }

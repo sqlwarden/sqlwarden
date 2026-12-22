@@ -70,22 +70,8 @@ func TestRelationLevelLoaders(t *testing.T) {
 	users := relationPath(db, "nav_rel", "table", "users")
 	orders := relationPath(db, "nav_rel", "table", "orders")
 	events := relationPath(db, "nav_rel", "table", "events")
-	both := []metadata.ScopePath{users, orders}
 
-	cols, err := ListColumns(ctx, d.db, both)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := findChild(t, cols[users], "id")
-	if id.Attributes["primary_key"] != true || id.Attributes["data_type"] != "integer" || id.Attributes["nullable"] != false {
-		t.Fatalf("users.id attributes = %v", id.Attributes)
-	}
-	if findChild(t, cols[orders], "user_id").Attributes["foreign_key"] != true {
-		t.Fatal("orders.user_id must be flagged foreign_key")
-	}
-	if got := childNames(cols[users]); got[0] != "column:id" || got[1] != "column:email" || got[2] != "column:age" {
-		t.Fatalf("columns must be in ordinal order: %v", got)
-	}
+	assertRelationColumns(t, d, users, orders)
 
 	cons := mustListing(t)(ListConstraints(ctx, d.db, []metadata.ScopePath{users}))
 	types := map[string]bool{}
@@ -142,6 +128,24 @@ func TestRelationLevelLoaders(t *testing.T) {
 	pols := mustListing(t)(ListPolicies(ctx, d.db, []metadata.ScopePath{users}))
 	if findChild(t, pols[users], "users_self").Attributes["command"] != "select" {
 		t.Fatalf("policies = %v", pols[users])
+	}
+}
+
+func assertRelationColumns(t *testing.T, d *Driver, users, orders metadata.ScopePath) {
+	t.Helper()
+	cols, err := ListColumns(context.Background(), d.db, []metadata.ScopePath{users, orders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := findChild(t, cols[users], "id")
+	if id.Attributes["primary_key"] != true || id.Attributes["data_type"] != "integer" || id.Attributes["nullable"] != false {
+		t.Fatalf("users.id attributes = %v", id.Attributes)
+	}
+	if findChild(t, cols[orders], "user_id").Attributes["foreign_key"] != true {
+		t.Fatal("orders.user_id must be flagged foreign_key")
+	}
+	if got := childNames(cols[users]); got[0] != "column:id" || got[1] != "column:email" || got[2] != "column:age" {
+		t.Fatalf("columns must be in ordinal order: %v", got)
 	}
 }
 

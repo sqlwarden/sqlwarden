@@ -66,19 +66,7 @@ func TestMigration46PostgresPreservesDataAndSeedsRevealPermission(t *testing.T) 
 		t.Fatal("allow_connection_secret_reveal must default false")
 	}
 
-	wantPermission := map[int64]bool{40: true, 41: true, 42: false, 43: false, 44: false}
-	for roleID, want := range wantPermission {
-		count, err := db.NewSelect().TableExpr("role_permissions").
-			Where("role_id = ?", roleID).
-			Where("permission = ?", "conn:reveal_secret").
-			Count(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := count == 1; got != want {
-			t.Fatalf("role %d reveal permission = %v, want %v", roleID, got, want)
-		}
-	}
+	assertMigration46RevealPermissions(t, db)
 
 	bindings, err := db.NewSelect().TableExpr("role_bindings").Count(ctx)
 	if err != nil {

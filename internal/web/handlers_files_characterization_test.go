@@ -71,59 +71,8 @@ func TestWorkspaceFileRoutesCharacterization(t *testing.T) {
 		t.Run(route.name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newFilesCharacterizationFixture(t)
-			fileID := fixture.privateFileID
-			if route.visibility == database.FileVisibilityShared {
-				fileID = fixture.sharedFileID
-			}
-			baseURL := filesCharacterizationBaseURL(fixture, route.visibility)
-			path := baseURL + route.suffix(fixture, fileID)
-			noWSStatus, noWSCode := http.StatusForbidden, apiErrorNotPermitted
-			if route.visibility == database.FileVisibilityPrivate && route.itemRoute {
-				noWSStatus, noWSCode = http.StatusNotFound, apiErrorNotFound
-			}
-			cases := []struct {
-				name       string
-				token      string
-				path       string
-				wantStatus int
-				wantCode   string
-			}{
-				{name: "unauthenticated", path: path, wantStatus: http.StatusUnauthorized, wantCode: apiErrorInvalidAuthenticationToken},
-				{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
-				{name: "org member without workspace access", token: fixture.memberToken, path: path, wantStatus: noWSStatus, wantCode: noWSCode},
-			}
-			if route.visibility == database.FileVisibilityShared {
-				cases = append(cases, struct {
-					name, token, path string
-					wantStatus        int
-					wantCode          string
-				}{name: "workspace member without file permission", token: fixture.workspaceMemberToken, path: path, wantStatus: route.wantMemberStatus, wantCode: route.wantMemberCode})
-			}
-			if route.itemRoute {
-				cases = append(cases,
-					struct {
-						name, token, path string
-						wantStatus        int
-						wantCode          string
-					}{name: "file from another workspace", token: fixture.ownerToken, path: baseURL + route.suffix(fixture, fixture.foreignPrivateID), wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
-				)
-				if route.visibility == database.FileVisibilityPrivate {
-					cases = append(cases,
-						struct {
-							name, token, path string
-							wantStatus        int
-							wantCode          string
-						}{name: "another member private file", token: fixture.workspaceMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
-					)
-				}
-			}
-			cases = append(cases, struct {
-				name, token, path string
-				wantStatus        int
-				wantCode          string
-			}{name: "allowed", token: fixture.ownerToken, path: path, wantStatus: route.wantAllowedStatus})
 
-			for _, tc := range cases {
+			for _, tc := range filesCharacterizationCases(fixture, route) {
 				t.Run(tc.name, func(t *testing.T) {
 					var req *http.Request
 					if route.contentRequest {
@@ -146,6 +95,45 @@ func TestWorkspaceFileRoutesCharacterization(t *testing.T) {
 			}
 		})
 	}
+}
+
+type filesCharacterizationCase struct {
+	name, token, path string
+	wantStatus        int
+	wantCode          string
+}
+
+func filesCharacterizationCases(fixture filesCharacterizationFixture, route filesCharacterizationRoute) []filesCharacterizationCase {
+	fileID := fixture.privateFileID
+	if route.visibility == database.FileVisibilityShared {
+		fileID = fixture.sharedFileID
+	}
+	baseURL := filesCharacterizationBaseURL(fixture, route.visibility)
+	path := baseURL + route.suffix(fixture, fileID)
+	noWSStatus, noWSCode := http.StatusForbidden, apiErrorNotPermitted
+	if route.visibility == database.FileVisibilityPrivate && route.itemRoute {
+		noWSStatus, noWSCode = http.StatusNotFound, apiErrorNotFound
+	}
+	cases := []filesCharacterizationCase{
+		{name: "unauthenticated", path: path, wantStatus: http.StatusUnauthorized, wantCode: apiErrorInvalidAuthenticationToken},
+		{name: "non-member", token: fixture.nonMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
+		{name: "org member without workspace access", token: fixture.memberToken, path: path, wantStatus: noWSStatus, wantCode: noWSCode},
+	}
+	if route.visibility == database.FileVisibilityShared {
+		cases = append(cases, filesCharacterizationCase{name: "workspace member without file permission", token: fixture.workspaceMemberToken, path: path, wantStatus: route.wantMemberStatus, wantCode: route.wantMemberCode})
+	}
+	if route.itemRoute {
+		cases = append(cases,
+			filesCharacterizationCase{name: "file from another workspace", token: fixture.ownerToken, path: baseURL + route.suffix(fixture, fixture.foreignPrivateID), wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
+		)
+		if route.visibility == database.FileVisibilityPrivate {
+			cases = append(cases,
+				filesCharacterizationCase{name: "another member private file", token: fixture.workspaceMemberToken, path: path, wantStatus: http.StatusNotFound, wantCode: apiErrorNotFound},
+			)
+		}
+	}
+	cases = append(cases, filesCharacterizationCase{name: "allowed", token: fixture.ownerToken, path: path, wantStatus: route.wantAllowedStatus})
+	return cases
 }
 
 func filesCollectionSuffix(filesCharacterizationFixture, int64) string { return "" }

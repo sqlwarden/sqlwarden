@@ -23,7 +23,7 @@ func withInstanceCases(extra ...accessCase) []accessCase {
 	return append(instanceRouteCases(), extra...)
 }
 
-func TestInstanceRoutesCharacterization(t *testing.T) {
+func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one declarative row per route
 	t.Parallel()
 	accountSessions := func(f *accessCharacterizationFixture) string {
 		return "/api/v1/instance/accounts/" + strconv.FormatInt(f.target.ID, 10) + "/sessions"

@@ -114,8 +114,40 @@ func inTree(pkg string, roots ...string) bool {
 // the closest imports it must allow. Every named package must exist, so moving
 // a package fails here instead of leaving a rule that matches nothing.
 func TestImportViolations(t *testing.T) {
-	type sample struct{ rel, imported, reason string }
-	samples := []sample{
+	root := repoRoot(t)
+	for _, tt := range importSamples() {
+		for _, pkg := range []string{path.Dir(tt.rel), tt.imported} {
+			if files, err := filepath.Glob(filepath.Join(root, pkg, "*.go")); err != nil || len(files) == 0 {
+				t.Errorf("sample package %s does not exist; update the rule and sample that name it (%v)", pkg, err)
+			}
+		}
+		got := importViolations(tt.rel, modulePrefix+tt.imported)
+		if tt.reason == "" {
+			if len(got) != 0 {
+				t.Errorf("importViolations(%q, %q) = %q, want none", tt.rel, tt.imported, got)
+			}
+			continue
+		}
+		if !slices.ContainsFunc(got, func(reason string) bool { return strings.Contains(reason, tt.reason) }) {
+			t.Errorf("importViolations(%q, %q) = %q, want a reason containing %q", tt.rel, tt.imported, got, tt.reason)
+		}
+	}
+
+	for _, rel := range []string{"cmd/sqlwarden/main.go", "internal/app/build.go", "internal/web/app.go"} {
+		for _, imported := range []string{"k8s.io/client-go/kubernetes", "sigs.k8s.io/controller-runtime"} {
+			if len(importViolations(rel, imported)) == 0 {
+				t.Errorf("importViolations(%q, %q) found nothing, want a rejected Kubernetes import", rel, imported)
+			}
+		}
+	}
+}
+
+// importSample is an import and part of the reason for its rejection. An empty
+// reason marks an allowed import.
+type importSample struct{ rel, imported, reason string }
+
+func importSamples() []importSample {
+	samples := []importSample{
 		{"internal/app/build.go", "ee", "enterprise implementation"},
 		{"internal/edition/community/community.go", "ee", "enterprise implementation"},
 		{"cmd/sqlwarden/main.go", "ee/assets", "enterprise implementation"},
@@ -166,49 +198,23 @@ func TestImportViolations(t *testing.T) {
 	}
 	for owner := range authzServicePackages {
 		for _, imported := range []string{"internal/web", "internal/web/response", "internal/app", "internal/profile", "internal/profile/server"} {
-			samples = append(samples, sample{"internal/" + owner + "/service.go", imported, "authorization services"})
+			samples = append(samples, importSample{"internal/" + owner + "/service.go", imported, "authorization services"})
 		}
 	}
 	for _, imported := range []string{"internal/web", "internal/web/response", "internal/app", "internal/profile"} {
-		samples = append(samples, sample{"internal/services/services.go", imported, "service graph"})
+		samples = append(samples, importSample{"internal/services/services.go", imported, "service graph"})
 	}
 	for _, imported := range append([]string{"internal/database/databasetest", "internal/engine/result", "internal/engine/engines/postgres"}, webForbiddenImports...) {
 		for _, rel := range []string{"internal/web/handlers.go", "internal/web/request/json.go"} {
-			samples = append(samples, sample{rel, imported, "only through services"})
+			samples = append(samples, importSample{rel, imported, "only through services"})
 		}
 	}
 	for owner := range sharedLeafPackages {
 		for _, imported := range []string{"internal/access", "internal/database", "internal/platform/observability"} {
-			samples = append(samples, sample{"internal/" + owner + "/shared.go", imported, "shared by several domains"})
+			samples = append(samples, importSample{"internal/" + owner + "/shared.go", imported, "shared by several domains"})
 		}
 	}
-
-	root := repoRoot(t)
-	for _, tt := range samples {
-		for _, pkg := range []string{path.Dir(tt.rel), tt.imported} {
-			if files, err := filepath.Glob(filepath.Join(root, pkg, "*.go")); err != nil || len(files) == 0 {
-				t.Errorf("sample package %s does not exist; update the rule and sample that name it (%v)", pkg, err)
-			}
-		}
-		got := importViolations(tt.rel, modulePrefix+tt.imported)
-		if tt.reason == "" {
-			if len(got) != 0 {
-				t.Errorf("importViolations(%q, %q) = %q, want none", tt.rel, tt.imported, got)
-			}
-			continue
-		}
-		if !slices.ContainsFunc(got, func(reason string) bool { return strings.Contains(reason, tt.reason) }) {
-			t.Errorf("importViolations(%q, %q) = %q, want a reason containing %q", tt.rel, tt.imported, got, tt.reason)
-		}
-	}
-
-	for _, rel := range []string{"cmd/sqlwarden/main.go", "internal/app/build.go", "internal/web/app.go"} {
-		for _, imported := range []string{"k8s.io/client-go/kubernetes", "sigs.k8s.io/controller-runtime"} {
-			if len(importViolations(rel, imported)) == 0 {
-				t.Errorf("importViolations(%q, %q) found nothing, want a rejected Kubernetes import", rel, imported)
-			}
-		}
-	}
+	return samples
 }
 
 func TestImportsWebFromOutside(t *testing.T) {

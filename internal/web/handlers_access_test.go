@@ -669,36 +669,16 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossMultipleBranches(t *testing.T) {
 	_ = createWorkspaceConnection(t, app, ownerTok, orgSlug, ws2ID, "conn-b1", &envB1ID)
 	_ = createWorkspaceConnection(t, app, ownerTok, orgSlug, ws2ID, "conn-b2", nil)
 
-	rolesRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/roles", nil, ownerTok), app.routes())
-	assert.Equal(t, rolesRes.StatusCode, http.StatusOK)
-
-	var rolePayload struct {
-		Items []map[string]any `json:"items"`
-	}
-	if err := json.Unmarshal(rolesRes.BodyBytes, &rolePayload); err != nil {
-		t.Fatal(err)
-	}
-
-	var roleID int64
-	for _, role := range rolePayload.Items {
-		if role["name"] == "org-conn-reader" {
-			roleID = int64(role["id"].(float64))
-			break
-		}
-	}
-	if roleID == 0 {
-		createRoleRes := send(t, newAuthRequest(t, http.MethodPost,
-			"/api/v1/orgs/"+orgSlug+"/roles",
-			map[string]any{
-				"name":        "org-conn-reader",
-				"description": "Org-scoped connection reader",
-				"scope_type":  "org",
-				"permissions": []string{"conn:read"},
-			}, ownerTok), app.routes())
-		assert.Equal(t, createRoleRes.StatusCode, http.StatusCreated)
-		roleID = int64(createRoleRes.BodyFields["id"].(float64))
-	}
+	createRoleRes := send(t, newAuthRequest(t, http.MethodPost,
+		"/api/v1/orgs/"+orgSlug+"/roles",
+		map[string]any{
+			"name":        "org-conn-reader",
+			"description": "Org-scoped connection reader",
+			"scope_type":  "org",
+			"permissions": []string{"conn:read"},
+		}, ownerTok), app.routes())
+	assert.Equal(t, createRoleRes.StatusCode, http.StatusCreated)
+	roleID := createRoleRes.BodyFields["id"]
 
 	grantRes := send(t, newAuthRequest(t, http.MethodPost,
 		"/api/v1/orgs/"+orgSlug+"/policies",
@@ -709,74 +689,29 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossMultipleBranches(t *testing.T) {
 		}, ownerTok), app.routes())
 	assert.Equal(t, grantRes.StatusCode, http.StatusNoContent)
 
-	workspacesRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces", nil, memberTok), app.routes())
-	assert.Equal(t, workspacesRes.StatusCode, http.StatusOK)
-	var workspacesPayload struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(workspacesRes.BodyBytes, &workspacesPayload); err != nil {
-		t.Fatal(err)
-	}
-	if workspacesPayload.Total != 2 {
-		t.Fatalf("expected both workspaces visible via org conn role, got %+v", workspacesPayload.Items)
+	workspaces := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces", memberTok)
+	if workspaces.Total != 2 {
+		t.Fatalf("expected both workspaces visible via org conn role, got %+v", workspaces.Items)
 	}
 
-	envsWs1Res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces/"+ws1ID+"/environments", nil, memberTok), app.routes())
-	assert.Equal(t, envsWs1Res.StatusCode, http.StatusOK)
-	var envsWs1Payload struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(envsWs1Res.BodyBytes, &envsWs1Payload); err != nil {
-		t.Fatal(err)
-	}
-	if envsWs1Payload.Total != 3 {
-		t.Fatalf("expected ws1 environments including Default visible via org conn role, got %+v", envsWs1Payload.Items)
+	envsWs1 := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces/"+ws1ID+"/environments", memberTok)
+	if envsWs1.Total != 3 {
+		t.Fatalf("expected ws1 environments including Default visible via org conn role, got %+v", envsWs1.Items)
 	}
 
-	envsWs2Res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces/"+ws2ID+"/environments", nil, memberTok), app.routes())
-	assert.Equal(t, envsWs2Res.StatusCode, http.StatusOK)
-	var envsWs2Payload struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(envsWs2Res.BodyBytes, &envsWs2Payload); err != nil {
-		t.Fatal(err)
-	}
-	if envsWs2Payload.Total != 2 {
-		t.Fatalf("expected ws2 environments including Default visible, got %+v", envsWs2Payload.Items)
+	envsWs2 := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces/"+ws2ID+"/environments", memberTok)
+	if envsWs2.Total != 2 {
+		t.Fatalf("expected ws2 environments including Default visible, got %+v", envsWs2.Items)
 	}
 
-	connsWs1Res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces/"+ws1ID+"/connections", nil, memberTok), app.routes())
-	assert.Equal(t, connsWs1Res.StatusCode, http.StatusOK)
-	var connsWs1Payload struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(connsWs1Res.BodyBytes, &connsWs1Payload); err != nil {
-		t.Fatal(err)
-	}
-	if connsWs1Payload.Total != 2 {
-		t.Fatalf("expected both ws1 connections visible via org conn role, got %+v", connsWs1Payload.Items)
+	connsWs1 := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces/"+ws1ID+"/connections", memberTok)
+	if connsWs1.Total != 2 {
+		t.Fatalf("expected both ws1 connections visible via org conn role, got %+v", connsWs1.Items)
 	}
 
-	connsWs2Res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+orgSlug+"/workspaces/"+ws2ID+"/connections", nil, memberTok), app.routes())
-	assert.Equal(t, connsWs2Res.StatusCode, http.StatusOK)
-	var connsWs2Payload struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(connsWs2Res.BodyBytes, &connsWs2Payload); err != nil {
-		t.Fatal(err)
-	}
-	if connsWs2Payload.Total != 2 {
-		t.Fatalf("expected both ws2 connections visible via org conn role, got %+v", connsWs2Payload.Items)
+	connsWs2 := listItems(t, app, "/api/v1/orgs/"+orgSlug+"/workspaces/"+ws2ID+"/connections", memberTok)
+	if connsWs2.Total != 2 {
+		t.Fatalf("expected both ws2 connections visible via org conn role, got %+v", connsWs2.Items)
 	}
 
 	wsPatchRes := send(t, newAuthRequest(t, http.MethodPatch,
@@ -788,6 +723,22 @@ func TestOrgConnectionRoleGrantsDiscoveryAcrossMultipleBranches(t *testing.T) {
 		"/api/v1/orgs/"+orgSlug+"/workspaces/"+ws1ID+"/environments/"+strconv.FormatInt(envA1ID, 10),
 		map[string]any{"name": "Nope"}, memberTok), app.routes())
 	assert.Equal(t, envPatchRes.StatusCode, http.StatusForbidden)
+}
+
+type listedItems struct {
+	Items []map[string]any `json:"items"`
+	Total int              `json:"total"`
+}
+
+func listItems(t *testing.T, app *application, path, token string) listedItems {
+	t.Helper()
+	res := send(t, newAuthRequest(t, http.MethodGet, path, nil, token), app.routes())
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	var listed listedItems
+	if err := json.Unmarshal(res.BodyBytes, &listed); err != nil {
+		t.Fatal(err)
+	}
+	return listed
 }
 
 func TestGrantEnvironmentPolicyBinding(t *testing.T) {
