@@ -3,6 +3,7 @@ package execution_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -110,6 +111,8 @@ func TestLocalRuntimeContractPostgres(t *testing.T) {
 		SlowQuery:  "SELECT pg_sleep(600)",
 		// The server sends rows in 8 kB blocks, so each row fills more than one.
 		SlowPages:         "SELECT i, repeat('x', 10000) AS pad, CASE WHEN i > 3 THEN pg_sleep(600) END AS slept FROM generate_series(1, 5) AS i",
+		ManyRows:          "SELECT generate_series(1, 2000000000) AS i",
+		ReturningInsert:   "INSERT INTO widgets(name) SELECT repeat('x', 5000) FROM generate_series(1, 5000) RETURNING id, name",
 		RunningStatements: provider.runningStatements,
 	})
 }
@@ -151,4 +154,108 @@ func TestCancelledExplainKeepsPostgresTransaction(t *testing.T) {
 	if status, err := rt.Commit(ctx, scope, id); err != nil || status.Open {
 		t.Fatalf("Commit after cancelled EXPLAIN = %+v, %v", status, err)
 	}
+}
+
+// A SELECT can change data through a function. Closing its result early undoes
+// that; nothing else that ends the cursor may.
+func TestClosedCursorAndDataChangingFunction(t *testing.T) {
+	factory, _ := newPostgresRuntimeFactory(t)
+	rt := factory(t)
+
+	type finish func(s archiveSession, cursorID execution.CursorID) error
+	closeCursor := func(s archiveSession, cursorID execution.CursorID) error {
+		return rt.CloseCursor(context.Background(), s.scope, s.id, cursorID)
+	}
+	closeLater := func(s archiveSession, cursorID execution.CursorID) error {
+		time.Sleep(200 * time.Millisecond) // the server finishes two rows by then
+		return closeCursor(s, cursorID)
+	}
+	commitOnly := func(archiveSession, execution.CursorID) error { return nil }
+	nextStatement := func(s archiveSession, _ execution.CursorID) error {
+		_, err := rt.Query(context.Background(), s.scope, execution.QueryRequest{SessionID: s.id, SQL: "SELECT 1"})
+		return err
+	}
+	tests := []struct {
+		name   string
+		mode   execution.TxMode
+		orders int
+		finish finish
+		kept   bool
+	}{
+		{"close", execution.TxModeAuto, 5000, closeCursor, false},
+		{"close", execution.TxModeManual, 5000, closeCursor, false},
+		{"close after the statement ended", execution.TxModeAuto, 2, closeLater, true},
+		{"close after the statement ended", execution.TxModeManual, 2, closeLater, true},
+		{"commit", execution.TxModeManual, 5000, commitOnly, true},
+		{"next statement", execution.TxModeManual, 5000, nextStatement, true},
+	}
+	for i, tt := range tests {
+		t.Run(string(tt.mode)+"/"+tt.name, func(t *testing.T) {
+			s := newArchiveSession(t, rt, fmt.Sprintf("archive-%d", i), tt.mode)
+			if err := tt.finish(s, s.openArchiveCursor(t, tt.orders)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.mode == execution.TxModeManual {
+				if status, err := rt.Commit(context.Background(), s.scope, s.id); err != nil || status.Open {
+					t.Fatalf("Commit() = %+v, %v", status, err)
+				}
+			}
+			want := int64(1)
+			if tt.kept {
+				want += int64(tt.orders)
+			}
+			res, err := rt.Query(context.Background(), s.scope, execution.QueryRequest{SessionID: s.id, SQL: "SELECT count(*) FROM archived"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.Result.Rows[0][0].Integer; got != want {
+				t.Fatalf("archived orders = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// archiveSession is a session on a database with a function that archives an
+// order. One order is archived before the test opens a cursor.
+type archiveSession struct {
+	rt    execution.Runtime
+	scope execution.Scope
+	id    execution.SessionID
+}
+
+func newArchiveSession(t *testing.T, rt execution.Runtime, connectionID string, mode execution.TxMode) archiveSession {
+	t.Helper()
+	ctx := context.Background()
+	scope := execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: connectionID}
+	info, err := rt.Open(ctx, execution.OpenRequest{Scope: scope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(sql string) {
+		t.Helper()
+		if _, err := rt.Execute(ctx, scope, execution.ExecuteRequest{SessionID: info.ID, SQL: sql}); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	run("CREATE TABLE archived (id int)")
+	// The server sends rows in 8 kB blocks, so each row fills more than one.
+	run(`CREATE FUNCTION archive_order(id int) RETURNS text LANGUAGE plpgsql AS
+		$$ BEGIN INSERT INTO archived VALUES (id); RETURN repeat('x', 10000); END $$`)
+	if _, err := rt.SetMode(ctx, scope, info.ID, mode); err != nil {
+		t.Fatal(err)
+	}
+	run("INSERT INTO archived VALUES (0)")
+	return archiveSession{rt: rt, scope: scope, id: info.ID}
+}
+
+func (s archiveSession) openArchiveCursor(t *testing.T, orders int) execution.CursorID {
+	t.Helper()
+	query, err := s.rt.Query(context.Background(), s.scope, execution.QueryRequest{
+		SessionID: s.id, UseCursor: true, PageSize: 1,
+		SQL: fmt.Sprintf("SELECT archive_order(i) FROM generate_series(1, %d) AS i", orders),
+	})
+	if err != nil || query.CursorID == "" {
+		t.Fatalf("Query() = %+v, %v, want an open cursor", query, err)
+	}
+	return query.CursorID
 }

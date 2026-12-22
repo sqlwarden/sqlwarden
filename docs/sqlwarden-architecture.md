@@ -884,7 +884,19 @@ manual transaction survive it.
 - An explain run inside a user's open transaction is wrapped in a savepoint and rolled back to it on failure or cancel, so an interrupted EXPLAIN does not abort the transaction.
 - `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
 - A cursor's statement lives until the cursor is closed and is detached from the request that opened it, so a request that simply ends does not affect later pages. While a page is read, including the first, the cursor is tied to that request and registered with the session, so an aborted request or `CancelStatement` interrupts it. An interrupted or failed read ends the cursor, and later fetches report `cursor_lost`. In manual mode its savepoint is rolled back. A cancel leaves a cursor that is not being read alone. Closing or revoking a session interrupts its idle cursors too.
-- Closing one cursor (its route, the idle reaper, or the next statement in manual mode) does not interrupt its statement: the driver reads the rest of the result first. The time this takes depends on the query.
+- Closing a cursor before its result was read to the end either interrupts its statement or reads the remaining rows first, which can take as long as the query itself. An interrupt undoes what a `SELECT` changed through a function, so only these paths use it:
+
+  | What closes the cursor | Auto-commit mode | Open manual transaction |
+  | --- | --- | --- |
+  | The close route (a result removed in the editor) | Interrupts, also during a fetch | Interrupts, also during a fetch |
+  | The idle reaper (30 minutes) | Interrupts | Reads the rest |
+  | Another statement, an explain, or a commit | Does not apply | Reads the rest |
+  | Rollback | Reads the rest | Interrupts, because the rollback undoes the statement anyway |
+  | Closing or revoking the session | Interrupts | Interrupts, and the transaction is rolled back |
+
+  A commit therefore never loses changes to an interrupt, and no part of a transaction that the user can still commit is undone unless the user closed that result. The first close decides: a later close does not cut off a commit that is reading the rest.
+- Except when the session closes, an interrupt on close needs the engine's `cancel.StatementCanceler`, a statement that the engine's own classifier reports as `dql`, and, inside a transaction, savepoints. An `INSERT`, `UPDATE`, or `DELETE` that returns rows is thus never undone by closing its result, and on SQLite, where interrupting a write rolls back the whole transaction, such a write is never interrupted. An engine without the capability (SQL Server, Oracle) reads the rest of the result and keeps its session and transaction.
+- `Session.CloseCursor` interrupts without waiting for the session lock and returns after the target stopped the statement or the driver gave up, so the interrupt cannot hit a later statement on the same connection. In manual mode it then sets a savepoint. If the transaction refuses that because the interrupt aborted it, the transaction returns to the cursor's savepoint, which keeps the earlier changes. If the statement had already finished, its changes stay. If the target does not confirm the stop, the server logs a warning; on PostgreSQL the connection, and an open transaction with it, is lost after 5 seconds, as for a cancel.
 - An interrupted statement that the target is not known to have stopped carries `ErrStopUnconfirmed`. The web layer answers 499 in both cases, with the code `query_cancelled` when the stop is confirmed and `query_cancel_unconfirmed` when the statement may still be running.
 - The editor sends the cancel route and keeps the statement's own request open to learn the outcome. It repeats the cancel every second, because a cancel that arrives before the statement starts has no effect, and aborts the request after 8 seconds. It says "Query cancelled" only for a confirmed stop or a statement that was never sent.
 - An interrupted write maps to `execution_outcome_unknown`, which the web layer reports as HTTP 499. An interrupted read passes the context error through.
@@ -895,7 +907,8 @@ checks that a cancel, through the request context or through `Runtime.Cancel`,
 stops buffered queries, cursor opens, first pages, and fetches in both
 transaction modes. It asks PostgreSQL and MySQL themselves whether the statement
 still runs, and it checks that the session, an open transaction, and a commit
-afterwards still work. Driver-level tests cancel a cursor on MariaDB, TiDB, and
+afterwards still work. It makes the same checks for closing a half-read cursor,
+and checks that a write that returns rows is kept. Driver-level tests cancel a cursor on MariaDB, TiDB, and
 YugabyteDB. The suite also covers the `Revoker`, `Stream`, and
 `limit_exceeded` behavior.
 

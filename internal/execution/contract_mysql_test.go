@@ -116,7 +116,10 @@ func TestLocalRuntimeContractMySQL(t *testing.T) {
 		WidgetsDDL: "CREATE TABLE widgets (id INT AUTO_INCREMENT PRIMARY KEY, name TEXT)",
 		SlowQuery:  "SELECT SLEEP(600) FROM (SELECT 1 UNION ALL SELECT 2) AS two",
 		// The server sends rows in 16 kB blocks, so each row fills more than one.
-		SlowPages:         "SELECT i, REPEAT('x', 20000) AS pad, IF(i > 3, SLEEP(600), 0) AS slept FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS numbers",
+		SlowPages: "SELECT i, REPEAT('x', 20000) AS pad, IF(i > 3, SLEEP(600), 0) AS slept FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS numbers",
+		// Without the hint the join builds hash tables on disk before its first row.
+		ManyRows: "WITH d AS (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) " +
+			"SELECT /*+ NO_BNL() */ a.n FROM d a, d b, d c, d e, d f, d g, d h, d i, d j, d k",
 		RunningStatements: provider.runningStatements,
 	})
 }

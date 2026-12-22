@@ -2,8 +2,13 @@ package connection
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
+	"sync/atomic"
 
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
@@ -18,6 +23,7 @@ import (
 // each read ties it to the reading request only while it runs.
 //
 // Lock order: Session.mu may be held while waiting for mu, never the reverse.
+// Session.cursorsMu is taken last and never held while waiting for another.
 type QueryCursorHandle struct {
 	ID     string
 	Cursor cursor.QueryCursor
@@ -25,13 +31,22 @@ type QueryCursorHandle struct {
 	// session and statement are nil for a handle around a bare cursor.
 	session   *Session
 	statement *statement
+	sql       string
+	// inTransaction reports whether the statement runs in a manual transaction.
+	inTransaction bool
 	// savepoint is the savepoint the statement was opened under in manual
 	// mode, or empty.
 	savepoint string
 
-	mu     sync.Mutex
-	ended  bool // the statement has been released
-	failed bool // a read failed, which can leave the transaction aborted
+	// closing lets the first close decide whether the statement is interrupted.
+	// A commit that reads the rows to the end must not have them cut off by a
+	// later close.
+	closing sync.Once
+
+	mu          sync.Mutex
+	ended       atomic.Bool // the statement has been released; written under mu
+	failed      bool        // a read failed, which can leave the transaction aborted
+	interrupted bool        // the statement was interrupted while it was closed
 }
 
 // CursorPage is one page read from a cursor.
@@ -57,7 +72,7 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 	var handle *QueryCursorHandle
 	var page CursorPage
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
-		handle = &QueryCursorHandle{ID: newULID(), session: s, statement: s.newStatement(context.WithoutCancel(ctx))}
+		handle = &QueryCursorHandle{ID: newULID(), session: s, statement: s.newStatement(context.WithoutCancel(ctx)), sql: sql}
 		var err error
 		page, err = handle.read(ctx, func(stmtCtx context.Context) (CursorPage, error) {
 			opened, err := cursorDriver.StartQuery(stmtCtx, cursor.QueryRequest{SQL: sql, Args: args})
@@ -74,9 +89,14 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 		return nil, page, err
 	}
 
-	if savepoints, ok := s.Conn.(transaction.SavepointController); ok && s.txMode == TxModeManual && savepoints.InTransaction() {
-		handle.savepoint = transaction.NewSavepointName(s.savepointSeq)
+	if controller, ok := s.Conn.(transaction.Controller); ok && s.txMode == TxModeManual && controller.InTransaction() {
+		handle.inTransaction = true
+		if _, ok := s.Conn.(transaction.SavepointController); ok {
+			handle.savepoint = transaction.NewSavepointName(s.savepointSeq)
+		}
 	}
+	s.cursorsMu.Lock()
+	defer s.cursorsMu.Unlock()
 	if s.cursors == nil {
 		s.cursors = make(map[string]*QueryCursorHandle)
 	}
@@ -84,47 +104,113 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 	return handle, page, nil
 }
 
-// CloseCursor closes a cursor and releases it from the session. An unknown or
-// already closed id is not an error.
+// CloseCursor closes a cursor whose result is no longer wanted and releases it
+// from the session. A read statement that has not finished is stopped on the
+// target, also during a fetch, instead of reading the rest of its result; see
+// interruptible for the exceptions. In manual mode the transaction then returns
+// to the cursor's savepoint if the interrupt aborted it.
+//
+// An unknown or already closed id is not an error. ErrStopUnconfirmed is
+// returned when the target did not confirm that it stopped the statement.
 func (s *Session) CloseCursor(cursorID string) error {
-	s.mu.Lock()
-	handle, ok := s.cursors[cursorID]
+	return s.closeCursor(cursorID, func(*QueryCursorHandle) bool { return true })
+}
+
+// CloseIdleCursor closes a cursor that has not been read for a long time. It is
+// CloseCursor, except that nobody asked for it: a cursor in an open transaction
+// is read to the end, so that the user cannot commit a transaction from which a
+// statement was silently undone.
+func (s *Session) CloseIdleCursor(cursorID string) error {
+	return s.closeCursor(cursorID, func(h *QueryCursorHandle) bool { return !h.inTransaction })
+}
+
+// closeCursor stops the statement without the session lock, which another
+// statement can hold for as long as it runs.
+func (s *Session) closeCursor(cursorID string, interrupt func(*QueryCursorHandle) bool) error {
 	s.touch()
-	s.mu.Unlock()
+	s.cursorsMu.Lock()
+	handle, ok := s.cursors[cursorID]
+	s.cursorsMu.Unlock()
 	if !ok {
 		return nil
 	}
-
-	// Close waits for a running fetch, so do not hold the session lock yet.
-	err := handle.Close()
+	err := handle.close(interrupt(handle))
+	if !handle.needsRecovery() {
+		s.forgetCursor(handle)
+		return err
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cursors[cursorID] == handle {
-		s.dropCursorLocked(handle)
-	}
+	s.dropCursorLocked(handle)
 	return err
 }
 
 // closeCursorsLocked closes every tracked cursor while s.mu is held, used by
 // paths that must not release the session lock between resolving the
-// transaction and invalidating the cursors pinned to it.
+// transaction and invalidating the cursors pinned to it. The statements are not
+// interrupted: a statement that changed data through a function would be undone
+// without the user having given up its result, and a commit would lose it.
 func (s *Session) closeCursorsLocked() {
-	for _, handle := range s.cursors {
+	for _, handle := range s.trackedCursors() {
 		_ = handle.Close()
 		s.dropCursorLocked(handle)
 	}
 }
 
-// dropCursorLocked releases a closed cursor from the session. In manual mode
-// every other statement closes the open cursors first, so when a read of the
-// cursor failed, its savepoint is still the latest and the transaction can
-// return to it. Must be called with s.mu held.
-func (s *Session) dropCursorLocked(handle *QueryCursorHandle) {
-	delete(s.cursors, handle.ID)
-	if handle.savepoint != "" && handle.failed {
-		s.recoverToSavepoint(context.Background(), handle.savepoint)
+// discardCursorsLocked closes every tracked cursor when the open transaction is
+// about to be rolled back, which undoes the statements of its cursors anyway.
+// Must be called with s.mu held.
+func (s *Session) discardCursorsLocked() {
+	for _, handle := range s.trackedCursors() {
+		_ = handle.close(handle.inTransaction)
+		s.forgetCursor(handle)
 	}
+}
+
+func (s *Session) trackedCursors() []*QueryCursorHandle {
+	s.cursorsMu.Lock()
+	defer s.cursorsMu.Unlock()
+	return slices.Collect(maps.Values(s.cursors))
+}
+
+// forgetCursor stops tracking handle and reports whether it was tracked.
+func (s *Session) forgetCursor(handle *QueryCursorHandle) bool {
+	s.cursorsMu.Lock()
+	defer s.cursorsMu.Unlock()
+	if s.cursors[handle.ID] != handle {
+		return false
+	}
+	delete(s.cursors, handle.ID)
+	return true
+}
+
+// dropCursorLocked releases a closed cursor from the session. In manual mode
+// every other statement closes the open cursors first, so the cursor's
+// savepoint is still the latest and the transaction can return to it. Must be
+// called with s.mu held.
+func (s *Session) dropCursorLocked(handle *QueryCursorHandle) {
+	if !s.forgetCursor(handle) || !handle.needsRecovery() {
+		return
+	}
+	// An interrupt can arrive after the target finished the statement, whose
+	// changes then belong to the transaction. An aborted transaction refuses a
+	// new savepoint.
+	if !handle.failed && s.acceptsSavepoint() {
+		return
+	}
+	s.recoverToSavepoint(context.Background(), handle.savepoint)
+}
+
+func (s *Session) acceptsSavepoint() bool {
+	savepoints, ok := s.Conn.(transaction.SavepointController)
+	if !ok || !savepoints.InTransaction() {
+		return false
+	}
+	ctx, cancelSavepoint := recoveryContext(context.Background())
+	defer cancelSavepoint()
+	s.savepointSeq++
+	return savepoints.Savepoint(ctx, transaction.NewSavepointName(s.savepointSeq)) == nil
 }
 
 // Columns returns the columns of the cursor's result.
@@ -142,7 +228,7 @@ func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) 
 	if h.statement == nil {
 		return h.Cursor.Fetch(ctx, opts)
 	}
-	if h.ended {
+	if h.ended.Load() {
 		return nil, cursor.QueryCursorState{Exhausted: true}, cursor.ErrCursorClosed
 	}
 	if err := ctx.Err(); err != nil {
@@ -157,18 +243,50 @@ func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) 
 
 // Ended reports whether the cursor can return no more rows, because its result
 // is exhausted, a read failed or was interrupted, or it was closed.
-func (h *QueryCursorHandle) Ended() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.ended
-}
+func (h *QueryCursorHandle) Ended() bool { return h.ended.Load() }
 
-// Close closes the cursor after any running Fetch. Use Session.CloseCursor to
-// also release it from its session.
-func (h *QueryCursorHandle) Close() error {
+// Close closes the cursor after any running Fetch and reads the rest of its
+// result, so that the statement completes on the target. Use Session.CloseCursor
+// to stop the statement and to release the cursor from its session.
+func (h *QueryCursorHandle) Close() error { return h.close(false) }
+
+// close closes the cursor. With interrupt set, and unless another close came
+// first, it interrupts the statement if it is interruptible, and returns after
+// the target has stopped it or the driver has given up, so that the interrupt
+// cannot hit a later statement.
+func (h *QueryCursorHandle) close(interrupt bool) error {
+	h.closing.Do(func() {
+		if interrupt && !h.ended.Load() && h.interruptible() {
+			h.statement.cancel(ErrStatementCanceled)
+		}
+	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.closeLocked()
+}
+
+// interruptible reports whether closing the cursor early may stop its
+// statement. An interrupt undoes what the statement did, so only a statement
+// that the engine itself classifies as a read qualifies; an INSERT, UPDATE or
+// DELETE that returns rows does not. Without cancel.StatementCanceler an
+// interrupt can cost the connection, and in a transaction without savepoints it
+// can cost the transaction.
+func (h *QueryCursorHandle) interruptible() bool {
+	if h.statement == nil || !h.session.CancelsStatements() || (h.inTransaction && h.savepoint == "") {
+		return false
+	}
+	c, ok := h.session.Conn.(classifier.Classifier)
+	if !ok {
+		return false
+	}
+	classified, err := c.Classify(context.Background(), classifier.Request{SQL: h.sql})
+	return err == nil && classified.Kind == classifier.KindDQL
+}
+
+// needsRecovery reports whether the cursor can have aborted the transaction it
+// ran in. The cursor must be closed.
+func (h *QueryCursorHandle) needsRecovery() bool {
+	return h.savepoint != "" && (h.failed || h.interrupted)
 }
 
 // read runs fn while the cursor's statement can be interrupted by ctx and by
@@ -205,14 +323,21 @@ func (h *QueryCursorHandle) read(ctx context.Context, fn func(stmtCtx context.Co
 }
 
 func (h *QueryCursorHandle) closeLocked() error {
-	if h.ended {
+	if h.ended.Load() {
 		return nil
 	}
 	if h.statement == nil {
 		return h.Cursor.Close()
 	}
-	h.ended = true
+	h.ended.Store(true)
 	err := h.Cursor.Close()
+	if cause := context.Cause(h.statement.ctx); cause != nil {
+		h.interrupted = true
+		if err := h.statement.end(cause); errors.Is(err, ErrStopUnconfirmed) {
+			return err
+		}
+		return nil
+	}
 	_ = h.statement.end(nil)
 	return err
 }
@@ -220,7 +345,7 @@ func (h *QueryCursorHandle) closeLocked() error {
 // endLocked closes the rows, releases the statement, and maps err like
 // statement.end.
 func (h *QueryCursorHandle) endLocked(err error) error {
-	h.ended = true
+	h.ended.Store(true)
 	if h.Cursor != nil {
 		_ = h.Cursor.Close()
 	}

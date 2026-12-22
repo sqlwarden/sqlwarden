@@ -49,8 +49,10 @@ type Queries interface {
 	// Fetch returns the next page of a cursor. The cursor closes itself when it
 	// is exhausted.
 	Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error)
-	// CloseCursor releases a cursor early. Closing an unknown cursor is not an
-	// error.
+	// CloseCursor releases a cursor early and stops its statement on the target
+	// when the engine can do that without losing data or the session. What a
+	// stopped read changed through a function is undone. Closing an unknown
+	// cursor is not an error.
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
 	// Execute runs a statement that may change data. When ctx ends before the
 	// statement does, the error matches ErrOutcomeUnknown because the target may

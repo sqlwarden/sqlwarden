@@ -83,8 +83,8 @@ func (r *LocalRuntime) OnConnectionEmpty(hook func(connectionID string)) {
 // Shutdown closes every session and stops background reaping. It is named
 // Shutdown because Sessions.Close already takes a session.
 func (r *LocalRuntime) Shutdown() {
-	// Closing a session interrupts its cursors; closing a cursor on its own
-	// reads the rest of its result first.
+	// Closing a session interrupts all of its cursors; closing a cursor on its
+	// own can have to read the rest of its result first.
 	r.manager.Close()
 	r.cursors.Close()
 }

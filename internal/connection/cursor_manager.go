@@ -87,13 +87,14 @@ func (m *QueryCursorManager) Get(id string) (*QueryCursorRecord, bool) {
 	return qc, ok
 }
 
-// Remove unregisters and closes a cursor record.
-func (m *QueryCursorManager) Remove(id string) bool {
+// Remove unregisters a cursor record and closes its cursor like
+// Session.CloseCursor. It reports whether there was an open record.
+func (m *QueryCursorManager) Remove(id string) (bool, error) {
 	qc, ok := m.take(id)
 	if !ok {
-		return false
+		return false, nil
 	}
-	return qc.close()
+	return qc.close((*Session).CloseCursor)
 }
 
 // Close stops the idle reaper and closes all remaining cursor records.
@@ -112,7 +113,7 @@ func (m *QueryCursorManager) Close() {
 	m.mu.Unlock()
 
 	for _, qc := range cursors {
-		qc.close()
+		_, _ = qc.close((*Session).CloseCursor)
 	}
 }
 
@@ -140,7 +141,8 @@ func (m *QueryCursorManager) reap() {
 	}
 }
 
-// ReapIdle closes and removes cursors whose idle timeout has elapsed.
+// ReapIdle removes cursors whose idle timeout has elapsed and closes them like
+// Session.CloseIdleCursor.
 func (m *QueryCursorManager) ReapIdle(now time.Time) int {
 	m.mu.Lock()
 	expired := make([]*QueryCursorRecord, 0)
@@ -156,7 +158,7 @@ func (m *QueryCursorManager) ReapIdle(now time.Time) int {
 	m.mu.Unlock()
 
 	for _, qc := range expired {
-		qc.close()
+		_, _ = qc.close((*Session).CloseIdleCursor)
 	}
 	return len(expired)
 }
@@ -187,19 +189,21 @@ func (qc *QueryCursorRecord) State() (closed bool, exhausted bool) {
 	return qc.Closed, qc.Exhausted
 }
 
-func (qc *QueryCursorRecord) close() bool {
+func (qc *QueryCursorRecord) close(closeCursor func(s *Session, cursorID string) error) (bool, error) {
 	qc.mu.Lock()
 	if qc.Closed {
 		qc.mu.Unlock()
-		return false
+		return false, nil
 	}
 	qc.Closed = true
 	qc.mu.Unlock()
 
-	if qc.ParentSession != nil {
-		_ = qc.ParentSession.CloseCursor(qc.CursorID)
-	} else if qc.Cursor != nil {
-		_ = qc.Cursor.Close()
+	switch {
+	case qc.ParentSession != nil:
+		return true, closeCursor(qc.ParentSession, qc.CursorID)
+	case qc.Cursor != nil:
+		return true, qc.Cursor.Close()
+	default:
+		return true, nil
 	}
-	return true
 }

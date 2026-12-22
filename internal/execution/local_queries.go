@@ -181,7 +181,7 @@ func (r *LocalRuntime) cursorFor(scope Scope, id SessionID, cursorID CursorID) (
 		return nil, &Failure{Code: FailureCursorLost, Err: ErrCursorLost}
 	}
 	if live, ok := r.manager.Get(record.ParentSession.ID); !ok || live != record.ParentSession || !record.Touch() {
-		r.cursors.Remove(record.ID)
+		_, _ = r.cursors.Remove(record.ID)
 		return nil, &Failure{Code: FailureCursorLost, Err: ErrCursorLost}
 	}
 	return record, nil
@@ -202,7 +202,7 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 		if !record.Cursor.Ended() && (isContextError(err) || ctx.Err() != nil) {
 			return QueryResult{}, mapError(err, opFetch)
 		}
-		r.cursors.Remove(record.ID)
+		_, _ = r.cursors.Remove(record.ID)
 		return QueryResult{}, r.failed(ctx, record.ParentSession, opFetch, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
@@ -213,7 +213,7 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 	out := QueryResult{Result: rs, Exhausted: exhausted}
 	if exhausted {
 		record.MarkExhausted()
-		r.cursors.Remove(record.ID)
+		_, _ = r.cursors.Remove(record.ID)
 	} else {
 		out.CursorID = req.CursorID
 		rs.QueryCursorID = record.ID
@@ -230,14 +230,22 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 	return out, nil
 }
 
-// CloseCursor is idempotent. A cursor that is unknown or owned by another
+// CloseCursor stops the cursor's statement when its result was not read to the
+// end (see connection.Session.CloseCursor). It is idempotent. A cursor that is unknown or owned by another
 // scope is a no-op so the two cases are indistinguishable.
 func (r *LocalRuntime) CloseCursor(ctx context.Context, scope Scope, id SessionID, cursorID CursorID) error {
 	record, owned := r.ownedCursor(scope, id, cursorID)
 	if !owned {
 		return nil
 	}
-	removed := r.cursors.Remove(record.ID)
+	removed, err := r.cursors.Remove(record.ID)
+	if err != nil {
+		// The cursor is gone either way, so the caller has nothing to retry.
+		r.logger.WarnContext(ctx, "query cursor closed with an error",
+			slog.String("session_id", record.ParentSession.ID),
+			slog.String("query_cursor_id", record.ID),
+			slog.Bool("stop_unconfirmed", errors.Is(err, connection.ErrStopUnconfirmed)))
+	}
 	r.logger.DebugContext(ctx, "query cursor closed",
 		slog.String("session_id", string(id)),
 		slog.String("query_cursor_id", record.ID),

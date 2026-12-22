@@ -101,6 +101,22 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
 
+### Closing A Result Early
+
+`DELETE .../query-cursors/{query_cursor_id}`, which the editor calls when you close a result, now stops the query on the database if it has not finished. Earlier versions let the database send all remaining rows first, which could keep it busy for minutes. SQL Server and Oracle connections still work that way.
+
+**Side effect:** a `SELECT` can call a function that changes data. If you close its result before the query has finished, the database undoes the changes, also for the rows you have already seen. For example, with 10 million orders:
+
+```sql
+SELECT archive_order(id) FROM orders;
+```
+
+The editor shows the first 200 rows. In v0.9.5, closing the result at that point still archived all 10 million orders. Now no order is archived. A small result can finish on the database before you close it; its changes then stay. To keep the changes, read the result to the end, or run the function in a statement that returns one row, such as `SELECT count(archive_order(id)) FROM orders`.
+
+- The editor also closes a result when it removes the oldest run from a tab's history, and the server closes a result in auto-commit mode when it has not been read for 30 minutes. Both stop the query in the same way.
+- In manual commit mode, closing the result undoes only that `SELECT`. The transaction stays open and keeps its earlier changes. Committing, or running another statement, does not stop the query: the rest of the result is read first, and its changes are kept.
+- An `INSERT`, `UPDATE`, or `DELETE` that returns rows is never undone by closing its result.
+
 ### Authorization Responses
 
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
