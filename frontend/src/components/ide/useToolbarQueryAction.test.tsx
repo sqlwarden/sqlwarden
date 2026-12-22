@@ -178,12 +178,12 @@ describe('useToolbarQueryAction', () => {
     act(() => result.current.cancel())
     expect(cancelConnectionStatement).not.toHaveBeenCalled()
 
+    let reportCancelled = () => {}
     vi.mocked(runConnectionQuery).mockImplementationOnce(
-      (_org, _workspace, _connection, _session, _sql, options) =>
+      () =>
         new Promise((_, reject) => {
-          options?.signal?.addEventListener('abort', () =>
-            reject(new DOMException('Cancelled', 'AbortError')),
-          )
+          reportCancelled = () =>
+            reject(new ApiError('Query was cancelled.', 499, { code: 'query_cancelled' }))
         }),
     )
     let pending: Promise<void>
@@ -195,11 +195,16 @@ describe('useToolbarQueryAction', () => {
     const signal = vi.mocked(runConnectionQuery).mock.lastCall?.[5]?.signal
     expect(signal?.aborted).toBe(false)
     act(() => result.current.cancel())
-    expect(signal?.aborted).toBe(true)
+    expect(signal?.aborted).toBe(false)
     expect(cancelConnectionStatement).toHaveBeenCalledTimes(1)
     expect(cancelConnectionStatement).toHaveBeenCalledWith('acme', 3, 7, 'session-7')
     act(() => result.current.cancel())
+    reportCancelled()
     await act(async () => pending)
+    expect(store.getState().resultRuns[tab.id][0].results[0]).toEqual({
+      status: 'cancelled',
+      sql: 'delete from widgets',
+    })
     expect(cancelConnectionStatement).toHaveBeenCalledTimes(1)
   })
 

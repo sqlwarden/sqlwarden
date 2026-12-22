@@ -36,6 +36,7 @@ const (
 	apiErrorTransactionUnavailable     = "transaction_unavailable"
 	apiErrorInvitationExpired          = "invitation_expired"
 	apiErrorQueryCancelled             = "query_cancelled"
+	apiErrorQueryCancelUnconfirmed     = "query_cancel_unconfirmed"
 	apiErrorFileStorageUnavailable     = "file_storage_unavailable"
 	apiErrorRequestTooLarge            = "request_too_large"
 	apiErrorPreconditionRequired       = "precondition_required"

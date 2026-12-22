@@ -83,17 +83,9 @@ type Session struct {
 	savepointSeq      int
 	// runningMu guards running separately from mu, which is held for the
 	// whole statement, so CancelStatement can reach a statement in flight.
+	// Cursor fetches do not hold mu, so several calls can be in flight.
 	runningMu sync.Mutex
-	running   context.CancelCauseFunc
-}
-
-// QueryCursorHandle is an open cursor of a Session. Its methods serialize
-// access to Cursor, so callers must not use Cursor directly while others hold
-// the handle.
-type QueryCursorHandle struct {
-	ID     string
-	Cursor cursor.QueryCursor
-	mu     sync.Mutex
+	running   map[*statement]struct{}
 }
 
 // SessionMetadata labels a session with the owner and driver it is opened for.
@@ -108,7 +100,11 @@ type SessionMetadata struct {
 // cancelled request.
 var ErrStatementCanceled = fmt.Errorf("statement canceled: %w", context.Canceled)
 
-// recoveryTimeout bounds savepoint recovery and rollback after a failed
+// ErrStopUnconfirmed marks the error of an interrupted statement that the
+// target is not known to have stopped.
+var ErrStopUnconfirmed = errors.New("statement stop not confirmed by the target")
+
+// recoveryTimeout bounds savepoints, savepoint recovery and rollback after a failed
 // statement. Recovery runs detached from the statement's context because a
 // cancelled statement is the common reason recovery is needed.
 const recoveryTimeout = 10 * time.Second
@@ -121,44 +117,83 @@ func (s *Session) CancelsStatements() bool {
 	return ok
 }
 
-// CancelStatement interrupts the statement the session is running, if any,
-// and reports whether one was running. It never waits for the session lock.
+// CancelStatement interrupts every statement and cursor fetch the session is
+// running and reports whether there was one. A cursor that is not being read
+// is left alone. It never waits for the session lock.
 func (s *Session) CancelStatement() bool {
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
-	if s.running == nil {
-		return false
+	for st := range s.running {
+		st.cancel(ErrStatementCanceled)
 	}
-	s.running(ErrStatementCanceled)
-	return true
+	return len(s.running) > 0
 }
 
-// beginStatement derives the context one statement runs under and registers
-// it for CancelStatement. finish must be called once the statement is done;
-// it maps an error caused by CancelStatement to one wrapping
-// ErrStatementCanceled. Must be called with s.mu held, after any transaction
-// the statement runs in has begun.
-func (s *Session) beginStatement(ctx context.Context) (context.Context, func(error) error) {
-	tracked, cancelTracked := context.WithCancelCause(ctx)
-	s.runningMu.Lock()
-	s.running = cancelTracked
-	s.runningMu.Unlock()
+// statement is one statement on the target, from before it starts until its
+// result has been read.
+type statement struct {
+	ctx     context.Context // done when the statement is interrupted
+	cancel  context.CancelCauseFunc
+	stmtCtx context.Context // what the driver runs the statement under
+	release func() bool
+}
 
-	stmtCtx, release := tracked, func() {}
+// newStatement prepares a statement that is interrupted when ctx is done. Must
+// be called with s.mu held, after any transaction the statement runs in has
+// begun.
+func (s *Session) newStatement(ctx context.Context) *statement {
+	st := &statement{}
+	st.ctx, st.cancel = context.WithCancelCause(ctx)
+	st.stmtCtx, st.release = st.ctx, func() bool { return false }
 	if canceler, ok := s.Conn.(cancel.StatementCanceler); ok {
-		stmtCtx, release = canceler.StatementContext(tracked)
+		st.stmtCtx, st.release = canceler.StatementContext(st.ctx)
 	}
-	return stmtCtx, func(err error) error {
-		release()
-		s.runningMu.Lock()
-		s.running = nil
-		s.runningMu.Unlock()
-		canceledHere := errors.Is(context.Cause(tracked), ErrStatementCanceled)
-		cancelTracked(nil)
-		if err != nil && canceledHere && !errors.Is(err, ErrStatementCanceled) {
-			return fmt.Errorf("%w: %w", ErrStatementCanceled, err)
-		}
+	return st
+}
+
+// end releases the statement. An error of an interrupted statement gains the
+// cause of the interrupt and, when the target did not confirm that it
+// stopped, ErrStopUnconfirmed. Must be called once, after the rows are closed.
+func (st *statement) end(err error) error {
+	stopped := st.release()
+	cause := context.Cause(st.ctx)
+	st.cancel(nil)
+	if err == nil || cause == nil {
 		return err
+	}
+	if !errors.Is(err, cause) {
+		err = fmt.Errorf("%w: %w", cause, err)
+	}
+	if !stopped {
+		err = fmt.Errorf("%w: %w", ErrStopUnconfirmed, err)
+	}
+	return err
+}
+
+// track lets CancelStatement reach st until the returned function is called.
+func (s *Session) track(st *statement) (untrack func()) {
+	s.runningMu.Lock()
+	defer s.runningMu.Unlock()
+	if s.running == nil {
+		s.running = make(map[*statement]struct{})
+	}
+	s.running[st] = struct{}{}
+	return func() {
+		s.runningMu.Lock()
+		defer s.runningMu.Unlock()
+		delete(s.running, st)
+	}
+}
+
+// beginStatement starts a statement that ends within one call. finish must be
+// called with the statement's error once the statement is done. Must be called
+// like newStatement.
+func (s *Session) beginStatement(ctx context.Context) (context.Context, func(error) error) {
+	st := s.newStatement(ctx)
+	untrack := s.track(st)
+	return st.stmtCtx, func(err error) error {
+		untrack()
+		return st.end(err)
 	}
 }
 
@@ -171,19 +206,22 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // text itself, or a DDL request's Summary()), shown to the user as the list
 // of statements pending commit/rollback. It is kept in memory only.
 //
-// When interruptible, the statement receives a context derived through
-// beginStatement and can be stopped by CancelStatement. Cursor-backed
-// statements are not interruptible: their rows stay tied to the context they
-// were opened with, which must outlive this call.
+// With managed false the statement receives a context derived through
+// beginStatement. A cursor passes true and manages its own statement, which
+// must outlive this call.
 //
 // In manual mode every cursor still open on this session is closed first: an
 // unexhausted cursor pins the transaction's single physical connection, so a
 // following statement on that same transaction would contend with it or fail.
 // Callers must expect an open cursor to die when another statement runs in
 // manual mode, the same way cursors die on commit/rollback.
-func (s *Session) runInTransaction(ctx context.Context, description string, interruptible bool, statement func(ctx context.Context) error) error {
+func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
+	// The request may have ended while it waited for the session lock.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	run := func() error {
-		if !interruptible {
+		if managed {
 			return statement(ctx)
 		}
 		stmtCtx, finish := s.beginStatement(ctx)
@@ -204,21 +242,17 @@ func (s *Session) runInTransaction(ctx context.Context, description string, inte
 		// user commits or rolls back. database/sql ties a BeginTx-created
 		// transaction's lifetime to the context passed here, silently rolling
 		// it back once that context is done; detach it from the triggering
-		// request's cancellation the same way query cursors already do (see
-		// queryCursorLifetimeContext in internal/web).
+		// request's cancellation the same way query cursors are.
 		if err := controller.BeginTx(context.WithoutCancel(ctx)); err != nil {
 			return err
 		}
-	}
-	recoveryCtx := func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
 	}
 	savepointController, hasSavepoints := s.Conn.(transaction.SavepointController)
 	if !hasSavepoints {
 		err := run()
 		s.pendingStatements = append(s.pendingStatements, description)
 		if err != nil {
-			rctx, cancelRecovery := recoveryCtx()
+			rctx, cancelRecovery := recoveryContext(ctx)
 			_ = controller.Rollback(rctx)
 			cancelRecovery()
 			s.pendingStatements = nil
@@ -227,26 +261,45 @@ func (s *Session) runInTransaction(ctx context.Context, description string, inte
 	}
 	s.savepointSeq++
 	name := transaction.NewSavepointName(s.savepointSeq)
-	if err := savepointController.Savepoint(ctx, name); err != nil {
+	// Interrupting the savepoint itself could abort the transaction or lose
+	// its connection with nothing to recover to.
+	savepointCtx, cancelSavepoint := recoveryContext(ctx)
+	err := savepointController.Savepoint(savepointCtx, name)
+	cancelSavepoint()
+	if err != nil {
 		return err
 	}
-	err := run()
+	err = run()
 	s.pendingStatements = append(s.pendingStatements, description)
 	if err != nil {
-		rctx, cancelRecovery := recoveryCtx()
-		defer cancelRecovery()
-		if rbErr := savepointController.RollbackToSavepoint(rctx, name); rbErr != nil {
-			// The savepoint recovery itself failed — typically because the
-			// connection died underneath it, or the engine already rolled the
-			// whole transaction back — so there is no partial state left worth
-			// preserving. Fully discard the transaction client-side the same
-			// way Commit/Rollback already do on driver error, or the session
-			// would keep reporting Open=true with no working recovery path.
-			_ = controller.Rollback(rctx)
-			s.pendingStatements = nil
-		}
+		s.recoverToSavepoint(ctx, name)
 	}
 	return err
+}
+
+func recoveryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
+}
+
+// recoverToSavepoint undoes a failed statement inside the open transaction, if
+// there still is one. Must be called with s.mu held.
+func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
+	savepoints, ok := s.Conn.(transaction.SavepointController)
+	if !ok || !savepoints.InTransaction() {
+		return
+	}
+	rctx, cancelRecovery := recoveryContext(ctx)
+	defer cancelRecovery()
+	if err := savepoints.RollbackToSavepoint(rctx, name); err != nil {
+		// The savepoint recovery itself failed — typically because the
+		// connection died underneath it, or the engine already rolled the
+		// whole transaction back — so there is no partial state left worth
+		// preserving. Fully discard the transaction client-side the same
+		// way Commit/Rollback already do on driver error, or the session
+		// would keep reporting Open=true with no working recovery path.
+		_ = savepoints.Rollback(rctx)
+		s.pendingStatements = nil
+	}
 }
 
 // SetTransactionMode switches between auto-commit and manual-commit.
@@ -337,7 +390,7 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
 		var innerErr error
 		rs, innerErr = s.Conn.Query(ctx, sql, args...)
 		return innerErr
@@ -353,7 +406,7 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
 		var innerErr error
 		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.QueryWithOptions(ctx, sql, opts, args...)
@@ -374,7 +427,7 @@ func (s *Session) Stream(ctx context.Context, description string, fn func(ctx co
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
-	return s.runInTransaction(ctx, description, true, func(ctx context.Context) error {
+	return s.runInTransaction(ctx, description, false, func(ctx context.Context) error {
 		return fn(ctx, s.Conn)
 	})
 }
@@ -471,14 +524,7 @@ func (s *Session) openExplainSavepoint(ctx context.Context, pinned engine.Driver
 	if err := savepoints.Savepoint(ctx, name); err != nil {
 		return nil
 	}
-	return func() {
-		rctx, cancelRecovery := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
-		defer cancelRecovery()
-		if err := savepoints.RollbackToSavepoint(rctx, name); err != nil {
-			_ = controller.Rollback(rctx)
-			s.pendingStatements = nil
-		}
-	}
+	return func() { s.recoverToSavepoint(ctx, name) }
 }
 
 // Execute executes a statement on the session, serialized via the session mutex.
@@ -487,7 +533,7 @@ func (s *Session) Execute(ctx context.Context, sql string, args ...any) (*result
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
 		var innerErr error
 		rs, innerErr = s.Conn.Execute(ctx, sql, args...)
 		return innerErr
@@ -503,7 +549,7 @@ func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts curso
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
 		var innerErr error
 		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.ExecuteWithOptions(ctx, sql, opts, args...)
@@ -525,101 +571,9 @@ func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if !ok {
 		return ddl.ErrUnsupported
 	}
-	return s.runInTransaction(ctx, request.Summary(), true, func(ctx context.Context) error {
+	return s.runInTransaction(ctx, request.Summary(), false, func(ctx context.Context) error {
 		return executor.ApplyDDL(ctx, request)
 	})
-}
-
-// StartQueryCursor opens a cursor-backed query on the session. Like
-// Query/Execute it runs under the session mutex and through runInTransaction,
-// so a cursor-backed SELECT lazily opens a manual-mode transaction and is
-// savepoint-wrapped when the driver supports savepoints.
-func (s *Session) StartQueryCursor(ctx context.Context, sql string, args ...any) (*QueryCursorHandle, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	cursorDriver, ok := s.Conn.(cursor.QueryCursorDriver)
-	if !ok {
-		return nil, ErrQueryCursorsUnsupported
-	}
-
-	var opened cursor.QueryCursor
-	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
-		var innerErr error
-		opened, innerErr = cursorDriver.StartQuery(ctx, cursor.QueryRequest{SQL: sql, Args: args})
-		return innerErr
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	handle := &QueryCursorHandle{ID: newULID(), Cursor: opened}
-
-	if s.cursors == nil {
-		s.cursors = make(map[string]*QueryCursorHandle)
-	}
-	s.cursors[handle.ID] = handle
-	s.touch()
-
-	return handle, nil
-}
-
-// CloseCursor closes a cursor and releases it from the session. An unknown or
-// already closed id is not an error.
-func (s *Session) CloseCursor(cursorID string) error {
-	s.mu.Lock()
-	handle, ok := s.cursors[cursorID]
-	if ok {
-		delete(s.cursors, cursorID)
-	}
-	s.touch()
-	s.mu.Unlock()
-
-	if !ok {
-		return nil
-	}
-	return handle.Close()
-}
-
-// takeCursorsLocked removes every tracked cursor from the session and returns
-// the handles. Must be called with s.mu held.
-func (s *Session) takeCursorsLocked() []*QueryCursorHandle {
-	handles := make([]*QueryCursorHandle, 0, len(s.cursors))
-	for id, handle := range s.cursors {
-		handles = append(handles, handle)
-		delete(s.cursors, id)
-	}
-	return handles
-}
-
-// closeCursorsLocked closes every tracked cursor while s.mu is held, used by
-// paths that must not release the session lock between resolving the
-// transaction and invalidating the cursors pinned to it.
-func (s *Session) closeCursorsLocked() {
-	for _, handle := range s.takeCursorsLocked() {
-		_ = handle.Close()
-	}
-}
-
-// Columns returns the columns of the cursor's result.
-func (h *QueryCursorHandle) Columns() []result.Column {
-	return h.Cursor.Columns()
-}
-
-// Fetch returns the next rows within opts. It waits for a concurrent Fetch or
-// Close to finish.
-func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) (*result.ResultSet, cursor.QueryCursorState, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.Cursor.Fetch(ctx, opts)
-}
-
-// Close closes the cursor after any running Fetch. Use Session.CloseCursor to
-// also release it from its session.
-func (h *QueryCursorHandle) Close() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.Cursor.Close()
 }
 
 // Manager maintains in-memory live sessions with TTL reaping.
@@ -1012,10 +966,15 @@ func (s *Session) close() {
 	// to finish on its own while holding the caller (and the manager) up.
 	s.CancelStatement()
 	s.mu.Lock()
+	// Closing an unread cursor reads the rest of its result, so interrupt idle
+	// cursors too.
+	for _, handle := range s.cursors {
+		handle.statement.cancel(ErrStatementCanceled)
+	}
+	s.closeCursorsLocked()
 	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
 		_ = controller.Rollback(context.Background())
 	}
-	s.closeCursorsLocked()
 	teardown := s.teardown
 	s.mu.Unlock()
 	_ = s.Conn.Close()

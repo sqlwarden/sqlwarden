@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/sqlwarden/internal/assert"
+	"github.com/sqlwarden/internal/engine"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -36,8 +41,11 @@ func TestStatementCancelKeepsTransaction(t *testing.T) {
 	ctx, cancel := context.WithTimeout(bg, 200*time.Millisecond)
 	stmtCtx, release := d.StatementContext(ctx)
 	_, err := d.Query(stmtCtx, "SELECT pg_sleep(60)")
-	release()
+	stopped := release()
 	cancel()
+	if !stopped {
+		t.Fatal("the server answered, so the stop must be confirmed")
+	}
 	if err == nil {
 		t.Fatal("cancelled pg_sleep returned no error")
 	}
@@ -79,6 +87,28 @@ func TestStatementCancelStopsServerStatement(t *testing.T) {
 			t.Fatal("cancelled statement is still running on the server")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestStatementCancelIsUnconfirmedWhenServerDoesNotAnswer(t *testing.T) {
+	config, err := buildPgxConfig(engine.ConnectionConfig{DSN: testDSN, Driver: "postgres"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &statementCancelHandler{conn: conn, send: func(context.Context) error { return errors.New("lost") }}
+	}
+	d := &Driver{db: stdlib.OpenDB(*config), config: config, pools: &databasePools{}}
+	t.Cleanup(func() { _ = d.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stmtCtx, release := d.StatementContext(ctx)
+	if _, err := d.Query(stmtCtx, "SELECT pg_sleep(20)"); err == nil {
+		t.Fatal("statement returned no error after its deadline")
+	}
+	if release() {
+		t.Fatal("the stop must not be confirmed when the server did not answer")
 	}
 }
 

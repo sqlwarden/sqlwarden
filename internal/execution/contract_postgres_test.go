@@ -29,8 +29,23 @@ type postgresProvider struct {
 	created map[string]bool
 }
 
+func postgresDatabase(connectionID string) string {
+	return "contract_" + strings.NewReplacer("-", "_").Replace(strings.ToLower(connectionID))
+}
+
+func (p *postgresProvider) runningStatements(t testing.TB, scope execution.Scope) int {
+	t.Helper()
+	var n int
+	err := p.admin.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND state = 'active'",
+		postgresDatabase(scope.ConnectionID)).Scan(&n)
+	if err != nil {
+		t.Fatalf("pg_stat_activity: %v", err)
+	}
+	return n
+}
+
 func (p *postgresProvider) Resolve(ctx context.Context, ref credentials.ConnectionRef) (credentials.Credentials, error) {
-	name := "contract_" + strings.NewReplacer("-", "_").Replace(strings.ToLower(ref.ConnectionID))
+	name := postgresDatabase(ref.ConnectionID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.created[name] {
@@ -45,7 +60,7 @@ func (p *postgresProvider) Resolve(ctx context.Context, ref credentials.Connecti
 	return credentials.Credentials{Driver: "postgres", DSN: target.String()}, nil
 }
 
-func newPostgresRuntimeFactory(t *testing.T) func(testing.TB) execution.Runtime {
+func newPostgresRuntimeFactory(t *testing.T) (func(testing.TB) execution.Runtime, *postgresProvider) {
 	t.Helper()
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx,
@@ -84,20 +99,23 @@ func newPostgresRuntimeFactory(t *testing.T) func(testing.TB) execution.Runtime 
 		t.Cleanup(r.Shutdown)
 		return r
 	}
-	return factory
+	return factory, provider
 }
 
 func TestLocalRuntimeContractPostgres(t *testing.T) {
-	factory := newPostgresRuntimeFactory(t)
+	factory, provider := newPostgresRuntimeFactory(t)
 	executiontest.RunRuntimeContract(t, factory, executiontest.Fixture{
 		Scope:      execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "c1"},
 		WidgetsDDL: "CREATE TABLE widgets (id SERIAL PRIMARY KEY, name TEXT)",
 		SlowQuery:  "SELECT pg_sleep(600)",
+		// The server sends rows in 8 kB blocks, so each row fills more than one.
+		SlowPages:         "SELECT i, repeat('x', 10000) AS pad, CASE WHEN i > 3 THEN pg_sleep(600) END AS slept FROM generate_series(1, 5) AS i",
+		RunningStatements: provider.runningStatements,
 	})
 }
 
 func TestCancelledExplainKeepsPostgresTransaction(t *testing.T) {
-	factory := newPostgresRuntimeFactory(t)
+	factory, _ := newPostgresRuntimeFactory(t)
 	rt := factory(t)
 	ctx := context.Background()
 	scope := execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "explain-cancel"}

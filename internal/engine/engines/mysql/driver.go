@@ -24,6 +24,7 @@ type Driver struct {
 	db           *sql.DB
 	currentTx    *sql.Tx
 	kill         statementKill
+	connIDs      connIDs
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 	// tlsName is the process-unique key this connection registered with the
@@ -112,9 +113,14 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (d *Driver) conn() execer {
+// conn returns what a statement started with ctx must run on: the open
+// transaction, the connection StatementContext pinned, or the pool.
+func (d *Driver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		return pinned
 	}
 	return d.db
 }
@@ -219,7 +225,7 @@ func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.
 func (d *Driver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	rows, err := d.conn().QueryContext(ctx, query, args...)
+	rows, err := d.conn(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: query: %w", err)
 	}
@@ -237,7 +243,7 @@ func (d *Driver) Execute(ctx context.Context, query string, args ...any) (*resul
 func (d *Driver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	execResult, err := d.conn().ExecContext(ctx, query, args...)
+	execResult, err := d.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: execute: %w", err)
 	}

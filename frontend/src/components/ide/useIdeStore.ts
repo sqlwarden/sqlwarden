@@ -52,7 +52,13 @@ export type QueryResult =
       lastPageDurationMs?: number
     }
   | { status: 'error'; message: string; sql: string }
-  | { status: 'cancelled'; sql: string }
+  | {
+      status: 'cancelled'
+      sql: string
+      /** Set when the database did not confirm that it stopped the statement,
+       *  so it may still be running there. */
+      unconfirmed?: true
+    }
   | { status: 'skipped'; sql: string }
 
 /** A run paused because the backend refused a statement that looks unsafe, such

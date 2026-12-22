@@ -16,6 +16,8 @@ import (
 type sqliteDriver struct {
 	db           *sql.DB
 	currentTx    *sql.Tx
+	txConn       *sql.Conn
+	txHandle     uintptr
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -25,9 +27,14 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (d *sqliteDriver) conn() execer {
+// conn returns what a statement started with ctx must run on: the open
+// transaction, the connection StatementContext pinned, or the pool.
+func (d *sqliteDriver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		return pinned
 	}
 	return d.db
 }
@@ -72,7 +79,7 @@ func (d *sqliteDriver) Query(ctx context.Context, query string, args ...any) (*r
 func (d *sqliteDriver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	rows, err := d.conn().QueryContext(ctx, query, args...)
+	rows, err := d.conn(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: query: %w", err)
 	}
@@ -90,7 +97,7 @@ func (d *sqliteDriver) Execute(ctx context.Context, query string, args ...any) (
 func (d *sqliteDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	execResult, err := d.conn().ExecContext(ctx, query, args...)
+	execResult, err := d.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: execute: %w", err)
 	}

@@ -222,10 +222,10 @@ describe('unsafe statements started from an editor group', () => {
     '$name: toolbar Cancel stops the running statement on its connection',
     async ({ start }) => {
       vi.mocked(runConnectionQuery).mockImplementation(
-        (_org, _workspace, _connection, _session, _sql, options) =>
+        () =>
           new Promise((_, reject) => {
-            options?.signal?.addEventListener('abort', () =>
-              reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' })),
+            vi.mocked(cancelConnectionStatement).mockImplementationOnce(async () =>
+              reject(new ApiError('Query was cancelled.', 499, { code: 'query_cancelled' })),
             )
           }),
       )

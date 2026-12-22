@@ -1,8 +1,8 @@
 import type { PropsWithChildren } from 'react'
 import { renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
-import { useCancelStatement } from './useCancelStatement'
+import { CANCEL_GIVE_UP_MS, CANCEL_RETRY_MS, useCancelStatement } from './useCancelStatement'
 
 const mocks = vi.hoisted(() => ({ cancel: vi.fn() }))
 
@@ -19,53 +19,53 @@ function setup() {
 
 describe('useCancelStatement', () => {
   beforeEach(() => {
+    vi.useFakeTimers()
     mocks.cancel.mockReset().mockResolvedValue(undefined)
   })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
-  it('cancels the statement on the connection session and aborts the request', () => {
-    const cancel = setup()
+  it('asks the server and leaves the request open to report the outcome', async () => {
     const controller = new AbortController()
-
-    cancel(7, controller)
+    const settle = setup()(7, controller)
 
     expect(mocks.cancel).toHaveBeenCalledWith('acme', 3, 7, 'session-7')
-    expect(controller.signal.aborted).toBe(true)
+    settle()
+    await vi.advanceTimersByTimeAsync(CANCEL_GIVE_UP_MS * 2)
+    expect(mocks.cancel).toHaveBeenCalledTimes(1)
+    expect(controller.signal.aborted).toBe(false)
   })
 
-  it('only aborts when the connection has no session', () => {
-    const cancel = setup()
+  it('repeats the cancel until it gives up and aborts the request', async () => {
     const controller = new AbortController()
+    setup()(7, controller)
 
-    cancel(8, controller)
+    await vi.advanceTimersByTimeAsync(CANCEL_RETRY_MS)
+    expect(mocks.cancel).toHaveBeenCalledTimes(2)
+    expect(controller.signal.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(CANCEL_GIVE_UP_MS)
+    expect(controller.signal.aborted).toBe(true)
+    const calls = mocks.cancel.mock.calls.length
+    await vi.advanceTimersByTimeAsync(CANCEL_GIVE_UP_MS)
+    expect(mocks.cancel).toHaveBeenCalledTimes(calls)
+  })
+
+  it('aborts at once when the connection has no session', () => {
+    const controller = new AbortController()
+    setup()(8, controller)
 
     expect(mocks.cancel).not.toHaveBeenCalled()
     expect(controller.signal.aborted).toBe(true)
   })
 
-  it('swallows a rejected cancel request', async () => {
-    const cancel = setup()
-    mocks.cancel.mockRejectedValue(new Error('conflict'))
+  it('aborts when the cancel request fails', async () => {
+    mocks.cancel.mockRejectedValue(new Error('unreachable'))
     const controller = new AbortController()
+    setup()(7, controller)
 
-    expect(() => cancel(7, controller)).not.toThrow()
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
     expect(controller.signal.aborted).toBe(true)
-  })
-
-  it('swallows a synchronous cancel failure and still aborts', () => {
-    const cancel = setup()
-    mocks.cancel.mockImplementation(() => {
-      throw new Error('boom')
-    })
-    const controller = new AbortController()
-
-    expect(() => cancel(7, controller)).not.toThrow()
-    expect(controller.signal.aborted).toBe(true)
-  })
-
-  it('does nothing without a controller or connection', () => {
-    const cancel = setup()
-    expect(() => cancel(undefined, undefined)).not.toThrow()
-    expect(mocks.cancel).not.toHaveBeenCalled()
   })
 })

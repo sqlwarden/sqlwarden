@@ -48,7 +48,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 			return
 		case execution.FailureExecutionOutcomeUnknown:
 			app.logDebug(r, "execution cancelled with unknown outcome", slog.String("failure_code", string(failure.Code)))
-			app.queryCancelled(w, r)
+			app.queryCancelled(w, r, err)
 			return
 		case execution.FailureLimitExceeded:
 			app.logInfo(r, "execution limit exceeded", slog.String("failure_code", string(failure.Code)))
@@ -57,7 +57,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 		}
 	}
 	if isRequestCanceled(r, err) {
-		app.queryCancelled(w, r)
+		app.queryCancelled(w, r, err)
 		return
 	}
 	var target *execution.TargetError
@@ -87,7 +87,13 @@ func (app *application) databaseSessionUnavailable(w http.ResponseWriter, r *htt
 	app.apiError(w, r, http.StatusGone, apiErrorDatabaseSessionUnavailable, sessionGoneMessage, response.APIError{}, nil)
 }
 
-func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request) {
+// queryCancelled answers for an interrupted statement. It says that the query
+// was cancelled only when the target is known to have stopped it.
+func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, execution.ErrStopUnconfirmed) {
+		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelUnconfirmed, "Cancel was requested, but the database did not confirm that the query stopped. It may still be running.", response.APIError{}, nil)
+		return
+	}
 	app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Query was cancelled.", response.APIError{}, nil)
 }
 
