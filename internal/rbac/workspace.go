@@ -326,10 +326,10 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 		addField(fields, "role_id", "Role is required.")
 	}
 	if !validWorkspaceSubjectType(in.SubjectType) {
-		addField(fields, "subject_type", "Subject type must be account, team, org_members, or workspace_members.")
+		addField(fields, "subject_type", "Choose who to assign the role to: account, team, org_members, or workspace_members.")
 	}
 	if in.SubjectID <= 0 {
-		addField(fields, "subject_id", "Subject is required.")
+		addField(fields, "subject_id", "Choose who to assign the role to.")
 	}
 	if !workspaceResourceTypes[in.ResourceType] {
 		addField(fields, "resource_type", "Resource type must be workspace, environment, or connection.")

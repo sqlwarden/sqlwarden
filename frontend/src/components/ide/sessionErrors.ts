@@ -23,7 +23,7 @@ export function isSessionGone(error: unknown): boolean {
 export class TransactionSessionLostError extends Error {
   constructor() {
     super(
-      'Your connection session expired while a manual transaction was open. ' +
+      'Your database session expired while a manual transaction was open. ' +
         'The transaction was rolled back and the connection is back in auto-commit mode. ' +
         'Reconnect and re-run your statement if needed.',
     )

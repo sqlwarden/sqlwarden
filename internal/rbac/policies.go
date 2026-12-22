@@ -103,10 +103,10 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantP
 		addField(fields, "role_id", "Role is required.")
 	}
 	if !ValidSubjectType(in.SubjectType) {
-		addField(fields, "subject_type", "Subject type must be account, team, or org_members.")
+		addField(fields, "subject_type", "Choose who to assign the role to: account, team, or org_members.")
 	}
 	if in.SubjectID <= 0 {
-		addField(fields, "subject_id", "Subject is required.")
+		addField(fields, "subject_id", "Choose who to assign the role to.")
 	}
 	if len(fields) != 0 {
 		return &ValidationError{Fields: fields}

@@ -276,7 +276,9 @@ describe('IdeActivityBar', () => {
     await user.click(screen.getByRole('button', { name: 'Settings' }))
 
     expect(await screen.findByRole('menuitem', { name: 'Workspace settings' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Manage members' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('menuitem', { name: 'Manage workspace members' }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Manage access' })).not.toBeInTheDocument()
   })
 
@@ -305,7 +307,9 @@ describe('IdeActivityBar', () => {
 
     await user.click(screen.getByRole('button', { name: 'Settings' }))
 
-    expect(await screen.findByRole('menuitem', { name: 'Manage members' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('menuitem', { name: 'Manage workspace members' }),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Workspace settings' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Manage access' })).toBeInTheDocument()
   })

@@ -99,7 +99,9 @@ export function SchemaNavigator({
   }
   if (treeQuery.isError || !tree) {
     if (isApiError(treeQuery.error) && treeQuery.error.status === 501) {
-      return <NavigatorMessage>This driver doesn&apos;t support schema browsing.</NavigatorMessage>
+      return (
+        <NavigatorMessage>This database doesn&apos;t support schema browsing.</NavigatorMessage>
+      )
     }
     return (
       <NavigatorMessage>

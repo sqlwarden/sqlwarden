@@ -25,7 +25,7 @@ const homeItems: AppShellNavItem[] = [{ to: '/', label: 'Home', icon: 'arrow-lef
 const accountItems: AppShellNavItem[] = [
   { to: '/settings/account', label: 'Account', icon: 'user-02' },
   { to: '/settings/my-organizations', label: 'My Organizations', icon: 'briefcase-01' },
-  { to: '/settings/api-tokens', label: 'API Tokens', icon: 'key-01' },
+  { to: '/settings/api-tokens', label: 'Personal access tokens', icon: 'key-01' },
 ]
 
 function SettingsLayout() {

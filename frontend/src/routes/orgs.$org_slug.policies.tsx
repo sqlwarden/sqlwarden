@@ -85,9 +85,9 @@ export const Route = createFileRoute('/orgs/$org_slug/policies')({
 type SubjectType = 'account' | 'team' | 'org_members'
 
 const SUBJECT_TYPE_LABELS: Record<SubjectType, string> = {
-  account: 'User',
+  account: 'Member',
   team: 'Team',
-  org_members: 'All users',
+  org_members: 'All members',
 }
 
 function OrganizationPoliciesRoute() {
@@ -103,7 +103,7 @@ function OrganizationPoliciesRoute() {
 }
 
 function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
-  useOrganizationPageTitle('Policies')
+  useOrganizationPageTitle('Role assignments')
   const queryClient = useQueryClient()
   const [isCreating, setIsCreating] = useState(false)
   const [subjectType, setSubjectType] = useState<SubjectType>('account')
@@ -168,7 +168,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
 
   useEffect(() => {
     if (!policies.error) return
-    toast.error(errorMessage(policies.error, 'Failed to load policies'))
+    toast.error(errorMessage(policies.error, 'Failed to load role assignments'))
   }, [policies.error])
 
   useEffect(() => {
@@ -192,7 +192,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
     onSuccess: async () => {
       setIsCreating(false)
       resetForm()
-      toast.success('Policy binding created')
+      toast.success('Role assigned')
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgPoliciesScope(orgSlug) })
     },
     onError: (error) => {
@@ -218,18 +218,18 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
           return
         }
       }
-      toast.error(errorMessage(error, 'Failed to create policy binding'))
+      toast.error(errorMessage(error, 'Failed to assign role'))
     },
   })
 
   const revokePolicy = useMutation({
     mutationFn: async (bindingId: number) => deleteOrgPolicy(orgSlug, bindingId),
     onSuccess: async () => {
-      toast.success('Policy binding revoked')
+      toast.success('Role assignment revoked')
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgPoliciesScope(orgSlug) })
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to revoke policy binding'))
+      toast.error(errorMessage(error, 'Failed to revoke role assignment'))
     },
   })
 
@@ -250,7 +250,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
     event.preventDefault()
     const errors: typeof fieldErrors = {}
     if (subjectType !== 'org_members' && !subjectId) {
-      errors.subject = subjectType === 'account' ? 'Select a user.' : 'Select a team.'
+      errors.subject = subjectType === 'account' ? 'Select a member.' : 'Select a team.'
     }
     if (!roleId) {
       errors.role = 'Select a role.'
@@ -299,7 +299,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
       <SectionTabNav
         tabs={[
           {
-            label: 'Policies',
+            label: 'Role assignments',
             to: '/orgs/$org_slug/policies',
             params: { org_slug: orgSlug },
             isActive: true,
@@ -317,11 +317,13 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-2xl font-semibold tracking-tight">Policies</h1>
+              <h1 className="font-heading text-2xl font-semibold tracking-tight">
+                Role assignments
+              </h1>
               <p className="text-sm text-muted-foreground">
                 {!policies.isLoading && total > 0
-                  ? `${total} policy binding${total !== 1 ? 's' : ''}`
-                  : 'Assign organization roles to users, teams, or all members.'}
+                  ? `${total} role assignment${total !== 1 ? 's' : ''}`
+                  : 'Assign organization roles to members, teams, or all members.'}
               </p>
             </div>
 
@@ -341,13 +343,13 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
                   <DialogHeader>
                     <DialogTitle>Assign role</DialogTitle>
                     <DialogDescription>
-                      Bind an organization role to a user, team, or all members.
+                      Assign an organization role to a member, a team, or all members.
                     </DialogDescription>
                   </DialogHeader>
                   <form className="mt-6 flex flex-col gap-6" onSubmit={submitCreatePolicy}>
                     {/* Subject type */}
                     <div className="flex flex-col gap-2">
-                      <Label htmlFor="subject-type">Subject type</Label>
+                      <Label htmlFor="subject-type">Assign to</Label>
                       <Select
                         value={subjectType}
                         onValueChange={(value) => {
@@ -365,9 +367,9 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="account">User</SelectItem>
+                            <SelectItem value="account">Member</SelectItem>
                             <SelectItem value="team">Team</SelectItem>
-                            <SelectItem value="org_members">All users</SelectItem>
+                            <SelectItem value="org_members">All members</SelectItem>
                           </SelectGroup>
                         </SelectContent>
                       </Select>
@@ -375,10 +377,10 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
 
                     {/* Subject picker */}
                     {subjectType === 'account' ? (
-                      <FormField label="User" error={fieldErrors.subject}>
+                      <FormField label="Member" error={fieldErrors.subject}>
                         <SearchableCombobox
-                          placeholder="Select a user…"
-                          searchPlaceholder="Search users…"
+                          placeholder="Select a member…"
+                          searchPlaceholder="Search members…"
                           value={subjectId ? { value: subjectId, label: subjectLabel } : null}
                           items={memberItems}
                           isLoading={members.isLoading}
@@ -417,7 +419,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
                         <p className="text-sm text-muted-foreground">
                           The selected role will be granted to{' '}
                           <span className="font-medium text-foreground">
-                            all current and future users
+                            all current and future members
                           </span>{' '}
                           of this organization.
                         </p>
@@ -465,7 +467,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
             value={searchText}
             onValueChange={setSearchText}
             onClear={clearSearch}
-            placeholder="Search policies"
+            placeholder="Search role assignments"
           />
         </div>
 
@@ -475,14 +477,14 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
               <TableHeader>
                 <TableRow>
                   <TableHead>
-                    <TableColumnHeader label="Subject" />
+                    <TableColumnHeader label="Assigned to" />
                   </TableHead>
                   <TableHead>
                     <TableColumnHeader label="Role" />
                   </TableHead>
                   <TableHead>
                     <TableColumnHeader
-                      label="Assigned"
+                      label="Assigned on"
                       sort="created_at"
                       currentSort={query.sort}
                       currentOrder={query.order}
@@ -504,14 +506,14 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
                   <TableEmptyState
                     colSpan={colSpan}
                     icon="user-shield-01"
-                    message="Failed to load policies."
+                    message="Failed to load role assignments."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading && !canReadPolicies ? (
                   <TableEmptyState
                     colSpan={colSpan}
                     icon="user-shield-01"
-                    message="You do not have permission to view policies."
+                    message="You do not have permission to view role assignments."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading &&
@@ -523,7 +525,9 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
                     colSpan={colSpan}
                     icon="user-shield-01"
                     message={
-                      query.q ? 'No policies matched your search.' : 'No policy bindings found.'
+                      query.q
+                        ? 'No role assignments matched your search.'
+                        : 'No role assignments found.'
                     }
                   />
                 ) : null}
@@ -549,7 +553,7 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
 
         {canReadPolicies && !policies.isLoading && !policies.isError && items.length > 0 ? (
           <PaginationFooter
-            itemLabel="bindings"
+            itemLabel="role assignments"
             page={page}
             pageCount={pageCount}
             pageSize={pageSize}
@@ -648,14 +652,15 @@ function PolicyRow({
             </AlertDialogTrigger>
             <AlertDialogContent size="sm" onClick={(e) => e.stopPropagation()}>
               <AlertDialogHeader>
-                <AlertDialogTitle>Revoke policy binding?</AlertDialogTitle>
+                <AlertDialogTitle>Revoke role assignment?</AlertDialogTitle>
                 <AlertDialogDescription>
                   This will remove the{' '}
                   <span className="font-medium">
                     {binding.role_name ? binding.role_name : 'role'}
                   </span>{' '}
-                  binding from <span className="font-medium">{subjectDisplayName(binding)}</span>.
-                  They will lose any permissions granted by this role.
+                  role assignment from{' '}
+                  <span className="font-medium">{subjectDisplayName(binding)}</span>. They will lose
+                  any permissions granted by this role.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

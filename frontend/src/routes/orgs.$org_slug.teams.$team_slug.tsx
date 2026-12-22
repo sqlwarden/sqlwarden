@@ -149,7 +149,7 @@ function OrganizationTeamContextPage() {
     if (!canReadTeam || !orgMembers.error) {
       return
     }
-    toast.error(errorMessage(orgMembers.error, 'Failed to load users'))
+    toast.error(errorMessage(orgMembers.error, 'Failed to load members'))
   }, [canReadTeam, orgMembers.error])
 
   const addMember = useMutation({
@@ -166,7 +166,7 @@ function OrganizationTeamContextPage() {
       ])
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to add user'))
+      toast.error(errorMessage(error, 'Failed to add team member'))
     },
   })
 
@@ -184,7 +184,7 @@ function OrganizationTeamContextPage() {
       ])
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to remove user'))
+      toast.error(errorMessage(error, 'Failed to remove team member'))
     },
   })
 
@@ -352,14 +352,14 @@ function OrganizationTeamContextPage() {
           <div className="grid gap-5 px-6 py-5 sm:grid-cols-3">
             <InfoBlock label="Team ID" value={String(team.data.id)} />
             <InfoBlock label="Created" value={formatDate(team.data.created_at)} />
-            <InfoBlock label="Members" value={String(members.data?.total ?? 0)} />
+            <InfoBlock label="Team members" value={String(members.data?.total ?? 0)} />
           </div>
         ) : null}
       </Card>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between border-b border-border">
-          <CardTitle>Members</CardTitle>
+          <CardTitle>Team members</CardTitle>
           {canManageMembers ? (
             <Dialog
               open={isAddingMember}
@@ -372,18 +372,18 @@ function OrganizationTeamContextPage() {
             >
               <DialogTrigger render={<Button />}>
                 <Icon name="plus-sign" size={20} data-icon="inline-start" />
-                Add User
+                Add team member
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Add User</DialogTitle>
+                  <DialogTitle>Add team member</DialogTitle>
                 </DialogHeader>
                 <div className="mt-6 flex flex-col gap-4">
                   <SearchInput
                     value={searchText}
                     onValueChange={setSearchText}
                     onClear={clearSearch}
-                    placeholder="Search users"
+                    placeholder="Search members"
                     className="max-w-none"
                   />
 
@@ -395,13 +395,17 @@ function OrganizationTeamContextPage() {
                           <MessageRow
                             colSpan={2}
                             icon="user-multiple"
-                            message="Failed to load users."
+                            message="Failed to load members."
                           />
                         ) : null}
                         {!orgMembers.isLoading &&
                         !orgMembers.isError &&
                         (orgMembers.data?.items ?? []).length === 0 ? (
-                          <MessageRow colSpan={2} icon="user-multiple" message="No users found." />
+                          <MessageRow
+                            colSpan={2}
+                            icon="user-multiple"
+                            message="No members found."
+                          />
                         ) : null}
                         {!orgMembers.isLoading && !orgMembers.isError
                           ? (orgMembers.data?.items ?? []).map((member) => (
@@ -430,7 +434,7 @@ function OrganizationTeamContextPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>
-                  <TableColumnHeader label="User" />
+                  <TableColumnHeader label="Team member" />
                 </TableHead>
                 <TableHead>
                   <TableColumnHeader
@@ -456,7 +460,7 @@ function OrganizationTeamContextPage() {
                 <MessageRow
                   colSpan={canManageMembers ? 3 : 2}
                   icon="user-multiple"
-                  message="Failed to load members."
+                  message="Failed to load team members."
                 />
               ) : null}
               {!effectivePermissions.isLoading && !canReadTeam ? (
@@ -539,7 +543,7 @@ function MemberRow({
             </AlertDialogTrigger>
             <AlertDialogContent size="sm">
               <AlertDialogHeader>
-                <AlertDialogTitle>Remove user from team?</AlertDialogTitle>
+                <AlertDialogTitle>Remove team member?</AlertDialogTitle>
                 <AlertDialogDescription>
                   This will remove {displayName} from this team. Access granted through this team
                   will no longer apply.

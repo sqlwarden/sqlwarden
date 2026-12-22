@@ -743,8 +743,8 @@ func TestGrantPolicyValidation(t *testing.T) {
 	}
 	want := map[string]string{
 		"role_id":      "Role is required.",
-		"subject_type": "Subject type must be account, team, or org_members.",
-		"subject_id":   "Subject is required.",
+		"subject_type": "Choose who to assign the role to: account, team, or org_members.",
+		"subject_id":   "Choose who to assign the role to.",
 	}
 	for field, msg := range want {
 		if validation.Fields[field] != msg {

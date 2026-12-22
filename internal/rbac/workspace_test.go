@@ -381,7 +381,7 @@ func TestGrantWorkspacePolicyRoleChecks(t *testing.T) {
 		"invalid resource type":      {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, ResourceType: "org"}, field: "resource_type", msg: "Resource type must be workspace, environment, or connection."},
 		"missing env resource":       {in: rbac.GrantWorkspacePolicyInput{RoleID: envRoleID, ResourceType: "environment"}, field: "resource_id", msg: "Resource is required for non-workspace resources."},
 		"missing role id":            {in: rbac.GrantWorkspacePolicyInput{}, field: "role_id", msg: "Role is required."},
-		"invalid subject type":       {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: "role"}, field: "subject_type", msg: "Subject type must be account, team, org_members, or workspace_members."},
+		"invalid subject type":       {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: "role"}, field: "subject_type", msg: "Choose who to assign the role to: account, team, org_members, or workspace_members."},
 		"workspace members of other": {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeWorkspaceMembers, SubjectID: siblingWS}, notFound: true},
 		"foreign team":               {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeTeam, SubjectID: foreignTeamID}, notFound: true},
 		"non-member account":         {in: rbac.GrantWorkspacePolicyInput{RoleID: wsRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: nonMemberID}, notFound: true},

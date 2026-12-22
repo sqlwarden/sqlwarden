@@ -102,14 +102,14 @@ function PolicyContextPage() {
   })
 
   const pageTitle = binding.data
-    ? `${subjectDisplayName(binding.data)} → ${binding.data.role_name ? binding.data.role_name : 'Policy'}`
-    : `Policy #${bindingId}`
+    ? `${subjectDisplayName(binding.data)} → ${binding.data.role_name ? binding.data.role_name : 'Role assignment'}`
+    : `Role assignment #${bindingId}`
   const { organizationName } = usePageTitleScope()
   usePageTitle(pageTitle, organizationName)
 
   useEffect(() => {
     if (!binding.error) return
-    toast.error(errorMessage(binding.error, 'Failed to load policy binding'))
+    toast.error(errorMessage(binding.error, 'Failed to load role assignment'))
   }, [binding.error])
 
   useEffect(() => {
@@ -120,7 +120,7 @@ function PolicyContextPage() {
   const revokePolicy = useMutation({
     mutationFn: async () => deleteOrgPolicy(orgSlug, bindingId),
     onSuccess: async () => {
-      toast.success('Policy binding revoked')
+      toast.success('Role assignment revoked')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.orgPoliciesScope(orgSlug) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.orgPolicy(orgSlug, bindingId) }),
@@ -136,7 +136,7 @@ function PolicyContextPage() {
         toast.error(protectedMessage)
         return
       }
-      toast.error(errorMessage(error, 'Failed to revoke policy binding'))
+      toast.error(errorMessage(error, 'Failed to revoke role assignment'))
     },
   })
 
@@ -149,7 +149,7 @@ function PolicyContextPage() {
               <BreadcrumbLink
                 render={<Link to="/orgs/$org_slug/policies" params={{ org_slug: orgSlug }} />}
               >
-                Policies
+                Role assignments
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator />
@@ -165,7 +165,7 @@ function PolicyContextPage() {
               {pageTitle}
             </h1>
             <p className="text-sm text-muted-foreground">
-              Policy binding granting{' '}
+              Role assignment granting{' '}
               <span className="font-medium text-foreground">
                 {binding.data?.role_name ? binding.data.role_name : 'a role'}
               </span>{' '}
@@ -190,13 +190,13 @@ function PolicyContextPage() {
               </AlertDialogTrigger>
               <AlertDialogContent size="sm">
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Revoke policy binding?</AlertDialogTitle>
+                  <AlertDialogTitle>Revoke role assignment?</AlertDialogTitle>
                   <AlertDialogDescription>
                     This will remove the{' '}
                     <span className="font-medium">
                       {binding.data?.role_name ? binding.data.role_name : 'role'}
                     </span>{' '}
-                    binding from{' '}
+                    role assignment from{' '}
                     <span className="font-medium">
                       {binding.data ? subjectDisplayName(binding.data) : '…'}
                     </span>
@@ -235,13 +235,13 @@ function PolicyContextPage() {
 
         {binding.isError ? (
           <CardContent>
-            <ContextMessage message="Failed to load policy binding." />
+            <ContextMessage message="Failed to load role assignment." />
           </CardContent>
         ) : null}
 
         {!effectivePermissions.isLoading && !canReadPolicies ? (
           <CardContent>
-            <ContextMessage message="You do not have permission to view this policy." />
+            <ContextMessage message="You do not have permission to view this role assignment." />
           </CardContent>
         ) : null}
 
@@ -273,9 +273,9 @@ function PolicyContextPage() {
               </div>
             </div>
             <div className="grid gap-5 px-6 py-5 sm:grid-cols-3">
-              <InfoBlock label="Binding ID" value={String(binding.data.binding_id)} />
+              <InfoBlock label="Assignment ID" value={String(binding.data.binding_id)} />
               <InfoBlock label="Resource" value={binding.data.resource_name} />
-              <InfoBlock label="Assigned" value={formatDate(binding.data.created_at)} />
+              <InfoBlock label="Assigned on" value={formatDate(binding.data.created_at)} />
             </div>
           </>
         ) : null}
@@ -336,7 +336,7 @@ function PolicyContextPage() {
             />
           ) : null}
           {!binding.isLoading && !role.isLoading && !binding.data?.role_id ? (
-            <ContextMessage message="No role associated with this binding." />
+            <ContextMessage message="This role assignment has no role." />
           ) : null}
         </CardContent>
       </Card>
@@ -369,11 +369,11 @@ function SubjectIconLarge({
 function SubjectTypeBadge({ subjectType }: { subjectType: string }) {
   switch (subjectType) {
     case 'account':
-      return <Badge variant="outline">User</Badge>
+      return <Badge variant="outline">Member</Badge>
     case 'team':
       return <Badge variant="outline">Team</Badge>
     case 'org_members':
-      return <Badge variant="secondary">All users</Badge>
+      return <Badge variant="secondary">All members</Badge>
     default:
       return null
   }

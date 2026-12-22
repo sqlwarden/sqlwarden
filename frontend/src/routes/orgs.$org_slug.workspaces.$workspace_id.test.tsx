@@ -107,8 +107,6 @@ describe('workspace overview route', () => {
     expect(screen.getByRole('link', { name: /connections\s*5/i })).toBeInTheDocument()
     expect(screen.getByText('Workspace name and configuration.')).toBeInTheDocument()
     expect(screen.queryByText('People and teams with workspace access.')).not.toBeInTheDocument()
-    expect(
-      screen.queryByText('Roles and access policies in this workspace.'),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Roles in this workspace and who has them.')).not.toBeInTheDocument()
   })
 })

@@ -103,8 +103,8 @@ var PermissionCatalog = []PermissionDefinition{
 	{Key: PermEnvDelete, Label: "Delete environments", Description: "Delete environments and their owned resources.", Group: "Environment"},
 	{Key: PermEnvDeploy, Label: "Deploy to environments", Description: "Run deployment-oriented environment actions.", Group: "Environment"},
 
-	{Key: PermConnRead, Label: "View connections", Description: "View connection metadata without exposing the DSN.", Group: "Connection"},
-	{Key: PermConnUpdate, Label: "Manage connections", Description: "Update connection configuration, including sensitive DSN changes where allowed.", Group: "Connection", Requires: []string{PermConnRead}},
+	{Key: PermConnRead, Label: "View connections", Description: "View connection settings without exposing connection secrets.", Group: "Connection"},
+	{Key: PermConnUpdate, Label: "Manage connections", Description: "Update connection settings, including connection secrets where allowed.", Group: "Connection", Requires: []string{PermConnRead}},
 	{Key: PermConnRevealSecret, Label: "Reveal connection secrets", Description: "Reveal stored secret values for database connections.", Group: "Connection", Requires: []string{PermConnRead}},
 	{Key: PermConnCreate, Label: "Create connections", Description: "Create and test new database connections.", Group: "Connection"},
 	{Key: PermConnDelete, Label: "Delete connections", Description: "Delete database connections.", Group: "Connection", Requires: []string{PermConnRead}},
@@ -113,8 +113,8 @@ var PermissionCatalog = []PermissionDefinition{
 	{Key: PermConnDML, Label: "Run data-change queries", Description: "Run DML queries such as INSERT, UPDATE, and DELETE.", Group: "Connection"},
 	{Key: PermConnDDL, Label: "Run schema-change queries", Description: "Run DDL queries such as CREATE, ALTER, and DROP.", Group: "Connection"},
 
-	{Key: PermPolicyRead, Label: "View policies", Description: "View roles, permissions, and policy bindings for the resource scope.", Group: "Policy"},
-	{Key: PermPolicyModify, Label: "Manage policies", Description: "Create, update, grant, revoke, and delete roles and policy bindings for the resource scope.", Group: "Policy"},
+	{Key: PermPolicyRead, Label: "View roles and role assignments", Description: "View roles, permissions, and role assignments for the resource scope.", Group: "Roles and role assignments"},
+	{Key: PermPolicyModify, Label: "Manage roles and role assignments", Description: "Create, update, grant, revoke, and delete roles and role assignments for the resource scope.", Group: "Roles and role assignments"},
 }
 
 // ScopePermissions maps role scope_type to permissions that roles of that scope

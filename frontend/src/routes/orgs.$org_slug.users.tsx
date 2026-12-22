@@ -75,7 +75,7 @@ function OrganizationUsersRoute() {
 }
 
 function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
-  useOrganizationPageTitle('Users')
+  useOrganizationPageTitle('Members')
   const queryClient = useQueryClient()
   const setupStatus = useSetupStatus()
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -112,12 +112,12 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
 
   useEffect(() => {
     if (!canReadUsers || !members.error) return
-    toast.error(errorMessage(members.error, 'Failed to load users'))
+    toast.error(errorMessage(members.error, 'Failed to load members'))
   }, [canReadUsers, members.error])
 
   useEffect(() => {
     if (!effectivePermissions.error) return
-    toast.error(errorMessage(effectivePermissions.error, 'Failed to load user permissions'))
+    toast.error(errorMessage(effectivePermissions.error, 'Failed to load permissions'))
   }, [effectivePermissions.error])
 
   const inviteUser = useMutation({
@@ -128,7 +128,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgInvitationsScope(orgSlug) })
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to invite user'))
+      toast.error(errorMessage(error, 'Failed to invite member'))
     },
   })
 
@@ -143,7 +143,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
       <SectionTabNav
         tabs={[
           {
-            label: 'Users',
+            label: 'Members',
             to: '/orgs/$org_slug/users',
             params: { org_slug: orgSlug },
             isActive: true,
@@ -161,7 +161,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-2xl font-semibold tracking-tight">Users</h1>
+              <h1 className="font-heading text-2xl font-semibold tracking-tight">Members</h1>
               <p className="text-sm text-muted-foreground">
                 {!members.isLoading && total > 0
                   ? `${total} member${total !== 1 ? 's' : ''} in this organization`
@@ -179,11 +179,11 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
               >
                 <DialogTrigger render={<Button />}>
                   <Icon name="plus-sign" size={20} data-icon="inline-start" />
-                  Invite User
+                  Invite member
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>Invite User</DialogTitle>
+                    <DialogTitle>Invite member</DialogTitle>
                   </DialogHeader>
                   <div className="mt-6 flex flex-col gap-4">
                     <FormField label="Email address" htmlFor="invite-email">
@@ -246,7 +246,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
             value={searchText}
             onValueChange={setSearchText}
             onClear={clearSearch}
-            placeholder="Search users"
+            placeholder="Search members"
           />
         </div>
 
@@ -257,7 +257,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
                 <TableRow>
                   <TableHead>
                     <TableColumnHeader
-                      label="User"
+                      label="Member"
                       sort="name"
                       currentSort={query.sort}
                       currentOrder={query.order}
@@ -283,14 +283,14 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
                   <TableEmptyState
                     colSpan={2}
                     icon="user-multiple"
-                    message="Failed to load users."
+                    message="Failed to load members."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading && !canReadUsers ? (
                   <TableEmptyState
                     colSpan={2}
                     icon="user-multiple"
-                    message="You do not have permission to view users."
+                    message="You do not have permission to view members."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading &&
@@ -301,7 +301,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
                   <TableEmptyState
                     colSpan={2}
                     icon="user-multiple"
-                    message={query.q ? 'No users matched your search.' : 'No users found.'}
+                    message={query.q ? 'No members matched your search.' : 'No members found.'}
                   />
                 ) : null}
                 {!effectivePermissions.isLoading &&
@@ -317,7 +317,7 @@ function OrganizationUsersPage({ orgSlug }: { orgSlug: string }) {
 
         {canReadUsers && !members.isLoading && !members.isError && items.length > 0 ? (
           <PaginationFooter
-            itemLabel="users"
+            itemLabel="members"
             page={page}
             pageCount={pageCount}
             pageSize={pageSize}
@@ -385,7 +385,7 @@ function UserRow({ member }: { member: OrgMember }) {
               </span>
               {member.role ? (
                 <Badge variant="outline" className="h-4 shrink-0 px-1.5 py-0 text-[10px]">
-                  {elevationLabel(member.role)}
+                  {member.role}
                 </Badge>
               ) : null}
             </div>
@@ -533,12 +533,6 @@ function UsersTableSkeleton() {
       ))}
     </>
   )
-}
-
-function elevationLabel(role: string) {
-  if (role.includes('owner')) return 'Owner'
-  if (role.includes('admin')) return 'Admin'
-  return role
 }
 
 function copyText(value: string) {

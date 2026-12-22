@@ -35,14 +35,14 @@ describe('schemaEditCapability', () => {
 
   it('reports driver-unsupported when the editor spec is missing entirely', () => {
     const gate = canCreateTable(undefined, 'session-1', true, 'schema')
-    expect(gate).toEqual({ allowed: false, reason: 'This driver does not support this change.' })
+    expect(gate).toEqual({ allowed: false, reason: 'This database does not support this change.' })
   })
 
   it('reports driver-unsupported when the operation is not advertised', () => {
     const editor: SchemaEditSpec = { ...postgresEditor, operations: [] }
     const gate = canCreateTable(editor, 'session-1', true, 'schema')
     expect(gate.allowed).toBe(false)
-    if (!gate.allowed) expect(gate.reason).toBe('This driver does not support this change.')
+    if (!gate.allowed) expect(gate.reason).toBe('This database does not support this change.')
   })
 
   it('reports not-connected before checking permission', () => {

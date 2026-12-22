@@ -168,7 +168,7 @@ function OrganizationTeamsPage({ orgSlug }: { orgSlug: string }) {
       <SectionTabNav
         tabs={[
           {
-            label: 'Users',
+            label: 'Members',
             to: '/orgs/$org_slug/users',
             params: { org_slug: orgSlug },
             isActive: false,

@@ -17,6 +17,6 @@ describe('SettingsApiTokensPage', () => {
 
     expect(await screen.findByText(/Coming soon/)).toBeInTheDocument()
     expect(screen.queryByText('API Tokens works!')).not.toBeInTheDocument()
-    expect(screen.getByText('API Tokens', { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByText('Personal access tokens', { selector: 'p' })).toBeInTheDocument()
   })
 })

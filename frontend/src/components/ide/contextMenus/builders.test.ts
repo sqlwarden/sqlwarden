@@ -163,11 +163,11 @@ describe('buildNamespaceMenu / buildSchemaFolderMenu', () => {
       onCopyName: noop,
       onRefresh: noop,
       dropLabel: 'Drop schema',
-      createTableDisabledReason: 'This driver does not support this change.',
+      createTableDisabledReason: 'This database does not support this change.',
       dropScopeDisabledReason: 'Connect to the database to make this change.',
     })
     expect(action(items, 'create-table')?.disabledReason).toBe(
-      'This driver does not support this change.',
+      'This database does not support this change.',
     )
     expect(action(items, 'drop-schema')?.disabledReason).toBe(
       'Connect to the database to make this change.',
@@ -256,9 +256,11 @@ describe('buildObjectMenu', () => {
     const items = buildObjectMenu({
       ...base,
       isView: false,
-      dropDisabledReason: 'This driver does not support this change.',
+      dropDisabledReason: 'This database does not support this change.',
     })
-    expect(action(items, 'drop')?.disabledReason).toBe('This driver does not support this change.')
+    expect(action(items, 'drop')?.disabledReason).toBe(
+      'This database does not support this change.',
+    )
   })
   it('omits the Generate submenu when no operations are advertised', () => {
     const items = buildObjectMenu({ ...base, isView: false, onGenerateStatement: noop })

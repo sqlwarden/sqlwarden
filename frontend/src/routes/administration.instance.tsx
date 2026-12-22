@@ -392,7 +392,7 @@ function SettingsInstancePage() {
                       aria-invalid={Boolean(fieldErrors.instance_description) || undefined}
                       value={form.instance_description}
                       rows={4}
-                      placeholder="Optional note shown to administrators."
+                      placeholder="Optional note shown to instance administrators."
                       disabled={disabled}
                       onChange={(event) => updateField('instance_description', event.target.value)}
                     />
@@ -403,9 +403,9 @@ function SettingsInstancePage() {
 
             <Card>
               <CardHeader className="border-b border-border">
-                <CardTitle>Authentication &amp; Sessions</CardTitle>
+                <CardTitle>Authentication &amp; Sign-in Sessions</CardTitle>
                 <CardDescription>
-                  Control access token lifetime and session revocation.
+                  Control access token lifetime and sign-in session revocation.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -447,11 +447,11 @@ function SettingsInstancePage() {
                     />
                     <span className="flex flex-col gap-1">
                       <span className="font-medium text-foreground">
-                        Track sessions for revocation
+                        Track sign-in sessions for revocation
                       </span>
                       <span className="text-muted-foreground">
-                        Persist auth and org access sessions in the database so they can be revoked
-                        before their access token expires.
+                        Store sign-in sessions on the server so they can be revoked before their
+                        access token expires.
                       </span>
                     </span>
                   </label>
@@ -639,10 +639,8 @@ function SettingsInstancePage() {
 
             <Card>
               <CardHeader className="border-b border-border">
-                <CardTitle>Database Drivers</CardTitle>
-                <CardDescription>
-                  Control which target database sources users may connect to.
-                </CardDescription>
+                <CardTitle>Database Types</CardTitle>
+                <CardDescription>Control which database types connections can use.</CardDescription>
               </CardHeader>
               <CardContent>
                 <label className="flex cursor-pointer items-start gap-3 py-2">
@@ -658,8 +656,8 @@ function SettingsInstancePage() {
                       Allow local SQLite file connections
                     </span>
                     <span className="text-muted-foreground">
-                      Let users create connections to SQLite database files on the server host.
-                      Disabling this does not affect existing connections.
+                      Allow new connections to SQLite database files on the server host. Disabling
+                      this does not affect existing connections.
                     </span>
                   </span>
                 </label>
@@ -676,8 +674,8 @@ function SettingsInstancePage() {
                       Allow in-memory SQLite connections
                     </span>
                     <span className="text-muted-foreground">
-                      Let users create in-memory SQLite connections. Each one still creates a
-                      connection record. Disabling this does not affect existing connections.
+                      Allow new in-memory SQLite connections. Each one still creates a connection
+                      record. Disabling this does not affect existing connections.
                     </span>
                   </span>
                 </label>

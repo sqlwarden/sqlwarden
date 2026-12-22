@@ -780,7 +780,7 @@ func TestCreateRole_AdminCannotCreateRoleWithProtectedPermission(t *testing.T) {
 				"permissions": []string{access.PermOrgWrite, permission},
 			}, adminTok), app.routes())
 			assert.Equal(t, res.StatusCode, http.StatusForbidden)
-			assert.Equal(t, res.BodyFields["error"].(map[string]any)["message"].(string), "Only users who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.")
+			assert.Equal(t, res.BodyFields["error"].(map[string]any)["message"].(string), "Only members who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.")
 		})
 	}
 

@@ -28,7 +28,7 @@ var (
 )
 
 const (
-	messageClassifierUnavailable = "SQL export is unavailable for this driver because reliable SQL classification is not implemented."
+	messageClassifierUnavailable = "SQL export is unavailable for this database because reliable SQL classification is not implemented."
 	messageNotReadQuery          = "Only read queries can be exported."
 	messageMultiStatement        = "Only a single query can be exported. Multi-query export isn't supported yet."
 )
@@ -62,7 +62,7 @@ func targetBlockedMessage(err error) string {
 	case errors.Is(err, settings.ErrSQLiteInMemoryTargetDisabled):
 		return "In-memory SQLite connections are disabled for this instance."
 	default:
-		return "Driver must be a supported driver."
+		return "This database type is not supported."
 	}
 }
 
@@ -90,7 +90,7 @@ func streamError(err error) error {
 	case errors.Is(err, exports.ErrByteLimitExceeded):
 		return jobs.Permanent("export_too_large", "Export exceeded the configured size limit.")
 	case errors.Is(err, exports.ErrCursorUnsupported):
-		return jobs.Permanent("export_unsupported_driver", "This database driver does not support streaming exports.")
+		return jobs.Permanent("export_unsupported_driver", "This database does not support streaming exports.")
 	case errors.Is(err, context.Canceled):
 		return err
 	default:

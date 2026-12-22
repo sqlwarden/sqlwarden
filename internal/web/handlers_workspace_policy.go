@@ -202,7 +202,7 @@ func (app *application) listWorkspacePolicies(w http.ResponseWriter, r *http.Req
 	if raw := strings.TrimSpace(r.URL.Query().Get("subject_id")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 1 {
-			errs["subject_id"] = "Subject must be a positive integer."
+			errs["subject_id"] = "subject_id must be a positive integer."
 		} else {
 			subjectID = parsed
 		}

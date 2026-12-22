@@ -30,7 +30,7 @@ func (app *application) identityError(w http.ResponseWriter, r *http.Request, er
 		app.errorMessage(w, r, http.StatusConflict, "Instance is already configured.", nil)
 	case errors.Is(err, identity.ErrLastInstanceAdmin):
 		v := validator.Validator{}
-		v.AddError("Cannot remove the last instance admin.")
+		v.AddError("Cannot remove the last instance administrator.")
 		app.failedValidation(w, r, v)
 	case errors.Is(err, identity.ErrInvalidRefreshToken):
 		app.invalidAuthenticationToken(w, r)

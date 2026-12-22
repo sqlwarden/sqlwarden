@@ -166,7 +166,7 @@ function WorkspaceConnectionsPage() {
                 </TableHead>
                 <TableHead>
                   <TableColumnHeader
-                    label="Driver"
+                    label="Database type"
                     sort="driver"
                     currentSort={query.sort}
                     currentOrder={query.order}
@@ -338,8 +338,8 @@ export function ConnectionRow({
                   <AlertDialogTitle>Delete connection?</AlertDialogTitle>
                   <AlertDialogDescription>
                     This permanently deletes{' '}
-                    <span className="font-medium text-foreground">{connection.name}</span> and drops
-                    any active sessions.
+                    <span className="font-medium text-foreground">{connection.name}</span> and ends
+                    any active database sessions.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

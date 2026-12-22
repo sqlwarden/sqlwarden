@@ -206,8 +206,8 @@ function WorkspaceSettingsPage() {
         <CardHeader className="border-b border-border">
           <CardTitle>Danger Zone</CardTitle>
           <CardDescription>
-            Delete this workspace and its environments, connections, workspace roles, and policy
-            bindings.
+            Delete this workspace and its environments, connections, workspace roles, and role
+            assignments.
           </CardDescription>
         </CardHeader>
         <CardContent>

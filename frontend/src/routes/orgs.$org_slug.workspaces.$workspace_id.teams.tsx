@@ -161,7 +161,7 @@ function WorkspaceTeamsPage() {
       <SectionTabNav
         tabs={[
           {
-            label: 'Users',
+            label: 'Workspace members',
             to: '/orgs/$org_slug/workspaces/$workspace_id/users',
             params: { org_slug: orgSlug, workspace_id: workspaceId },
             isActive: false,
@@ -275,7 +275,7 @@ function WorkspaceTeamsPage() {
                     />
                   </TableHead>
                   <TableHead>
-                    <TableColumnHeader label="Members" />
+                    <TableColumnHeader label="Team members" />
                   </TableHead>
                   <TableHead>
                     <TableColumnHeader
@@ -478,8 +478,8 @@ function WorkspaceTeamRow({
               <AlertDialogHeader>
                 <AlertDialogTitle>Remove team from workspace?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  This removes {team.name} from the workspace. Members will lose permissions granted
-                  through this workspace team membership.
+                  This removes {team.name} from the workspace. Team members will lose permissions
+                  granted through this workspace team membership.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

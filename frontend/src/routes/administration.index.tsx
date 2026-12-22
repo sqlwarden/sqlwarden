@@ -19,14 +19,14 @@ type AdminOverviewCard = {
 const cards: AdminOverviewCard[] = [
   {
     to: '/administration/users',
-    label: 'Users',
+    label: 'Accounts',
     description: 'Every account on this instance.',
     icon: 'user-multiple-02',
   },
   {
     to: '/administration/administrators',
-    label: 'Administrators',
-    description: 'Accounts with instance-admin access.',
+    label: 'Instance administrators',
+    description: 'Accounts that manage this instance.',
     icon: 'shield-user',
   },
   {
@@ -48,7 +48,9 @@ function AdministrationIndexPage() {
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-1.5">
         <h1 className="font-heading text-2xl font-semibold tracking-tight">Administration</h1>
-        <p className="text-sm text-muted-foreground">Instance-wide users, orgs, and settings.</p>
+        <p className="text-sm text-muted-foreground">
+          Instance-wide accounts, organizations, and settings.
+        </p>
       </div>
 
       <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">

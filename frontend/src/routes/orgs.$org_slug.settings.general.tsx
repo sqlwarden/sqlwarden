@@ -287,7 +287,7 @@ function OrganizationGeneralSettingsPage() {
               <CardHeader className="border-b border-border">
                 <CardTitle>Schema Metadata</CardTitle>
                 <CardDescription>
-                  Control whether database structure metadata is retained between sessions.
+                  Control whether database structure metadata is retained between database sessions.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -302,7 +302,7 @@ function OrganizationGeneralSettingsPage() {
                     <span className="text-muted-foreground">
                       Store database structure metadata for disconnected schema browsing and future
                       autocomplete. Disabling this deletes stored snapshots and keeps metadata only
-                      in memory while a connection session is active.
+                      in memory while a database session is active.
                     </span>
                   </span>
                 </label>
@@ -369,7 +369,7 @@ function OrganizationGeneralSettingsPage() {
                   <div className="text-sm font-medium">Delete organization</div>
                   <p className="text-muted-foreground">
                     This permanently deletes workspaces, environments, connections, teams, roles,
-                    and policy bindings in this organization.
+                    and role assignments in this organization.
                   </p>
                   {!canDelete ? (
                     <p className="text-xs text-muted-foreground">

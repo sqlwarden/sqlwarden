@@ -71,7 +71,7 @@ export const Route = createFileRoute('/orgs/$org_slug/workspaces/$workspace_id/u
 })
 
 function WorkspaceUsersPage() {
-  useWorkspacePageTitle('Members')
+  useWorkspacePageTitle('Workspace members')
   const { org_slug: orgSlug, workspace_id: workspaceId } = Route.useParams()
   const queryClient = useQueryClient()
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -133,38 +133,38 @@ function WorkspaceUsersPage() {
 
   useEffect(() => {
     if (!effectivePermissions.error) return
-    toast.error(errorMessage(effectivePermissions.error, 'Failed to load user permissions'))
+    toast.error(errorMessage(effectivePermissions.error, 'Failed to load permissions'))
   }, [effectivePermissions.error])
 
   useEffect(() => {
     if (!canReadUsers || !activeMembers.error) return
-    toast.error(errorMessage(activeMembers.error, 'Failed to load workspace users'))
+    toast.error(errorMessage(activeMembers.error, 'Failed to load workspace members'))
   }, [canReadUsers, activeMembers.error])
 
   useEffect(() => {
     if (!isAddingUser || !canModifyUsers || !orgMembers.error) return
-    toast.error(errorMessage(orgMembers.error, 'Failed to load organization users'))
+    toast.error(errorMessage(orgMembers.error, 'Failed to load organization members'))
   }, [canModifyUsers, isAddingUser, orgMembers.error])
 
   const addUser = useMutation({
     mutationFn: async (accountId: number) => addWorkspaceUser(orgSlug, workspaceId, accountId),
     onSuccess: async () => {
-      toast.success('User added')
+      toast.success('Workspace member added')
       await invalidateWorkspaceUserQueries(queryClient, orgSlug, workspaceId)
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to add user'))
+      toast.error(errorMessage(error, 'Failed to add workspace member'))
     },
   })
 
   const removeUser = useMutation({
     mutationFn: async (accountId: number) => removeWorkspaceUser(orgSlug, workspaceId, accountId),
     onSuccess: async () => {
-      toast.success('User removed')
+      toast.success('Workspace member removed')
       await invalidateWorkspaceUserQueries(queryClient, orgSlug, workspaceId)
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to remove user'))
+      toast.error(errorMessage(error, 'Failed to remove workspace member'))
     },
   })
 
@@ -173,7 +173,7 @@ function WorkspaceUsersPage() {
       <SectionTabNav
         tabs={[
           {
-            label: 'Users',
+            label: 'Workspace members',
             to: '/orgs/$org_slug/workspaces/$workspace_id/users',
             params: { org_slug: orgSlug, workspace_id: workspaceId },
             isActive: true,
@@ -191,13 +191,15 @@ function WorkspaceUsersPage() {
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-2xl font-semibold tracking-tight">Users</h1>
+              <h1 className="font-heading text-2xl font-semibold tracking-tight">
+                Workspace members
+              </h1>
               <p className="text-sm text-muted-foreground">
                 {!activeMembers.isLoading && total > 0
-                  ? `${total} user${total !== 1 ? 's' : ''} in this workspace`
+                  ? `${total} workspace member${total !== 1 ? 's' : ''}`
                   : includeInheritedUsers
-                    ? 'Direct and inherited members of this workspace.'
-                    : 'Users explicitly added to this workspace.'}
+                    ? 'Members added directly or through a team.'
+                    : 'Members added directly to this workspace.'}
               </p>
             </div>
             {canModifyUsers ? (
@@ -210,18 +212,18 @@ function WorkspaceUsersPage() {
               >
                 <DialogTrigger render={<Button />}>
                   <Icon name="plus-sign" size={20} data-icon="inline-start" />
-                  Add User
+                  Add workspace member
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>Add User</DialogTitle>
+                    <DialogTitle>Add workspace member</DialogTitle>
                   </DialogHeader>
                   <div className="mt-6 flex flex-col gap-4">
                     <SearchInput
                       value={pickerSearchText}
                       onValueChange={setPickerSearchText}
                       onClear={clearPickerSearch}
-                      placeholder="Search organization users"
+                      placeholder="Search organization members"
                       className="max-w-none"
                     />
                     <div className="min-h-64">
@@ -232,7 +234,7 @@ function WorkspaceUsersPage() {
                             <MessageRow
                               colSpan={2}
                               icon="user-multiple"
-                              message="Failed to load users."
+                              message="Failed to load organization members."
                             />
                           ) : null}
                           {!orgMembers.isLoading &&
@@ -241,7 +243,7 @@ function WorkspaceUsersPage() {
                             <MessageRow
                               colSpan={2}
                               icon="user-multiple"
-                              message="No users found."
+                              message="No organization members found."
                             />
                           ) : null}
                           {!orgMembers.isLoading && !orgMembers.isError
@@ -274,7 +276,7 @@ function WorkspaceUsersPage() {
               value={searchText}
               onValueChange={setSearchText}
               onClear={clearSearch}
-              placeholder="Search users"
+              placeholder="Search workspace members"
             />
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
               <Checkbox
@@ -284,7 +286,7 @@ function WorkspaceUsersPage() {
                   setPage(1)
                 }}
               />
-              Show inherited users
+              Show members added through a team
             </label>
           </div>
         </div>
@@ -296,7 +298,7 @@ function WorkspaceUsersPage() {
                 <TableRow>
                   <TableHead>
                     <TableColumnHeader
-                      label="User"
+                      label="Workspace member"
                       sort="name"
                       currentSort={query.sort}
                       currentOrder={query.order}
@@ -335,14 +337,14 @@ function WorkspaceUsersPage() {
                   <TableEmptyState
                     colSpan={tableColumnCount}
                     icon="user-multiple"
-                    message="Failed to load users."
+                    message="Failed to load workspace members."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading && !canReadUsers ? (
                   <TableEmptyState
                     colSpan={tableColumnCount}
                     icon="user-multiple"
-                    message="You do not have permission to view workspace users."
+                    message="You do not have permission to view workspace members."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading &&
@@ -355,10 +357,10 @@ function WorkspaceUsersPage() {
                     icon="user-multiple"
                     message={
                       query.q
-                        ? 'No users matched your search.'
+                        ? 'No workspace members matched your search.'
                         : includeInheritedUsers
-                          ? 'No direct or inherited workspace users found.'
-                          : 'No workspace users found.'
+                          ? 'No workspace members found.'
+                          : 'No members were added directly to this workspace.'
                     }
                   />
                 ) : null}
@@ -385,7 +387,7 @@ function WorkspaceUsersPage() {
 
         {canReadUsers && !activeMembers.isLoading && !activeMembers.isError && items.length > 0 ? (
           <PaginationFooter
-            itemLabel="users"
+            itemLabel="workspace members"
             page={page}
             pageCount={pageCount}
             pageSize={pageSize}
@@ -510,11 +512,11 @@ function WorkspaceUserRow({
               </AlertDialogTrigger>
               <AlertDialogContent size="sm">
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Remove user from workspace?</AlertDialogTitle>
+                  <AlertDialogTitle>Remove workspace member?</AlertDialogTitle>
                   <AlertDialogDescription>
                     This removes {member.name || member.email} from direct workspace membership.
                     {member.membership_sources.some((s) => s.type === 'team')
-                      ? ' The user may remain visible through inherited team membership.'
+                      ? ' They may still be a workspace member through a team.'
                       : ' Permissions granted through workspace membership will no longer apply.'}
                   </AlertDialogDescription>
                 </AlertDialogHeader>

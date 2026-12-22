@@ -271,7 +271,7 @@ function StatePane({
     )
   }
   if (state.kind === 'unsupported') {
-    return <Center>This driver doesn&apos;t support object details.</Center>
+    return <Center>This database doesn&apos;t support object details.</Center>
   }
   if (state.kind === 'forbidden') {
     return (

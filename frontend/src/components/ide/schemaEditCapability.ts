@@ -6,7 +6,7 @@ const ALLOWED: SchemaEditGate = { allowed: true }
 
 const NOT_SUPPORTED: SchemaEditGate = {
   allowed: false,
-  reason: 'This driver does not support this change.',
+  reason: 'This database does not support this change.',
 }
 
 const NOT_CONNECTED: SchemaEditGate = {

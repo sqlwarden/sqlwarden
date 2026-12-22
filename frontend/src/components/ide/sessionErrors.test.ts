@@ -9,7 +9,9 @@ import {
 
 describe('isSessionGone', () => {
   it('matches a plain 410 (expired/unknown session)', () => {
-    expect(isSessionGone(new ApiError('Session has expired or does not exist.', 410))).toBe(true)
+    expect(
+      isSessionGone(new ApiError('The database session has expired or does not exist.', 410)),
+    ).toBe(true)
   })
 
   it('does not match cursor-expiry 410s', () => {

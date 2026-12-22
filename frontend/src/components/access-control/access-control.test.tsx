@@ -19,9 +19,9 @@ const permissionDetails: PermissionDefinition[] = [
   },
   {
     key: 'policy:modify',
-    label: 'Modify policies',
-    description: 'Manage role bindings',
-    group: 'Policy',
+    label: 'Manage roles and role assignments',
+    description: 'Create roles and assign them',
+    group: 'Roles and role assignments',
   },
 ]
 
@@ -29,7 +29,7 @@ describe('PermissionPicker', () => {
   it('groups permissions in catalog order', () => {
     expect(groupPermissionDetails(permissionDetails)).toEqual([
       { name: 'Organization', permissions: [permissionDetails[0]] },
-      { name: 'Policy', permissions: [permissionDetails[1]] },
+      { name: 'Roles and role assignments', permissions: [permissionDetails[1]] },
     ])
   })
 
@@ -48,10 +48,10 @@ describe('PermissionPicker', () => {
     )
 
     fireEvent.change(screen.getByPlaceholderText('Filter permissions…'), {
-      target: { value: 'bindings' },
+      target: { value: 'assign them' },
     })
     expect(screen.queryByText('Read organization')).toBeNull()
-    fireEvent.click(screen.getByText('Modify policies'))
+    fireEvent.click(screen.getByText('Manage roles and role assignments'))
     expect(onPermissionChecked).toHaveBeenCalledWith('policy:modify', true)
   })
 
@@ -103,13 +103,15 @@ const policyBinding: PolicyBinding = {
 
 describe('policy table primitives', () => {
   it('uses route-specific labels for aggregate subjects', () => {
-    expect(policySubjectDisplayName(policyBinding)).toBe('All users')
-    expect(policySubjectDisplayName(policyBinding, { org_members: 'All organization users' })).toBe(
-      'All organization users',
-    )
+    expect(policySubjectDisplayName(policyBinding)).toBe('All members')
+    expect(
+      policySubjectDisplayName(policyBinding, { org_members: 'All organization members' }),
+    ).toBe('All organization members')
 
-    render(<PolicySubjectCell binding={policyBinding} labels={{ org_members: 'All org users' }} />)
-    expect(screen.getAllByText('All org users')).toHaveLength(2)
+    render(
+      <PolicySubjectCell binding={policyBinding} labels={{ org_members: 'All Acme members' }} />,
+    )
+    expect(screen.getAllByText('All Acme members')).toHaveLength(2)
   })
 
   it('adds a resource placeholder only for workspace policy tables', () => {
