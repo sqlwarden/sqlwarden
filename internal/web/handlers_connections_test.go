@@ -620,6 +620,7 @@ func TestUpdateConnectionBlocksDSNChangeWhileSessionActive(t *testing.T) {
 			"access_mode": "open",
 		}, tok), app.routes())
 	assert.Equal(t, updateRes.StatusCode, http.StatusConflict)
+	assert.Equal(t, updateRes.ErrorCode(), "connection_active_sessions")
 }
 
 func TestUpdateConnectionForceDropsActiveSessionsOnDSNChange(t *testing.T) {

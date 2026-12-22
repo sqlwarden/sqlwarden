@@ -60,6 +60,7 @@ export function connectionDetailFixture(
 ): ConnectionDetail {
   return {
     ...connectionFixture(),
+    version: 'version-1',
     params: { host: 'db.example.test', port: '5432', database: 'analytics', username: 'reader' },
     secrets: { password: { set: true, source: 'stored', revealable: true } },
     ...overrides,
