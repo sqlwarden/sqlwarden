@@ -328,7 +328,7 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/files`. Owner: `files.Ser
 
 ### Connections
 
-Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections`. Owner: CRUD, test, reveal: `catalog.Service`; exports: `exportjob.Service`; the rest: `query.Service`. Authentication: Bearer + org membership; live operations also use `X-Warden-Session`.
+Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections`. Owner: CRUD, test, reveal: `catalog.Service`; exports: `exports.Service`; the rest: `query.Service`. Authentication: Bearer + org membership; live operations also use `X-Warden-Session`.
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|

@@ -1,4 +1,4 @@
-package exportjob
+package exports
 
 import (
 	"context"
@@ -16,15 +16,15 @@ var (
 	// ErrClassifierUnavailable reports a driver without a registered SQL
 	// classifier. Exports must prove a statement is a single read query, so
 	// there is no heuristic fallback.
-	ErrClassifierUnavailable = errors.New("exportjob: sql classification is unavailable for this driver")
+	ErrClassifierUnavailable = errors.New("exports: sql classification is unavailable for this driver")
 	// ErrSessionRequired reports a synchronous download without a session id.
-	ErrSessionRequired = errors.New("exportjob: session id is required")
-	ErrValidation      = errors.New("exportjob: validation failed")
+	ErrSessionRequired = errors.New("exports: session id is required")
+	ErrValidation      = errors.New("exports: validation failed")
 )
 
 var (
-	errNotReadQuery   = errors.New("exportjob: statement is not a read query")
-	errMultiStatement = errors.New("exportjob: more than one statement")
+	errNotReadQuery   = errors.New("exports: statement is not a read query")
+	errMultiStatement = errors.New("exports: more than one statement")
 )
 
 const (
@@ -46,7 +46,7 @@ func (e *ValidationError) Error() string {
 	for field, message := range e.Fields {
 		parts = append(parts, field+": "+message)
 	}
-	return "exportjob: invalid input: " + strings.Join(parts, "; ")
+	return "exports: invalid input: " + strings.Join(parts, "; ")
 }
 
 func (e *ValidationError) Unwrap() error { return ErrValidation }

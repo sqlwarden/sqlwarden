@@ -21,7 +21,7 @@ import (
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/resultstream"
-	"github.com/sqlwarden/internal/exportjob"
+	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/filestore"
 	"github.com/sqlwarden/internal/jobs"
@@ -61,7 +61,7 @@ func TestHandleExportJobFailsBeforeTargetAccessWithoutRegisteredClassifier(t *te
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, "driver-with-no-engine", "Export Worker Unavailable Conn", "open")
 
-	inputJSON, err := json.Marshal(exportjob.JobInput{
+	inputJSON, err := json.Marshal(exports.JobInput{
 		AccountID:    account.ID,
 		OrgID:        org.ID,
 		WorkspaceID:  ws.ID,
@@ -149,7 +149,7 @@ func newLifecycleApp(t *testing.T, opts testAppOptions) (*application, *lifecycl
 	return newTestAppWith(t, opts), rt
 }
 
-func seedExportJobInput(t *testing.T, app *application, sql string) (exportjob.JobInput, jobs.Runtime) {
+func seedExportJobInput(t *testing.T, app *application, sql string) (exports.JobInput, jobs.Runtime) {
 	t.Helper()
 	account, _, org := seedOrgOwner(t, app, uniqueEmail(t, "export-lifecycle"), "Export Lifecycle", "Export Lifecycle Org")
 	ws := seedWorkspaceForAccount(t, app, org, account, "Export Lifecycle WS", "")
@@ -157,7 +157,7 @@ func seedExportJobInput(t *testing.T, app *application, sql string) (exportjob.J
 	conn := insertStructuredConnection(t, app, ws.ID, &envID, "Export Lifecycle Conn", "sqlite",
 		map[string]any{"path": filepath.Join(t.TempDir(), "export.db")})
 	testEnforcer(app).InvalidateAncestry("connection", conn.ID)
-	input := exportjob.JobInput{
+	input := exports.JobInput{
 		AccountID: account.ID, OrgID: org.ID, WorkspaceID: ws.ID, ConnectionID: conn.ID,
 		SQL: sql, Format: "csv", Filename: "lifecycle",
 	}
@@ -171,7 +171,7 @@ func seedExportJobInput(t *testing.T, app *application, sql string) (exportjob.J
 	}
 }
 
-func requireSingleClosedEphemeralSession(t *testing.T, rt *lifecycleRuntime, input exportjob.JobInput) {
+func requireSingleClosedEphemeralSession(t *testing.T, rt *lifecycleRuntime, input exports.JobInput) {
 	t.Helper()
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -199,9 +199,9 @@ func TestHandleExportJobClosesEphemeralSessionOnSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, ok := output.(exportjob.JobOutput)
+	result, ok := output.(exports.JobOutput)
 	if !ok {
-		t.Fatalf("output = %#v, want exportjob.JobOutput", output)
+		t.Fatalf("output = %#v, want exports.JobOutput", output)
 	}
 	assert.Equal(t, result.RowCount, int64(1))
 	requireSingleClosedEphemeralSession(t, rt, input)

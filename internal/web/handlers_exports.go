@@ -6,7 +6,7 @@ import (
 	"mime"
 	"net/http"
 
-	"github.com/sqlwarden/internal/exportjob"
+	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/request"
 	"github.com/sqlwarden/internal/response"
 )
@@ -17,8 +17,8 @@ type exportRequest struct {
 	Filename string `json:"filename"`
 }
 
-func (r exportRequest) input() exportjob.RequestInput {
-	return exportjob.RequestInput{SQL: r.SQL, Format: r.Format, Filename: r.Filename}
+func (r exportRequest) input() exports.RequestInput {
+	return exports.RequestInput{SQL: r.SQL, Format: r.Format, Filename: r.Filename}
 }
 
 func (app *application) createConnectionExport(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +39,7 @@ func (app *application) createConnectionExport(w http.ResponseWriter, r *http.Re
 		app.exportError(w, r, err)
 		return
 	}
-	app.logInfo(r, "export job queued", slog.String("job.id", job.ID), slog.Int64("connection_id", ref.ConnectionID), slog.String("format", exportjob.NormalizedFormat(input.Format)))
+	app.logInfo(r, "export job queued", slog.String("job.id", job.ID), slog.Int64("connection_id", ref.ConnectionID), slog.String("format", exports.NormalizedFormat(input.Format)))
 	if err := response.JSON(w, http.StatusCreated, job); err != nil {
 		app.serverError(w, r, err)
 	}
@@ -58,7 +58,7 @@ func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.
 	ref := connectionRef(r)
 	sessionID := requestSessionID(r)
 	started := false
-	result, err := app.exportService().Download(r.Context(), principal, exportjob.DownloadInput{Ref: ref, ID: sessionID, RequestInput: input.input(), W: w, OnStart: func(filename string) {
+	result, err := app.exportService().Download(r.Context(), principal, exports.DownloadInput{Ref: ref, ID: sessionID, RequestInput: input.input(), W: w, OnStart: func(filename string) {
 		started = true
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
@@ -69,7 +69,7 @@ func (app *application) downloadConnectionExport(w http.ResponseWriter, r *http.
 			app.exportError(w, r, err)
 			return
 		}
-		app.logWarn(r, "synchronous export failed", slog.Int64("connection_id", ref.ConnectionID), slog.String("session_id", string(sessionID)), slog.String("error", exportjob.ErrorCategory(err)))
+		app.logWarn(r, "synchronous export failed", slog.Int64("connection_id", ref.ConnectionID), slog.String("session_id", string(sessionID)), slog.String("error", exports.ErrorCategory(err)))
 		// The 200 status is already sent, so aborting the connection is the
 		// only way to keep a client from mistaking a truncated file for a
 		// complete one.
@@ -86,9 +86,9 @@ func (app *application) exportError(w http.ResponseWriter, r *http.Request, err 
 		return
 	}
 	switch {
-	case errors.Is(err, exportjob.ErrClassifierUnavailable):
-		app.errorMessage(w, r, http.StatusNotImplemented, exportjob.ClassifierUnavailableMessage, nil)
-	case errors.Is(err, exportjob.ErrSessionRequired):
+	case errors.Is(err, exports.ErrClassifierUnavailable):
+		app.errorMessage(w, r, http.StatusNotImplemented, exports.ClassifierUnavailableMessage, nil)
+	case errors.Is(err, exports.ErrSessionRequired):
 		app.errorMessage(w, r, http.StatusBadRequest, "X-Warden-Session header is required.", nil)
 	default:
 		app.executionError(w, r, err)

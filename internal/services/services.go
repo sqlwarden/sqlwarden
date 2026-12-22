@@ -18,7 +18,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exportjob"
+	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/jobs"
@@ -102,7 +102,7 @@ type Services struct {
 	// Files resolves each workspace's effective file revision policy for
 	// content writes.
 	Files   *files.Service
-	Exports *exportjob.Service
+	Exports *exports.Service
 	Jobs    *jobs.Service
 	// KeyRotation backs the rotate-keys endpoint and command.
 	KeyRotation *keyrotation.Service
@@ -256,7 +256,7 @@ func Build(deps Deps) (*Services, *Infra, error) {
 		Logger:      deps.Logger,
 	})
 
-	s.Exports = exportjob.New(exportjob.Deps{
+	s.Exports = exports.New(exports.Deps{
 		Requirer: requirer,
 		Queue:    jobStore,
 		Runtime:  deps.Runtime,
@@ -443,17 +443,17 @@ func (p accessTokenPolicy) AccessTokenTTL(ctx context.Context) (time.Duration, e
 // export policy.
 type exportPolicies struct{ settings *settings.Service }
 
-func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (exportjob.Policy, error) {
+func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (exports.Policy, error) {
 	e, err := p.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
-		return exportjob.Policy{}, err
+		return exports.Policy{}, err
 	}
-	return exportjob.Policy{SyncMaxBytes: e.ExportsSyncMaxBytes, BackgroundMaxBytes: e.ExportsBackgroundMaxBytes}, nil
+	return exports.Policy{SyncMaxBytes: e.ExportsSyncMaxBytes, BackgroundMaxBytes: e.ExportsBackgroundMaxBytes}, nil
 }
 
 type exportFiles struct{ services *Services }
 
-func (f exportFiles) ForWorkspace(context.Context, access.Workspace) (exportjob.FileWriter, error) {
+func (f exportFiles) ForWorkspace(context.Context, access.Workspace) (exports.FileWriter, error) {
 	return f.services.Files, nil
 }
 

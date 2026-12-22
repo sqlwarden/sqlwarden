@@ -24,7 +24,7 @@ var authzExemptMethods = map[string]map[string]string{
 		"Service.ReapContentDeletionsOnce": "background reaper with no caller",
 		"Service.RunContentDeletionReaper": "background reaper with no caller",
 	},
-	"exportjob": {
+	"exports": {
 		"Service.RunJob": "job runner entry point; it derives the owner principal from the stored job input",
 	},
 	"settings": {
