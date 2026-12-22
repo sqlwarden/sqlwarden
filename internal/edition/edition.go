@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -494,6 +495,10 @@ func (p restrictivePolicy) EffectivePermissions(ctx context.Context, accountID, 
 	sort.Strings(result)
 	return result, nil
 }
+
+// Routes returns the module handlers that Handler mounts. Handler hides them
+// behind one mount, so a route inventory must read them here.
+func (c *Composition) Routes() []Route { return slices.Clone(c.registrar.routes) }
 
 func (c *Composition) Handler() http.Handler {
 	if len(c.registrar.routes) == 0 {

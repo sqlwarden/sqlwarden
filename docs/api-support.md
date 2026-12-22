@@ -68,16 +68,51 @@ Consequence: a script must sign in with a password and renew its token. There is
 
 Each route has exactly one class.
 
-| Class | Meaning | Routes |
-|---|---|---|
-| candidate | Listed for a later decision on public routes. No support promise | 8 |
-| internal | Used by the web app for account, administration, and resource management. No support promise | 89 |
-| ide | Used by the SQL editor: live sessions, schema, files, jobs, history. No support promise | 60 |
-| protocol | Setup, sign-in, and invitation flows. Not REST resources | 8 |
-| alias | A second path to a handler that another route already serves | 3 |
-| static | `GET /*`, the embedded web app | 1 |
+| Class | Meaning |
+|---|---|
+| candidate | Listed for a later decision on public routes. No support promise |
+| internal | Used by the web app for account, administration, and resource management. No support promise |
+| ide | Used by the SQL editor: live sessions, schema, files, jobs, history. No support promise |
+| protocol | Setup, sign-in, and invitation flows. Not REST resources |
+| alias | A second path to a handler that another route already serves |
+| probe | Health probe that the deployment calls. Not REST |
+| static | The embedded web app |
 
-That is the 169 rows of `internal/web/testdata/route_inventory.golden`. Three more surfaces sit outside that file: `/livez`, `/readyz`, and the `/api/v1/ee` mount.
+`TestRouteClassificationMatchesServer` checks these tables against the running server. See [Adding Or Changing A Route](#adding-or-changing-a-route).
+
+## Adding Or Changing A Route
+
+1. Update the route's row in this document, or add one, in the section with its base path. Give it exactly one class from the table above. Fill in the other columns from the handler and its tests. Remove the row when you remove the route.
+2. Run the check for both builds:
+
+   ```bash
+   go test ./cmd/sqlwarden -run RouteClass
+   go test -tags enterprise ./cmd/sqlwarden -run RouteClass
+   ```
+
+3. Regenerate the middleware and handler table, then review its diff:
+
+   ```bash
+   go test ./internal/web -run TestArchitectureRouteInventory -update-route-inventory
+   ```
+
+4. If the web app calls the route, run `cd frontend && bun run test src/lib/api/route-paths.test.ts`.
+
+The first check builds the server and compares every route it registers with this document. It fails when:
+
+- a registered route has no row (*unclassified*);
+- a row names a route that the server does not register (*stale*). A path parameter must have the same name as in the code;
+- two rows name the same route (*duplicate*);
+- a row's class is not in the class table (*unknown class*);
+- a route table cannot be read: no Class column, no "Base path:" line in its section, or a row with the wrong number of cells.
+
+It does not check the other columns. Reviewers must check those.
+
+**Enterprise module routes** need a section with the base path `/api/v1/ee/{module}`, where `{module}` is the module's name. The module must register a chi router, because the check cannot list the routes of any other handler. Only the enterprise build can find a stale enterprise row.
+
+The frontend check compares the method and path of each API call in `frontend/src/lib/api` with `internal/web/testdata/route_inventory.golden`. It fails when a call matches no route, or when it cannot determine a call's method or path. It does not check request or response bodies.
+
+CI runs the Go checks in the Go test job and the frontend check in the frontend job.
 
 ## Reading The Tables
 
@@ -97,17 +132,17 @@ These statuses apply broadly and appear under Recorded only where a test covers 
 
 ## Operational And Mounted Surfaces
 
-| Method | Path | Registered | Consumer | Authentication | Response | Test |
-|---|---|---|---|---|---|---|
-| GET | `/livez` | Yes, `internal/app/processkinds.go` | Helm liveness probe | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestHealthRoutesOnAllProcess` |
-| GET | `/readyz` | Yes, `internal/app/processkinds.go` | Helm startup and readiness probes | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestReadyzReportsStartState` |
-| any | `/api/v1/ee/{module}/...` | Only when an enterprise module contributes a route | None | Bearer | Defined by the module | Registration only: `internal/edition/edition_test.go`. No test of the mount |
-| GET | `/*` | Yes, `internal/web/routes.go` | Browsers | None | Static file, or `index.html` for an unknown path | None in `internal/web` |
-| any | `/mcp` | **No. Planned only** | None | Not decided | None | None |
+Base path: none (full paths).
+
+| Method | Path | Class | Registered in | Consumer | Authentication | Response | Test |
+|---|---|---|---|---|---|---|---|
+| GET | `/livez` | probe | `internal/app/processkinds.go` | Helm liveness probe | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestHealthRoutesOnAllProcess` |
+| GET | `/readyz` | probe | `internal/app/processkinds.go` | Helm startup and readiness probes | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestReadyzReportsStartState` |
+| GET | `/*` | static | `internal/web/routes.go` | Browsers | None | Static file, or `index.html` for an unknown path | None in `internal/web` |
 
 - Health probes are an operational contract with the deployment, not REST, and use plain text.
-- No enterprise module registers a route today: the only module, `audit`, contributes migrations and an audit decorator. The mount is therefore absent in both builds. Each module must document its own contract.
-- `/mcp` is a proposed protocol endpoint, separate from REST. Until it exists, `GET /mcp` returns the web app's `index.html` with status 200, so a client cannot use that status to detect MCP support. The same applies to any unknown `GET` path outside `/api/v1`.
+- `/api/v1/ee/{module}/...` exists only when an enterprise module contributes a route, and requires a bearer token. No module does today: the only module, `audit`, contributes migrations and an audit decorator. The mount is therefore absent in both builds. Each module must document its own contract.
+- `/mcp` is a proposed protocol endpoint, separate from REST. It is not registered. Until it exists, `GET /mcp` returns the web app's `index.html` with status 200, so a client cannot use that status to detect MCP support. The same applies to any unknown `GET` path outside `/api/v1`.
 
 ## Route Inventory
 
@@ -457,10 +492,8 @@ These are examples for tracing and tooling. Neither is publicly supported.
 
 Revision `55c6969b`. SQLW-265 updated the route list and repeated step 4 for the connection routes after the alias removal.
 
-1. Routes come from `internal/web/testdata/route_inventory.golden`, which `TestArchitectureRouteInventory` compares with the running router. `/livez`, `/readyz`, and the edition mount come from `internal/app` and `internal/edition`.
-2. Every golden row was matched to exactly one table entry by script, with none missing, extra, or duplicated.
+1. `TestRouteClassificationMatchesServer` compares the methods, paths, and classes with the routes that each build registers, on every Go test run. The rest of this list was a manual check.
+2. Middleware and handlers come from `internal/web/testdata/route_inventory.golden`, which `TestArchitectureRouteInventory` compares with the router.
 3. Success bodies come from the handlers in `internal/web/handlers_*.go`.
 4. Recorded statuses come from a scratch copy with a temporary middleware that logged the method, route pattern, status, and top-level body keys while the `internal/web` tests ran. The middleware is not part of the repository.
 5. Consumers come from a search of `frontend/src`, `cmd`, `deploy`, `scripts`, and `.github`, excluding tests.
-
-When a route changes, update its row here together with the golden file.
