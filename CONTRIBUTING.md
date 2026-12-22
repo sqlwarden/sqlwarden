@@ -118,6 +118,15 @@ Fix a finding instead of suppressing it. If a fix would make the code worse, for
 - List each new exception in the pull request description, so that a reviewer can accept or reject it.
 - To disable a rule or add an exclusion in `.golangci.yml`, explain the reason in a comment there and in the pull request. Do not lower a rule to make one change pass.
 
+## Dependency Vulnerability Checks
+
+The **Security** workflow runs two checks every week. You can also run them yourself:
+
+- `make vuln/go` runs `govulncheck` on the Go code.
+- `make vuln/frontend` runs `bun audit` and builds the web app in both editions. It fails only if a vulnerable package version is part of a build, and lists the vulnerable development and test tools without failing. Run `make frontend/install` first.
+
+Prefer an update over an entry in `overrides`. If an override is the only way, say in the pull request why it is needed and when it can go.
+
 ## Merge Strategy
 
 `main` is kept linear. A PR must be rebased onto the latest `main` before it merges. If another PR merges first, rebase onto the new `main` rather than merging `main` into your branch.
