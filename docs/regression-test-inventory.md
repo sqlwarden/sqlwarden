@@ -1,6 +1,6 @@
 # Regression Test Inventory (SQLW-259)
 
-Revision `55c6969b`, measured 2026-12-22. This is a proposal: **no batch is selected yet.** The maintainer delegated implementation decisions on 2026-12-22, and the orchestrating agent selects the batches. No test, production or migration file was changed.
+Revision `55c6969b`, measured 2026-12-22. The tables below are the proposal as measured on that revision; the measurement itself changed no files. The maintainer delegated implementation decisions on 2026-12-22, and the orchestrating agent selected the batches. Finished work is listed under [Results](#results).
 
 ## Findings
 
@@ -193,3 +193,23 @@ Three-run medians for the services group, same machine and command, under the sh
 - No replacement was proved by breaking the production code. The mappings come from reading both tests.
 - Oracle integration tests, `-race`, and the full suite with `-tags enterprise` were not run.
 - The review covers the listed candidates, not all tests. Anything not listed counts as `unknown`, so keep it.
+
+## Results
+
+### SQLW-265: batch 4, W1 to W3, and W6
+
+| Rows | Before | After | What still covers the behavior |
+|---|---|---|---|
+| Gaps 1, 2 | Migration 47 tested on SQLite only, five tables not seeded | `TestMigration47RemovesPersonalSpacesAndKeepsOrgWorkspaces` on both stores, 22 tables, checks which row survives | Same test |
+| Gap 4 | No repeated `MigrateUp` check | `assertMigrateUpChangesNothing` compares the schema and every row, on an empty and on a seeded database, on both stores | `TestMigrateUp` and the migration 47 test |
+| A4, A5 | Faked version 40 and 29 with hand-written DDL | Start from a database migrated to that version | Same tests, same assertions |
+| A12, A13 | Owner type `user` fixture; `CountLegacyConnections` used only by tests | Two org workspaces; helper removed | `TestListLegacyConnectionIDsSpansWorkspaces` and the two other legacy tests |
+| A14, A15 | One HTTP test for each removed route | Removed | `TestArchitectureRouteInventory` |
+| A16 | Absence test for `schema_lazy_threshold` | Removed | A4 for the column; `TestUpdateInstanceSettingsValidatesFields` for unknown fields |
+| W1, W2 | `/me` tests | W1 removed with the route; W2 uses `/account` | Same tests on `/account` |
+| W3 | 11 of 34 workspace-form connection routes had a direct HTTP test | 34 of 34. Four characterization rows for get, update, connect and delete became identical to the workspace rows and were removed | The moved tests, plus `TestEnvScopedCreateRoleUsesEnvironmentRoutes` for the environment routes that stay |
+| W6 | `parseAPIErrorPayload` read bodies without the envelope | Such bodies use the fallback message | "uses the fallback for an unknown payload" |
+
+Three-run medians: migration and credential packages 31.2 s before and 30.6 s after; `internal/web` 106.8 s before and 104.3 s after. These differences are within the variation between runs. The full Go suite went from 6,204 to 6,179 passing tests, and Vitest from 1,714 to 1,716.
+
+Gaps 3 and 5 are still open. `TestAddOrgMemberEndpointRemoved` and `TestListOrgMemberCandidatesEndpointRemoved` are the same kind of test as A15, but they were not in a selected row, so they stay.
