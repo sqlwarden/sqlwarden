@@ -101,10 +101,10 @@ func TestSearchMatchesTextFilesAndRanksByCount(t *testing.T) {
 	if result.Query != "ORDERS" || result.FilesScanned != 2 || result.Truncated {
 		t.Fatalf("search result summary = %+v, want query ORDERS, 2 scanned, not truncated", result)
 	}
-	if len(result.Results) != 1 {
-		t.Fatalf("results = %+v, want only orders.sql (binary and no-match files excluded)", result.Results)
+	if len(result.Items) != 1 {
+		t.Fatalf("results = %+v, want only orders.sql (binary and no-match files excluded)", result.Items)
 	}
-	match := result.Results[0]
+	match := result.Items[0]
 	if match.File.ID != orders.ID || match.MatchCount != 4 {
 		t.Fatalf("match = %+v, want orders.sql with 4 matches", match)
 	}
@@ -151,16 +151,16 @@ func TestSearchDoesNotLeakPrivateFilesAcrossAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(memberResult.Results) != 1 || memberResult.Results[0].File.ID != memberFile.ID {
-		t.Fatalf("member search results = %+v, want only member-orders.sql (owner's private file must not leak)", memberResult.Results)
+	if len(memberResult.Items) != 1 || memberResult.Items[0].File.ID != memberFile.ID {
+		t.Fatalf("member search results = %+v, want only member-orders.sql (owner's private file must not leak)", memberResult.Items)
 	}
 
 	ownerResult, err := f.service.Search(f.ctx, ownerPrincipal, scopedSearchInput(ownerScope, SearchInput{Query: "orders"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerResult.Results) != 1 || ownerResult.Results[0].File.ID != ownerFile.ID {
-		t.Fatalf("owner search results = %+v, want only owner-orders.sql (member's private file must not leak)", ownerResult.Results)
+	if len(ownerResult.Items) != 1 || ownerResult.Items[0].File.ID != ownerFile.ID {
+		t.Fatalf("owner search results = %+v, want only owner-orders.sql (member's private file must not leak)", ownerResult.Items)
 	}
 }
 
@@ -199,8 +199,8 @@ func TestSearchDoesNotLeakFilesAcrossWorkspaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Results) != 1 || result.Results[0].File.ID != file.ID {
-		t.Fatalf("workspace search results = %+v, want only orders.sql from this workspace (other workspace's file must not leak)", result.Results)
+	if len(result.Items) != 1 || result.Items[0].File.ID != file.ID {
+		t.Fatalf("workspace search results = %+v, want only orders.sql from this workspace (other workspace's file must not leak)", result.Items)
 	}
 }
 
@@ -234,7 +234,7 @@ func TestSearchTruncatesAtMaxFilesScanned(t *testing.T) {
 	if result.FilesScanned != 1 || !result.Truncated {
 		t.Fatalf("truncated search result = %+v, want 1 scanned and truncated", result)
 	}
-	if len(result.Results) != 1 || result.Results[0].File.ID != first.ID {
-		t.Fatalf("truncated results = %+v, want only a.sql (name-ordered)", result.Results)
+	if len(result.Items) != 1 || result.Items[0].File.ID != first.ID {
+		t.Fatalf("truncated results = %+v, want only a.sql (name-ordered)", result.Items)
 	}
 }

@@ -718,13 +718,12 @@ func TestGetSession_ReturnsStableBootstrapPayload(t *testing.T) {
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	assertBodyContainsJSONKeys(t, res.BodyBytes, "account", "organizations", "is_instance_admin", "feature_flags")
+	assertBodyContainsJSONKeys(t, res.BodyBytes, "account", "organizations", "is_instance_admin")
 
 	var payload struct {
 		Account         map[string]any   `json:"account"`
 		Organizations   []map[string]any `json:"organizations"`
 		IsInstanceAdmin bool             `json:"is_instance_admin"`
-		FeatureFlags    []string         `json:"feature_flags"`
 	}
 	decodeJSONResponse(t, res.BodyBytes, &payload)
 
@@ -736,7 +735,6 @@ func TestGetSession_ReturnsStableBootstrapPayload(t *testing.T) {
 		t.Fatalf("expected first organization name %q, got %v", org.Name, payload.Organizations[0]["name"])
 	}
 	assert.Equal(t, payload.IsInstanceAdmin, false)
-	assert.Equal(t, len(payload.FeatureFlags), 0)
 }
 
 func TestGetSession(t *testing.T) {

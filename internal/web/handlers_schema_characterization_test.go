@@ -63,7 +63,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 		{
 			name: "schema nodes", method: http.MethodGet, suffix: "/schema/nodes?folder=databases", usesSession: true,
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing folder", suffix: "/schema/nodes", want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
 				{name: "malformed path", suffix: "/schema/nodes?folder=databases&path=%7Bnot-json", want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
@@ -84,7 +84,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "schema objects", method: http.MethodPost, suffix: "/schema/objects", usesSession: true,
 			body:    map[string]any{"refs": []any{tableRef}},
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
 			},
@@ -93,7 +93,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "schema object definition", method: http.MethodGet, usesSession: true,
 			suffix:  "/schema/object/definition?scope=" + schemaScopeParam(tableScope) + "&kind=table&name=characterized",
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
 			},
@@ -102,7 +102,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "schema relationships", method: http.MethodGet, usesSession: true,
 			suffix:  "/schema/relationships?scope=" + schemaScopeParam(tableScope),
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
 			},
@@ -111,7 +111,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "schema refresh", method: http.MethodPost, suffix: "/schema/refresh", usesSession: true,
 			body:    map[string]any{"path": []any{}},
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing session header", noSession: true, want: accessExpect{http.StatusConflict, "session_required"}},
 			},
@@ -121,7 +121,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "statement generation", method: http.MethodPost, suffix: "/schema/statements", usesSession: true,
 			body:    map[string]any{"operation": "select", "ref": tableRef},
 			allow:   accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"},
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "unsupported operation for kind", body: map[string]any{"operation": "delete", "ref": viewRef}, want: accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"}},
 				{name: "object missing from the catalog", body: map[string]any{"operation": "select", "ref": missingRef}, want: accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"}},
@@ -132,7 +132,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 			name: "schema mutation", method: http.MethodPost, suffix: "/schema/mutations", usesSession: true,
 			body:    createTable,
 			allow:   expectStatus(http.StatusOK),
-			unknown: accessExpect{http.StatusGone, "http_410"},
+			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "missing session header", noSession: true, want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
 				{name: "invalid edit", body: map[string]any{"operation": "bogus"}, want: accessExpect{http.StatusUnprocessableEntity, "invalid_schema_edit"}},

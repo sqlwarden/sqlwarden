@@ -29,7 +29,7 @@ func newInvitationResponse(issued orgs.IssuedInvitation) invitationResponse {
 func (app *application) invitationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, orgs.ErrInvitationExpired):
-		app.errorMessage(w, r, http.StatusGone, "This invitation has expired. Ask an organization administrator to resend it.", nil)
+		app.apiError(w, r, http.StatusGone, apiErrorInvitationExpired, "This invitation has expired. Ask an organization administrator to resend it.", response.APIError{}, nil)
 	case errors.Is(err, orgs.ErrAuthenticationRequired):
 		app.authenticationRequired(w, r)
 	case errors.Is(err, orgs.ErrSignOutRequired):

@@ -93,7 +93,7 @@ describe('DdlSection', () => {
   it('shows an error fallback when the lazy fetch fails', async () => {
     server.use(
       http.get(definitionURL, () =>
-        HttpResponse.json({ error: { code: 'not_implemented', message: 'no' } }, { status: 501 }),
+        HttpResponse.json({ error: { code: 'not_supported', message: 'no' } }, { status: 501 }),
       ),
     )
     renderSection(vmFor({ ref, descriptors: [] }))

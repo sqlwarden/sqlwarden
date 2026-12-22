@@ -38,7 +38,7 @@ function matchResult(matchCount: number): WorkspaceFileSearchResult {
     query: 'orders',
     files_scanned: 3,
     truncated: false,
-    results: [
+    items: [
       {
         file: {
           id: 42,
@@ -64,7 +64,7 @@ function matchResult(matchCount: number): WorkspaceFileSearchResult {
 }
 
 function emptyResult(): WorkspaceFileSearchResult {
-  return { query: 'orders', files_scanned: 0, truncated: false, results: [] }
+  return { query: 'orders', files_scanned: 0, truncated: false, items: [] }
 }
 
 describe('SearchPanel', () => {

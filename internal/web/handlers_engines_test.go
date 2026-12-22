@@ -24,7 +24,7 @@ func TestListEngines(t *testing.T) {
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	engines := res.BodyFields["engines"].([]any)
+	engines := res.BodyFields["items"].([]any)
 	byID := make(map[string]map[string]any)
 	for _, e := range engines {
 		m := e.(map[string]any)
@@ -113,7 +113,7 @@ func TestListEnginesReportsTLSSpec(t *testing.T) {
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	engines := res.BodyFields["engines"].([]any)
+	engines := res.BodyFields["items"].([]any)
 	byID := make(map[string]map[string]any)
 	for _, e := range engines {
 		m := e.(map[string]any)
@@ -292,7 +292,7 @@ func TestListEnginesReportsNavigatorFlagsWithoutSchemaSpec(t *testing.T) {
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
 	byID := make(map[string]map[string]any)
-	for _, e := range res.BodyFields["engines"].([]any) {
+	for _, e := range res.BodyFields["items"].([]any) {
 		m := e.(map[string]any)
 		byID[m["id"].(string)] = m
 	}

@@ -33,7 +33,7 @@ func (app *application) listEngines(w http.ResponseWriter, r *http.Request) {
 		app.engineError(w, r, err)
 		return
 	}
-	app.logDebug(r, "database engines listed", slog.Int("engine_count", len(out.Engines)))
+	app.logDebug(r, "database engines listed", slog.Int("engine_count", len(out.Items)))
 	if err := response.JSON(w, http.StatusOK, out); err != nil {
 		app.serverError(w, r, err)
 	}

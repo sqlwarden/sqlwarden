@@ -81,7 +81,7 @@ func (app *application) schemaDomainError(w http.ResponseWriter, r *http.Request
 	switch {
 	case errors.Is(err, queryapp.ErrSchemaSessionExpired):
 		app.logWarn(r, "schema session unavailable", connID)
-		app.errorMessage(w, r, http.StatusGone, sessionGoneMessage, nil)
+		app.databaseSessionUnavailable(w, r)
 	case errors.Is(err, queryapp.ErrSchemaSessionRequired):
 		app.logWarn(r, "schema session missing", connID)
 		app.apiError(w, r, http.StatusConflict, "session_required", "Connect to this database to load schema objects.", response.APIError{}, nil)

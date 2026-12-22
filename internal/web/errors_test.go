@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -196,4 +200,59 @@ func TestAuthenticationRequired(t *testing.T) {
 		assert.Equal(t, res.Header.Get("WWW-Authenticate"), "Bearer")
 		assertAPIError(t, res, apiErrorAuthenticationRequired, "You must be authenticated to access this resource.")
 	})
+}
+
+// Statuses passed to errorMessage take their code from defaultAPIErrorCode, so
+// each one needs a named code there or an explicit apiError call instead.
+func TestErrorMessageStatusesHaveNamedCodes(t *testing.T) {
+	t.Parallel()
+	statuses := map[string]int{}
+	for status := 400; status < 600; status++ {
+		if text := http.StatusText(status); text != "" {
+			statuses["Status"+strings.NewReplacer(" ", "", "-", "", "'", "").Replace(text)] = status
+		}
+	}
+
+	paths, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	calls := 0
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			method, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || method.Sel.Name != "errorMessage" {
+				return true
+			}
+			calls++
+			position := fset.Position(call.Pos())
+			selector, ok := call.Args[2].(*ast.SelectorExpr)
+			if !ok {
+				t.Errorf("%s: pass an http.Status constant to errorMessage, or name the code with apiError", position)
+				return true
+			}
+			status, known := statuses[selector.Sel.Name]
+			if !known {
+				t.Errorf("%s: unknown status %s", position, selector.Sel.Name)
+			} else if code := defaultAPIErrorCode(status); strings.HasPrefix(code, "http_") {
+				t.Errorf("%s: status %d has no named error code", position, status)
+			}
+			return true
+		})
+	}
+	if calls == 0 {
+		t.Fatal("found no errorMessage calls")
+	}
 }

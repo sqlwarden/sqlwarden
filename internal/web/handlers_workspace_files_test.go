@@ -244,15 +244,16 @@ func TestWorkspaceFileSearchEndpoints(t *testing.T) {
 
 	found := send(t, newAuthRequest(t, http.MethodGet, filesURL+"/search?q=orders", nil, tok), app.routes())
 	assert.Equal(t, found.StatusCode, http.StatusOK)
+	assertBodyContainsJSONKeys(t, found.BodyBytes, "query", "items", "files_scanned", "truncated")
 	result := decodeWorkspaceFileSearchResult(t, found)
-	if result.Query != "orders" || len(result.Results) != 1 {
+	if result.Query != "orders" || len(result.Items) != 1 {
 		t.Fatalf("search result = %+v, want one match for orders.sql", result)
 	}
-	if result.Results[0].File.ID != orders.ID || result.Results[0].MatchCount != 1 {
-		t.Fatalf("search match = %+v, want orders.sql with 1 match", result.Results[0])
+	if result.Items[0].File.ID != orders.ID || result.Items[0].MatchCount != 1 {
+		t.Fatalf("search match = %+v, want orders.sql with 1 match", result.Items[0])
 	}
-	if len(result.Results[0].Path) != 2 || result.Results[0].Path[0].Name != "reports" || result.Results[0].Path[1].Name != "orders.sql" {
-		t.Fatalf("search match path = %+v, want [reports orders.sql]", result.Results[0].Path)
+	if len(result.Items[0].Path) != 2 || result.Items[0].Path[0].Name != "reports" || result.Items[0].Path[1].Name != "orders.sql" {
+		t.Fatalf("search match path = %+v, want [reports orders.sql]", result.Items[0].Path)
 	}
 
 	tooShort := send(t, newAuthRequest(t, http.MethodGet, filesURL+"/search?q=o", nil, tok), app.routes())

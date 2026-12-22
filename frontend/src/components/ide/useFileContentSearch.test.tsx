@@ -15,7 +15,7 @@ afterEach(() => {
 })
 
 function emptyResult(query: string, filesScanned: number): WorkspaceFileSearchResult {
-  return { query, results: [], files_scanned: filesScanned, truncated: false }
+  return { query, items: [], files_scanned: filesScanned, truncated: false }
 }
 
 describe('useFileContentSearch', () => {

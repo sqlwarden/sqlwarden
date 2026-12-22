@@ -435,7 +435,6 @@ type sessionResponse struct {
 	Account         identity.Account        `json:"account"`
 	Organizations   []identity.Organization `json:"organizations"`
 	IsInstanceAdmin bool                    `json:"is_instance_admin"`
-	FeatureFlags    []string                `json:"feature_flags"`
 }
 
 // getSession returns the authenticated account plus UI bootstrap metadata.
@@ -453,7 +452,6 @@ func (app *application) getSession(w http.ResponseWriter, r *http.Request) {
 		Account:         current.Account,
 		Organizations:   current.Organizations,
 		IsInstanceAdmin: current.IsInstanceAdmin,
-		FeatureFlags:    []string{},
 	})
 	if err != nil {
 		app.serverError(w, r, err)

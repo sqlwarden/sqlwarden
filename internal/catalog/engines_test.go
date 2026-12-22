@@ -51,13 +51,13 @@ func TestEngineCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, view := range list.Engines {
+	for _, view := range list.Items {
 		if view.ID == "postgres" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("engines = %+v, want postgres listed", list.Engines)
+		t.Fatalf("engines = %+v, want postgres listed", list.Items)
 	}
 
 	view, err := service.Engine(ctx, p, EngineInput{EngineID: "postgres"})
@@ -69,7 +69,7 @@ func TestEngineCatalog(t *testing.T) {
 	}
 
 	fields, err := service.EngineConnectionFields(ctx, p, EngineConnectionFieldsInput{Driver: "postgres"})
-	if err != nil || len(fields.Fields) == 0 {
+	if err != nil || len(fields.Items) == 0 {
 		t.Fatalf("fields = %+v err = %v, want postgres connection fields", fields, err)
 	}
 	if _, err := service.EngineConnectionFields(ctx, p, EngineConnectionFieldsInput{Driver: "does-not-exist"}); !errors.Is(err, ErrUnknownEngine) {
