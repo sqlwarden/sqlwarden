@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -32,6 +33,16 @@ type PolicyEvaluator interface {
 	// EffectivePermissions returns every permission an account holds on a
 	// resource. The arguments are those of Can without the permission.
 	EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error)
+	// Prefetch loads what later Can calls need for many resources of one type,
+	// so checking a list does not look up each resource. The arguments are those
+	// of Can with a list of resource ids and no permission. The facts live in the
+	// operation of the context, and without one Prefetch has no effect.
+	//
+	// It decides nothing: callers still ask Can about every resource, so a
+	// decorator that forwards Prefetch without adding to it, or does not forward
+	// it, can make a list slower but cannot be skipped. A failed Prefetch leaves
+	// the lookups to Can.
+	Prefetch(context.Context, int64, int64, string, string, []int64) error
 }
 
 // Option configures an Enforcer built by New.
@@ -141,10 +152,57 @@ func (e *Enforcer) EffectivePermissions(ctx context.Context,
 	return permissions, nil
 }
 
+// prefetchBatch bounds the resource ids of one ancestry query.
+const prefetchBatch = 1000
+
+// Prefetch implements [PolicyEvaluator]. It loads the account's memberships, the
+// organization policy and the ancestry of the resources that the operation does
+// not hold yet.
+func (e *Enforcer) Prefetch(ctx context.Context,
+	accountID, orgID int64,
+	ownerType, resourceType string, resourceIDs []int64,
+) error {
+	op := operationFrom(ctx)
+	if op == nil || ownerType != ownerTypeOrg || len(resourceIDs) == 0 {
+		return nil
+	}
+	if _, err := e.principalsFor(ctx, orgID, accountID); err != nil {
+		return err
+	}
+	if _, err := e.orgPolicy(ctx, orgID); err != nil {
+		return err
+	}
+	if resourceType == "org" {
+		return nil
+	}
+	missing := make([]int64, 0, len(resourceIDs))
+	for _, id := range resourceIDs {
+		key := ancestryFact{e, orgID, resourceType, id}
+		if _, ok := op.get(key); ok {
+			continue
+		}
+		if cached, ok := e.cache.GetAncestry(resourceType, id); ok {
+			StoreOperationFact(ctx, key, cached)
+			continue
+		}
+		missing = append(missing, id)
+	}
+	for batch := range slices.Chunk(missing, prefetchBatch) {
+		ancestries, err := e.loadAncestries(ctx, resourceType, batch, orgID)
+		if err != nil {
+			return err
+		}
+		for id, ancestry := range ancestries {
+			StoreOperationFact(ctx, ancestryFact{e, orgID, resourceType, id}, ancestry)
+		}
+	}
+	return nil
+}
+
 // principalsFor returns all principals the account matches within orgID, loaded
 // at most once per operation.
 func (e *Enforcer) principalsFor(ctx context.Context, orgID, accountID int64) (Principals, error) {
-	return operationFact(ctx, principalsFact{e, orgID, accountID}, func() (Principals, error) {
+	return OperationFact(ctx, principalsFact{e, orgID, accountID}, func() (Principals, error) {
 		return e.loadPrincipals(ctx, orgID, accountID)
 	})
 }
@@ -222,7 +280,7 @@ func (e *Enforcer) ancestryFor(ctx context.Context, _ /*ownerType*/ string, reso
 		return levels, nil
 	}
 
-	ancestry, err := operationFact(ctx, ancestryFact{e, orgID, resourceType, resourceID}, func() ([]AncestorLevel, error) {
+	ancestry, err := OperationFact(ctx, ancestryFact{e, orgID, resourceType, resourceID}, func() ([]AncestorLevel, error) {
 		return e.loadAncestry(ctx, resourceType, resourceID, orgID)
 	})
 	if err != nil {
@@ -238,56 +296,64 @@ func (e *Enforcer) loadAncestry(ctx context.Context, resourceType string, resour
 		return cached, nil
 	}
 
+	ancestries, err := e.loadAncestries(ctx, resourceType, []int64{resourceID}, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return ancestries[resourceID], nil
+}
+
+// loadAncestries reads the levels above each resource in one query and caches
+// them. The result has an entry for every id, also for a resource without a
+// hierarchy row.
+func (e *Enforcer) loadAncestries(ctx context.Context, resourceType string, resourceIDs []int64, orgID int64) (map[int64][]AncestorLevel, error) {
 	var rows []struct {
+		ResourceID int64
 		ParentType string
 		ParentID   int64
 	}
 	err := e.db.NewRaw(`
-WITH RECURSIVE ancestors(parent_type, parent_id) AS (
-    SELECT parent_type, parent_id
+WITH RECURSIVE ancestors(resource_id, parent_type, parent_id) AS (
+    SELECT child_id, parent_type, parent_id
     FROM resource_hierarchy
-    WHERE child_type = ? AND child_id = ?
+    WHERE child_type = ? AND child_id IN (?)
   UNION
-    SELECT rh.parent_type, rh.parent_id
+    SELECT a.resource_id, rh.parent_type, rh.parent_id
     FROM resource_hierarchy rh
     JOIN ancestors a
       ON rh.child_type = a.parent_type
      AND rh.child_id = a.parent_id
 )
-SELECT DISTINCT parent_type, parent_id
+SELECT resource_id, parent_type, parent_id
 FROM ancestors`,
-		resourceType, resourceID,
+		resourceType, bun.List(resourceIDs),
 	).Scan(ctx, &rows)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 
-	ancestry := make([]AncestorLevel, len(rows))
-	for i, r := range rows {
-		ancestry[i] = AncestorLevel{ResourceType: r.ParentType, ResourceID: r.ParentID}
+	ancestries := make(map[int64][]AncestorLevel, len(resourceIDs))
+	for _, row := range rows {
+		ancestries[row.ResourceID] = append(ancestries[row.ResourceID], AncestorLevel{ResourceType: row.ParentType, ResourceID: row.ParentID})
 	}
-
-	// Always include the org itself at the end of the ancestry chain. Callers
-	// admit only org-owned resources, so the org level always applies.
-	hasOrg := false
-	for _, a := range ancestry {
-		if a.ResourceType == "org" {
-			hasOrg = true
-			break
+	for _, id := range resourceIDs {
+		ancestry := ancestries[id]
+		// Always include the org itself at the end of the ancestry chain. Callers
+		// admit only org-owned resources, so the org level always applies.
+		hasOrg := slices.ContainsFunc(ancestry, func(level AncestorLevel) bool { return level.ResourceType == "org" })
+		if !hasOrg && orgID != 0 {
+			ancestry = append(ancestry, AncestorLevel{ResourceType: "org", ResourceID: orgID})
 		}
+		ancestries[id] = ancestry
+		e.cache.SetAncestry(resourceType, id, ancestry)
 	}
-	if !hasOrg && orgID != 0 {
-		ancestry = append(ancestry, AncestorLevel{ResourceType: "org", ResourceID: orgID})
-	}
-
-	e.cache.SetAncestry(resourceType, resourceID, ancestry)
-	return ancestry, nil
+	return ancestries, nil
 }
 
 // orgPolicy returns the full org policy, loaded at most once per operation.
 // Callers must not modify it.
 func (e *Enforcer) orgPolicy(ctx context.Context, orgID int64) (*OrgPolicy, error) {
-	return operationFact(ctx, policyFact{e, orgID}, func() (*OrgPolicy, error) {
+	return OperationFact(ctx, policyFact{e, orgID}, func() (*OrgPolicy, error) {
 		return e.loadOrgPolicy(ctx, orgID)
 	})
 }

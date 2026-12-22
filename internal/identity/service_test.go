@@ -300,6 +300,10 @@ func (p *fakePolicy) EffectivePermissions(context.Context, int64, int64, string,
 	return nil, nil
 }
 
+func (*fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 func (p *fakePolicy) set(accountID int64, permissions ...string) {
 	granted := map[string]bool{}
 	for _, permission := range permissions {

@@ -153,6 +153,7 @@ Configuration uses spf13/viper through `internal/config`.
 - Role bindings with an `expires_at` at or before the current time grant nothing. Expiry is evaluated at check time, not when the policy is cached.
 - A connection or query service method that makes several permission checks starts with `access.BeginOperation(ctx)` so the checks share loaded facts. Never keep that context after the operation, pass it to a job, or use it after changing roles, bindings, or memberships.
 - Services authorize through the composed `access.PolicyEvaluator`. Edition policy decorators may deny but never grant.
+- `PolicyEvaluator.Prefetch` only loads facts for a list; every resource is still decided by `Can`. Never add a batch method that returns decisions, because an embedded core evaluator would answer it past the decorator.
 - Org outsiders, non-account subjects, and credentials bound to another org get `ErrNotFound` (404); org members without the permission get `ErrForbidden` (403).
 - The `Requirer` intersects RBAC with the principal's `Ceiling` and `OrgBinding` and records every denial (except through `Can`) to its `DenialRecorder`, which writes `access.denied` audit events. Use `Authorize` to refuse an operation; use `Can` only to branch.
 

@@ -255,6 +255,10 @@ func (fakePolicy) EffectivePermissions(context.Context, int64, int64, string, st
 	return nil, nil
 }
 
+func (fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 type fakeCache struct {
 	orgs       []int64
 	principals [][2]int64

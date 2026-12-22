@@ -32,6 +32,10 @@ func (p listPolicy) EffectivePermissions(context.Context, int64, int64, string, 
 	return slices.Clone(p.effective), nil
 }
 
+func (listPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 func newRecordingRequirer() (*Requirer, *recordedDenials, fakePolicy) {
 	dir, policy := newRequireFixture()
 	policy.grants[grantKey(reqAccount, reqOrg, "org", "org", reqOrg, PermOrgWrite)] = true

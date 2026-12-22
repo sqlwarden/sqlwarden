@@ -459,3 +459,7 @@ func (p fixedPolicy) Can(context.Context, int64, int64, string, string, int64, s
 func (p fixedPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
 	return p.permissions, nil
 }
+
+func (fixedPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}

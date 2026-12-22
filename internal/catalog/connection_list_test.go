@@ -25,6 +25,10 @@ func (*countingPolicy) EffectivePermissions(context.Context, int64, int64, strin
 	return nil, nil
 }
 
+func (*countingPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 // restrictingPolicy is a countingPolicy that declares it restricts role
 // bindings, as an edition-decorated evaluator does.
 type restrictingPolicy struct{ countingPolicy }
