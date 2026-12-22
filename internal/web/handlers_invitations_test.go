@@ -10,7 +10,7 @@ import (
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/smtp"
+	"github.com/sqlwarden/internal/platform/smtp"
 	"github.com/sqlwarden/internal/token"
 )
 

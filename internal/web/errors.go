@@ -8,9 +8,9 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/sqlwarden/internal/platform/smtp"
 	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/settings"
-	"github.com/sqlwarden/internal/smtp"
 	"github.com/sqlwarden/internal/validator"
 )
 

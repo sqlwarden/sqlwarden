@@ -30,10 +30,10 @@ import (
 	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/platform/encrypt"
+	"github.com/sqlwarden/internal/platform/smtp"
 	"github.com/sqlwarden/internal/profile/server"
 	"github.com/sqlwarden/internal/services"
 	"github.com/sqlwarden/internal/settings"
-	"github.com/sqlwarden/internal/smtp"
 	"github.com/sqlwarden/internal/token"
 
 	"github.com/pascaldekloe/jwt"

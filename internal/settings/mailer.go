@@ -7,7 +7,7 @@ import (
 	"sync"
 
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/smtp"
+	"github.com/sqlwarden/internal/platform/smtp"
 )
 
 // Decrypter opens instance secrets sealed by a Sealer.

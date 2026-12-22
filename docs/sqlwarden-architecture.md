@@ -98,14 +98,13 @@ sqlwarden/
     ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
     ├── orgs/                         # organizations, members, teams, invitations
     ├── password/                     # bcrypt hashing
-    ├── platform/                     # cross-cutting infrastructure (clientip, encrypt, invalidate, observability)
+    ├── platform/                     # cross-cutting infrastructure (clientip, encrypt, invalidate, observability, smtp)
     ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
     ├── rbac/                         # roles, policy bindings, permission catalog
     ├── request/                      # JSON decoding helpers
     ├── response/                     # JSON, pagination, API error envelopes
     ├── services/                     # service graph composition (Build, Deps)
     ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
-    ├── smtp/                         # SMTP mailer
     ├── token/                        # JWT helpers
     ├── validator/                    # validation helpers
     ├── version/                      # ldflags version injection
