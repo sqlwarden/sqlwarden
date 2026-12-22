@@ -34,7 +34,7 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/exportjob` owns export requests, bounded downloads, and background export jobs; `internal/jobs.Service` owns user job list/get/events/cancel routes.
 - `internal/engine` contains external data-system integrations and capabilities; current engines support PostgreSQL, MySQL, and SQLite.
 - `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/filestore` implements content storage.
-- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code, no `slog.Default()` in components, no `internal/response` in services, `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
+- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code, no `slog.Default()` in components, no `internal/response` in services, no `internal/assert` or `*test` support packages in production code, `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
 - `deploy/experimental/helm` is an experimental, unpublished Helm chart (modes `all` and `split`; split requires PostgreSQL).
 - `frontend/` is the React app using TanStack Router, TanStack Query, Tailwind CSS, shadcn/ui, Base UI, CodeMirror, Zustand, IndexedDB, Y.js, and BroadcastChannel.
 

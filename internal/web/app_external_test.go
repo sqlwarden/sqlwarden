@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/app"
-	"github.com/sqlwarden/internal/community"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/edition/community"
 	"github.com/sqlwarden/internal/web"
 )
 

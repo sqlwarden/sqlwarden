@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/sqlwarden/internal/community"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/edition"
+	"github.com/sqlwarden/internal/edition/community"
 )
 
 func testEdition() edition.Edition { return community.New() }
