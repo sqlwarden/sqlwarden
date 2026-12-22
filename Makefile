@@ -47,7 +47,7 @@ lint/go:
 	$(GOLANGCI_LINT) run ./...
 	$(GOLANGCI_LINT) run --build-tags $(LINT_TAGS) ./...
 	$(GOLANGCI_LINT) run --build-tags engine_onboarding $(ONBOARDING_PACKAGES)
-	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 -run '^Test(Doc|FuncLength)LintRules$$' ./internal/architecture
+	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 ./internal/architecture
 
 ## vuln/go: check Go dependencies for known vulnerabilities
 .PHONY: vuln/go
