@@ -1,4 +1,4 @@
-package exportjob
+package exports
 
 import "github.com/sqlwarden/internal/access"
 

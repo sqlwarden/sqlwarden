@@ -12,7 +12,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
-	"github.com/sqlwarden/internal/exportjob"
+	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/orgs"
@@ -66,7 +66,7 @@ func TestServiceErrorOwnsAccessAndValidationEnvelopes(t *testing.T) {
 		{name: "rbac validation", err: &rbac.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
 		{name: "orgs validation", err: &orgs.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
 		{name: "identity validation", err: &identity.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
-		{name: "export validation", err: &exportjob.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
+		{name: "export validation", err: &exports.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
 		{name: "jobs validation", err: &jobs.ValidationError{Fields: fields}, wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
 		{name: "settings validation", err: settingsValidationError(), wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},
 		{name: "wrapped validation", err: fmt.Errorf("create: %w", &catalog.ValidationError{Fields: fields}), wantStatus: http.StatusUnprocessableEntity, wantCode: apiErrorValidationFailed, wantField: true},

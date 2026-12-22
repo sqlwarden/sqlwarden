@@ -93,7 +93,7 @@ func TestForbiddenProductionImports(t *testing.T) {
 				t.Errorf("%s imports %q; the completion coordinator depends only on engine packages, never on sessions, principals, or its parent", rel, importPath)
 			}
 			if (owner == "files" || owner == "jobs") && (importPath == "github.com/sqlwarden/internal/execution" || strings.HasPrefix(importPath, "github.com/sqlwarden/internal/execution/") || importPath == "github.com/sqlwarden/internal/connection") {
-				t.Errorf("%s imports %q; only query, exportjob, and execution reach live sessions", rel, importPath)
+				t.Errorf("%s imports %q; only query, exports, and execution reach live sessions", rel, importPath)
 			}
 			// credentials adapts stored TLS/SSH documents into the connection
 			// package's input types, so it is the only other legitimate importer.
@@ -187,7 +187,7 @@ func isTestSupport(pkg string) bool {
 }
 
 // authzServicePackages own the authorization decisions for their resources.
-var authzServicePackages = map[string]bool{"query": true, "catalog": true, "files": true, "exportjob": true, "jobs": true, "settings": true, "orgs": true, "rbac": true, "identity": true, "keyrotation": true}
+var authzServicePackages = map[string]bool{"query": true, "catalog": true, "files": true, "exports": true, "jobs": true, "settings": true, "orgs": true, "rbac": true, "identity": true, "keyrotation": true}
 
 // webForbiddenImports are the packages production web code must not import,
 // each also banning its subpackages. Service packages own type aliases for

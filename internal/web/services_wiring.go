@@ -7,7 +7,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/credentials"
-	"github.com/sqlwarden/internal/exportjob"
+	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/jobs"
@@ -23,7 +23,7 @@ func (app *application) catalogService() *catalog.Service { return app.services.
 
 func (app *application) queryService() *queryapp.Service { return app.services.Query }
 
-func (app *application) exportService() *exportjob.Service { return app.services.Exports }
+func (app *application) exportService() *exports.Service { return app.services.Exports }
 
 func (app *application) jobService() *jobs.Service { return app.services.Jobs }
 
@@ -68,7 +68,7 @@ func validationFields(err error) (validator.Validator, bool) {
 		rbacErr     *rbac.ValidationError
 		orgsErr     *orgs.ValidationError
 		identityErr *identity.ValidationError
-		exportErr   *exportjob.ValidationError
+		exportErr   *exports.ValidationError
 		jobsErr     *jobs.ValidationError
 		settingsErr *settings.ValidationError
 	)
