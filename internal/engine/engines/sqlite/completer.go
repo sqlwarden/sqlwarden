@@ -7,83 +7,83 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
-	coresqlite "github.com/sqlwarden/internal/engine/completioncore/sqlite"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
+	coresqlite "github.com/sqlwarden/internal/engine/completion/core/sqlite"
 )
 
 var (
-	_                    completer.Completer          = (*sqliteDriver)(nil)
-	_                    completer.VocabularyProvider = (*sqliteDriver)(nil)
+	_                    completion.Completer          = (*sqliteDriver)(nil)
+	_                    completion.VocabularyProvider = (*sqliteDriver)(nil)
 	sqliteVocabularyOnce sync.Once
-	sqliteVocabulary     completer.Vocabulary
+	sqliteVocabulary     completion.Vocabulary
 )
 
-func (d *sqliteDriver) Complete(ctx context.Context, req completer.Request) (completer.Result, error) {
+func (d *sqliteDriver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
-		return completer.Result{}, fmt.Errorf("sqlite completion cursor offset %d is out of range", req.CursorOffset)
+		return completion.Result{}, fmt.Errorf("sqlite completion cursor offset %d is out of range", req.CursorOffset)
 	}
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
-	var resolver *completioncore.SchemaResolver
-	var metadataResolver completioncore.MetadataResolver
+	var resolver *core.SchemaResolver
+	var metadataResolver core.MetadataResolver
 	if req.Metadata != nil {
-		resolver = completioncore.NewSchemaResolver(req.Metadata, "")
+		resolver = core.NewSchemaResolver(req.Metadata, "")
 		metadataResolver = resolver
 	}
 
 	candidates, cursorContext, err := coresqlite.Complete(ctx, req.SQL, req.CursorOffset, metadataResolver)
 	if err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
 	start := sqliteCompletionReplaceStart(req.SQL, req.CursorOffset)
-	suggestions := make([]completer.Suggestion, 0, len(candidates))
+	suggestions := make([]completion.Suggestion, 0, len(candidates))
 	for _, candidate := range candidates {
 		kind := sqliteCoreCandidateKind(candidate.Type)
 		insertText := candidate.Text
 		if kind != "keyword" && kind != "type" && !sqliteIsBareIdent(candidate.Text) {
 			insertText = sqliteQuoteIdent(candidate.Text)
 		}
-		suggestions = append(suggestions, completer.Suggestion{
+		suggestions = append(suggestions, completion.Suggestion{
 			Label:        candidate.Text,
 			Kind:         kind,
 			InsertText:   insertText,
 			ReplaceStart: start,
 			ReplaceEnd:   req.CursorOffset,
-			Score:        completer.KindScore(kind),
+			Score:        completion.KindScore(kind),
 		})
 	}
 	sqliteSortSuggestions(suggestions, req.SQL[start:req.CursorOffset])
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 	position := cursorContext.Position
 	if position == "" {
-		position = completioncore.PositionAny
+		position = core.PositionAny
 	}
-	result := completer.Result{Suggestions: suggestions, Context: position}
+	result := completion.Result{Suggestions: suggestions, Context: position}
 	if resolver != nil {
 		result.Demands = resolver.Demands()
 	}
 	return result, nil
 }
 
-func (d *sqliteDriver) CompletionVocabulary() completer.Vocabulary {
+func (d *sqliteDriver) CompletionVocabulary() completion.Vocabulary {
 	sqliteVocabularyOnce.Do(func() {
-		var items []completer.Suggestion
+		var items []completion.Suggestion
 		for _, keyword := range coresqlite.Keywords() {
-			items = append(items, completer.Suggestion{Label: keyword, Kind: "keyword", Score: 40})
+			items = append(items, completion.Suggestion{Label: keyword, Kind: "keyword", Score: 40})
 		}
 		for _, function := range coresqlite.Functions() {
-			items = append(items, completer.Suggestion{Label: function, Kind: "function", Score: 60})
+			items = append(items, completion.Suggestion{Label: function, Kind: "function", Score: 60})
 		}
 		for _, affinity := range coresqlite.TypeAffinities() {
-			items = append(items, completer.Suggestion{Label: affinity, Kind: "type", Score: 35})
+			items = append(items, completion.Suggestion{Label: affinity, Kind: "type", Score: 35})
 		}
-		sqliteVocabulary = completer.NewVocabulary("sqlite", items)
+		sqliteVocabulary = completion.NewVocabulary("sqlite", items)
 	})
 	return sqliteVocabulary
 }
@@ -104,29 +104,29 @@ func sqliteCompletionReplaceStart(sql string, cursor int) int {
 	return start
 }
 
-func sqliteCoreCandidateKind(candidateType completioncore.CandidateType) string {
+func sqliteCoreCandidateKind(candidateType core.CandidateType) string {
 	switch candidateType {
-	case completioncore.CandidateColumn:
+	case core.CandidateColumn:
 		return "column"
-	case completioncore.CandidateTable:
+	case core.CandidateTable:
 		return "table"
-	case completioncore.CandidateView:
+	case core.CandidateView:
 		return "view"
-	case completioncore.CandidateDatabase:
+	case core.CandidateDatabase:
 		return "database"
-	case completioncore.CandidateKeyword:
+	case core.CandidateKeyword:
 		return "keyword"
-	case completioncore.CandidateFunction:
+	case core.CandidateFunction:
 		return "function"
 	default:
 		return "text"
 	}
 }
 
-func sqliteSortSuggestions(suggestions []completer.Suggestion, prefix string) {
+func sqliteSortSuggestions(suggestions []completion.Suggestion, prefix string) {
 	sort.SliceStable(suggestions, func(i, j int) bool {
-		leftTier := completer.MatchTier(suggestions[i].Label, prefix)
-		rightTier := completer.MatchTier(suggestions[j].Label, prefix)
+		leftTier := completion.MatchTier(suggestions[i].Label, prefix)
+		rightTier := completion.MatchTier(suggestions[j].Label, prefix)
 		if leftTier != rightTier {
 			return leftTier > rightTier
 		}

@@ -11,17 +11,17 @@ import (
 	pgcatalog "github.com/bytebase/omni/pg/catalog"
 	pgparser "github.com/bytebase/omni/pg/parser"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
-	corepostgres "github.com/sqlwarden/internal/engine/completioncore/postgres"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
+	corepostgres "github.com/sqlwarden/internal/engine/completion/core/postgres"
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
 var (
-	_                               completer.Completer          = (*Driver)(nil)
-	_                               completer.VocabularyProvider = (*Driver)(nil)
+	_                               completion.Completer          = (*Driver)(nil)
+	_                               completion.VocabularyProvider = (*Driver)(nil)
 	pgVocabularyOnce                sync.Once
-	pgVocabulary                    completer.Vocabulary
+	pgVocabulary                    completion.Vocabulary
 	pgReservedCompletionIdentifiers = map[string]struct{}{
 		"all": {}, "analyse": {}, "analyze": {}, "and": {}, "any": {}, "array": {}, "as": {}, "asc": {},
 		"asymmetric": {}, "authorization": {}, "binary": {}, "both": {}, "case": {}, "cast": {}, "check": {},
@@ -41,18 +41,18 @@ var (
 	}
 )
 
-func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer.Result, error) {
+func (d *Driver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
-		return completer.Result{}, fmt.Errorf("postgres completion cursor offset %d is out of range", req.CursorOffset)
+		return completion.Result{}, fmt.Errorf("postgres completion cursor offset %d is out of range", req.CursorOffset)
 	}
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
-	var resolver *completioncore.SchemaResolver
-	var metadataResolver completioncore.MetadataResolver
+	var resolver *core.SchemaResolver
+	var metadataResolver core.MetadataResolver
 	if req.Metadata != nil {
-		resolver = completioncore.NewSchemaResolver(req.Metadata, postgresCompletionDefaultSchema(req.Metadata))
+		resolver = core.NewSchemaResolver(req.Metadata, postgresCompletionDefaultSchema(req.Metadata))
 		metadataResolver = resolver
 	}
 
@@ -64,7 +64,7 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 		metadataResolver,
 	)
 	if err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 	if len(candidates) == 0 {
 		if recoverySQL, recoveryCursor, ok := postgresCompletionRecoveryStatement(
@@ -78,7 +78,7 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 				metadataResolver,
 			)
 			if err != nil {
-				return completer.Result{}, err
+				return completion.Result{}, err
 			}
 			if len(recoveryCandidates) > 0 {
 				candidates, cursorContext = recoveryCandidates, recoveryContext
@@ -86,7 +86,7 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 		}
 	}
 	start := completionReplaceStart(req.SQL, req.CursorOffset, '"')
-	suggestions := make([]completer.Suggestion, 0, len(candidates))
+	suggestions := make([]completion.Suggestion, 0, len(candidates))
 	for _, candidate := range candidates {
 		kind := postgresCandidateKind(candidate.Type)
 		insertText := candidate.Text
@@ -100,7 +100,7 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 				insertText = strings.Join(append(parts, insertText), ".")
 			}
 		}
-		suggestions = append(suggestions, completer.Suggestion{
+		suggestions = append(suggestions, completion.Suggestion{
 			Label:        candidate.Text,
 			DisplayLabel: candidate.DisplayText,
 			Kind:         kind,
@@ -108,21 +108,21 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 			InsertText:   insertText,
 			ReplaceStart: start,
 			ReplaceEnd:   req.CursorOffset,
-			Score:        completer.KindScore(kind),
+			Score:        completion.KindScore(kind),
 		})
 	}
-	if req.TriggerKind == completer.TriggerAutomatic && isBareSelect(req.SQL, req.CursorOffset) {
+	if req.TriggerKind == completion.TriggerAutomatic && isBareSelect(req.SQL, req.CursorOffset) {
 		suggestions = curatedSelectSuggestions(start, req.CursorOffset)
 	}
 	sortSuggestions(suggestions, req.SQL[start:req.CursorOffset])
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 	position := cursorContext.Position
 	if position == "" {
-		position = completioncore.PositionAny
+		position = core.PositionAny
 	}
-	result := completer.Result{Suggestions: suggestions, Context: position}
+	result := completion.Result{Suggestions: suggestions, Context: position}
 	if resolver != nil {
 		result.Demands = resolver.Demands()
 	}
@@ -219,19 +219,19 @@ func postgresCompletionDefaultSchema(view *metadata.CompletionView) string {
 	return "public"
 }
 
-func (d *Driver) CompletionVocabulary() completer.Vocabulary {
+func (d *Driver) CompletionVocabulary() completion.Vocabulary {
 	pgVocabularyOnce.Do(func() {
-		items := make([]completer.Suggestion, 0, len(pgparser.Keywords)+256)
+		items := make([]completion.Suggestion, 0, len(pgparser.Keywords)+256)
 		for _, keyword := range pgparser.Keywords {
-			items = append(items, completer.Suggestion{Label: strings.ToUpper(keyword.Name), Kind: "keyword", Score: 40})
+			items = append(items, completion.Suggestion{Label: strings.ToUpper(keyword.Name), Kind: "keyword", Score: 40})
 		}
 		for _, name := range pgcatalog.New().AllProcNames() {
-			items = append(items, completer.Suggestion{Label: name, Kind: "function", Score: 60})
+			items = append(items, completion.Suggestion{Label: name, Kind: "function", Score: 60})
 		}
 		for _, name := range strings.Fields("bigint bigserial bit boolean bytea char date decimal double integer interval json jsonb numeric real serial smallint text time timestamp uuid varchar xml") {
-			items = append(items, completer.Suggestion{Label: name, Kind: "type", Score: 35})
+			items = append(items, completion.Suggestion{Label: name, Kind: "type", Score: 35})
 		}
-		pgVocabulary = completer.NewVocabulary("postgres", items)
+		pgVocabulary = completion.NewVocabulary("postgres", items)
 	})
 	return pgVocabulary
 }
@@ -244,44 +244,44 @@ func isBareSelect(sqlText string, cursor int) bool {
 		strings.TrimSpace(sqlText[cursor:]) == ""
 }
 
-func curatedSelectSuggestions(start, end int) []completer.Suggestion {
+func curatedSelectSuggestions(start, end int) []completion.Suggestion {
 	kinds := map[string]string{
 		"*": "keyword", "DISTINCT": "keyword", "CASE": "keyword", "NULL": "keyword",
 		"COUNT": "function", "SUM": "function", "AVG": "function", "MIN": "function",
 		"MAX": "function", "COALESCE": "function",
 	}
 	order := []string{"*", "DISTINCT", "CASE", "NULL", "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE"}
-	result := make([]completer.Suggestion, 0, len(order))
+	result := make([]completion.Suggestion, 0, len(order))
 	for _, label := range order {
-		result = append(result, completer.Suggestion{
+		result = append(result, completion.Suggestion{
 			Label: label, Kind: kinds[label], InsertText: label, ReplaceStart: start, ReplaceEnd: end, Score: 60,
 		})
 	}
 	return result
 }
 
-func postgresCandidateKind(candidateType completioncore.CandidateType) string {
+func postgresCandidateKind(candidateType core.CandidateType) string {
 	switch candidateType {
-	case completioncore.CandidateColumn:
+	case core.CandidateColumn:
 		return "column"
-	case completioncore.CandidateTable:
+	case core.CandidateTable:
 		return "table"
-	case completioncore.CandidateView:
+	case core.CandidateView:
 		return "view"
-	case completioncore.CandidateMaterializedView:
+	case core.CandidateMaterializedView:
 		return "materialized_view"
-	case completioncore.CandidateSchema:
+	case core.CandidateSchema:
 		// In unqualified relation slots, the current schema is useful but less
 		// likely than one of its tables. A typed "metadata." prefix still wins
 		// through CodeMirror's prefix matching.
 		return "schema"
-	case completioncore.CandidateSequence:
+	case core.CandidateSequence:
 		return "sequence"
-	case completioncore.CandidateFunction:
+	case core.CandidateFunction:
 		return "function"
-	case completioncore.CandidateTypeName:
+	case core.CandidateTypeName:
 		return "type"
-	case completioncore.CandidateKeyword:
+	case core.CandidateKeyword:
 		return "keyword"
 	default:
 		return "text"
@@ -349,10 +349,10 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func sortSuggestions(suggestions []completer.Suggestion, prefix string) {
+func sortSuggestions(suggestions []completion.Suggestion, prefix string) {
 	sort.SliceStable(suggestions, func(i, j int) bool {
-		leftTier := completer.MatchTier(suggestions[i].Label, prefix)
-		rightTier := completer.MatchTier(suggestions[j].Label, prefix)
+		leftTier := completion.MatchTier(suggestions[i].Label, prefix)
+		rightTier := completion.MatchTier(suggestions[j].Label, prefix)
 		if leftTier != rightTier {
 			return leftTier > rightTier
 		}

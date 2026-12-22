@@ -10,11 +10,11 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
-	"github.com/sqlwarden/internal/completion"
-	"github.com/sqlwarden/internal/engine/completer"
+	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 	"github.com/sqlwarden/internal/execution"
+	querycompletion "github.com/sqlwarden/internal/query/completion"
 )
 
 // fakeCompleter records what the service hands the completion engine and
@@ -22,17 +22,17 @@ import (
 type fakeCompleter struct {
 	calls    int
 	driver   string
-	req      completer.Request
+	req      enginecompletion.Request
 	live     bool
 	view     *metadata.CompletionView
-	result   completer.Result
-	outcome  completion.Outcome
+	result   enginecompletion.Result
+	outcome  querycompletion.Outcome
 	err      error
-	vocab    completer.Vocabulary
+	vocab    enginecompletion.Vocabulary
 	vocabErr error
 }
 
-func (f *fakeCompleter) CompleteWithMetadata(ctx context.Context, driver string, req completer.Request, loader completion.Loader) (completer.Result, completion.Outcome, error) {
+func (f *fakeCompleter) CompleteWithMetadata(ctx context.Context, driver string, req enginecompletion.Request, loader querycompletion.Loader) (enginecompletion.Result, querycompletion.Outcome, error) {
 	f.calls++
 	f.driver = driver
 	f.req = req
@@ -41,13 +41,13 @@ func (f *fakeCompleter) CompleteWithMetadata(ctx context.Context, driver string,
 	return f.result, f.outcome, f.err
 }
 
-func (f *fakeCompleter) Vocabulary(string) (completer.Vocabulary, error) {
+func (f *fakeCompleter) Vocabulary(string) (enginecompletion.Vocabulary, error) {
 	return f.vocab, f.vocabErr
 }
 
 func newCompletionHarness(driver string) (schemaHarness, *fakeCompleter) {
 	h := newSchemaHarness(driver)
-	fake := &fakeCompleter{outcome: completion.Outcome{Status: completion.MetadataReady, Available: true}}
+	fake := &fakeCompleter{outcome: querycompletion.Outcome{Status: querycompletion.MetadataReady, Available: true}}
 	h.svc.deps.Completion = fake
 	return h, fake
 }
@@ -146,7 +146,7 @@ func TestCompleteUsesNavigatorWithLiveSession(t *testing.T) {
 	ctx := context.Background()
 	h, fake := newCompletionHarness(navigatorDriver)
 	sql := "\U0001F600 SELECT u"
-	fake.result = completer.Result{Suggestions: []completer.Suggestion{{Label: "users", ReplaceStart: len(sql) - 1, ReplaceEnd: len(sql)}}}
+	fake.result = enginecompletion.Result{Suggestions: []enginecompletion.Suggestion{{Label: "users", ReplaceStart: len(sql) - 1, ReplaceEnd: len(sql)}}}
 
 	out, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), ownerSID, CompleteInput{SQL: sql, CursorOffset: 11, TriggerKind: "automatic", TriggerChar: "u"}))
 	if err != nil {
@@ -155,13 +155,13 @@ func TestCompleteUsesNavigatorWithLiveSession(t *testing.T) {
 	if fake.driver != navigatorDriver || !fake.live || fake.view == nil {
 		t.Fatalf("driver = %q live = %v view = %v, want the navigator loader with a live session", fake.driver, fake.live, fake.view)
 	}
-	if fake.req.CursorOffset != len(sql) || fake.req.ConnectionID != fmt.Sprint(testConn) || fake.req.TriggerKind != completer.TriggerAutomatic {
+	if fake.req.CursorOffset != len(sql) || fake.req.ConnectionID != fmt.Sprint(testConn) || fake.req.TriggerKind != enginecompletion.TriggerAutomatic {
 		t.Fatalf("request = %+v, want byte cursor %d on connection %d", fake.req, len(sql), testConn)
 	}
 	if len(out.Suggestions) != 1 || out.Suggestions[0].ReplaceStart != 10 || out.Suggestions[0].ReplaceEnd != 11 {
 		t.Fatalf("suggestions = %+v, want UTF-16 range 10-11", out.Suggestions)
 	}
-	if out.Mode != "ephemeral" || out.MetadataStatus != completion.MetadataReady || !out.MetadataAvailable || out.Context != "any" {
+	if out.Mode != "ephemeral" || out.MetadataStatus != querycompletion.MetadataReady || !out.MetadataAvailable || out.Context != "any" {
 		t.Fatalf("completion = %+v", out)
 	}
 }
@@ -191,7 +191,7 @@ func TestCompleteWithoutNavigatorTreeUsesStaticView(t *testing.T) {
 
 func TestCompleteTruncatesSuggestions(t *testing.T) {
 	h, fake := newCompletionHarness(navigatorDriver)
-	fake.result.Suggestions = make([]completer.Suggestion, maxCompletionSuggestions+5)
+	fake.result.Suggestions = make([]enginecompletion.Suggestion, maxCompletionSuggestions+5)
 	out, err := h.svc.Complete(context.Background(), principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7}))
 	if err != nil {
 		t.Fatal(err)
@@ -204,18 +204,18 @@ func TestCompleteTruncatesSuggestions(t *testing.T) {
 func TestCompleteMapsCompleterFailures(t *testing.T) {
 	ctx := context.Background()
 	h, fake := newCompletionHarness(navigatorDriver)
-	fake.err = completion.ErrUnsupported
+	fake.err = querycompletion.ErrUnsupported
 	if _, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7})); !errors.Is(err, ErrCompletionUnsupported) {
 		t.Fatalf("err = %v, want ErrCompletionUnsupported", err)
 	}
 
 	h, fake = newCompletionHarness(navigatorDriver)
-	fake.outcome = completion.Outcome{Status: completion.MetadataDegraded, Available: true}
+	fake.outcome = querycompletion.Outcome{Status: querycompletion.MetadataDegraded, Available: true}
 	out, err := h.svc.Complete(ctx, principal(userA), completeInputFor(connRef(), "", CompleteInput{SQL: "SELECT ", CursorOffset: 7}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.MetadataAvailable || out.MetadataStatus != completion.MetadataDegraded {
+	if out.MetadataAvailable || out.MetadataStatus != querycompletion.MetadataDegraded {
 		t.Fatalf("completion = %+v, want degraded metadata reported unavailable", out)
 	}
 }
@@ -244,7 +244,7 @@ func TestCompletionIndexServesNavigatorAndStaticViews(t *testing.T) {
 func TestCompletionVocabulary(t *testing.T) {
 	ctx := context.Background()
 	h, fake := newCompletionHarness(navigatorDriver)
-	fake.vocab = completer.Vocabulary{Dialect: "fake"}
+	fake.vocab = enginecompletion.Vocabulary{Dialect: "fake"}
 
 	if _, err := h.svc.CompletionVocabulary(ctx, access.Principal{}, CompletionVocabularyInput{EngineID: navigatorDriver}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("anonymous err = %v, want ErrForbidden", err)
@@ -256,7 +256,7 @@ func TestCompletionVocabulary(t *testing.T) {
 	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), CompletionVocabularyInput{EngineID: "unknown"}); !errors.Is(err, ErrUnknownEngine) {
 		t.Fatalf("unknown engine err = %v, want ErrUnknownEngine", err)
 	}
-	fake.vocabErr = completion.ErrUnsupported
+	fake.vocabErr = querycompletion.ErrUnsupported
 	if _, err := h.svc.CompletionVocabulary(ctx, principal(userA), CompletionVocabularyInput{EngineID: navigatorDriver}); !errors.Is(err, ErrVocabularyUnsupported) {
 		t.Fatalf("unsupported err = %v, want ErrVocabularyUnsupported", err)
 	}
@@ -293,7 +293,7 @@ func TestProjectCompletionIndexFromView(t *testing.T) {
 	if out.DefaultSchema != "public" || len(out.Schemas) != 1 || out.Schemas[0] != "public" {
 		t.Fatalf("schemas = %+v default %q", out.Schemas, out.DefaultSchema)
 	}
-	if len(out.Objects) != 1 || out.Objects[0] != (CompletionIndexObject{Schema: "public", Name: "users", Kind: "table", Score: completer.KindScore("table")}) {
+	if len(out.Objects) != 1 || out.Objects[0] != (CompletionIndexObject{Schema: "public", Name: "users", Kind: "table", Score: enginecompletion.KindScore("table")}) {
 		t.Fatalf("objects = %+v", out.Objects)
 	}
 	if len(out.Columns) != 1 || out.Columns[0].Name != "id" || out.Columns[0].Type != "integer" {
@@ -318,7 +318,7 @@ func TestProjectCompletionIndexReportsDefaultScopeRelationCoverage(t *testing.T)
 	if !out.DefaultScopeRelationsListed {
 		t.Fatal("default scope with every folder listed must report relations listed")
 	}
-	if out.ColumnScore != completer.KindScore("column") {
+	if out.ColumnScore != enginecompletion.KindScore("column") {
 		t.Fatalf("column score = %d", out.ColumnScore)
 	}
 

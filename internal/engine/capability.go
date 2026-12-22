@@ -2,7 +2,7 @@ package engine
 
 import (
 	"github.com/sqlwarden/internal/engine/classifier"
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -142,7 +142,7 @@ func capabilitiesOf(reg Registration) CapabilitySet {
 	_, caps[CapabilitySQLSafetyCheck] = probe.(safety.Checker)
 	_, caps[CapabilitySQLParse] = probe.(parser.Parser)
 	_, caps[CapabilitySQLRewrite] = probe.(rewriter.Rewriter)
-	_, caps[CapabilitySQLComplete] = probe.(completer.Completer)
+	_, caps[CapabilitySQLComplete] = probe.(completion.Completer)
 	return set
 }
 

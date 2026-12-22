@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
 func TestSQLServerCompleteKeyword(t *testing.T) {
 	driver := &Driver{}
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: "SELE", CursorOffset: 4,
 	})
 	if err != nil {
@@ -42,7 +42,7 @@ func TestSQLServerCompleteQuotesObjectsAndReportsDemands(t *testing.T) {
 		{Parent: sales, Folder: "synonyms"}:        {},
 	}, nil)
 	sql := "SELECT * FROM [ord"
-	result, err := (&Driver{}).Complete(context.Background(), completer.Request{SQL: sql, CursorOffset: len(sql), Metadata: view})
+	result, err := (&Driver{}).Complete(context.Background(), completion.Request{SQL: sql, CursorOffset: len(sql), Metadata: view})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +69,13 @@ func TestSQLServerCompleteQuotesObjectsAndReportsDemands(t *testing.T) {
 	}
 
 	sql = "SELECT * FROM "
-	result, err = (&Driver{}).Complete(context.Background(), completer.Request{SQL: sql, CursorOffset: len(sql), Metadata: view})
+	result, err = (&Driver{}).Complete(context.Background(), completion.Request{SQL: sql, CursorOffset: len(sql), Metadata: view})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, suggestion := range result.Suggestions {
 		if suggestion.Label == "ext" {
-			if suggestion.Kind != "foreign_table" || suggestion.Score != completer.KindScore("foreign_table") {
+			if suggestion.Kind != "foreign_table" || suggestion.Score != completion.KindScore("foreign_table") {
 				t.Fatalf("ext = %+v", suggestion)
 			}
 			return
@@ -85,7 +85,7 @@ func TestSQLServerCompleteQuotesObjectsAndReportsDemands(t *testing.T) {
 }
 
 func TestKindScoreRanksExternalTablesWithForeignTables(t *testing.T) {
-	if completer.KindScore("external_table") != completer.KindScore("foreign_table") {
-		t.Fatalf("external_table = %d", completer.KindScore("external_table"))
+	if completion.KindScore("external_table") != completion.KindScore("foreign_table") {
+		t.Fatalf("external_table = %d", completion.KindScore("external_table"))
 	}
 }

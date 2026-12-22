@@ -187,7 +187,7 @@ HTTP request
 
 `internal/web` is transport only. Route middleware does authentication, `orgScope` org entry, and path id parsing into the request's `pathIDs`; a malformed or non-positive path id is 404. No middleware reads a store or checks a permission. Every service method authorizes its `access.Principal` before validation, storage, or runtime work, so the service is the only authorization boundary. The service graph is built once by `services.Build(services.Deps)` in `internal/services`; web receives only the `Services` bundle (see Services And Infrastructure).
 
-`internal/web` never imports `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
+`internal/web` never imports `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
 
 Every authenticated handler takes the request principal before it reads the body, query, or headers; a request that reaches a handler without one gets 401 `authentication_required`. The handlers that take no principal are the unauthenticated endpoints: register, login, refresh, logout, edition capabilities, setup, setup status, and invitation lookup and acceptance.
 
@@ -691,36 +691,36 @@ Each engine registers through the `engine` registry and advertises implemented c
 - `classifier`: query kind classification used for RBAC decisions.
 - `parser`: strict SQL parsing with opaque ASTs and normalized statement spans.
 - `rewriter`: query rewrite surface for future pagination/export behavior.
-- `completer`: autocomplete surface.
+- `completion`: completion interfaces, requests, results, and vocabulary; `completion/core` holds the shared algorithms and metadata resolution.
 - `cursor`: forward-only query result paging over a live database session.
 
 Each concrete engine keeps optional capability implementations in separate
 files alongside its driver. PostgreSQL and MySQL implement strict parsing and
 AST classification with Omni. SQLite implements `parser`, `classifier`, `safety`,
-and `completer` via `github.com/rqlite/sql` and the `completioncore/sqlite`
+and `completion` via `github.com/rqlite/sql` and the `completion/core/sqlite`
 boundary; `rewriter` remains unimplemented. Capabilities are derived from the
 interfaces the engine actually implements, so unimplemented capabilities remain
 false instead of being backed by placeholder methods.
 
 PostgreSQL and MySQL completion use the SQLWarden-owned
-`internal/engine/completioncore` boundary, adapted from Bytebase's
+`internal/engine/completion/core` boundary, adapted from Bytebase's
 MIT-licensed completion design. Omni supplies grammar candidates and
 PostgreSQL parser-native scope snapshots. Until Omni exposes the equivalent
 MySQL scope API, the MySQL adapter owns its isolated reference collector.
-SQLite completion uses the same `completioncore` boundary; rqlite/sql supplies
+SQLite completion uses the same `completion/core` boundary; rqlite/sql supplies
 the scanner from which cursor intent is derived (no ANTLR candidate collector),
 and names resolve from the SQLWarden metadata index.
 All dialects resolve semantic candidates through a `metadata.CompletionView`,
-an immutable snapshot of the navigator cache adapted by completioncore's
+an immutable snapshot of the navigator cache adapted by `completion/core`'s
 `SchemaResolver`; no completer opens or queries a live connection. When the
 resolver needs a folder that is not cached (the tables of a referenced schema,
 the columns of a referenced relation), it records a `metadata.Demand` instead
 of guessing. Engine adapters map completion candidates into the stable
-`completer.Suggestion` API and rank them with the shared `completer.KindScore`
+`completion.Suggestion` API and rank them with the shared `completion.KindScore`
 table, so every dialect orders relations before other objects and then sorts
 by name. SQL Server completion combines Omni MSSQL keyword and type candidates
 with object names resolved from `mssqlparser.CollectCompletion` intent and
-scope by the `completioncore/mssql` adapter, since Omni's MSSQL completer
+scope by the `completion/core/mssql` adapter, since Omni's MSSQL completer
 resolves no catalog names. Unqualified names follow the navigator grammar's
 `Tree.FallbackScopes` (`dbo` for SQL Server): the default scope is searched
 first and shadows later scopes. Table-valued functions are recognised by a
@@ -1086,8 +1086,10 @@ and refresh summaries, never DSNs or object contents.
 ### Completion
 
 Completion loads metadata on demand through the navigator rather than from a
-prebuilt index. `completion.Service.CompleteWithMetadata` drives it through a
-`completion.Loader`:
+prebuilt index. `query.Service` authorizes the request, resolves the session,
+and maps editor offsets and the response. The connectionless
+`internal/query/completion.Coordinator` reuses one completer per driver, and its
+`CompleteWithMetadata` drives loading through the `Loader` in the same package:
 
 1. `View` builds a `metadata.CompletionView` from cached listings and object
    detail only. It never queries the target.
@@ -1177,7 +1179,7 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/database/*_test.go`: query helpers and persistence behavior.
 - `internal/files/*_test.go` and `internal/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exportjob, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
-- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/completion`. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
+- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
 - `internal/architecture/bundle_test.go` (`TestWebImportsAreAllowListed`): production `internal/web` code may import only the packages in `webAllowedImports`, each with a reason. The test is strict in both directions: an unlisted import fails, a stale entry fails, and an entry that is on the deny-list fails.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each; production web never names `services.Infra`.
 - `internal/architecture/webdb_test.go`: any `.db` selector, on any receiver, in production `internal/web` code is ratcheted at an exact ceiling of 0: handlers reach metadata only through services.

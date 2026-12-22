@@ -17,7 +17,7 @@ func TestForbiddenProductionImports(t *testing.T) {
 	repositoryRoot := repoRoot(t)
 	fset := token.NewFileSet()
 	applicationModules := map[string]bool{
-		"access": true, "audit": true, "completion": true, "config": true, "files": true,
+		"access": true, "audit": true, "config": true, "files": true,
 		"identity": true, "jobs": true, "schema": true, "platform": true, "database": true, "orgs": true, "profile": true,
 		"rbac": true,
 	}
@@ -81,6 +81,15 @@ func TestForbiddenProductionImports(t *testing.T) {
 					}
 				}
 			}
+			if owner == "engine" && (importPath == "github.com/sqlwarden/internal/query" || strings.HasPrefix(importPath, "github.com/sqlwarden/internal/query/")) {
+				t.Errorf("%s imports %q; engines report metadata demands and never depend on the query layer that fulfills them", rel, importPath)
+			}
+			// The trailing slash keeps internal/query/completion.go, the
+			// authorized entrypoint, out of the coordinator's rule.
+			if strings.HasPrefix(rel, "internal/query/completion/") && strings.HasPrefix(importPath, "github.com/sqlwarden/") &&
+				importPath != "github.com/sqlwarden/internal/engine" && !strings.HasPrefix(importPath, "github.com/sqlwarden/internal/engine/") {
+				t.Errorf("%s imports %q; the completion coordinator depends only on engine packages, never on sessions, principals, or its parent", rel, importPath)
+			}
 			if (owner == "files" || owner == "jobs") && (importPath == "github.com/sqlwarden/internal/execution" || importPath == "github.com/sqlwarden/internal/connection") {
 				t.Errorf("%s imports %q; only query, exportjob, and execution reach live sessions", rel, importPath)
 			}
@@ -128,7 +137,7 @@ var webForbiddenImports = []string{
 	"internal/connection",
 	"internal/engine",
 	"internal/schema",
-	"internal/completion",
+	"internal/query/completion",
 }
 
 func repoRoot(t *testing.T) string {

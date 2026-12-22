@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/completion"
-	"github.com/sqlwarden/internal/engine/completer"
+	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
+	querycompletion "github.com/sqlwarden/internal/query/completion"
 	"github.com/sqlwarden/internal/schema"
 	"github.com/sqlwarden/internal/schema/schematest"
 )
@@ -28,11 +28,11 @@ func (l completionTestLoader) View(ctx context.Context) (*metadata.CompletionVie
 
 func (l completionTestLoader) Live() bool { return l.live != nil }
 
-func (l completionTestLoader) Ensure(ctx context.Context, demands []metadata.Demand) completion.LoadReport {
-	return completion.LoadReport(l.nav.EnsureForCompletion(ctx, l.conn, l.tree, schematest.Live(l.live), demands))
+func (l completionTestLoader) Ensure(ctx context.Context, demands []metadata.Demand) querycompletion.LoadReport {
+	return querycompletion.LoadReport(l.nav.EnsureForCompletion(ctx, l.conn, l.tree, schematest.Live(l.live), demands))
 }
 
-func hasCompletionLabel(result completer.Result, label string) bool {
+func hasCompletionLabel(result enginecompletion.Result, label string) bool {
 	for _, s := range result.Suggestions {
 		if strings.EqualFold(s.Label, label) {
 			return true
@@ -54,7 +54,7 @@ func TestCompletionFetchesNeverExpandedObjects(t *testing.T) {
 		tree: d.Tree(),
 		live: d,
 	}
-	svc := completion.NewService()
+	svc := querycompletion.NewCoordinator()
 
 	for _, tc := range []struct{ sql, want string }{
 		{"SELECT * FROM WARDEN.", "COMPLETION_ORDERS"},
@@ -64,7 +64,7 @@ func TestCompletionFetchesNeverExpandedObjects(t *testing.T) {
 		if cursor == 0 {
 			cursor = len(tc.sql)
 		}
-		result, outcome, err := svc.CompleteWithMetadata(ctx, "oracle", completer.Request{SQL: tc.sql, CursorOffset: cursor}, loader)
+		result, outcome, err := svc.CompleteWithMetadata(ctx, "oracle", enginecompletion.Request{SQL: tc.sql, CursorOffset: cursor}, loader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,9 +98,9 @@ func TestCompletionStaysInCurrentSchemaUnlessAllSchemasShown(t *testing.T) {
 	t.Cleanup(func() { dropQuietly(d, `DROP TABLE COMPLETION_MINE`) })
 	mustExec(t, d, `CREATE TABLE COMPLETION_MINE (ID NUMBER PRIMARY KEY)`)
 
-	complete := func(t *testing.T, loader completionTestLoader, sql string) (completer.Result, completion.Outcome) {
+	complete := func(t *testing.T, loader completionTestLoader, sql string) (enginecompletion.Result, querycompletion.Outcome) {
 		t.Helper()
-		result, outcome, err := completion.NewService().CompleteWithMetadata(ctx, "oracle", completer.Request{SQL: sql, CursorOffset: len(sql)}, loader)
+		result, outcome, err := querycompletion.NewCoordinator().CompleteWithMetadata(ctx, "oracle", enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
 		if err != nil {
 			t.Fatalf("%q: %v", sql, err)
 		}

@@ -5,15 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 )
 
 func TestMySQLCompleteKeywordsAndSchema(t *testing.T) {
 	driver := &Driver{}
-	keywordResult, err := driver.Complete(context.Background(), completer.Request{
+	keywordResult, err := driver.Complete(context.Background(), completion.Request{
 		SQL: "SEL", CursorOffset: 3,
 	})
 	if err != nil {
@@ -23,7 +23,7 @@ func TestMySQLCompleteKeywordsAndSchema(t *testing.T) {
 
 	view := mysqlCompletionTestView()
 	sql := "SELECT  FROM users"
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len("SELECT "),
 		Metadata:     view,
 		ConnectionID: "8",
@@ -34,7 +34,7 @@ func TestMySQLCompleteKeywordsAndSchema(t *testing.T) {
 	requireMySQLCompletion(t, result, "display name", "column")
 
 	fromSQL := "SELECT * FROM "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: fromSQL, CursorOffset: len(fromSQL),
 		Metadata: view,
 	})
@@ -52,36 +52,36 @@ func TestMySQLCompleteClassifiesCursorContext(t *testing.T) {
 	view := mysqlCompletionTestView()
 
 	fromSQL := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: fromSQL, CursorOffset: len(fromSQL), Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Context != completioncore.PositionRelation {
-		t.Fatalf("Context = %q, want %q", result.Context, completioncore.PositionRelation)
+	if result.Context != core.PositionRelation {
+		t.Fatalf("Context = %q, want %q", result.Context, core.PositionRelation)
 	}
 
 	keywordSQL := "SELECT * FROM users "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: keywordSQL, CursorOffset: len(keywordSQL), Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Context != completioncore.PositionKeyword {
-		t.Fatalf("Context = %q, want %q", result.Context, completioncore.PositionKeyword)
+	if result.Context != core.PositionKeyword {
+		t.Fatalf("Context = %q, want %q", result.Context, core.PositionKeyword)
 	}
 }
 
 func TestMySQLCompleteRejectsInvalidCursorAndCancellation(t *testing.T) {
 	driver := &Driver{}
-	if _, err := driver.Complete(context.Background(), completer.Request{SQL: "x", CursorOffset: 2}); err == nil {
+	if _, err := driver.Complete(context.Background(), completion.Request{SQL: "x", CursorOffset: 2}); err == nil {
 		t.Fatal("expected invalid cursor error")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := driver.Complete(ctx, completer.Request{}); err == nil {
+	if _, err := driver.Complete(ctx, completion.Request{}); err == nil {
 		t.Fatal("expected cancellation")
 	}
 }
@@ -100,10 +100,10 @@ func TestMySQLCompleteCuratesCompletedRelationContext(t *testing.T) {
 	view := mysqlCompletionTestView()
 
 	sql := "SELECT * FROM users "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerInvoked,
+		TriggerKind: completion.TriggerInvoked,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,10 +116,10 @@ func TestMySQLCompleteCuratesCompletedRelationContext(t *testing.T) {
 	}
 
 	joinedSQL := "SELECT * FROM users u JOIN `Order Items` oi "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: joinedSQL, CursorOffset: len(joinedSQL),
 		Metadata:    view,
-		TriggerKind: completer.TriggerInvoked,
+		TriggerKind: completion.TriggerInvoked,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,10 +140,10 @@ join address a
 on a.address_id = s.address_id;
 
 select * from `
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerAutomatic,
+		TriggerKind: completion.TriggerAutomatic,
 		TriggerChar: " ",
 	})
 	if err != nil {
@@ -164,10 +164,10 @@ on a.address_id = s.address_id;
 select * from actor
 
 select * from `
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerAutomatic,
+		TriggerKind: completion.TriggerAutomatic,
 		TriggerChar: " ",
 	})
 	if err != nil {
@@ -195,7 +195,7 @@ func TestMySQLCompleteRespectsQualifiedAliasesAndJoinConflicts(t *testing.T) {
 	view := mysqlCompletionTestViewOf(objects)
 
 	qualifiedSQL := "SELECT * FROM inventory i JOIN store s ON i.id = s.id WHERE s."
-	qualified, err := driver.Complete(context.Background(), completer.Request{
+	qualified, err := driver.Complete(context.Background(), completion.Request{
 		SQL: qualifiedSQL, CursorOffset: len(qualifiedSQL),
 		Metadata: view,
 	})
@@ -206,7 +206,7 @@ func TestMySQLCompleteRespectsQualifiedAliasesAndJoinConflicts(t *testing.T) {
 	requireNoMySQLCompletion(t, qualified, "inventory_name", "column")
 
 	unqualifiedSQL := "SELECT * FROM inventory i JOIN store s ON i.id = s.id WHERE "
-	unqualified, err := driver.Complete(context.Background(), completer.Request{
+	unqualified, err := driver.Complete(context.Background(), completion.Request{
 		SQL: unqualifiedSQL, CursorOffset: len(unqualifiedSQL),
 		Metadata: view,
 	})
@@ -238,10 +238,10 @@ func TestMySQLCompleteUsesFinalAliasAfterEarlierQualifiedColumn(t *testing.T) {
 	view := mysqlCompletionTestViewOf(objects)
 
 	sql := "select * from film f\njoin film_actor fa\nwhere f.`description` = fa."
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerAutomatic,
+		TriggerKind: completion.TriggerAutomatic,
 		TriggerChar: ".",
 	})
 	if err != nil {
@@ -255,8 +255,8 @@ func TestMySQLCompleteUsesFinalAliasAfterEarlierQualifiedColumn(t *testing.T) {
 func TestMySQLAutomaticBareSelectIsCurated(t *testing.T) {
 	driver := &Driver{}
 	sql := "SELECT "
-	result, err := driver.Complete(context.Background(), completer.Request{
-		SQL: sql, CursorOffset: len(sql), TriggerKind: completer.TriggerAutomatic,
+	result, err := driver.Complete(context.Background(), completion.Request{
+		SQL: sql, CursorOffset: len(sql), TriggerKind: completion.TriggerAutomatic,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -274,12 +274,12 @@ func TestMySQLCompletionVocabulary(t *testing.T) {
 	if vocabulary.Dialect != "mysql" || vocabulary.Version == "" {
 		t.Fatalf("invalid vocabulary metadata: %+v", vocabulary)
 	}
-	requireMySQLCompletion(t, completer.Result{Suggestions: vocabulary.Suggestions}, "SELECT", "keyword")
-	requireMySQLCompletion(t, completer.Result{Suggestions: vocabulary.Suggestions}, "COUNT", "function")
+	requireMySQLCompletion(t, completion.Result{Suggestions: vocabulary.Suggestions}, "SELECT", "keyword")
+	requireMySQLCompletion(t, completion.Result{Suggestions: vocabulary.Suggestions}, "COUNT", "function")
 }
 
 func TestMySQLSuggestionRankingPrioritizesTypedPrefix(t *testing.T) {
-	suggestions := []completer.Suggestion{
+	suggestions := []completion.Suggestion{
 		{Label: "consumer", Score: 100},
 		{Label: "summary", Score: 1},
 		{Label: "gross_sum", Score: 100},
@@ -298,8 +298,8 @@ func TestMySQLCompleteRefreshesFunctionPrefix(t *testing.T) {
 	for _, prefix := range []string{"su", "sum"} {
 		t.Run(prefix, func(t *testing.T) {
 			sql := "SELECT customer_id, SUM(amount) AS total_amount FROM payment GROUP BY customer_id HAVING " + prefix
-			result, err := (&Driver{}).Complete(context.Background(), completer.Request{
-				SQL: sql, CursorOffset: len(sql), TriggerKind: completer.TriggerAutomatic,
+			result, err := (&Driver{}).Complete(context.Background(), completion.Request{
+				SQL: sql, CursorOffset: len(sql), TriggerKind: completion.TriggerAutomatic,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -328,8 +328,8 @@ func TestMySQLCompleteSelectAliasesByClause(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := driver.Complete(context.Background(), completer.Request{
-				SQL: test.sql, CursorOffset: len(test.sql), TriggerKind: completer.TriggerInvoked,
+			result, err := driver.Complete(context.Background(), completion.Request{
+				SQL: test.sql, CursorOffset: len(test.sql), TriggerKind: completion.TriggerInvoked,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -346,7 +346,7 @@ func TestMySQLCompleteSelectAliasesByClause(t *testing.T) {
 func TestMySQLCompleteInsideStandaloneCTE(t *testing.T) {
 	driver := &Driver{}
 	view := mysqlCompletionTestView()
-	for _, trigger := range []completer.TriggerKind{completer.TriggerAutomatic, completer.TriggerInvoked} {
+	for _, trigger := range []completion.TriggerKind{completion.TriggerAutomatic, completion.TriggerInvoked} {
 		for _, suffix := range []string{"", "\n-- block\n-- SELECT\n-- FROM users\n-- block"} {
 			name := string(trigger)
 			if suffix != "" {
@@ -356,7 +356,7 @@ func TestMySQLCompleteInsideStandaloneCTE(t *testing.T) {
 				template := "WITH picked AS (\n  SELECT \n    |\n  FROM users\n)" + suffix
 				cursor := strings.IndexByte(template, '|')
 				sql := strings.Replace(template, "|", "", 1)
-				result, err := driver.Complete(context.Background(), completer.Request{
+				result, err := driver.Complete(context.Background(), completion.Request{
 					SQL: sql, CursorOffset: cursor, TriggerKind: trigger, Metadata: view,
 				})
 				if err != nil {
@@ -372,11 +372,11 @@ func TestMySQLCompleteInsideStandaloneCTE(t *testing.T) {
 func TestMySQLCompleteCTERelationsAndProjectedColumns(t *testing.T) {
 	driver := &Driver{}
 	view := mysqlCompletionTestView()
-	for _, trigger := range []completer.TriggerKind{completer.TriggerAutomatic, completer.TriggerInvoked} {
+	for _, trigger := range []completion.TriggerKind{completion.TriggerAutomatic, completion.TriggerInvoked} {
 		for _, prefix := range []string{"", "pic"} {
 			t.Run(string(trigger)+"/relation/"+prefix, func(t *testing.T) {
 				sql := "WITH picked AS (SELECT id, `display name` AS amt FROM users) SELECT * FROM " + prefix
-				result, err := driver.Complete(context.Background(), completer.Request{
+				result, err := driver.Complete(context.Background(), completion.Request{
 					SQL: sql, CursorOffset: len(sql), TriggerKind: trigger, Metadata: view,
 				})
 				if err != nil {
@@ -390,8 +390,8 @@ func TestMySQLCompleteCTERelationsAndProjectedColumns(t *testing.T) {
 	template := "WITH picked AS (SELECT id, `display name` AS amt FROM users) SELECT | FROM picked"
 	cursor := strings.IndexByte(template, '|')
 	sql := strings.Replace(template, "|", "", 1)
-	result, err := driver.Complete(context.Background(), completer.Request{
-		SQL: sql, CursorOffset: cursor, TriggerKind: completer.TriggerInvoked, Metadata: view,
+	result, err := driver.Complete(context.Background(), completion.Request{
+		SQL: sql, CursorOffset: cursor, TriggerKind: completion.TriggerInvoked, Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -404,7 +404,7 @@ func TestMySQLCompleteCTERelationsAndProjectedColumns(t *testing.T) {
 func TestMySQLCompleteDoesNotEchoUnknownRelationPrefix(t *testing.T) {
 	view := mysqlCompletionTestView()
 	sql := "SELECT * FROM veraxasdwadqwd"
-	result, err := (&Driver{}).Complete(context.Background(), completer.Request{
+	result, err := (&Driver{}).Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata: view,
 	})
@@ -451,7 +451,7 @@ func TestMySQLCompletionContextMatrix(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cursor := strings.IndexByte(test.sql, '|')
 			sql := strings.Replace(test.sql, "|", "", 1)
-			result, err := driver.Complete(context.Background(), completer.Request{
+			result, err := driver.Complete(context.Background(), completion.Request{
 				SQL: sql, CursorOffset: cursor, Metadata: view,
 			})
 			if err != nil {
@@ -501,7 +501,7 @@ func mysqlCompletionTestScope() metadata.ScopePath {
 	return metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "app"})
 }
 
-func requireMySQLCompletion(t *testing.T, result completer.Result, label, kind string) completer.Suggestion {
+func requireMySQLCompletion(t *testing.T, result completion.Result, label, kind string) completion.Suggestion {
 	t.Helper()
 	for _, suggestion := range result.Suggestions {
 		if suggestion.Label == label && suggestion.Kind == kind {
@@ -509,10 +509,10 @@ func requireMySQLCompletion(t *testing.T, result completer.Result, label, kind s
 		}
 	}
 	t.Fatalf("completion %q (%s) missing from %+v", label, kind, result.Suggestions)
-	return completer.Suggestion{}
+	return completion.Suggestion{}
 }
 
-func requireNoMySQLCompletion(t *testing.T, result completer.Result, label, kind string) {
+func requireNoMySQLCompletion(t *testing.T, result completion.Result, label, kind string) {
 	t.Helper()
 	for _, suggestion := range result.Suggestions {
 		if suggestion.Label == label && suggestion.Kind == kind {
@@ -521,14 +521,14 @@ func requireNoMySQLCompletion(t *testing.T, result completer.Result, label, kind
 	}
 }
 
-func firstMySQLSuggestionKind(result completer.Result) string {
+func firstMySQLSuggestionKind(result completion.Result) string {
 	if len(result.Suggestions) == 0 {
 		return ""
 	}
 	return result.Suggestions[0].Kind
 }
 
-func requireNoMySQLSuggestionKinds(t *testing.T, result completer.Result, kinds ...string) {
+func requireNoMySQLSuggestionKinds(t *testing.T, result completion.Result, kinds ...string) {
 	t.Helper()
 	excluded := make(map[string]bool, len(kinds))
 	for _, kind := range kinds {
@@ -548,7 +548,7 @@ func TestMySQLCompleteQualifiesRelationsWithoutDefaultScope(t *testing.T) {
 		Refs: []metadata.ObjectRef{{Scope: shop, Kind: "table", Name: "Order Items"}},
 	})
 	sql := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql), Metadata: view,
 	})
 	if err != nil {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/pkg/result"
@@ -398,7 +398,7 @@ func TestSQLiteSchemaBackedCompletionRoundTrip(t *testing.T) {
 	view := sqliteCompletionView(objects...)
 
 	columnSQL := "SELECT  FROM users"
-	columnResult, err := d.Complete(ctx, completer.Request{
+	columnResult, err := d.Complete(ctx, completion.Request{
 		SQL:          columnSQL,
 		CursorOffset: len("SELECT "),
 		Metadata:     view,
@@ -411,7 +411,7 @@ func TestSQLiteSchemaBackedCompletionRoundTrip(t *testing.T) {
 	assertHasSuggestion(t, columnResult, "name", "column")
 
 	tableSQL := "SELECT * FROM "
-	tableResult, err := d.Complete(ctx, completer.Request{
+	tableResult, err := d.Complete(ctx, completion.Request{
 		SQL:          tableSQL,
 		CursorOffset: len(tableSQL),
 		Metadata:     view,
@@ -424,7 +424,7 @@ func TestSQLiteSchemaBackedCompletionRoundTrip(t *testing.T) {
 	assertHasSuggestion(t, tableResult, "orders", "table")
 }
 
-func assertHasSuggestion(t *testing.T, res completer.Result, label, kind string) {
+func assertHasSuggestion(t *testing.T, res completion.Result, label, kind string) {
 	t.Helper()
 	for _, s := range res.Suggestions {
 		if strings.EqualFold(s.Label, label) {

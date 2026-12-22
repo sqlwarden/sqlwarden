@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 )
@@ -28,7 +28,7 @@ func connectedSQLite(t *testing.T, ddl ...string) *sqliteDriver {
 
 func TestSQLiteCompleteKeywordsNoSchema(t *testing.T) {
 	d := &sqliteDriver{}
-	res, err := d.Complete(context.Background(), completer.Request{SQL: "SEL", CursorOffset: 3})
+	res, err := d.Complete(context.Background(), completion.Request{SQL: "SEL", CursorOffset: 3})
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestSQLiteCompletionVocabularyStable(t *testing.T) {
 
 func TestSQLiteCompleteCursorOutOfRange(t *testing.T) {
 	d := &sqliteDriver{}
-	if _, err := d.Complete(context.Background(), completer.Request{SQL: "SELECT", CursorOffset: 99}); err == nil {
+	if _, err := d.Complete(context.Background(), completion.Request{SQL: "SELECT", CursorOffset: 99}); err == nil {
 		t.Fatalf("expected out-of-range error")
 	}
 }
@@ -74,7 +74,7 @@ func TestSQLiteCompleteReturnsDemandsForUnlistedTables(t *testing.T) {
 	tree := (&sqliteDriver{}).Tree()
 	main := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "main"})
 	view := metadata.NewCompletionView(tree, main, "", nil, nil)
-	result, err := (&sqliteDriver{}).Complete(context.Background(), completer.Request{SQL: "SELECT * FROM ", CursorOffset: 14, Metadata: view})
+	result, err := (&sqliteDriver{}).Complete(context.Background(), completion.Request{SQL: "SELECT * FROM ", CursorOffset: 14, Metadata: view})
 	if err != nil {
 		t.Fatal(err)
 	}

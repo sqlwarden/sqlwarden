@@ -7,10 +7,10 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
-	"github.com/sqlwarden/internal/completion"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/pagination"
+	querycompletion "github.com/sqlwarden/internal/query/completion"
 	"github.com/sqlwarden/internal/schema"
 )
 
@@ -71,7 +71,7 @@ type Deps struct {
 	Navigator   *schema.Navigator
 	// Engines defaults to EngineRegistry.
 	Engines SchemaEngines
-	// Completion defaults to a completion service over the registered
+	// Completion defaults to a completion coordinator over the registered
 	// engines.
 	Completion Completer
 	Audit      audit.Writer
@@ -93,7 +93,7 @@ func New(deps Deps) *Service {
 		deps.Engines = EngineRegistry{}
 	}
 	if deps.Completion == nil {
-		deps.Completion = completion.NewService()
+		deps.Completion = querycompletion.NewCoordinator()
 	}
 	if deps.Navigator == nil {
 		deps.Navigator = schema.NewNavigator(nil, deps.Logger)

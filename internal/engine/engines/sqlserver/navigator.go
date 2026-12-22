@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sqlwarden/internal/engine/completioncore/mssql"
+	"github.com/sqlwarden/internal/engine/completion/core/mssql"
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
