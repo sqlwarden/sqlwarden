@@ -136,7 +136,7 @@ frontend/dev-expose:
 build: frontend/build
 	@echo "Building sqlwarden..."
 	@mkdir -p dist
-	go build -ldflags="-s -w -X github.com/sqlwarden/internal/version.version=dev -X github.com/sqlwarden/internal/version.commit=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) -X github.com/sqlwarden/internal/version.date=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o=dist/sqlwarden ./cmd/sqlwarden
+	go build -ldflags="-s -w -X github.com/sqlwarden/internal/platform/version.version=dev -X github.com/sqlwarden/internal/platform/version.commit=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) -X github.com/sqlwarden/internal/platform/version.date=$$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o=dist/sqlwarden ./cmd/sqlwarden
 
 ## build/release: build the application for release (requires goreleaser)
 .PHONY: build/release

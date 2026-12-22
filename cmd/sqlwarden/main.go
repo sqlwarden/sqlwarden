@@ -13,7 +13,7 @@ import (
 	"github.com/sqlwarden/internal/app"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/platform/observability"
-	"github.com/sqlwarden/internal/version"
+	"github.com/sqlwarden/internal/platform/version"
 )
 
 func main() {

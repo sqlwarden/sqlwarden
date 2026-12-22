@@ -29,9 +29,9 @@ COPY --from=frontend-builder /build/assets/static ./assets/static
 
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -ldflags="-s -w \
-      -X github.com/sqlwarden/internal/version.version=${VERSION} \
-      -X github.com/sqlwarden/internal/version.commit=${COMMIT} \
-      -X github.com/sqlwarden/internal/version.date=${DATE}" \
+      -X github.com/sqlwarden/internal/platform/version.version=${VERSION} \
+      -X github.com/sqlwarden/internal/platform/version.commit=${COMMIT} \
+      -X github.com/sqlwarden/internal/platform/version.date=${DATE}" \
     -o sqlwarden \
     ./cmd/sqlwarden
 
