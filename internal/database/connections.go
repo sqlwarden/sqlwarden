@@ -306,15 +306,6 @@ func clearLegacyConnectionColumns(ctx context.Context, idb bun.IDB, id int64) er
 	return err
 }
 
-func (db *DB) CountLegacyConnections(ctx context.Context) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	return db.NewSelect().Model((*Connection)(nil)).
-		Where(legacyConnectionWhere).
-		Count(ctx)
-}
-
 func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsParams) (pagination.Page[Connection], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
