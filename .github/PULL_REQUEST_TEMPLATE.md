@@ -12,6 +12,8 @@
 
 - [ ] Tests added or updated where needed
 - [ ] Documentation updated where needed
+- [ ] `make lint/go` passes, or no Go code, module or lint configuration changed
+- [ ] Each new `//nolint` or `.golangci.yml` exclusion is listed here with its reason, or there are none ([policy](https://github.com/sqlwarden/sqlwarden/blob/main/CONTRIBUTING.md#go-quality-check))
 
 ## Screenshots
 

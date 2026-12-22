@@ -1,5 +1,9 @@
 name: CI
 
+# Rulesets require jobs of this workflow by their `name`. Do not rename those
+# jobs, and do not add `paths` filters or job-level conditions here: a required
+# check that never starts blocks the pull request. Each job filters paths in its
+# steps instead, so it always reports a result.
 on:
   pull_request:
     branches:
@@ -36,8 +40,11 @@ jobs:
               - 'assets/migrations_postgres/**'
               - 'assets/migrations_sqlite/**'
               - 'ee/**'
+              # Files that Go tests read.
+              - '**/testdata/**'
+              - 'deploy/experimental/helm/**'
               - 'docs/api-support.md'
-              - 'internal/web/testdata/route_inventory.golden'
+              - 'frontend/src/components/ide/navigator/icons.ts'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
@@ -120,10 +127,12 @@ jobs:
               - '**/*.go'
               - 'go.mod'
               - 'go.sum'
-              - 'assets/migrations_postgres/**'
-              - 'assets/migrations_sqlite/**'
+              # Go packages embed files from these directories.
+              - 'assets/**'
+              - 'ee/**'
               - 'Makefile'
-              - '.golangci*.yml'
+              - '.golangci.yml'
+              - '.github/workflows/ci.yml'
 
       - name: No Go quality changes
         if: steps.changes.outputs.go != 'true'

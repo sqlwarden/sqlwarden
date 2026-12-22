@@ -60,7 +60,6 @@ make test
 make test/cover
 make audit
 make lint/go
-make lint/go/preview
 make vuln/go
 make tidy
 make build

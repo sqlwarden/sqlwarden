@@ -45,16 +45,6 @@ lint/go:
 	$(GOLANGCI_LINT) run --build-tags $(LINT_TAGS) ./...
 	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 -run '^Test(Doc|FuncLength)LintRules$$' ./internal/architecture
 
-## lint/go/preview: run Go lint rules that are not mandatory yet (none at present)
-.PHONY: lint/go/preview
-lint/go/preview:
-	@status=0; \
-	echo 'Community build'; \
-	$(GOLANGCI_LINT) run --config .golangci.preview.yml ./... || status=1; \
-	echo 'Build with tags $(LINT_TAGS)'; \
-	$(GOLANGCI_LINT) run --config .golangci.preview.yml --build-tags $(LINT_TAGS) ./... || status=1; \
-	exit $$status
-
 ## vuln/go: check Go dependencies for known vulnerabilities
 .PHONY: vuln/go
 vuln/go:
