@@ -1193,6 +1193,65 @@ func TestTestRedactsStoredSecretEchoedByConnectError(t *testing.T) {
 	}
 }
 
+func TestTestReportsFailedProbeStageAndCategory(t *testing.T) {
+	const password = "typed-password"
+	refused := errors.New("refused " + password)
+	denied := fmt.Errorf("policy: %w", settings.ErrTargetDenied)
+	tests := []struct {
+		name string
+		err  error
+		want TestResult
+	}{
+		{"tunnel timeout", &execution.TunnelError{Err: context.DeadlineExceeded}, TestResult{Stage: TestStageSSHTunnel, ErrorCategory: "timeout", Error: "SSH tunnel: context deadline exceeded"}},
+		{"tunnel refused", &execution.TunnelError{Err: refused}, TestResult{Stage: TestStageSSHTunnel, ErrorCategory: "target_unreachable", Error: "SSH tunnel: refused [redacted]"}},
+		{"connect timeout", &execution.ConnectError{Err: context.DeadlineExceeded}, TestResult{Stage: TestStageConnect, ErrorCategory: "timeout", Error: "context deadline exceeded"}},
+		{"connect cancelled", &execution.ConnectError{Err: context.Canceled}, TestResult{Stage: TestStageConnect, ErrorCategory: "cancelled", Error: "context canceled"}},
+		{"connect denied", &execution.ConnectError{Err: denied}, TestResult{Stage: TestStageConnect, ErrorCategory: "policy_denied", Error: "policy: target connection denied"}},
+		{"connect refused", &execution.ConnectError{Err: refused}, TestResult{Stage: TestStageConnect, ErrorCategory: "target_unreachable", Error: "refused [redacted]"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			service, _, _, principal := catalogFixture()
+			service.deps.Prober = failingProber{err: tc.err}
+			secret := password
+			got, err := service.Test(context.Background(), principal, TestInput{
+				OrgID: 1, WorkspaceID: 10, Driver: "fake", Params: engine.Params{"host": "db"},
+				Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &secret},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.LatencyMS = 0
+			if got != tc.want {
+				t.Fatalf("result = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTestReturnsUnclassifiedProbeErrors(t *testing.T) {
+	service, _, _, principal := catalogFixture()
+	boom := errors.New("boom")
+	service.deps.Prober = failingProber{err: boom}
+	result, err := service.Test(context.Background(), principal, TestInput{OrgID: 1, WorkspaceID: 10, Driver: "fake", Params: engine.Params{"host": "db"}})
+	if !errors.Is(err, boom) || result != (TestResult{}) {
+		t.Fatalf("Test = %+v, %v, want an empty result and the probe error", result, err)
+	}
+}
+
+func TestTestReportsUnregisteredDriver(t *testing.T) {
+	service, _, _, principal := catalogFixture()
+	service.deps.SpecLookup = engine.ConnectionSpecFor
+	got, err := service.Test(context.Background(), principal, TestInput{OrgID: 1, WorkspaceID: 10, Driver: "db2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := TestResult{Stage: TestStageDriverInit, ErrorCategory: "unsupported_driver", Error: `engine: unknown engine: "db2"`}
+	if got != want {
+		t.Fatalf("result = %+v, want %+v", got, want)
+	}
+}
+
 func TestTestRedactsStoredSecretEchoedByScopeDiscoveryError(t *testing.T) {
 	service, _, provider, principal := catalogFixture()
 	provider.states[credentials.SecretPassword] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
@@ -1318,7 +1377,7 @@ func TestConnectionTargetChanged(t *testing.T) {
 	}
 }
 
-func TestTestErrorCategory(t *testing.T) {
+func TestConnectFailureCategory(t *testing.T) {
 	tests := []struct {
 		err  error
 		want string
@@ -1326,12 +1385,12 @@ func TestTestErrorCategory(t *testing.T) {
 		{context.DeadlineExceeded, "timeout"},
 		{context.Canceled, "cancelled"},
 		{fmt.Errorf("wrapped: %w", settings.ErrTargetDenied), "policy_denied"},
-		{errors.New("engine: unknown driver \"x\""), "unsupported_driver"},
+		{fmt.Errorf("%w: %q", engine.ErrUnknownEngine, "x"), "unsupported_driver"},
 		{errors.New("connection refused"), "target_unreachable"},
 	}
 	for _, tc := range tests {
-		if got := testErrorCategory(tc.err); got != tc.want {
-			t.Errorf("testErrorCategory(%v) = %q, want %q", tc.err, got, tc.want)
+		if got := ConnectFailureCategory(tc.err); got != tc.want {
+			t.Errorf("ConnectFailureCategory(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 	}
 }
