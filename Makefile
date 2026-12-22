@@ -13,15 +13,51 @@ help:
 # QUALITY CONTROL
 # ==================================================================================== #
 
+# `go run` builds these versions with the Go toolchain selected by go.mod, so a
+# globally installed copy is never used.
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+# Together with the untagged Community build, these tags compile every Go file.
+LINT_TAGS := enterprise,integration
+
 ## audit: run quality control checks
 .PHONY: audit
 audit: test
 	go mod tidy -diff
 	go mod verify
-	test -z "$(shell gofmt -l .)" 
+	$(MAKE) lint/go
+	$(MAKE) vuln/go
+
+## lint/go: check Go formatting, vet and mandatory lint rules without changing files
+.PHONY: lint/go
+lint/go:
+	@echo 'gofmt -l'
+	@files="$$(find . \( -path './.*' -o -path ./frontend/node_modules \) -prune -o \
+		-type f -name '*.go' -exec "$$(go env GOROOT)/bin/gofmt" -l {} +)" || exit 1; \
+	if [ -n "$$files" ]; then \
+		printf 'These files need gofmt:\n%s\n' "$$files" >&2; \
+		exit 1; \
+	fi
 	go vet ./...
-	go run honnef.co/go/tools/cmd/staticcheck@latest -checks=all,-ST1000,-U1000 ./...
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	go vet -tags $(LINT_TAGS) ./...
+	$(GOLANGCI_LINT) run ./...
+	$(GOLANGCI_LINT) run --build-tags $(LINT_TAGS) ./...
+
+## lint/go/preview: run stricter Go lint rules that still have a backlog (fails on any finding)
+.PHONY: lint/go/preview
+lint/go/preview:
+	@status=0; \
+	echo 'Community build'; \
+	$(GOLANGCI_LINT) run --config .golangci.preview.yml ./... || status=1; \
+	echo 'Build with tags $(LINT_TAGS)'; \
+	$(GOLANGCI_LINT) run --config .golangci.preview.yml --build-tags $(LINT_TAGS) ./... || status=1; \
+	exit $$status
+
+## vuln/go: check Go dependencies for known vulnerabilities
+.PHONY: vuln/go
+vuln/go:
+	$(GOVULNCHECK) ./...
 
 ## test: run all tests (use VERBOSE=1 for verbose output)
 .PHONY: test
