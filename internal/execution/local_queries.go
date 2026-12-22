@@ -320,7 +320,7 @@ func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, re
 	var res resultstream.StreamResult
 	err = sess.Stream(ctx, req.SQL, func(ctx context.Context, driver engine.Driver) error {
 		var streamErr error
-		res, streamErr = resultstream.NewService().Stream(ctx, driver, w, resultstream.StreamOptions{
+		res, streamErr = resultstream.Stream(ctx, driver, w, resultstream.StreamOptions{
 			Format:   req.Format,
 			SQL:      req.SQL,
 			MaxBytes: req.Limits.MaxBytes,

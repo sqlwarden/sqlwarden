@@ -36,14 +36,11 @@ type StreamResult struct {
 	Bytes int64 `json:"byte_count"`
 }
 
-// Service streams query results from a connected driver to formatted bytes.
-type Service struct{}
-
-func NewService() *Service {
-	return &Service{}
-}
-
-func (s *Service) Stream(ctx context.Context, driver engine.Driver, writer io.Writer, opts StreamOptions) (StreamResult, error) {
+// Stream runs opts.SQL on driver and writes every row to writer in opts.Format.
+// An empty format means CSV, and a page size of zero or less means
+// DefaultPageSize. On an error, the result covers only the pages written before
+// it.
+func Stream(ctx context.Context, driver engine.Driver, writer io.Writer, opts StreamOptions) (StreamResult, error) {
 	if opts.Format == "" {
 		opts.Format = FormatCSV
 	}
