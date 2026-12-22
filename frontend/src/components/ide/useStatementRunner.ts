@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 import {
   runStatementBatch,
   type BatchExecutionDependencies,
@@ -8,6 +8,11 @@ import { notifyIfDownloadActive } from './exports/activeDownloads'
 import { useCancelStatement } from './useCancelStatement'
 import { useIdeStoreApi } from './useIdeStore'
 
+/** The connection each running statement uses, keyed by the controller held in
+ *  the store's `abortControllers`. Shared by all hook instances, so the toolbar
+ *  can cancel a run that the editor context menu started. */
+const runningConnections = new WeakMap<AbortController, number>()
+
 export function useStatementRunner(
   orgSlug: string,
   workspaceId: number,
@@ -15,7 +20,6 @@ export function useStatementRunner(
 ) {
   const store = useIdeStoreApi()
   const cancelStatement = useCancelStatement(orgSlug, workspaceId)
-  const owned = useRef(new WeakMap<AbortController, number>())
 
   const execute = useCallback(
     async (
@@ -24,11 +28,11 @@ export function useStatementRunner(
     ) => {
       notifyIfDownloadActive(request.connectionId)
       const controller = new AbortController()
-      owned.current.set(controller, request.connectionId)
+      runningConnections.set(controller, request.connectionId)
       try {
         return await runStatementBatch({ ...request, controller }, deps)
       } finally {
-        owned.current.delete(controller)
+        runningConnections.delete(controller)
       }
     },
     [],
@@ -38,7 +42,7 @@ export function useStatementRunner(
     if (!tabId) return
     const controller = store.getState().abortControllers[tabId]
     if (!controller || controller.signal.aborted) return
-    const connectionId = owned.current.get(controller)
+    const connectionId = runningConnections.get(controller)
     if (connectionId !== undefined) cancelStatement(connectionId, controller)
   }, [cancelStatement, store, tabId])
 

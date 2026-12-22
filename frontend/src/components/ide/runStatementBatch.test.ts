@@ -237,6 +237,9 @@ describe('runStatementBatch', () => {
       statements: [{ kind: 'unsafe_missing_where', start_offset: 0, end_offset: 18 }],
       runId: 'run-1',
       statementIndex: 0,
+      sqls: ['DELETE FROM widgets', 'select 2'],
+      connectionId: 7,
+      explain: undefined,
     })
     expect(deps.markRunRemainingSkipped).not.toHaveBeenCalled()
     expect(deps.setController).toHaveBeenLastCalledWith('tab-1', null)

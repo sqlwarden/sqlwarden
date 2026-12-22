@@ -71,7 +71,6 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
   const setTabConnection = useIde((s) => s.setTabConnection)
   const maximizedPane = useIde((s) => s.maximizedPane)
   const setMaximizedPane = useIde((s) => s.setMaximizedPane)
-  const clearPendingConfirmation = useIde((s) => s.clearPendingConfirmation)
   const abandonPendingRunConfirmation = useIde((s) => s.abandonPendingRunConfirmation)
   const pendingConfirmation = useIde((s) =>
     activeTabId ? s.pendingConfirmations[activeTabId] : undefined,
@@ -493,11 +492,7 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
             if (!open) abandonPendingRunConfirmation(activeTab.id)
           }}
           sql={pendingConfirmation.sql}
-          onConfirm={() => {
-            const index = pendingConfirmation.statementIndex
-            clearPendingConfirmation(activeTab.id)
-            void queryAction.confirmAt(index)
-          }}
+          onConfirm={() => void queryAction.confirmPending(pendingConfirmation)}
         />
       )}
     </>

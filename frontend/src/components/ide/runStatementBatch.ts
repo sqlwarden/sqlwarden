@@ -1,4 +1,5 @@
 import { errorMessage, isApiError } from '#/lib/api/errors'
+import type { ExplainMode } from '#/lib/api/queries/database'
 import type { ResultSet, UnsafeStatement } from '#/lib/api/types'
 import type { PendingUnsafeQuery, QueryResult, TransactionState } from './useIdeStore'
 
@@ -47,6 +48,7 @@ export type BatchExecutionRequest = {
   tabId: string
   connectionId: number
   sqls: string[]
+  explain?: ExplainMode
   controller: AbortController
   /** An existing run to resume into (e.g. from confirmAt). Omit to start a new run. */
   runId?: string
@@ -115,6 +117,9 @@ export async function runStatementBatch(
             statements: (error.details as UnsafeStatement[] | undefined) ?? [],
             runId,
             statementIndex: i,
+            sqls,
+            connectionId,
+            explain: request.explain,
           })
           return runId
         }

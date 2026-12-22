@@ -153,7 +153,7 @@ describe('useQueryExecution', () => {
     )
   })
 
-  it('confirmAt reuses the explain mode from the run it resumes', async () => {
+  it('confirmPending reuses the explain mode from the run it resumes', async () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
     mocks.runQuery.mockRejectedValueOnce(
       new ApiError('Confirm to run it anyway.', 422, {
@@ -168,7 +168,7 @@ describe('useQueryExecution', () => {
     await act(async () => hook.current.run('DELETE FROM widgets', 'analyze'))
     expect(store.getState().pendingConfirmations.query).toBeDefined()
 
-    await act(async () => hook.current.confirmAt(0))
+    await act(async () => hook.current.confirmPending(store.getState().pendingConfirmations.query))
 
     expect(mocks.runQuery).toHaveBeenLastCalledWith(
       'acme',
@@ -203,7 +203,7 @@ describe('useQueryExecution', () => {
     expect(mocks.ensureSession).not.toHaveBeenCalled()
   })
 
-  it('confirmAt resumes the paused run with confirmUnsafe set', async () => {
+  it('confirmPending resumes the paused run with confirmUnsafe set', async () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
     mocks.runQuery.mockRejectedValueOnce(
       new ApiError('Confirm to run it anyway.', 422, {
@@ -219,7 +219,7 @@ describe('useQueryExecution', () => {
     const pending = store.getState().pendingConfirmations.query
     expect(pending).toBeDefined()
 
-    await act(async () => hook.current.confirmAt(0))
+    await act(async () => hook.current.confirmPending(store.getState().pendingConfirmations.query))
 
     expect(mocks.runQuery).toHaveBeenLastCalledWith(
       'acme',
@@ -236,21 +236,125 @@ describe('useQueryExecution', () => {
     )
   })
 
-  it('confirmAt no-ops when the pending confirmation belongs to a different run', async () => {
+  it('runs every statement in order as one run and stores one ok result per index', async () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
-    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'tab-1', 7), {
       wrapper: wrapper(store),
     })
 
-    store.getState().setPendingConfirmation('query', {
-      sql: 'select 1',
-      statements: [],
-      runId: 'someone-elses-run',
-      statementIndex: 0,
+    await act(async () => hook.current.runAll(['select 1', 'select 2']))
+
+    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
+    expect(mocks.runQuery).toHaveBeenNthCalledWith(
+      1,
+      'acme',
+      3,
+      7,
+      'session-1',
+      'select 1',
+      expect.objectContaining({ useCursor: true, confirmUnsafe: false }),
+    )
+    const runs = store.getState().resultRuns['tab-1']
+    expect(runs).toHaveLength(1)
+    const stored = runs[0].results
+    expect(stored).toHaveLength(2)
+    expect(stored[0]).toEqual(expect.objectContaining({ status: 'ok', sql: 'select 1' }))
+    expect(stored[1]).toEqual(expect.objectContaining({ status: 'ok', sql: 'select 2' }))
+    expect(store.getState().runningTabs['tab-1']).toBe(false)
+  })
+
+  it('resumes a paused Run All with its remaining statements', async () => {
+    mocks.runQuery.mockRejectedValueOnce(
+      new ApiError('Confirm to run it anyway.', 422, {
+        code: 'unsafe_query_confirmation_required',
+        details: [],
+      }),
+    )
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'tab-1', 7), {
+      wrapper: wrapper(store),
     })
 
-    await act(async () => hook.current.confirmAt(0))
+    await act(async () => hook.current.runAll(['DELETE FROM widgets', 'select 2']))
+    const pending = store.getState().pendingConfirmations['tab-1']
+    expect(pending).toEqual(expect.objectContaining({ statementIndex: 0 }))
 
-    expect(mocks.runQuery).not.toHaveBeenCalled()
+    mocks.runQuery.mockResolvedValue(result)
+    await act(async () =>
+      hook.current.confirmPending(store.getState().pendingConfirmations['tab-1']),
+    )
+
+    expect(mocks.runQuery).toHaveBeenLastCalledWith(
+      'acme',
+      3,
+      7,
+      'session-1',
+      'select 2',
+      expect.objectContaining({ useCursor: true, confirmUnsafe: false }),
+    )
+    const runs = store.getState().resultRuns['tab-1']
+    expect(runs).toHaveLength(1)
+    expect(runs[0].id).toBe(pending?.runId)
+    const stored = runs[0].results
+    expect(stored[0]).toEqual(expect.objectContaining({ status: 'ok', sql: 'DELETE FROM widgets' }))
+    expect(stored[1]).toEqual(expect.objectContaining({ status: 'ok', sql: 'select 2' }))
+  })
+
+  function pauseNextStatement() {
+    mocks.runQuery.mockRejectedValueOnce(
+      new ApiError('Confirm to run it anyway.', 422, {
+        code: 'unsafe_query_confirmation_required',
+        details: [],
+      }),
+    )
+  }
+
+  it('confirms a pause only once', async () => {
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    pauseNextStatement()
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+      wrapper: wrapper(store),
+    })
+    await act(async () => hook.current.run('DELETE FROM widgets'))
+    const pending = store.getState().pendingConfirmations.query
+
+    await act(() =>
+      Promise.all([hook.current.confirmPending(pending), hook.current.confirmPending(pending)]),
+    )
+
+    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
+  })
+
+  it('a new run replaces a pause, which can then no longer be confirmed', async () => {
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    pauseNextStatement()
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+      wrapper: wrapper(store),
+    })
+    await act(async () => hook.current.run('DELETE FROM widgets'))
+    const pending = store.getState().pendingConfirmations.query
+
+    await act(async () => hook.current.run('select 1'))
+    expect(store.getState().pendingConfirmations.query).toBeUndefined()
+    expect(store.getState().resultRuns.query[0].results[0]).toMatchObject({ status: 'skipped' })
+
+    await act(async () => hook.current.confirmPending(pending))
+    expect(mocks.runQuery).toHaveBeenCalledTimes(2)
+  })
+
+  it('confirms on the override connection the run started on', async () => {
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    pauseNextStatement()
+    const { result: hook } = renderHook(() => useQueryExecution('acme', 3, 'query', 7), {
+      wrapper: wrapper(store),
+    })
+    await act(async () => hook.current.run('DELETE FROM widgets', undefined, 9))
+    await act(async () => hook.current.confirmPending(store.getState().pendingConfirmations.query))
+
+    expect(mocks.runQuery.mock.calls.map((call) => call[2])).toEqual([9, 9])
+    expect(mocks.recordHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'ok' }),
+      9,
+    )
   })
 })

@@ -10,7 +10,6 @@ import { useIde } from './useIdeStore'
 import { useConnectionActions } from './useConnectionActions'
 import { useEditorViewRegistry, type EditorViewRegistry } from './useEditorViewRegistry'
 import { useQueryExecution } from './useQueryExecution'
-import { useRunAllStatements } from './useRunAllStatements'
 import { useQueryRunRegistry, type TabQueryRunner } from './useQueryRunRegistry'
 import { useYDocRegistry, type YDocRegistry } from './useYDocRegistry'
 
@@ -105,24 +104,12 @@ export function useToolbarQueryAction({
     [connect, sessions],
   )
   const {
-    cancel: cancelRun,
-    confirmAt: confirmAtPlain,
-    isRunning: isRunningPlain,
+    cancel,
+    confirmPending,
+    isRunning,
     run: execute,
-  } = useQueryExecution(orgSlug, workspace.id, activeTab?.id, activeConnection?.id)
-  const {
     runAll: executeAll,
-    confirmAt: confirmAtBatch,
-    cancel: cancelBatch,
-    isRunning: isRunningBatch,
-  } = useRunAllStatements(orgSlug, workspace.id, activeTab?.id, activeConnection?.id)
-
-  const isRunning = isRunningPlain || isRunningBatch
-
-  const cancel = useCallback(() => {
-    cancelRun()
-    cancelBatch()
-  }, [cancelRun, cancelBatch])
+  } = useQueryExecution(orgSlug, workspace.id, activeTab?.id, activeConnection?.id)
 
   const resolveSql = useCallback(
     () =>
@@ -258,13 +245,6 @@ export function useToolbarQueryAction({
     if (sql) void explain(true, sql)
   }, [explainAnalyzeConfirmSql, explain])
 
-  const confirmAt = useCallback(
-    async (index: number) => {
-      await Promise.all([confirmAtPlain(index), confirmAtBatch(index)])
-    },
-    [confirmAtPlain, confirmAtBatch],
-  )
-
   const runAll = useCallback(
     async (sqls: string[]) => {
       if (!activeTab || isRunning || sqls.length === 0) return
@@ -309,7 +289,7 @@ export function useToolbarQueryAction({
     canExplain,
     canExplainAnalyze,
     closeExplainAnalyzeConfirm,
-    confirmAt,
+    confirmPending,
     confirmExplainAnalyze,
     explain,
     explainAnalyzeConfirmSql,
