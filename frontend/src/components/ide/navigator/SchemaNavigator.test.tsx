@@ -1,19 +1,22 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextMenuProvider } from '#/components/ui/context-menu'
 import { IconPackProvider } from '#/lib/icons'
 import { queryKeys } from '#/lib/api/query-keys'
 import type {
+  Connection,
   NavigatorListing,
   NavigatorNode,
   SchemaTreeResponse,
   ScopePath,
+  Workspace,
 } from '#/lib/api/types'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
 import { createEditorViewRegistry, EditorViewRegistryContext } from '../useEditorViewRegistry'
+import { useConnectionActions } from '../useConnectionActions'
 import { createIdeStore, IdeStoreContext } from '../useIdeStore'
 import { formatRowCount } from './NavigatorRow'
 import { folderKey, objectKey } from './model'
@@ -300,5 +303,239 @@ describe('SchemaNavigator', () => {
     expect(await screen.findByText('reporting')).toBeInTheDocument()
     expect(screen.getByText('Filter matches loaded objects only.')).toBeInTheDocument()
     expect(nodeRequests).toHaveLength(0)
+  })
+})
+
+/** Drops the listing's own retry policy, which backs off for seconds. */
+function createFailFastQueryClient() {
+  const queryClient = createTestQueryClient()
+  const applyDefaults = queryClient.defaultQueryOptions.bind(queryClient)
+  queryClient.defaultQueryOptions = (options) => ({ ...applyDefaults(options), retry: false })
+  return queryClient
+}
+
+/** Renders the navigator with the panel's real connect action. */
+function ConnectableNavigator({ connectionId, filter }: { connectionId: number; filter: string }) {
+  const { connect } = useConnectionActions('acme', { id: 3 } as Workspace)
+  return (
+    <SchemaNavigator
+      orgSlug="acme"
+      workspaceId={3}
+      connectionId={connectionId}
+      driver="postgres"
+      filter={filter}
+      onConnect={() => connect({ id: connectionId } as Connection, { openConsole: false })}
+    />
+  )
+}
+
+describe('SchemaNavigator listings when a database session opens', () => {
+  type NodeRequest = { connectionId: string; folder: string; session: string | null }
+  const schemas = '/api/v1/orgs/acme/workspaces/3/connections/:connectionId/schema'
+  const problem = (status: number, code: string) =>
+    HttpResponse.json({ error: { code, message: 'Refused.' } }, { status })
+
+  let store: ReturnType<typeof createIdeStore>
+  let nodeRequests: NodeRequest[]
+  let liveSession: string | null
+  let answer: (request: NodeRequest) => Response | Promise<Response>
+
+  const sessionAnswer = ({ folder, session }: NodeRequest) => {
+    if (!session) return problem(409, 'session_required')
+    if (session !== liveSession) return problem(410, 'session_gone')
+    return HttpResponse.json(
+      folder === 'databases'
+        ? listing([], 'databases', [{ kind: 'database', name: 'app' }])
+        : listing(app, 'schemas', [{ kind: 'schema', name: 'public' }]),
+    )
+  }
+
+  beforeEach(() => {
+    store = createIdeStore('acme', 1, 'ephemeral')
+    nodeRequests = []
+    liveSession = null
+    answer = sessionAnswer
+    server.use(
+      http.get(`${schemas}/tree`, () => HttpResponse.json(tree)),
+      http.get('/api/v1/orgs/acme/permissions/effective', () =>
+        HttpResponse.json({ resource_type: 'connection', resource_id: 7, permissions: [] }),
+      ),
+      http.get(`${schemas}/nodes`, ({ request, params }) => {
+        const entry = {
+          connectionId: String(params.connectionId),
+          folder: new URL(request.url).searchParams.get('folder') ?? '',
+          session: request.headers.get('X-Warden-Session'),
+        }
+        nodeRequests.push(entry)
+        return answer(entry)
+      }),
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/:connectionId/connect', () => {
+        liveSession = 'session-1'
+        return HttpResponse.json({ session_id: liveSession })
+      }),
+    )
+  })
+
+  function renderConnectable(queryClient = createTestQueryClient()) {
+    const ui = (connectionId: number, filter: string) => (
+      <QueryClientProvider client={queryClient}>
+        <IdeStoreContext.Provider value={store}>
+          <EditorViewRegistryContext.Provider value={createEditorViewRegistry()}>
+            <IconPackProvider>
+              <ContextMenuProvider>
+                <ConnectableNavigator connectionId={connectionId} filter={filter} />
+              </ContextMenuProvider>
+            </IconPackProvider>
+          </EditorViewRegistryContext.Provider>
+        </IdeStoreContext.Provider>
+      </QueryClientProvider>
+    )
+    const view = render(ui(7, ''))
+    return {
+      queryClient,
+      show: ({ connectionId = 7, filter = '' }) => view.rerender(ui(connectionId, filter)),
+    }
+  }
+
+  const openSession = (id: string, connectionId = 7) =>
+    act(() => {
+      liveSession = id
+      store.getState().setSession(connectionId, id)
+    })
+  const expandDatabases = async () =>
+    fireEvent.click(await screen.findByRole('treeitem', { name: /Databases/ }))
+
+  it('loads a folder that was expanded on a closed connection once Connect succeeds', async () => {
+    renderConnectable()
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(nodeRequests.map((r) => r.session)).toEqual([null, 'session-1'])
+  })
+
+  it('loads the folder when a query run or another window opens the session', async () => {
+    renderConnectable()
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+
+    openSession('session-1')
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(nodeRequests.map((r) => r.session)).toEqual([null, 'session-1'])
+  })
+
+  it('loads only the failed branch below a listing that is already loaded', async () => {
+    const queryClient = createTestQueryClient()
+    queryClient.setQueryData(
+      queryKeys.connectionSchemaNodes('acme', 3, 7, [], 'databases'),
+      listing([], 'databases', [{ kind: 'database', name: 'app' }]),
+    )
+    for (const key of [folderKey([], 'databases'), objectKey(app), folderKey(app, 'schemas')]) {
+      store.getState().setNodeExpanded(`nav:7:${key}`, true)
+    }
+    renderConnectable(queryClient)
+    await screen.findByRole('button', { name: 'Connect to load' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('public')).toBeInTheDocument()
+    expect(nodeRequests.map((r) => r.folder)).toEqual(['schemas', 'schemas'])
+  })
+
+  it('reloads after an answer that was requested before the session opened', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    answer = async (request) => {
+      if (!request.session) await held
+      return sessionAnswer(request)
+    }
+    renderConnectable()
+    await expandDatabases()
+    await waitFor(() => expect(nodeRequests).toHaveLength(1))
+
+    openSession('session-1')
+    release()
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(nodeRequests.map((r) => r.session)).toEqual([null, 'session-1'])
+  })
+
+  it('recovers when the connection is reopened after its session expired', async () => {
+    store.getState().setSession(7, 'expired')
+    renderConnectable(createFailFastQueryClient())
+    await expandDatabases()
+
+    expect(await screen.findByText('Failed to load.')).toBeInTheDocument()
+    await waitFor(() => expect(store.getState().sessions[7]).toBeUndefined())
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(nodeRequests.map((r) => r.session)).toEqual(['expired', 'session-1'])
+  })
+
+  it('loads after switching to another connection and back while connecting', async () => {
+    const { show } = renderConnectable()
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+
+    show({ connectionId: 8 })
+    await screen.findByRole('treeitem', { name: /Databases/ })
+    openSession('session-1')
+    show({ connectionId: 7 })
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(nodeRequests.map((r) => [r.connectionId, r.session])).toEqual([
+      ['7', null],
+      ['7', 'session-1'],
+    ])
+  })
+
+  it('loads a folder hidden by the schema search once the search is cleared', async () => {
+    const { show } = renderConnectable()
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+
+    show({ filter: 'app' })
+    await screen.findByText('No matches.')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+    await waitFor(() => expect(store.getState().sessions[7]).toBe('session-1'))
+    show({ filter: '' })
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+  })
+
+  it('shows the error with a retry when loading fails after connecting', async () => {
+    let broken = true
+    answer = (request) =>
+      request.session && broken ? problem(500, 'internal_error') : sessionAnswer(request)
+    renderConnectable(createFailFastQueryClient())
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('Failed to load.')).toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
+    expect(nodeRequests).toHaveLength(2)
+
+    broken = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('app')).toBeInTheDocument()
+  })
+
+  it('asks the server once per session when the answer stays the same', async () => {
+    answer = () => problem(409, 'session_required')
+    renderConnectable()
+    await expandDatabases()
+    await screen.findByRole('button', { name: 'Connect to load' })
+    openSession('session-1')
+
+    await waitFor(() => expect(nodeRequests).toHaveLength(2))
+    expect(await screen.findByRole('button', { name: 'Connect to load' })).toBeInTheDocument()
+    await act(() => delay(50))
+    expect(nodeRequests).toHaveLength(2)
   })
 })
