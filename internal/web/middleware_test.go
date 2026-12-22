@@ -71,7 +71,7 @@ func TestRoutesCompressResponsesWhenRequested(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gz.Close()
+	defer assert.Close(t, gz)
 
 	body, err := io.ReadAll(gz)
 	if err != nil {
@@ -99,7 +99,8 @@ func TestLogAccess(t *testing.T) {
 
 		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusTeapot)
-			w.Write([]byte(`{"Message": "I'm a test teapot"}`))
+			_, err := w.Write([]byte(`{"Message": "I'm a test teapot"}`))
+			assert.Nil(t, err)
 		})
 
 		req := newTestRequest(t, http.MethodGet, "/test", nil)

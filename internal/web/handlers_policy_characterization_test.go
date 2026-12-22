@@ -10,21 +10,20 @@ import (
 )
 
 type policyCharacterizationIDs struct {
-	customRole       int64
-	inUseRole        int64
-	foreignRole      int64
-	ownerRole        int64
-	privilegedRole   int64
-	wsCustomRole     int64
-	wsInUseRole      int64
-	wsBuiltinRole    int64
-	foreignWSRole    int64
-	siblingWSRole    int64
-	envRole          int64
-	ownerBinding     int64
-	targetBinding    int64
-	wsTargetBinding  int64
-	wsSubjectBinding int64
+	customRole      int64
+	inUseRole       int64
+	foreignRole     int64
+	ownerRole       int64
+	privilegedRole  int64
+	wsCustomRole    int64
+	wsInUseRole     int64
+	wsBuiltinRole   int64
+	foreignWSRole   int64
+	siblingWSRole   int64
+	envRole         int64
+	ownerBinding    int64
+	targetBinding   int64
+	wsTargetBinding int64
 }
 
 func policyIDs(f *accessCharacterizationFixture) policyCharacterizationIDs {

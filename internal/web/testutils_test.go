@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/connection"
@@ -35,8 +37,6 @@ import (
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/token"
 	"github.com/sqlwarden/internal/web/clientip"
-
-	"github.com/pascaldekloe/jwt"
 )
 
 type testUser struct {
@@ -49,17 +49,6 @@ type testUser struct {
 var testUsers = map[string]*testUser{
 	"alice": {email: "alice@example.com", password: "testPass123!", hashedPassword: "$2a$04$27fHaQw5jwiMKYoxhLek4uyj9zp29lxtmLWGuC0MR6tuispXJn9US"},
 	"bob":   {email: "bob@example.com", password: "mySecure456#", hashedPassword: "$2a$04$O6QOPBSFw14SyLBXs64MJuQd8o7GaBKYvbDqeHGgZRi6FN87aXDWC"},
-}
-
-func newTestClaims() jwt.Claims {
-	var c jwt.Claims
-	c.Subject = strconv.FormatInt(testUsers["alice"].id, 10)
-	c.Issued = jwt.NewNumericTime(time.Now())
-	c.NotBefore = jwt.NewNumericTime(time.Now())
-	c.Expires = jwt.NewNumericTime(time.Now().Add(24 * time.Hour))
-	c.Issuer = "https://www.example.com"
-	c.Audiences = []string{"https://www.example.com"}
-	return c
 }
 
 // testAppOptions replaces collaborators before the service graph is built, so
@@ -486,7 +475,7 @@ func newTestDB(t *testing.T) *database.DB {
 	}
 
 	t.Cleanup(func() {
-		db.Close()
+		assert.Close(t, db)
 
 		switch driver {
 		case "postgres":
@@ -503,7 +492,7 @@ func newTestDB(t *testing.T) *database.DB {
 				}
 			}
 		case "sqlite":
-			os.Remove(dsn)
+			assert.Nil(t, os.Remove(dsn))
 		}
 	})
 
@@ -603,7 +592,7 @@ func send(t *testing.T, req *http.Request, h http.Handler) testResponse {
 	h.ServeHTTP(rec, req)
 	res := rec.Result()
 
-	defer res.Body.Close()
+	defer assert.Close(t, res.Body)
 	resBody, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -612,12 +601,14 @@ func send(t *testing.T, req *http.Request, h http.Handler) testResponse {
 	fields := map[string]any{}
 
 	if len(resBody) > 0 {
-		json.Unmarshal(resBody, &fields)
-		// err := json.Unmarshal(resBody, &fields)
-		// if err != nil {
-		// 	// Not a JSON object, might be an array or other type
-		// 	// Don't fail here, let the test handle it
-		// }
+		// A body that is not a JSON object, such as an array, a compressed
+		// response or a file download, leaves BodyFields empty.
+		err := json.Unmarshal(resBody, &fields)
+		var notObject *json.UnmarshalTypeError
+		plainJSON := res.Header.Get("Content-Type") == "application/json" && res.Header.Get("Content-Encoding") == ""
+		if err != nil && !errors.As(err, &notObject) && plainJSON {
+			t.Fatalf("%s %s returned invalid JSON: %v", req.Method, req.URL.Path, err)
+		}
 	}
 
 	return testResponse{
@@ -765,15 +756,6 @@ func orgEnvConnectionsURL(orgSlug string, workspaceID, environmentID int64) stri
 
 func orgConnectionURL(orgSlug string, workspaceID int64, connectionID string) string {
 	return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%s", orgSlug, workspaceID, connectionID)
-}
-
-func newOrgJSONRequest(t *testing.T, method, path, body, token string) *http.Request {
-	t.Helper()
-
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	return req
 }
 
 func newOrgRequest(t *testing.T, method, path, token string) *http.Request {

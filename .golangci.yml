@@ -6,10 +6,21 @@ version: "2"
 linters:
   default: none
   enable:
+    - errcheck
+    - ineffassign
     - nolintlint
     - revive
     - staticcheck
+    # Staticcheck's U1000.
+    - unused
   settings:
+    errcheck:
+      exclude-functions:
+        # database/sql closes rows itself after the last Next and reports read
+        # errors through Rows.Err. A later Close returns nil, and a Close after
+        # an early return has no error that the caller can act on. Code that
+        # checks Rows.Err therefore loses nothing here.
+        - (*database/sql.Rows).Close
     nolintlint:
       allow-unused: false
       require-explanation: true

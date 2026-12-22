@@ -200,7 +200,7 @@ func TestRotateEncryptionKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer assert.Close(t, reader)
 	raw, err := io.ReadAll(reader)
 	if err != nil {
 		t.Fatal(err)

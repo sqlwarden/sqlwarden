@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/app"
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/edition/community"
@@ -82,7 +83,7 @@ func TestBaseURLIsBootstrappedOnceAndThenDatabaseOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 	settings, found, err := db.GetInstanceSettings(context.Background())
 	if err != nil || !found {
 		t.Fatalf("get instance settings: found=%v err=%v", found, err)
@@ -146,7 +147,7 @@ func TestAppFailsWhenSavedFileStorageBackendIsNotConfigured(t *testing.T) {
 	}, false); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	assert.Close(t, db)
 
 	built, err := buildApp(cfg)
 	if err == nil {

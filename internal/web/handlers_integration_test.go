@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/sqlwarden/internal/assert"
@@ -58,10 +59,10 @@ func TestFullWorkflow(t *testing.T) {
 	roleID := fmt.Sprintf("%v", roleRes.BodyFields["id"])
 
 	// ── Step 8: Bind the custom role to the member at workspace scope ────────
-	memberIDInt := 0
-	fmt.Sscanf(memberID, "%d", &memberIDInt)
-	roleIDInt := 0
-	fmt.Sscanf(roleID, "%d", &roleIDInt)
+	memberIDInt, err := strconv.Atoi(memberID)
+	assert.Nil(t, err)
+	roleIDInt, err := strconv.Atoi(roleID)
+	assert.Nil(t, err)
 
 	bindRes := send(t, newAuthRequest(t, http.MethodPost,
 		"/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID+"/policies",
