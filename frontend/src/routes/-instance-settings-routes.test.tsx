@@ -300,41 +300,6 @@ describe('instance settings route', () => {
     await waitFor(() => expect(capturedBody?.query_cursor_page_size).toBe(500))
   })
 
-  it('surfaces field validation errors for the query cursor page size', async () => {
-    server.use(
-      instanceSettingsHandler(),
-      instanceConfigurationHandler(),
-      http.patch('/api/v1/instance/settings', () =>
-        HttpResponse.json(
-          {
-            error: {
-              code: 'validation_failed',
-              message: 'Validation failed.',
-              field_errors: {
-                query_cursor_page_size: 'Query cursor page size must be greater than 0.',
-              },
-            },
-          },
-          { status: 422 },
-        ),
-      ),
-    )
-    const { user } = renderRoute('/administration/instance')
-
-    await screen.findByRole('heading', { name: 'Settings' })
-    await user.click(screen.getByRole('tab', { name: 'Data' }))
-    const pageSizeInput = screen.getByRole('spinbutton', {
-      name: 'Query cursor page size',
-    })
-    await user.clear(pageSizeInput)
-    await user.type(pageSizeInput, '500')
-    await user.click(screen.getByRole('button', { name: 'Save settings' }))
-
-    expect(
-      await screen.findByText('Query cursor page size must be greater than 0.'),
-    ).toBeInTheDocument()
-  })
-
   it('renders the logging, background jobs, and email delivery sections with values loaded from the API', async () => {
     server.use(
       instanceSettingsHandler(
@@ -518,7 +483,14 @@ describe('instance settings route', () => {
     expect(capturedBody).not.toHaveProperty('smtp_password_configured')
   })
 
-  it('surfaces field validation errors for the new operational settings', async () => {
+  it('opens the matching section and shows its field errors after each rejected save', async () => {
+    const rejections = [
+      { query_cursor_page_size: 'Query cursor page size must be greater than 0.' },
+      {
+        jobs_worker_count: 'Worker count must be between 1 and 256.',
+        smtp_host: 'SMTP host must be 253 characters or fewer.',
+      },
+    ]
     server.use(
       instanceSettingsHandler(),
       instanceConfigurationHandler(),
@@ -528,10 +500,7 @@ describe('instance settings route', () => {
             error: {
               code: 'validation_failed',
               message: 'Validation failed.',
-              field_errors: {
-                jobs_worker_count: 'Worker count must be between 1 and 256.',
-                smtp_host: 'SMTP host must be 253 characters or fewer.',
-              },
+              field_errors: rejections.shift(),
             },
           },
           { status: 422 },
@@ -540,14 +509,19 @@ describe('instance settings route', () => {
     )
     const { user } = renderRoute('/administration/instance')
 
-    await screen.findByRole('heading', { name: 'Settings' })
-    await user.click(screen.getByRole('tab', { name: 'Operations' }))
-    const workerCount = screen.getByRole('spinbutton', { name: 'Worker count' })
-    await user.clear(workerCount)
-    await user.type(workerCount, '32')
+    const nameInput = await screen.findByDisplayValue('SQLWarden')
+    await user.type(nameInput, ' Updated')
+    await user.click(screen.getByRole('button', { name: 'Save settings' }))
+
+    expect(
+      await screen.findByText('Query cursor page size must be greater than 0.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true')
+
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
 
     expect(await screen.findByText('Worker count must be between 1 and 256.')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Operations' })).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('tab', { name: 'Email' }))
     expect(screen.getByText('SMTP host must be 253 characters or fewer.')).toBeInTheDocument()
   })

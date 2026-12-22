@@ -1,40 +1,17 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { Connection, Environment } from '#/lib/api/types'
-import { ALL_CONNECTIONS, ConnectionCombobox } from './ConnectionCombobox'
+import type { Environment } from '#/lib/api/types'
+import { connectionFixture } from '#/test/fixtures'
+import { ConnectionCombobox } from './ConnectionCombobox'
 
 const environments: Environment[] = [
   { id: 1, workspace_id: 3, name: 'Development', created_at: '', updated_at: '' },
   { id: 2, workspace_id: 3, name: 'Production', created_at: '', updated_at: '' },
 ]
-const connections: Connection[] = [
-  {
-    id: 7,
-    workspace_id: 3,
-    environment_id: 1,
-    name: 'app-db',
-    driver: 'postgres',
-    access_mode: 'open',
-    show_system_schemas: false,
-    show_all_databases: false,
-    needs_reentry: false,
-    created_at: '',
-    updated_at: '',
-  },
-  {
-    id: 8,
-    workspace_id: 3,
-    environment_id: 2,
-    name: 'warehouse',
-    driver: 'mysql',
-    access_mode: 'open',
-    show_system_schemas: false,
-    show_all_databases: false,
-    needs_reentry: false,
-    created_at: '',
-    updated_at: '',
-  },
+const connections = [
+  connectionFixture({ environment_id: 1, name: 'app-db' }),
+  connectionFixture({ id: 8, environment_id: 2, name: 'warehouse', driver: 'mysql' }),
 ]
 
 describe('ConnectionCombobox', () => {
@@ -149,9 +126,5 @@ describe('ConnectionCombobox', () => {
       />,
     )
     expect(screen.getByRole('combobox', { name: 'No connections' })).toBeDisabled()
-  })
-
-  it('exposes the ALL_CONNECTIONS sentinel', () => {
-    expect(ALL_CONNECTIONS).toBe('all')
   })
 })

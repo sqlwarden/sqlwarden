@@ -4,8 +4,8 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '#/lib/api/query-keys'
-import type { Connection, ConnectionDetail } from '#/lib/api/types'
-import { connectionDetailFixture } from '#/test/fixtures'
+import type { ConnectionDetail } from '#/lib/api/types'
+import { connectionDetailFixture, connectionFixture } from '#/test/fixtures'
 import { apiErrorHandler, connectionFieldsHandler } from '#/test/handlers'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
@@ -13,19 +13,11 @@ import { useEditConnectionForm } from './useEditConnectionForm'
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
-const connection: Connection = {
-  id: 7,
-  workspace_id: 3,
+const connection = connectionFixture({
   environment_id: 2,
   name: 'analytics-pg',
-  driver: 'postgres',
-  access_mode: 'open',
-  show_system_schemas: false,
   show_all_databases: true,
-  needs_reentry: false,
-  created_at: '',
-  updated_at: '',
-}
+})
 
 const connectionPath = '/api/v1/orgs/acme/workspaces/3/connections/7'
 

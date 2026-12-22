@@ -7,6 +7,7 @@ import { ApiError } from '#/lib/api/errors'
 import { cancelConnectionStatement, runConnectionQuery } from '#/lib/api/query'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { Connection, EngineView, Workspace } from '#/lib/api/types'
+import { connectionFixture } from '#/test/fixtures'
 import { createTestQueryClient } from '#/test/render'
 import { createEditorViewRegistry, EditorViewRegistryContext } from './useEditorViewRegistry'
 import { createIdeStore, IdeStoreContext, type EditorTab } from './useIdeStore'
@@ -44,19 +45,7 @@ const workspace: Workspace = {
   created_at: '',
   updated_at: '',
 }
-const connection: Connection = {
-  id: 7,
-  workspace_id: 3,
-  environment_id: 1,
-  name: 'warehouse',
-  driver: 'postgres',
-  access_mode: 'open',
-  show_system_schemas: false,
-  show_all_databases: false,
-  needs_reentry: false,
-  created_at: '',
-  updated_at: '',
-}
+const connection = connectionFixture({ environment_id: 1, name: 'warehouse' })
 const tab: EditorTab = {
   id: 'scratch:1',
   workspaceId: 3,

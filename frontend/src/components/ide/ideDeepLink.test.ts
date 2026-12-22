@@ -1,21 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { Connection } from '#/lib/api/types'
+import { connectionFixture } from '#/test/fixtures'
 import { parseIdeSearch, resolveDeepLink } from './ideDeepLink'
 
-function connection(id: number, environmentId: number): Connection {
-  return {
+function connection(id: number, environmentId: number) {
+  return connectionFixture({
     id,
     workspace_id: 42,
     environment_id: environmentId,
     name: `conn-${id}`,
-    driver: 'postgres',
-    access_mode: 'open',
-    show_system_schemas: false,
-    show_all_databases: false,
-    needs_reentry: false,
-    created_at: '',
-    updated_at: '',
-  }
+  })
 }
 
 describe('parseIdeSearch', () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { connectionFixture } from '#/test/fixtures'
 import {
   createIdeStore,
   activeTabId,
@@ -27,19 +28,12 @@ const mockWorkspace = {
   created_at: '',
   updated_at: '',
 }
-const mockConnection = {
+const mockConnection = connectionFixture({
   id: 10,
   workspace_id: 1,
   environment_id: 5,
   name: 'billing-pg',
-  driver: 'postgres',
-  access_mode: 'open' as const,
-  show_system_schemas: false,
-  show_all_databases: false,
-  needs_reentry: false,
-  created_at: '',
-  updated_at: '',
-}
+})
 const mockFile = {
   id: 20,
   workspace_id: 1,
