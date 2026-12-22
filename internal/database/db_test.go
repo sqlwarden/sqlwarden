@@ -6,7 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -122,56 +122,15 @@ func TestMigrateUp(t *testing.T) {
 }
 
 func TestMigrateUpAddsQueryCursorPageSizeAfterVersion29(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "version-29.db")
-	db, err := New("sqlite", dsn, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	assert.Nil(t, err)
-	assert.NotNil(t, db)
-	defer db.Close()
+	ctx := context.Background()
+	db := newTestDBAtVersion(t, "sqlite", 29)
 
-	assert.Nil(t, db.MigrateUp())
-	_, err = db.ExecContext(context.Background(), "ALTER TABLE instance_settings DROP COLUMN query_cursor_page_size")
-	assert.Nil(t, err)
-	_, err = db.ExecContext(context.Background(), "ALTER TABLE instance_settings RENAME COLUMN base_url TO public_url")
-	assert.Nil(t, err)
-	_, err = db.ExecContext(context.Background(), `
-		DROP TABLE connection_secrets;
-		ALTER TABLE organizations ADD COLUMN mask_connection_credentials_on_edit INTEGER NOT NULL DEFAULT 0;
-		ALTER TABLE organizations DROP COLUMN allow_connection_secret_reveal;
-		ALTER TABLE connections DROP COLUMN params;
-		ALTER TABLE connections DROP COLUMN tls_config;
-		ALTER TABLE connections DROP COLUMN ssh_config;
-		ALTER TABLE instance_settings DROP COLUMN query_history_mode;
-		ALTER TABLE instance_settings DROP COLUMN query_history_retention_count;
-		ALTER TABLE instance_settings DROP COLUMN query_history_retention_count_max;
-		ALTER TABLE instance_settings DROP COLUMN query_favorites_mode;
-		ALTER TABLE instance_settings DROP COLUMN sqlite_local_targets_enabled;
-		ALTER TABLE instance_settings DROP COLUMN sqlite_memory_targets_enabled;
-		ALTER TABLE organization_runtime_settings DROP COLUMN query_history_mode;
-		ALTER TABLE organization_runtime_settings DROP COLUMN query_history_retention_count;
-		ALTER TABLE organization_runtime_settings DROP COLUMN query_favorites_mode;
-		DROP TABLE query_history;
-		DROP TABLE query_favorites;
-		ALTER TABLE connections DROP COLUMN tls_config_encrypted;
-		ALTER TABLE connections DROP COLUMN ssh_config_encrypted;
-		ALTER TABLE connections DROP COLUMN show_system_schemas;
-		ALTER TABLE connections DROP COLUMN show_all_databases;
-		DROP TABLE schema_nodes;
-		DROP TABLE schema_objects;
-		DROP TABLE schema_relationships;
-		ALTER TABLE instance_settings ADD COLUMN schema_snapshot_freshness_seconds INTEGER NOT NULL DEFAULT 86400;
-		ALTER TABLE organization_runtime_settings ADD COLUMN schema_snapshot_freshness_seconds INTEGER;
-		ALTER TABLE instance_settings ADD COLUMN personal_spaces_enabled BOOLEAN NOT NULL DEFAULT TRUE;
-		DROP TABLE audit_events;
-		ALTER TABLE auth_sessions DROP COLUMN assurance;
-		ALTER TABLE auth_sessions DROP COLUMN auth_method;
-	`)
-	assert.Nil(t, err)
-	_, err = db.ExecContext(context.Background(), "UPDATE schema_migrations SET version = 29, dirty = 0")
-	assert.Nil(t, err)
+	settings := queryRowsAsText(t, db, "SELECT id FROM instance_settings")
+	assert.Equal(t, strings.Join(settings, ","), "1")
 
 	assert.Nil(t, db.MigrateUp())
 	var pageSize int
-	err = db.NewSelect().TableExpr("instance_settings").ColumnExpr("query_cursor_page_size").Where("id = 1").Scan(context.Background(), &pageSize)
+	err := db.NewSelect().TableExpr("instance_settings").ColumnExpr("query_cursor_page_size").Where("id = 1").Scan(ctx, &pageSize)
 	assert.Nil(t, err)
 	assert.Equal(t, pageSize, DefaultQueryCursorPageSize)
 }

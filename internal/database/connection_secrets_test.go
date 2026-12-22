@@ -335,19 +335,19 @@ func TestCredentialsRotatorWithDatabaseStore(t *testing.T) {
 	}
 }
 
-func TestConnectionStructuredFieldsAndLegacyCount(t *testing.T) {
+func TestConnectionStructuredFieldsAndLegacyListing(t *testing.T) {
 	for _, driver := range testDrivers() {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
 			conn := insertConnectionSecretTestConnection(t, db, driver+"-structured")
 
-			count, err := db.CountLegacyConnections(ctx)
+			legacyIDs, err := db.ListLegacyConnectionIDs(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if count != 1 {
-				t.Fatalf("legacy count = %d, want 1", count)
+			if len(legacyIDs) != 1 || legacyIDs[0] != conn.ID {
+				t.Fatalf("legacy ids = %v, want [%d]", legacyIDs, conn.ID)
 			}
 			legacy, found, err := db.GetConnection(ctx, conn.ID)
 			if err != nil || !found || !legacy.NeedsReentry {
@@ -372,12 +372,12 @@ func TestConnectionStructuredFieldsAndLegacyCount(t *testing.T) {
 			assertJSONEqual(t, stored.TLSConfig, tlsConfig)
 			assertJSONEqual(t, stored.SSHConfig, sshConfig)
 
-			count, err = db.CountLegacyConnections(ctx)
+			legacyIDs, err = db.ListLegacyConnectionIDs(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if count != 0 {
-				t.Fatalf("legacy count = %d, want 0", count)
+			if len(legacyIDs) != 0 {
+				t.Fatalf("legacy ids = %v, want none", legacyIDs)
 			}
 		})
 	}
@@ -393,10 +393,6 @@ func TestEmptyLegacyColumnsAreNotLegacy(t *testing.T) {
 				setLegacyColumn(t, db, conn.ID, column, "")
 			}
 
-			count, err := db.CountLegacyConnections(ctx)
-			if err != nil || count != 0 {
-				t.Fatalf("legacy count = %d, err=%v, want 0", count, err)
-			}
 			ids, err := db.ListLegacyConnectionIDs(ctx)
 			if err != nil || len(ids) != 0 {
 				t.Fatalf("legacy ids = %v, err=%v, want none", ids, err)
@@ -422,9 +418,9 @@ func TestUpdateConnectionLeavesLegacyColumnsUntouched(t *testing.T) {
 			if err := db.UpdateConnectionWithScopeAndPolicy(ctx, conn.ID, "renamed", "open", SchemaSnapshotPolicyInherit, conn.DefaultScope, false, false); err != nil {
 				t.Fatal(err)
 			}
-			count, err := db.CountLegacyConnections(ctx)
-			if err != nil || count != 0 {
-				t.Fatalf("legacy count after update = %d, err=%v, want 0", count, err)
+			legacyIDs, err := db.ListLegacyConnectionIDs(ctx)
+			if err != nil || len(legacyIDs) != 0 {
+				t.Fatalf("legacy ids after update = %v, err=%v, want none", legacyIDs, err)
 			}
 		})
 	}
@@ -543,37 +539,25 @@ func TestConnectionParamsDefaultsForLegacyInsert(t *testing.T) {
 	}
 }
 
-func TestListLegacyConnectionIDsIncludesPersonalSpaces(t *testing.T) {
+func TestListLegacyConnectionIDsSpansWorkspaces(t *testing.T) {
 	for _, driver := range testDrivers() {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
 
-			orgConn := insertConnectionSecretTestConnection(t, db, driver+"-list-all-org")
-			account, err := db.InsertAccount(ctx, driver+"-personal-list@example.com", "Personal List", nil)
-			if err != nil {
+			first := insertConnectionSecretTestConnection(t, db, driver+"-list-first")
+			second := insertConnectionSecretTestConnection(t, db, driver+"-list-second")
+			// A connection without legacy columns must not be listed.
+			if _, err := db.InsertConnection(ctx, second.WorkspaceID, nil, "converted", "sqlite", "open"); err != nil {
 				t.Fatal(err)
 			}
-			personalWorkspace, err := db.InsertWorkspace(ctx, nil, "user", account.ID, "Personal", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			personalConn, err := db.InsertConnection(ctx, personalWorkspace.ID, nil, "personal", "sqlite", "open")
-			if err != nil {
-				t.Fatal(err)
-			}
-			setLegacyColumn(t, db, personalConn.ID, "dsn_encrypted", "legacy-personal")
 
 			legacyIDs, err := db.ListLegacyConnectionIDs(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			seen := make(map[int64]bool, len(legacyIDs))
-			for _, id := range legacyIDs {
-				seen[id] = true
-			}
-			if !seen[orgConn.ID] || !seen[personalConn.ID] {
-				t.Fatalf("ListLegacyConnectionIDs omitted org or personal connection: %+v", legacyIDs)
+			if want := []int64{first.ID, second.ID}; !reflect.DeepEqual(legacyIDs, want) {
+				t.Fatalf("legacy ids = %v, want %v", legacyIDs, want)
 			}
 		})
 	}

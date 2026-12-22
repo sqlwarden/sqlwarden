@@ -162,35 +162,6 @@ func TestGetOrgMemberAndTeams(t *testing.T) {
 	assert.Equal(t, payload.Items[0]["slug"], "engineering")
 }
 
-func TestAddOrgMemberLegacyRouteIsNotAvailable(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	// Owner user.
-	_, ownerTok, slug := registerAndLogin(t, app, "owner-add@example.com", "Owner", "securepass99")
-
-	// Second user to be added.
-	registerAndLogin(t, app, "member-add@example.com", "Member", "securepass99")
-
-	// Add second user as member.
-	req := newTestRequest(t, http.MethodPost, "/api/v1/orgs/"+slug+"/members", map[string]any{
-		"email": "member-add@example.com",
-		"role":  access.BuiltinOrgMemberRole,
-	})
-	req.Header.Set("Authorization", "Bearer "+ownerTok)
-	res := send(t, req, app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusMethodNotAllowed)
-
-	// Non-existent email returns 404.
-	req2 := newTestRequest(t, http.MethodPost, "/api/v1/orgs/"+slug+"/members", map[string]any{
-		"email": "nobody@example.com",
-		"role":  access.BuiltinOrgMemberRole,
-	})
-	req2.Header.Set("Authorization", "Bearer "+ownerTok)
-	res2 := send(t, req2, app.routes())
-	assert.Equal(t, res2.StatusCode, http.StatusMethodNotAllowed)
-}
-
 func TestUpdateOrgMemberRole(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)

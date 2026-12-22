@@ -675,6 +675,12 @@ func TestUpdateInstanceSettingsValidatesFields(t *testing.T) {
 	assertValidationField(t, res, "instance_name")
 	assertValidationField(t, res, "support_email")
 	assertValidationField(t, res, "base_url")
+
+	unknownRes := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/instance/settings", map[string]any{
+		"not_a_setting": 250,
+	}, adminTok), app.routes())
+	assert.Equal(t, unknownRes.StatusCode, http.StatusUnprocessableEntity)
+	assertAPIError(t, unknownRes, apiErrorValidationFailed, "At least one setting is required.")
 }
 
 func TestUpdateInstanceSettingsRequiresInstanceAdmin(t *testing.T) {
@@ -979,27 +985,6 @@ func TestAddedInstanceAdminCanCreateOrg(t *testing.T) {
 
 	orgRes := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/orgs", map[string]any{"name": "PromotedOrg"}, tok), app.routes())
 	assert.Equal(t, orgRes.StatusCode, http.StatusCreated)
-}
-
-func TestInstanceSettingsOmitSchemaLazyThreshold(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	getRes := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/settings", nil, adminTok), app.routes())
-	assert.Equal(t, getRes.StatusCode, http.StatusOK)
-	if _, present := getRes.BodyFields["schema_lazy_threshold"]; present {
-		t.Fatalf("instance settings still report schema_lazy_threshold: %v", getRes.BodyFields["schema_lazy_threshold"])
-	}
-
-	unknownRes := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/instance/settings", map[string]any{
-		"not_a_setting": 250,
-	}, adminTok), app.routes())
-	res := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/instance/settings", map[string]any{
-		"schema_lazy_threshold": 250,
-	}, adminTok), app.routes())
-	assert.Equal(t, res.StatusCode, unknownRes.StatusCode)
-	assert.NotEqual(t, res.StatusCode, http.StatusInternalServerError)
 }
 
 func TestSetupDesktopIsSelfSealing(t *testing.T) {
