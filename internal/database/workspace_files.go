@@ -19,6 +19,8 @@ const (
 	DefaultFileStorageBackendID = "local"
 )
 
+// Errors of a create or move. A parent is invalid when it is missing, deleted,
+// not a folder or in another file tree.
 var (
 	ErrInvalidWorkspaceFileParent = errors.New("invalid workspace file parent")
 	ErrWorkspaceFileMoveCycle     = errors.New("workspace file cannot be moved into itself or its descendant")
