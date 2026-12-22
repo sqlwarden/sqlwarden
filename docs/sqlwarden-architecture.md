@@ -740,6 +740,8 @@ and the schema navigator reach target databases only through its interfaces and
 never import `internal/connection`. `internal/architecture` enforces that
 `internal/connection` is imported in production code only by `internal/execution`
 and `internal/credentials` (which aliases the connection package's SSH types),
+that no other package under `internal/execution` imports it, that
+`internal/files` and `internal/jobs` import nothing under `internal/execution`,
 and that `internal/web` imports neither it nor the engine, schema, completion,
 database, or encrypt packages.
 
@@ -757,6 +759,9 @@ The contract is a set of narrow interfaces composed into `Runtime`:
 `LocalRuntime` is the in-process implementation and the only code that wraps
 `connection.Manager`. `internal/execution/executiontest` holds the shared
 contract suite that any implementation must pass.
+`internal/execution/resultstream` formats the rows behind `Runtime.Stream`: it
+reads engine cursor pages from the driver it is given, writes CSV, and enforces
+the byte limit. It opens no session and performs no authorization.
 
 Rules every implementation follows:
 

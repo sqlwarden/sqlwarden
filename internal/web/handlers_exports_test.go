@@ -20,8 +20,8 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/exportjob"
-	"github.com/sqlwarden/internal/exports"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/filestore"
 	"github.com/sqlwarden/internal/jobs"
@@ -125,9 +125,9 @@ func (l *lifecycleRuntime) Close(ctx context.Context, scope execution.Scope, id 
 	return l.Runtime.Close(ctx, scope, id)
 }
 
-func (l *lifecycleRuntime) Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (exports.StreamResult, error) {
+func (l *lifecycleRuntime) Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (resultstream.StreamResult, error) {
 	if l.streamFn != nil {
-		return exports.StreamResult{}, l.streamFn(ctx, w)
+		return resultstream.StreamResult{}, l.streamFn(ctx, w)
 	}
 	return l.Runtime.Stream(ctx, scope, id, req, w)
 }

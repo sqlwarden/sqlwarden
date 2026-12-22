@@ -6,14 +6,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 // NormalizedFormat trims, lowercases, and defaults an export format.
 func NormalizedFormat(format string) string {
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
-		return exports.FormatCSV
+		return resultstream.FormatCSV
 	}
 	return format
 }

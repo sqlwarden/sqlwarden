@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/query"
@@ -42,7 +42,7 @@ type Runtime interface {
 	Open(ctx context.Context, req execution.OpenRequest) (execution.SessionInfo, error)
 	Get(ctx context.Context, scope execution.Scope, id execution.SessionID) (execution.SessionInfo, error)
 	Close(ctx context.Context, scope execution.Scope, id execution.SessionID) error
-	Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (exports.StreamResult, error)
+	Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (resultstream.StreamResult, error)
 }
 
 // FileWriter is the workspace-file surface an export file is written through.
@@ -132,7 +132,7 @@ func (s *Service) normalize(in RequestInput) (RequestInput, error) {
 	if in.SQL == "" {
 		fields["sql"] = "SQL is required."
 	}
-	if in.Format != exports.FormatCSV {
+	if in.Format != resultstream.FormatCSV {
 		fields["format"] = "Format must be csv."
 	}
 	if in.Filename != "" && !files.ValidName(safeFilename(in.Filename, s.deps.Now())) {
@@ -233,7 +233,7 @@ type DownloadInput struct {
 // before the first byte is written, so a caller sets response headers only for
 // requests that will stream. Errors returned before onStart runs have written
 // nothing.
-func (s *Service) Download(ctx context.Context, p access.Principal, in DownloadInput) (exports.StreamResult, error) {
+func (s *Service) Download(ctx context.Context, p access.Principal, in DownloadInput) (resultstream.StreamResult, error) {
 	ref := in.Ref
 	id := in.ID
 	w := in.W
@@ -242,18 +242,18 @@ func (s *Service) Download(ctx context.Context, p access.Principal, in DownloadI
 
 	conn, ws, request, err := s.prepare(ctx, p, ref, request)
 	if err != nil {
-		return exports.StreamResult{}, err
+		return resultstream.StreamResult{}, err
 	}
 	if id == "" {
-		return exports.StreamResult{}, ErrSessionRequired
+		return resultstream.StreamResult{}, ErrSessionRequired
 	}
 	scope := execScope(ref.OrgID, ws.ID, p.Subject.ID, conn.ID)
 	if _, err := s.deps.Runtime.Get(ctx, scope, id); err != nil {
-		return exports.StreamResult{}, err
+		return resultstream.StreamResult{}, err
 	}
 	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
 	if err != nil {
-		return exports.StreamResult{}, err
+		return resultstream.StreamResult{}, err
 	}
 
 	filename := safeFilename(request.Filename, s.deps.Now())
@@ -266,7 +266,7 @@ func (s *Service) Download(ctx context.Context, p access.Principal, in DownloadI
 		SQL:    request.SQL,
 		Limits: execution.Limits{MaxBytes: policy.SyncMaxBytes},
 	}, w)
-	if errors.Is(err, exports.ErrByteLimitExceeded) {
+	if errors.Is(err, resultstream.ErrByteLimitExceeded) {
 		s.deps.Logger.DebugContext(ctx, "export download aborted at byte limit",
 			slog.Int64("connection_id", conn.ID), slog.Int64("max_bytes", policy.SyncMaxBytes),
 			slog.Int64("rows", result.Rows), slog.Int64("bytes", result.Bytes))

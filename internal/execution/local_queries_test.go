@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/transaction"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 func seededSession(t *testing.T, r *LocalRuntime) SessionInfo {
@@ -276,7 +276,7 @@ func TestStreamWritesCSV(t *testing.T) {
 	var progressed int64
 	res, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{
 		SQL:        "select id, name from t order by id",
-		Format:     exports.FormatCSV,
+		Format:     resultstream.FormatCSV,
 		OnProgress: func(rows, _ int64) { progressed = rows },
 	}, &buf)
 	if err != nil {
@@ -313,7 +313,7 @@ func TestStreamHoldsSessionUntilDone(t *testing.T) {
 	w := &gateWriter{entered: make(chan struct{}), release: make(chan struct{})}
 	streamDone := make(chan error, 1)
 	go func() {
-		_, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{SQL: "select id, name from t", Format: exports.FormatCSV}, w)
+		_, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{SQL: "select id, name from t", Format: resultstream.FormatCSV}, w)
 		streamDone <- err
 	}()
 	<-w.entered
@@ -365,7 +365,7 @@ func TestStreamStopsOnCancel(t *testing.T) {
 	}}
 	res, err := r.Stream(ctx, baseScope, info.ID, StreamRequest{
 		SQL:    "with recursive n(i) as (select 1 union all select i + 1 from n where i < 200000) select i from n",
-		Format: exports.FormatCSV,
+		Format: resultstream.FormatCSV,
 	}, w)
 	if err == nil {
 		t.Fatalf("stream finished with %d rows, want it stopped by cancel", res.Rows)
@@ -377,7 +377,7 @@ func TestStreamByteLimit(t *testing.T) {
 	info := seededSession(t, r)
 	var buf bytes.Buffer
 	_, err := r.Stream(context.Background(), baseScope, info.ID, StreamRequest{
-		SQL: "select id, name from t", Format: exports.FormatCSV, Limits: Limits{MaxBytes: 5},
+		SQL: "select id, name from t", Format: resultstream.FormatCSV, Limits: Limits{MaxBytes: 5},
 	}, &buf)
 	requireFailure(t, err, FailureLimitExceeded)
 	if !errors.Is(err, ErrLimitExceeded) {
@@ -415,9 +415,9 @@ func TestMapError(t *testing.T) {
 		{name: "transaction lost", err: ErrTransactionLost, op: opExecute, wantCode: FailureTransactionLost, wantIs: []error{ErrTransactionLost}},
 		{name: "outcome unknown", err: ErrOutcomeUnknown, op: opExecute, wantCode: FailureExecutionOutcomeUnknown, wantIs: []error{ErrOutcomeUnknown}},
 		{name: "limit", err: ErrLimitExceeded, op: opQuery, wantCode: FailureLimitExceeded, wantIs: []error{ErrLimitExceeded}},
-		{name: "export byte limit", err: exports.ErrByteLimitExceeded, op: opStream, wantCode: FailureLimitExceeded, wantIs: []error{ErrLimitExceeded, exports.ErrByteLimitExceeded}},
+		{name: "export byte limit", err: resultstream.ErrByteLimitExceeded, op: opStream, wantCode: FailureLimitExceeded, wantIs: []error{ErrLimitExceeded, resultstream.ErrByteLimitExceeded}},
 		{name: "cursors unsupported", err: connection.ErrQueryCursorsUnsupported, op: opQuery, noFail: true, wantIs: []error{ErrCursorsUnsupported, connection.ErrQueryCursorsUnsupported}},
-		{name: "export cursors unsupported", err: exports.ErrCursorUnsupported, op: opStream, noFail: true, wantIs: []error{ErrCursorsUnsupported}},
+		{name: "export cursors unsupported", err: resultstream.ErrCursorUnsupported, op: opStream, noFail: true, wantIs: []error{ErrCursorsUnsupported}},
 		{name: "transaction open", err: connection.ErrTransactionOpen, op: opTransaction, noFail: true, wantIs: []error{ErrTransactionOpen, connection.ErrTransactionOpen}},
 		{name: "no open transaction", err: transaction.ErrNoOpenTransaction, op: opCommit, noFail: true, wantIs: []error{ErrNoOpenTransaction}},
 		{name: "ddl unsupported", err: ddl.ErrUnsupported, op: opDDL, noFail: true, wantIs: []error{ErrDDLUnsupported}},

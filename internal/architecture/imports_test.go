@@ -92,12 +92,14 @@ func TestForbiddenProductionImports(t *testing.T) {
 				importPath != "github.com/sqlwarden/internal/engine" && !strings.HasPrefix(importPath, "github.com/sqlwarden/internal/engine/") {
 				t.Errorf("%s imports %q; the completion coordinator depends only on engine packages, never on sessions, principals, or its parent", rel, importPath)
 			}
-			if (owner == "files" || owner == "jobs") && (importPath == "github.com/sqlwarden/internal/execution" || importPath == "github.com/sqlwarden/internal/connection") {
+			if (owner == "files" || owner == "jobs") && (importPath == "github.com/sqlwarden/internal/execution" || strings.HasPrefix(importPath, "github.com/sqlwarden/internal/execution/") || importPath == "github.com/sqlwarden/internal/connection") {
 				t.Errorf("%s imports %q; only query, exportjob, and execution reach live sessions", rel, importPath)
 			}
 			// credentials adapts stored TLS/SSH documents into the connection
 			// package's input types, so it is the only other legitimate importer.
-			if importPath == "github.com/sqlwarden/internal/connection" && owner != "execution" && owner != "credentials" && owner != "connection" {
+			// Only the execution package itself qualifies: resultstream and the
+			// contract suite are handed a driver or a runtime.
+			if importPath == "github.com/sqlwarden/internal/connection" && filepath.ToSlash(filepath.Dir(rel)) != "internal/execution" && owner != "credentials" && owner != "connection" {
 				t.Errorf("%s imports internal/connection; only internal/execution and internal/credentials may", rel)
 			}
 			if owner == "profile" && (importPath == "github.com/sqlwarden/internal/database" || strings.HasPrefix(importPath, "github.com/sqlwarden/internal/database/")) {

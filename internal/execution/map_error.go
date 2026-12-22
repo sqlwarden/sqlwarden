@@ -9,7 +9,7 @@ import (
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/transaction"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 // operation classifies a runtime call for error mapping. Only the write
@@ -68,9 +68,9 @@ func mapError(err error, op operation) error {
 		return &Failure{Code: FailureExecutionOutcomeUnknown, Err: err}
 	case errors.Is(err, ErrLimitExceeded):
 		return &Failure{Code: FailureLimitExceeded, Err: err}
-	case errors.Is(err, exports.ErrByteLimitExceeded):
+	case errors.Is(err, resultstream.ErrByteLimitExceeded):
 		return &Failure{Code: FailureLimitExceeded, Err: fmt.Errorf("%w: %w", ErrLimitExceeded, err)}
-	case errors.Is(err, connection.ErrQueryCursorsUnsupported), errors.Is(err, exports.ErrCursorUnsupported):
+	case errors.Is(err, connection.ErrQueryCursorsUnsupported), errors.Is(err, resultstream.ErrCursorUnsupported):
 		return fmt.Errorf("%w: %w", ErrCursorsUnsupported, err)
 	case errors.Is(err, connection.ErrTransactionOpen):
 		return fmt.Errorf("%w: %w", ErrTransactionOpen, err)
