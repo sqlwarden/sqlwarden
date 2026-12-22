@@ -93,9 +93,18 @@ jobs:
           filters: |
             oracle:
               - 'internal/engine/engines/oracle/**'
-              - 'internal/engine/completion/core/oracle/**'
+              # Shared code that these tests run: everything in internal/engine
+              # except the other engines, and schema loading for completion.
+              # internal/schema also imports internal/database, but these tests
+              # use only its row types, which Go Quality compiles.
+              - 'internal/engine/*.go'
+              - 'internal/engine/!(engines)/**'
+              - 'internal/query/completion/**'
+              - 'internal/schema/**'
+              - 'internal/assert/**'
               - 'go.mod'
               - 'go.sum'
+              - '.github/workflows/ci.yml'
 
       - name: No Oracle engine changes
         if: steps.changes.outputs.oracle != 'true'
@@ -110,7 +119,7 @@ jobs:
 
       - name: Run Oracle integration tests
         if: steps.changes.outputs.oracle == 'true'
-        run: go test -tags integration -race -buildvcs -run Oracle ./internal/engine/engines/oracle/...
+        run: go test -tags integration -race -buildvcs ./internal/engine/engines/oracle/...
 
   go-quality:
     name: Go Quality
