@@ -111,6 +111,20 @@ func (dict oracleDict) objFilter(ownerCol, nameCol string, refs []metadata.Objec
 	return "(" + ownerCol + ", " + nameCol + ") IN (" + pairs + ")", args
 }
 
+// ownerFor maps a scanned owner to the owner in refs. USER_* rows have the USER
+// pseudo-column instead of a real owner, so every owner becomes the one schema
+// that objectDict verified, and map keys match the requested refs.
+func (dict oracleDict) ownerFor(refs []metadata.ObjectRef) func(scanned string) string {
+	if !dict.user {
+		return func(scanned string) string { return scanned }
+	}
+	userOwner := ""
+	if len(refs) > 0 {
+		userOwner = refs[0].Scope.Name("schema")
+	}
+	return func(string) string { return userOwner }
+}
+
 func setObjectAttr(o *metadata.Object, key, value string) {
 	if value == "" {
 		return
@@ -226,19 +240,7 @@ func (d *oracleDriver) inspectRelational(ctx context.Context, dict oracleDict, r
 	for _, ref := range refs {
 		refByName[ref.Scope.Name("schema")+"\x00"+ref.Name] = ref
 	}
-	// USER_* rows carry the USER pseudo-column instead of a real owner value;
-	// pin every scanned owner to the single schema objectDict already verified so
-	// refFor's map keys stay consistent with the request refs.
-	userOwner := ""
-	if dict.user && len(refs) > 0 {
-		userOwner = refs[0].Scope.Name("schema")
-	}
-	ownerFor := func(scanned string) string {
-		if dict.user {
-			return userOwner
-		}
-		return scanned
-	}
+	ownerFor := dict.ownerFor(refs)
 	refFor := func(owner, name string) metadata.ObjectRef {
 		if ref, ok := refByName[owner+"\x00"+name]; ok {
 			return ref
@@ -251,144 +253,18 @@ func (d *oracleDriver) inspectRelational(ctx context.Context, dict oracleDict, r
 		b.Ensure(ref)
 	}
 
-	colFilter, colArgs := dict.objFilter("owner", "table_name", refs, 1)
-	colQ := `
-SELECT ` + dict.ownerCol("owner") + ` AS owner, table_name, column_name, data_type, data_length, data_precision,
-       data_scale, nullable, data_default, column_id
-FROM ` + dict.view("all_tab_columns") + `
-WHERE ` + colFilter + `
-ORDER BY table_name, column_id`
-	crows, err := d.db.QueryContext(ctx, colQ, colArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("oracle: object columns: %w", err)
+	queries := oracleRelationalQueries{db: d.db, b: b, dict: dict, refs: refs, ownerFor: ownerFor, refFor: refFor}
+	if err := queries.addColumns(ctx); err != nil {
+		return nil, err
 	}
-	for crows.Next() {
-		var owner, tbl, col, dataType, nullable string
-		var length, precision, scale sql.NullInt64
-		var def sql.NullString
-		var columnID int
-		if err := crows.Scan(&owner, &tbl, &col, &dataType, &length, &precision, &scale, &nullable, &def, &columnID); err != nil {
-			crows.Close()
-			return nil, fmt.Errorf("oracle: object columns scan: %w", err)
-		}
-		c := metadata.Column{
-			Name:     col,
-			DataType: oracleColumnType(dataType, length, precision, scale),
-			Nullable: nullable == "Y",
-			Ordinal:  columnID,
-		}
-		if def.Valid {
-			v := strings.TrimRight(def.String, " \t\r\n")
-			c.Default = &v
-		}
-		b.AddColumn(refFor(ownerFor(owner), tbl), c)
+	if err := queries.addPrimaryKeys(ctx); err != nil {
+		return nil, err
 	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return nil, fmt.Errorf("oracle: object columns rows: %w", err)
+	if err := queries.addForeignKeys(ctx); err != nil {
+		return nil, err
 	}
-	crows.Close()
-
-	pkFilter, pkArgs := dict.objFilter("c.owner", "c.table_name", refs, 1)
-	pkQ := `
-SELECT ` + dict.ownerCol("cc.owner") + ` AS owner, cc.table_name, cc.column_name
-FROM ` + dict.view("all_constraints") + ` c
-JOIN ` + dict.view("all_cons_columns") + ` cc ON ` + dict.ownerJoin("cc.owner", "c.owner") + `cc.constraint_name = c.constraint_name
-WHERE c.constraint_type = 'P' AND ` + pkFilter + `
-ORDER BY cc.table_name, cc.position`
-	prows, err := d.db.QueryContext(ctx, pkQ, pkArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("oracle: object pk: %w", err)
-	}
-	for prows.Next() {
-		var owner, tbl, col string
-		if err := prows.Scan(&owner, &tbl, &col); err != nil {
-			prows.Close()
-			return nil, fmt.Errorf("oracle: object pk scan: %w", err)
-		}
-		b.AddPrimaryKeyColumn(refFor(ownerFor(owner), tbl), col)
-	}
-	if err := prows.Err(); err != nil {
-		prows.Close()
-		return nil, fmt.Errorf("oracle: object pk rows: %w", err)
-	}
-	prows.Close()
-
-	fkFilter, fkArgs := dict.objFilter("c.owner", "c.table_name", refs, 1)
-	// c/cc are restricted to the connected schema in USER_* mode, but the
-	// referenced constraint (rc/rcc) can live in any schema, so it stays on the
-	// privilege-aware ALL_* views with explicit owner predicates.
-	fkQ := `
-SELECT ` + dict.ownerCol("c.owner") + ` AS owner, c.table_name, c.constraint_name, cc.column_name,
-       rc.owner AS ref_owner, rc.table_name AS ref_table, rcc.column_name AS ref_column
-FROM ` + dict.view("all_constraints") + ` c
-JOIN ` + dict.view("all_cons_columns") + ` cc ON ` + dict.ownerJoin("cc.owner", "c.owner") + `cc.constraint_name = c.constraint_name
-JOIN all_constraints rc ON rc.owner = c.r_owner AND rc.constraint_name = c.r_constraint_name
-JOIN all_cons_columns rcc ON rcc.owner = rc.owner AND rcc.constraint_name = rc.constraint_name AND rcc.position = cc.position
-WHERE c.constraint_type = 'R' AND ` + fkFilter + `
-ORDER BY c.table_name, c.constraint_name, cc.position`
-	frows, err := d.db.QueryContext(ctx, fkQ, fkArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("oracle: object fk: %w", err)
-	}
-	for frows.Next() {
-		var owner, tbl, name, col, refOwner, refTable, refColumn string
-		if err := frows.Scan(&owner, &tbl, &name, &col, &refOwner, &refTable, &refColumn); err != nil {
-			frows.Close()
-			return nil, fmt.Errorf("oracle: object fk scan: %w", err)
-		}
-		b.AddForeignKeyColumn(refFor(ownerFor(owner), tbl), name, col,
-			metadata.ObjectRef{Scope: metadata.NewScopePath(metadata.ScopeSegment{Kind: "schema", Name: refOwner}), Kind: oracleObjectKindTable, Name: refTable}, refColumn)
-	}
-	if err := frows.Err(); err != nil {
-		frows.Close()
-		return nil, fmt.Errorf("oracle: object fk rows: %w", err)
-	}
-	frows.Close()
-
-	// The LEFT JOIN / IS NULL anti-join excludes primary-key-backing indexes
-	// without the per-row correlated subquery the previous form used.
-	idxFilter, idxArgs := dict.objFilter("i.table_owner", "i.table_name", refs, 1)
-	idxQ := `
-SELECT ` + dict.ownerCol("i.owner") + ` AS owner, i.table_name, i.index_name, i.uniqueness, ic.column_name, ic.column_position
-FROM ` + dict.view("all_indexes") + ` i
-JOIN ` + dict.view("all_ind_columns") + ` ic ON ` + dict.ownerJoin("ic.index_owner", "i.owner") + `ic.index_name = i.index_name
-LEFT JOIN ` + dict.view("all_constraints") + ` pc
-  ON ` + dict.ownerJoin("pc.owner", "i.table_owner") + `pc.table_name = i.table_name
- AND pc.index_name = i.index_name AND pc.constraint_type = 'P'
-WHERE ` + idxFilter + `
-  AND pc.index_name IS NULL
-ORDER BY i.table_name, i.index_name, ic.column_position`
-	irows, err := d.db.QueryContext(ctx, idxQ, idxArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("oracle: object indexes: %w", err)
-	}
-	type idxKey struct{ owner, tbl, name string }
-	indexes := map[idxKey]*metadata.SecondaryIndex{}
-	var indexOrder []idxKey
-	for irows.Next() {
-		var owner, tbl, name, uniqueness, col string
-		var position int
-		if err := irows.Scan(&owner, &tbl, &name, &uniqueness, &col, &position); err != nil {
-			irows.Close()
-			return nil, fmt.Errorf("oracle: object index scan: %w", err)
-		}
-		key := idxKey{owner: ownerFor(owner), tbl: tbl, name: name}
-		ix, ok := indexes[key]
-		if !ok {
-			ix = &metadata.SecondaryIndex{Name: name, Unique: uniqueness == "UNIQUE"}
-			indexes[key] = ix
-			indexOrder = append(indexOrder, key)
-		}
-		ix.Columns = append(ix.Columns, col)
-	}
-	if err := irows.Err(); err != nil {
-		irows.Close()
-		return nil, fmt.Errorf("oracle: object index rows: %w", err)
-	}
-	irows.Close()
-	for _, key := range indexOrder {
-		b.AddIndex(refFor(key.owner, key.tbl), *indexes[key])
+	if err := queries.addIndexes(ctx); err != nil {
+		return nil, err
 	}
 
 	out := b.Build()
@@ -401,71 +277,180 @@ ORDER BY i.table_name, i.index_name, ic.column_position`
 	return out, nil
 }
 
+// oracleRelationalQueries adds table and view detail to b, one catalog query at
+// a time.
+type oracleRelationalQueries struct {
+	db       *sql.DB
+	b        *build.RelationalBuilder
+	dict     oracleDict
+	refs     []metadata.ObjectRef
+	ownerFor func(scanned string) string
+	refFor   func(owner, name string) metadata.ObjectRef
+}
+
+func (q oracleRelationalQueries) addColumns(ctx context.Context) error {
+	return oracleColumns(ctx, q.db, q.dict, q.refs, "object", func(owner, relation string, column metadata.Column) {
+		q.b.AddColumn(q.refFor(owner, relation), column)
+	})
+}
+
+// oracleColumns calls add for each column of refs in table and column order.
+// what names the relations in errors.
+func oracleColumns(ctx context.Context, db *sql.DB, dict oracleDict, refs []metadata.ObjectRef, what string, add func(owner, relation string, column metadata.Column)) error {
+	filter, args := dict.objFilter("owner", "table_name", refs, 1)
+	rows, err := db.QueryContext(ctx, `
+SELECT `+dict.ownerCol("owner")+` AS owner, table_name, column_name, data_type, data_length, data_precision,
+       data_scale, nullable, data_default, column_id
+FROM `+dict.view("all_tab_columns")+`
+WHERE `+filter+`
+ORDER BY table_name, column_id`, args...)
+	if err != nil {
+		return fmt.Errorf("oracle: %s columns: %w", what, err)
+	}
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	for rows.Next() {
+		var owner, relation, col, dataType, nullable string
+		var length, precision, scale sql.NullInt64
+		var def sql.NullString
+		var columnID int
+		if err := rows.Scan(&owner, &relation, &col, &dataType, &length, &precision, &scale, &nullable, &def, &columnID); err != nil {
+			return fmt.Errorf("oracle: %s columns scan: %w", what, err)
+		}
+		c := metadata.Column{
+			Name:     col,
+			DataType: oracleColumnType(dataType, length, precision, scale),
+			Nullable: nullable == "Y",
+			Ordinal:  columnID,
+		}
+		if def.Valid {
+			v := strings.TrimRight(def.String, " \t\r\n")
+			c.Default = &v
+		}
+		add(ownerFor(owner), relation, c)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("oracle: %s columns rows: %w", what, err)
+	}
+	return nil
+}
+
+func (q oracleRelationalQueries) addPrimaryKeys(ctx context.Context) error {
+	pkFilter, pkArgs := q.dict.objFilter("c.owner", "c.table_name", q.refs, 1)
+	pkQ := `
+SELECT ` + q.dict.ownerCol("cc.owner") + ` AS owner, cc.table_name, cc.column_name
+FROM ` + q.dict.view("all_constraints") + ` c
+JOIN ` + q.dict.view("all_cons_columns") + ` cc ON ` + q.dict.ownerJoin("cc.owner", "c.owner") + `cc.constraint_name = c.constraint_name
+WHERE c.constraint_type = 'P' AND ` + pkFilter + `
+ORDER BY cc.table_name, cc.position`
+	rows, err := q.db.QueryContext(ctx, pkQ, pkArgs...)
+	if err != nil {
+		return fmt.Errorf("oracle: object pk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var owner, tbl, col string
+		if err := rows.Scan(&owner, &tbl, &col); err != nil {
+			return fmt.Errorf("oracle: object pk scan: %w", err)
+		}
+		q.b.AddPrimaryKeyColumn(q.refFor(q.ownerFor(owner), tbl), col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("oracle: object pk rows: %w", err)
+	}
+	return nil
+}
+
+func (q oracleRelationalQueries) addForeignKeys(ctx context.Context) error {
+	fkFilter, fkArgs := q.dict.objFilter("c.owner", "c.table_name", q.refs, 1)
+	// c/cc are restricted to the connected schema in USER_* mode, but the
+	// referenced constraint (rc/rcc) can live in any schema, so it stays on the
+	// privilege-aware ALL_* views with explicit owner predicates.
+	fkQ := `
+SELECT ` + q.dict.ownerCol("c.owner") + ` AS owner, c.table_name, c.constraint_name, cc.column_name,
+       rc.owner AS ref_owner, rc.table_name AS ref_table, rcc.column_name AS ref_column
+FROM ` + q.dict.view("all_constraints") + ` c
+JOIN ` + q.dict.view("all_cons_columns") + ` cc ON ` + q.dict.ownerJoin("cc.owner", "c.owner") + `cc.constraint_name = c.constraint_name
+JOIN all_constraints rc ON rc.owner = c.r_owner AND rc.constraint_name = c.r_constraint_name
+JOIN all_cons_columns rcc ON rcc.owner = rc.owner AND rcc.constraint_name = rc.constraint_name AND rcc.position = cc.position
+WHERE c.constraint_type = 'R' AND ` + fkFilter + `
+ORDER BY c.table_name, c.constraint_name, cc.position`
+	rows, err := q.db.QueryContext(ctx, fkQ, fkArgs...)
+	if err != nil {
+		return fmt.Errorf("oracle: object fk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var owner, tbl, name, col, refOwner, refTable, refColumn string
+		if err := rows.Scan(&owner, &tbl, &name, &col, &refOwner, &refTable, &refColumn); err != nil {
+			return fmt.Errorf("oracle: object fk scan: %w", err)
+		}
+		q.b.AddForeignKeyColumn(q.refFor(q.ownerFor(owner), tbl), name, col,
+			metadata.ObjectRef{Scope: metadata.NewScopePath(metadata.ScopeSegment{Kind: "schema", Name: refOwner}), Kind: oracleObjectKindTable, Name: refTable}, refColumn)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("oracle: object fk rows: %w", err)
+	}
+	return nil
+}
+
+func (q oracleRelationalQueries) addIndexes(ctx context.Context) error {
+	// The LEFT JOIN / IS NULL anti-join excludes primary-key-backing indexes
+	// without the per-row correlated subquery the previous form used.
+	idxFilter, idxArgs := q.dict.objFilter("i.table_owner", "i.table_name", q.refs, 1)
+	idxQ := `
+SELECT ` + q.dict.ownerCol("i.owner") + ` AS owner, i.table_name, i.index_name, i.uniqueness, ic.column_name, ic.column_position
+FROM ` + q.dict.view("all_indexes") + ` i
+JOIN ` + q.dict.view("all_ind_columns") + ` ic ON ` + q.dict.ownerJoin("ic.index_owner", "i.owner") + `ic.index_name = i.index_name
+LEFT JOIN ` + q.dict.view("all_constraints") + ` pc
+  ON ` + q.dict.ownerJoin("pc.owner", "i.table_owner") + `pc.table_name = i.table_name
+ AND pc.index_name = i.index_name AND pc.constraint_type = 'P'
+WHERE ` + idxFilter + `
+  AND pc.index_name IS NULL
+ORDER BY i.table_name, i.index_name, ic.column_position`
+	rows, err := q.db.QueryContext(ctx, idxQ, idxArgs...)
+	if err != nil {
+		return fmt.Errorf("oracle: object indexes: %w", err)
+	}
+	defer rows.Close()
+	type idxKey struct{ owner, tbl, name string }
+	indexes := map[idxKey]*metadata.SecondaryIndex{}
+	var indexOrder []idxKey
+	for rows.Next() {
+		var owner, tbl, name, uniqueness, col string
+		var position int
+		if err := rows.Scan(&owner, &tbl, &name, &uniqueness, &col, &position); err != nil {
+			return fmt.Errorf("oracle: object index scan: %w", err)
+		}
+		key := idxKey{owner: q.ownerFor(owner), tbl: tbl, name: name}
+		ix, ok := indexes[key]
+		if !ok {
+			ix = &metadata.SecondaryIndex{Name: name, Unique: uniqueness == "UNIQUE"}
+			indexes[key] = ix
+			indexOrder = append(indexOrder, key)
+		}
+		ix.Columns = append(ix.Columns, col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("oracle: object index rows: %w", err)
+	}
+	for _, key := range indexOrder {
+		q.b.AddIndex(q.refFor(key.owner, key.tbl), *indexes[key])
+	}
+	return nil
+}
+
 // attachOracleComments populates table and column "comment" attributes from
 // all_tab_comments / all_col_comments.
 func (d *oracleDriver) attachOracleComments(ctx context.Context, objs []metadata.Object, dict oracleDict, refs []metadata.ObjectRef) error {
-	userOwner := ""
-	if dict.user && len(refs) > 0 {
-		userOwner = refs[0].Scope.Name("schema")
-	}
-	ownerFor := func(scanned string) string {
-		if dict.user {
-			return userOwner
-		}
-		return scanned
-	}
-	tabFilter, tabArgs := dict.objFilter("owner", "table_name", refs, 1)
-	tableComments := map[string]string{}
-	trows, err := d.db.QueryContext(ctx, `
-SELECT `+dict.ownerCol("owner")+` AS owner, table_name, comments
-FROM `+dict.view("all_tab_comments")+`
-WHERE `+tabFilter, tabArgs...)
+	tableComments, err := d.oracleTableComments(ctx, dict, refs)
 	if err != nil {
-		return fmt.Errorf("oracle: table comments: %w", err)
+		return err
 	}
-	for trows.Next() {
-		var owner, name string
-		var comment sql.NullString
-		if err := trows.Scan(&owner, &name, &comment); err != nil {
-			trows.Close()
-			return fmt.Errorf("oracle: table comments scan: %w", err)
-		}
-		if comment.Valid && comment.String != "" {
-			tableComments[ownerFor(owner)+"\x00"+name] = comment.String
-		}
-	}
-	if err := trows.Err(); err != nil {
-		trows.Close()
-		return fmt.Errorf("oracle: table comments rows: %w", err)
-	}
-	trows.Close()
-
-	type colKey struct{ owner, tbl, col string }
-	colComments := map[colKey]string{}
-	colFilter, colArgs := dict.objFilter("owner", "table_name", refs, 1)
-	crows, err := d.db.QueryContext(ctx, `
-SELECT `+dict.ownerCol("owner")+` AS owner, table_name, column_name, comments
-FROM `+dict.view("all_col_comments")+`
-WHERE `+colFilter, colArgs...)
+	colComments, err := d.oracleColumnComments(ctx, dict, refs)
 	if err != nil {
-		return fmt.Errorf("oracle: column comments: %w", err)
+		return err
 	}
-	for crows.Next() {
-		var owner, tbl, col string
-		var comment sql.NullString
-		if err := crows.Scan(&owner, &tbl, &col, &comment); err != nil {
-			crows.Close()
-			return fmt.Errorf("oracle: column comments scan: %w", err)
-		}
-		if comment.Valid && comment.String != "" {
-			colComments[colKey{owner: ownerFor(owner), tbl: tbl, col: col}] = comment.String
-		}
-	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return fmt.Errorf("oracle: column comments rows: %w", err)
-	}
-	crows.Close()
 
 	for i := range objs {
 		owner, name := objs[i].Ref.Scope.Name("schema"), objs[i].Ref.Name
@@ -477,12 +462,71 @@ WHERE `+colFilter, colArgs...)
 		}
 		for j := range objs[i].Relational.Columns {
 			col := &objs[i].Relational.Columns[j]
-			if c := colComments[colKey{owner: owner, tbl: name, col: col.Name}]; c != "" {
+			if c := colComments[oracleColumnKey{owner: owner, tbl: name, col: col.Name}]; c != "" {
 				setColumnAttr(col, "comment", c)
 			}
 		}
 	}
 	return nil
+}
+
+// oracleTableComments returns comments keyed by owner, NUL and relation name.
+func (d *oracleDriver) oracleTableComments(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]string, error) {
+	tabFilter, tabArgs := dict.objFilter("owner", "table_name", refs, 1)
+	tableComments := map[string]string{}
+	rows, err := d.db.QueryContext(ctx, `
+SELECT `+dict.ownerCol("owner")+` AS owner, table_name, comments
+FROM `+dict.view("all_tab_comments")+`
+WHERE `+tabFilter, tabArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: table comments: %w", err)
+	}
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	for rows.Next() {
+		var owner, name string
+		var comment sql.NullString
+		if err := rows.Scan(&owner, &name, &comment); err != nil {
+			return nil, fmt.Errorf("oracle: table comments scan: %w", err)
+		}
+		if comment.Valid && comment.String != "" {
+			tableComments[ownerFor(owner)+"\x00"+name] = comment.String
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oracle: table comments rows: %w", err)
+	}
+	return tableComments, nil
+}
+
+type oracleColumnKey struct{ owner, tbl, col string }
+
+func (d *oracleDriver) oracleColumnComments(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[oracleColumnKey]string, error) {
+	colComments := map[oracleColumnKey]string{}
+	colFilter, colArgs := dict.objFilter("owner", "table_name", refs, 1)
+	rows, err := d.db.QueryContext(ctx, `
+SELECT `+dict.ownerCol("owner")+` AS owner, table_name, column_name, comments
+FROM `+dict.view("all_col_comments")+`
+WHERE `+colFilter, colArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: column comments: %w", err)
+	}
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	for rows.Next() {
+		var owner, tbl, col string
+		var comment sql.NullString
+		if err := rows.Scan(&owner, &tbl, &col, &comment); err != nil {
+			return nil, fmt.Errorf("oracle: column comments scan: %w", err)
+		}
+		if comment.Valid && comment.String != "" {
+			colComments[oracleColumnKey{owner: ownerFor(owner), tbl: tbl, col: col}] = comment.String
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oracle: column comments rows: %w", err)
+	}
+	return colComments, nil
 }
 
 // InspectDefinition fetches an object's DDL on demand via DBMS_METADATA.GET_DDL,
@@ -702,85 +746,18 @@ func isOracleNotNullCondition(cond string) bool {
 }
 
 func (d *oracleDriver) inspectMaterializedViews(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) ([]metadata.Object, error) {
-	userOwner := ""
-	if dict.user && len(refs) > 0 {
-		userOwner = refs[0].Scope.Name("schema")
-	}
-	ownerFor := func(scanned string) string {
-		if dict.user {
-			return userOwner
-		}
-		return scanned
-	}
-
-	colFilter, colArgs := dict.objFilter("owner", "table_name", refs, 1)
-	colQ := `
-SELECT ` + dict.ownerCol("owner") + ` AS owner, table_name, column_name, data_type, data_length, data_precision,
-       data_scale, nullable, data_default, column_id
-FROM ` + dict.view("all_tab_columns") + `
-WHERE ` + colFilter + `
-ORDER BY table_name, column_id`
-	rows, err := d.db.QueryContext(ctx, colQ, colArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("oracle: mview columns: %w", err)
-	}
 	columns := map[string][]metadata.Column{}
-	for rows.Next() {
-		var owner, mv, col, dataType, nullable string
-		var length, precision, scale sql.NullInt64
-		var def sql.NullString
-		var columnID int
-		if err := rows.Scan(&owner, &mv, &col, &dataType, &length, &precision, &scale, &nullable, &def, &columnID); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("oracle: mview columns scan: %w", err)
-		}
-		c := metadata.Column{
-			Name:     col,
-			DataType: oracleColumnType(dataType, length, precision, scale),
-			Nullable: nullable == "Y",
-			Ordinal:  columnID,
-		}
-		if def.Valid {
-			v := strings.TrimRight(def.String, " \t\r\n")
-			c.Default = &v
-		}
-		key := ownerFor(owner) + "\x00" + mv
-		columns[key] = append(columns[key], c)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("oracle: mview columns rows: %w", err)
-	}
-	rows.Close()
-
-	// all_mviews.query is a LONG column; go-ora requires it to be the last
-	// selected column, and only one such column per statement.
-	defFilter, defArgs := dict.objFilter("owner", "mview_name", refs, 1)
-	defQ := `
-SELECT ` + dict.ownerCol("owner") + ` AS owner, mview_name, query
-FROM ` + dict.view("all_mviews") + `
-WHERE ` + defFilter
-	drows, err := d.db.QueryContext(ctx, defQ, defArgs...)
+	err := oracleColumns(ctx, d.db, dict, refs, "mview", func(owner, mv string, column metadata.Column) {
+		key := owner + "\x00" + mv
+		columns[key] = append(columns[key], column)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("oracle: mview query: %w", err)
+		return nil, err
 	}
-	definitions := map[string]string{}
-	for drows.Next() {
-		var owner, mv string
-		var query sql.NullString
-		if err := drows.Scan(&owner, &mv, &query); err != nil {
-			drows.Close()
-			return nil, fmt.Errorf("oracle: mview query scan: %w", err)
-		}
-		if query.Valid && query.String != "" {
-			definitions[ownerFor(owner)+"\x00"+mv] = query.String
-		}
+	definitions, err := d.oracleMaterializedViewQueries(ctx, dict, refs)
+	if err != nil {
+		return nil, err
 	}
-	if err := drows.Err(); err != nil {
-		drows.Close()
-		return nil, fmt.Errorf("oracle: mview query rows: %w", err)
-	}
-	drows.Close()
 
 	var out []metadata.Object
 	for _, ref := range refs {
@@ -801,17 +778,41 @@ WHERE ` + defFilter
 	return out, nil
 }
 
-func (d *oracleDriver) inspectSequences(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) ([]metadata.Object, error) {
-	userOwner := ""
-	if dict.user && len(refs) > 0 {
-		userOwner = refs[0].Scope.Name("schema")
+// oracleMaterializedViewQueries returns queries keyed by owner, NUL and view
+// name.
+func (d *oracleDriver) oracleMaterializedViewQueries(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]string, error) {
+	// all_mviews.query is a LONG column; go-ora requires it to be the last
+	// selected column, and only one such column per statement.
+	defFilter, defArgs := dict.objFilter("owner", "mview_name", refs, 1)
+	defQ := `
+SELECT ` + dict.ownerCol("owner") + ` AS owner, mview_name, query
+FROM ` + dict.view("all_mviews") + `
+WHERE ` + defFilter
+	rows, err := d.db.QueryContext(ctx, defQ, defArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: mview query: %w", err)
 	}
-	ownerFor := func(scanned string) string {
-		if dict.user {
-			return userOwner
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	definitions := map[string]string{}
+	for rows.Next() {
+		var owner, mv string
+		var query sql.NullString
+		if err := rows.Scan(&owner, &mv, &query); err != nil {
+			return nil, fmt.Errorf("oracle: mview query scan: %w", err)
 		}
-		return scanned
+		if query.Valid && query.String != "" {
+			definitions[ownerFor(owner)+"\x00"+mv] = query.String
+		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oracle: mview query rows: %w", err)
+	}
+	return definitions, nil
+}
+
+func (d *oracleDriver) inspectSequences(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+	ownerFor := dict.ownerFor(refs)
 
 	seqFilter, seqArgs := dict.objFilter("sequence_owner", "sequence_name", refs, 1)
 	rows, err := d.db.QueryContext(ctx, `
@@ -857,72 +858,14 @@ WHERE `+seqFilter, seqArgs...)
 }
 
 func (d *oracleDriver) inspectRoutines(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) ([]metadata.Object, error) {
-	userOwner := ""
-	if dict.user && len(refs) > 0 {
-		userOwner = refs[0].Scope.Name("schema")
-	}
-	ownerFor := func(scanned string) string {
-		if dict.user {
-			return userOwner
-		}
-		return scanned
-	}
-
-	srcFilter, srcArgs := dict.objFilter("owner", "name", refs, 1)
-	// One pass over all_source for every requested routine. Keyed by
-	// (owner, name, type) so a PACKAGE ref keeps only its spec source, matching
-	// the previous per-routine type filter.
-	srcRows, err := d.db.QueryContext(ctx, `
-SELECT `+dict.ownerCol("owner")+` AS owner, name, type, text FROM `+dict.view("all_source")+`
-WHERE `+srcFilter+`
-ORDER BY name, type, line`, srcArgs...)
+	bodies, err := d.oracleRoutineSources(ctx, dict, refs)
 	if err != nil {
-		return nil, fmt.Errorf("oracle: routine source: %w", err)
+		return nil, err
 	}
-	bodies := map[string]*strings.Builder{}
-	for srcRows.Next() {
-		var owner, name, typ string
-		var line sql.NullString
-		if err := srcRows.Scan(&owner, &name, &typ, &line); err != nil {
-			srcRows.Close()
-			return nil, fmt.Errorf("oracle: routine source scan: %w", err)
-		}
-		key := ownerFor(owner) + "\x00" + name + "\x00" + typ
-		b := bodies[key]
-		if b == nil {
-			b = &strings.Builder{}
-			bodies[key] = b
-		}
-		b.WriteString(line.String)
-	}
-	if err := srcRows.Err(); err != nil {
-		srcRows.Close()
-		return nil, fmt.Errorf("oracle: routine source rows: %w", err)
-	}
-	srcRows.Close()
-
-	statusFilter, statusArgs := dict.objFilter("owner", "object_name", refs, 1)
-	statusRows, err := d.db.QueryContext(ctx, `
-SELECT `+dict.ownerCol("owner")+` AS owner, object_name, object_type, status FROM `+dict.view("all_objects")+`
-WHERE `+statusFilter, statusArgs...)
+	statuses, err := d.oracleRoutineStatuses(ctx, dict, refs)
 	if err != nil {
-		return nil, fmt.Errorf("oracle: routine status: %w", err)
+		return nil, err
 	}
-	statuses := map[string]string{}
-	for statusRows.Next() {
-		var owner, name, typ string
-		var status sql.NullString
-		if err := statusRows.Scan(&owner, &name, &typ, &status); err != nil {
-			statusRows.Close()
-			return nil, fmt.Errorf("oracle: routine status scan: %w", err)
-		}
-		statuses[ownerFor(owner)+"\x00"+name+"\x00"+typ] = status.String
-	}
-	if err := statusRows.Err(); err != nil {
-		statusRows.Close()
-		return nil, fmt.Errorf("oracle: routine status rows: %w", err)
-	}
-	statusRows.Close()
 
 	out := make([]metadata.Object, 0, len(refs))
 	for _, ref := range refs {
@@ -949,4 +892,65 @@ WHERE `+statusFilter, statusArgs...)
 		out = append(out, obj)
 	}
 	return out, nil
+}
+
+// oracleRoutineSources reads the source of every requested routine in one pass
+// over all_source. The key is owner, name and type, so a PACKAGE ref gets only
+// its spec source.
+func (d *oracleDriver) oracleRoutineSources(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]*strings.Builder, error) {
+	srcFilter, srcArgs := dict.objFilter("owner", "name", refs, 1)
+	rows, err := d.db.QueryContext(ctx, `
+SELECT `+dict.ownerCol("owner")+` AS owner, name, type, text FROM `+dict.view("all_source")+`
+WHERE `+srcFilter+`
+ORDER BY name, type, line`, srcArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: routine source: %w", err)
+	}
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	bodies := map[string]*strings.Builder{}
+	for rows.Next() {
+		var owner, name, typ string
+		var line sql.NullString
+		if err := rows.Scan(&owner, &name, &typ, &line); err != nil {
+			return nil, fmt.Errorf("oracle: routine source scan: %w", err)
+		}
+		key := ownerFor(owner) + "\x00" + name + "\x00" + typ
+		b := bodies[key]
+		if b == nil {
+			b = &strings.Builder{}
+			bodies[key] = b
+		}
+		b.WriteString(line.String)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oracle: routine source rows: %w", err)
+	}
+	return bodies, nil
+}
+
+// oracleRoutineStatuses uses the same key as oracleRoutineSources.
+func (d *oracleDriver) oracleRoutineStatuses(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]string, error) {
+	statusFilter, statusArgs := dict.objFilter("owner", "object_name", refs, 1)
+	rows, err := d.db.QueryContext(ctx, `
+SELECT `+dict.ownerCol("owner")+` AS owner, object_name, object_type, status FROM `+dict.view("all_objects")+`
+WHERE `+statusFilter, statusArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: routine status: %w", err)
+	}
+	defer rows.Close()
+	ownerFor := dict.ownerFor(refs)
+	statuses := map[string]string{}
+	for rows.Next() {
+		var owner, name, typ string
+		var status sql.NullString
+		if err := rows.Scan(&owner, &name, &typ, &status); err != nil {
+			return nil, fmt.Errorf("oracle: routine status scan: %w", err)
+		}
+		statuses[ownerFor(owner)+"\x00"+name+"\x00"+typ] = status.String
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oracle: routine status rows: %w", err)
+	}
+	return statuses, nil
 }

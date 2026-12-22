@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/sqlwarden/internal/engine/metadata"
+	build "github.com/sqlwarden/internal/engine/metadata/build"
 )
 
 var _ metadata.DefinitionInspector = (*Driver)(nil)
@@ -12,73 +13,14 @@ var _ metadata.DefinitionInspector = (*Driver)(nil)
 // RoutineObjects, TriggerObjects, and EventObjects from catalog.go. A compatible engine
 // overrides this method entirely to drop or add kinds.
 func (d *Driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
-	var relRefs []metadata.ObjectRef
-	var routineRefs []metadata.ObjectRef
-	var triggerRefs []metadata.ObjectRef
-	var eventRefs []metadata.ObjectRef
-	var idxRefs []metadata.ObjectRef
-	var conRefs []metadata.ObjectRef
-	for _, ref := range refs {
-		switch ref.Kind {
-		case "table", "view":
-			relRefs = append(relRefs, ref)
-		case "function", "procedure":
-			routineRefs = append(routineRefs, ref)
-		case "trigger":
-			triggerRefs = append(triggerRefs, ref)
-		case "event":
-			eventRefs = append(eventRefs, ref)
-		case "index":
-			idxRefs = append(idxRefs, ref)
-		case "constraint":
-			conRefs = append(conRefs, ref)
-		}
-	}
-
-	var out []metadata.Object
-	if len(relRefs) > 0 {
-		objs, err := RelationalObjects(ctx, d.db, relRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(routineRefs) > 0 {
-		objs, err := RoutineObjects(ctx, d.db, routineRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(triggerRefs) > 0 {
-		objs, err := TriggerObjects(ctx, d.db, triggerRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(eventRefs) > 0 {
-		objs, err := EventObjects(ctx, d.db, eventRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(idxRefs) > 0 {
-		objs, err := IndexObjects(ctx, d.db, idxRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(conRefs) > 0 {
-		objs, err := ConstraintObjects(ctx, d.db, conRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	return out, nil
+	return build.ObjectsByKind(ctx, d.db, refs, []build.KindLoader{
+		{Kinds: []string{"table", "view"}, Load: RelationalObjects},
+		{Kinds: []string{"function", "procedure"}, Load: RoutineObjects},
+		{Kinds: []string{"trigger"}, Load: TriggerObjects},
+		{Kinds: []string{"event"}, Load: EventObjects},
+		{Kinds: []string{"index"}, Load: IndexObjects},
+		{Kinds: []string{"constraint"}, Load: ConstraintObjects},
+	})
 }
 
 // InspectDefinition serves one object's canonical text definition on demand via

@@ -50,37 +50,14 @@ func Complete(
 		}
 	}
 
-	var out []core.Candidate
-	wantFunctions := wantsKind(cc.Intent, oracleparser.ObjectKindFunction)
-	if wantColumns && qualifier == "" {
-		start, _, _, _ := CursorWord(sql, cursor)
-		tokens := oracleparser.Tokenize(sql[:start])
-		if len(tokens) > 0 {
-			switch tokens[len(tokens)-1].Type {
-			case oracleparser.WHERE, oracleparser.ON, oracleparser.BY:
-				wantFunctions = true
-			}
-		}
-	}
-	if wantFunctions && wantColumns && qualifier == "" {
-		for _, function := range builtinFunctions {
-			out = append(out, core.Candidate{
-				Text: function.Name, InsertText: function.Name,
-				Type: core.CandidateFunction, Definition: function.Detail,
-			})
-		}
-	}
+	wantFunctions := wantsKind(cc.Intent, oracleparser.ObjectKindFunction) ||
+		wantColumns && qualifier == "" && inExpressionClause(sql, cursor)
 
-	// Grammar / keyword candidates.
-	if cc.Candidates != nil {
-		for _, tok := range cc.Candidates.Tokens {
-			if name := oracleparser.TokenName(tok); name != "" && isWord(name) {
-				out = append(out, core.Candidate{
-					Text: strings.ToUpper(name), Type: core.CandidateKeyword,
-				})
-			}
-		}
+	var out []core.Candidate
+	if wantFunctions && wantColumns && qualifier == "" {
+		out = append(out, builtinFunctionCandidates()...)
 	}
+	out = append(out, keywordCandidates(cc.Candidates)...)
 
 	if wantRelations && qualifier == "" {
 		for _, cte := range cc.CTEs {
@@ -101,41 +78,7 @@ func Complete(
 			}
 		}
 		if catalog, ok := meta.(core.CatalogResolver); ok {
-			kinds := []string{}
-			schemaQualifier := false
-			if qualifier != "" && wantColumns {
-				for _, schema := range meta.SchemaNames(meta.DefaultDatabase()) {
-					if strings.EqualFold(schema, qualifier) {
-						schemaQualifier = true
-						break
-					}
-				}
-			}
-			if schemaQualifier {
-				kinds = append(kinds, "function", "sequence")
-			}
-			if wantFunctions {
-				kinds = append(kinds, "function")
-			}
-			if wantsKind(cc.Intent, oracleparser.ObjectKindProcedure) {
-				kinds = append(kinds, "procedure")
-			}
-			if wantsKind(cc.Intent, oracleparser.ObjectKindSequence) || (wantFunctions && qualifier == "") {
-				kinds = append(kinds, "sequence")
-			}
-			for _, object := range catalog.CatalogObjects(meta.DefaultDatabase(), qualifier, kinds...) {
-				out = append(out, core.Candidate{Text: object.Name, Type: core.CandidateType(object.Kind), Definition: object.Scope.Name("schema") + " · " + object.Kind})
-			}
-			if qualifier != "" && wantsKind(cc.Intent, oracleparser.ObjectKindSequenceMember) {
-				schema := cc.Intent.Qualifier.Schema
-				for _, sequence := range catalog.CatalogObjects(meta.DefaultDatabase(), schema, "sequence") {
-					if strings.EqualFold(sequence.Name, qualifier) {
-						for _, member := range []string{"NEXTVAL", "CURRVAL"} {
-							out = append(out, core.Candidate{Text: member, InsertText: member, Type: core.CandidateKeyword, Definition: "Sequence value"})
-						}
-					}
-				}
-			}
+			out = append(out, catalogCandidates(meta, catalog, cc.Intent, qualifier, wantColumns, wantFunctions)...)
 		}
 	}
 
@@ -152,6 +95,90 @@ func Complete(
 	}
 
 	return out, core.Context{Position: position}, core.CheckContext(ctx)
+}
+
+// inExpressionClause reports whether the word at cursor directly follows WHERE,
+// ON or BY.
+func inExpressionClause(sql string, cursor int) bool {
+	start, _, _, _ := CursorWord(sql, cursor)
+	tokens := oracleparser.Tokenize(sql[:start])
+	if len(tokens) == 0 {
+		return false
+	}
+	switch tokens[len(tokens)-1].Type {
+	case oracleparser.WHERE, oracleparser.ON, oracleparser.BY:
+		return true
+	default:
+		return false
+	}
+}
+
+func builtinFunctionCandidates() []core.Candidate {
+	out := make([]core.Candidate, 0, len(builtinFunctions))
+	for _, function := range builtinFunctions {
+		out = append(out, core.Candidate{
+			Text: function.Name, InsertText: function.Name,
+			Type: core.CandidateFunction, Definition: function.Detail,
+		})
+	}
+	return out
+}
+
+func keywordCandidates(candidates *oracleparser.CandidateSet) []core.Candidate {
+	if candidates == nil {
+		return nil
+	}
+	var out []core.Candidate
+	for _, tok := range candidates.Tokens {
+		if name := oracleparser.TokenName(tok); name != "" && isWord(name) {
+			out = append(out, core.Candidate{
+				Text: strings.ToUpper(name), Type: core.CandidateKeyword,
+			})
+		}
+	}
+	return out
+}
+
+// catalogCandidates offers functions, procedures and sequences, and the members
+// of a sequence that qualifies the cursor word.
+func catalogCandidates(meta core.MetadataResolver, catalog core.CatalogResolver, intent *oracleparser.CompletionIntent, qualifier string, wantColumns, wantFunctions bool) []core.Candidate {
+	var out []core.Candidate
+	kinds := []string{}
+	schemaQualifier := false
+	if qualifier != "" && wantColumns {
+		for _, schema := range meta.SchemaNames(meta.DefaultDatabase()) {
+			if strings.EqualFold(schema, qualifier) {
+				schemaQualifier = true
+				break
+			}
+		}
+	}
+	if schemaQualifier {
+		kinds = append(kinds, "function", "sequence")
+	}
+	if wantFunctions {
+		kinds = append(kinds, "function")
+	}
+	if wantsKind(intent, oracleparser.ObjectKindProcedure) {
+		kinds = append(kinds, "procedure")
+	}
+	if wantsKind(intent, oracleparser.ObjectKindSequence) || (wantFunctions && qualifier == "") {
+		kinds = append(kinds, "sequence")
+	}
+	for _, object := range catalog.CatalogObjects(meta.DefaultDatabase(), qualifier, kinds...) {
+		out = append(out, core.Candidate{Text: object.Name, Type: core.CandidateType(object.Kind), Definition: object.Scope.Name("schema") + " · " + object.Kind})
+	}
+	if qualifier != "" && wantsKind(intent, oracleparser.ObjectKindSequenceMember) {
+		schema := intent.Qualifier.Schema
+		for _, sequence := range catalog.CatalogObjects(meta.DefaultDatabase(), schema, "sequence") {
+			if strings.EqualFold(sequence.Name, qualifier) {
+				for _, member := range []string{"NEXTVAL", "CURRVAL"} {
+					out = append(out, core.Candidate{Text: member, InsertText: member, Type: core.CandidateKeyword, Definition: "Sequence value"})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // intentClasses maps omni ObjectKinds onto the catalog classes to emit. With no

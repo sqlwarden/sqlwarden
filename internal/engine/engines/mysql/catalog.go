@@ -41,130 +41,18 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 	}
 
 	pairs, args := mysqlPairFilter(refs)
-
-	colQ := `
-SELECT table_schema, table_name, column_name, column_type, is_nullable, column_default, ordinal_position,
-       column_comment, extra
-FROM information_schema.columns
-WHERE (table_schema, table_name) IN (` + pairs + `)
-ORDER BY table_schema, table_name, ordinal_position`
-	crows, err := db.QueryContext(ctx, colQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("mysql: object columns: %w", err)
+	queries := relationalQueries{db: db, b: b, refFor: refFor, pairs: pairs, args: args}
+	if err := queries.addColumns(ctx); err != nil {
+		return nil, err
 	}
-	for crows.Next() {
-		var ns, tbl, col, dtype, nullable string
-		var def sql.NullString
-		var ord int
-		var comment, extra string
-		if err := crows.Scan(&ns, &tbl, &col, &dtype, &nullable, &def, &ord, &comment, &extra); err != nil {
-			crows.Close()
-			return nil, fmt.Errorf("mysql: object columns scan: %w", err)
-		}
-		c := metadata.Column{Name: col, DataType: dtype, Nullable: nullable == "YES", Ordinal: ord}
-		if def.Valid {
-			v := def.String
-			c.Default = &v
-		}
-		setColumnAttr(&c, "comment", comment)
-		setColumnAttr(&c, "extra", extra)
-		b.AddColumn(refFor(ns, tbl), c)
+	if err := queries.addPrimaryKeys(ctx); err != nil {
+		return nil, err
 	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return nil, fmt.Errorf("mysql: object columns rows: %w", err)
+	if err := queries.addForeignKeys(ctx); err != nil {
+		return nil, err
 	}
-	crows.Close()
-
-	pkQ := `
-SELECT table_schema, table_name, column_name
-FROM information_schema.key_column_usage
-WHERE constraint_name = 'PRIMARY'
-  AND (table_schema, table_name) IN (` + pairs + `)
-ORDER BY table_schema, table_name, ordinal_position`
-	prows, err := db.QueryContext(ctx, pkQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("mysql: object pk: %w", err)
-	}
-	for prows.Next() {
-		var ns, tbl, col string
-		if err := prows.Scan(&ns, &tbl, &col); err != nil {
-			prows.Close()
-			return nil, fmt.Errorf("mysql: object pk scan: %w", err)
-		}
-		b.AddPrimaryKeyColumn(refFor(ns, tbl), col)
-	}
-	if err := prows.Err(); err != nil {
-		prows.Close()
-		return nil, fmt.Errorf("mysql: object pk rows: %w", err)
-	}
-	prows.Close()
-
-	fkQ := `
-SELECT table_schema, table_name, constraint_name, column_name,
-       referenced_table_schema, referenced_table_name, referenced_column_name
-FROM information_schema.key_column_usage
-WHERE referenced_table_schema IS NOT NULL
-  AND referenced_table_name IS NOT NULL
-  AND referenced_column_name IS NOT NULL
-  AND (table_schema, table_name) IN (` + pairs + `)
-ORDER BY table_schema, table_name, constraint_name, ordinal_position`
-	frows, err := db.QueryContext(ctx, fkQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("mysql: object fk: %w", err)
-	}
-	for frows.Next() {
-		var ns, tbl, name, col, refNs, refTbl, refCol string
-		if err := frows.Scan(&ns, &tbl, &name, &col, &refNs, &refTbl, &refCol); err != nil {
-			frows.Close()
-			return nil, fmt.Errorf("mysql: object fk scan: %w", err)
-		}
-		b.AddForeignKeyColumn(refFor(ns, tbl), name, col,
-			metadata.ObjectRef{Scope: metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: refNs}), Kind: "table", Name: refTbl}, refCol)
-	}
-	if err := frows.Err(); err != nil {
-		frows.Close()
-		return nil, fmt.Errorf("mysql: object fk rows: %w", err)
-	}
-	frows.Close()
-
-	idxQ := `
-SELECT s.table_schema, s.table_name, s.index_name, s.non_unique, s.column_name, s.seq_in_index
-FROM information_schema.statistics s
-WHERE (s.table_schema, s.table_name) IN (` + pairs + `)
-  AND s.index_name <> 'PRIMARY'
-ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
-	irows, err := db.QueryContext(ctx, idxQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("mysql: object indexes: %w", err)
-	}
-	type idxKey struct{ ns, tbl, name string }
-	indexes := map[idxKey]*metadata.SecondaryIndex{}
-	var indexOrder []idxKey
-	for irows.Next() {
-		var ns, tbl, name, col string
-		var nonUnique int
-		var seq int
-		if err := irows.Scan(&ns, &tbl, &name, &nonUnique, &col, &seq); err != nil {
-			irows.Close()
-			return nil, fmt.Errorf("mysql: object index scan: %w", err)
-		}
-		key := idxKey{ns: ns, tbl: tbl, name: name}
-		ix, ok := indexes[key]
-		if !ok {
-			ix = &metadata.SecondaryIndex{Name: name, Unique: nonUnique == 0}
-			indexes[key] = ix
-			indexOrder = append(indexOrder, key)
-		}
-		ix.Columns = append(ix.Columns, col)
-	}
-	if err := irows.Err(); err != nil {
-		irows.Close()
-		return nil, fmt.Errorf("mysql: object index rows: %w", err)
-	}
-	irows.Close()
-	for _, key := range indexOrder {
-		b.AddIndex(refFor(key.ns, key.tbl), *indexes[key])
+	if err := queries.addIndexes(ctx); err != nil {
+		return nil, err
 	}
 
 	out := b.Build()
@@ -175,6 +63,145 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
 		return nil, err
 	}
 	return out, nil
+}
+
+// relationalQueries adds table and view detail to b, one catalog query at a
+// time. refFor maps a scanned schema and relation name to the requested ref.
+type relationalQueries struct {
+	db     *sql.DB
+	b      *build.RelationalBuilder
+	refFor func(schema, name string) metadata.ObjectRef
+	pairs  string
+	args   []any
+}
+
+func (q relationalQueries) addColumns(ctx context.Context) error {
+	colQ := `
+SELECT table_schema, table_name, column_name, column_type, is_nullable, column_default, ordinal_position,
+       column_comment, extra
+FROM information_schema.columns
+WHERE (table_schema, table_name) IN (` + q.pairs + `)
+ORDER BY table_schema, table_name, ordinal_position`
+	rows, err := q.db.QueryContext(ctx, colQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("mysql: object columns: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, col, dtype, nullable string
+		var def sql.NullString
+		var ord int
+		var comment, extra string
+		if err := rows.Scan(&ns, &tbl, &col, &dtype, &nullable, &def, &ord, &comment, &extra); err != nil {
+			return fmt.Errorf("mysql: object columns scan: %w", err)
+		}
+		c := metadata.Column{Name: col, DataType: dtype, Nullable: nullable == "YES", Ordinal: ord}
+		if def.Valid {
+			v := def.String
+			c.Default = &v
+		}
+		setColumnAttr(&c, "comment", comment)
+		setColumnAttr(&c, "extra", extra)
+		q.b.AddColumn(q.refFor(ns, tbl), c)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: object columns rows: %w", err)
+	}
+	return nil
+}
+
+func (q relationalQueries) addPrimaryKeys(ctx context.Context) error {
+	pkQ := `
+SELECT table_schema, table_name, column_name
+FROM information_schema.key_column_usage
+WHERE constraint_name = 'PRIMARY'
+  AND (table_schema, table_name) IN (` + q.pairs + `)
+ORDER BY table_schema, table_name, ordinal_position`
+	rows, err := q.db.QueryContext(ctx, pkQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("mysql: object pk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, col string
+		if err := rows.Scan(&ns, &tbl, &col); err != nil {
+			return fmt.Errorf("mysql: object pk scan: %w", err)
+		}
+		q.b.AddPrimaryKeyColumn(q.refFor(ns, tbl), col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: object pk rows: %w", err)
+	}
+	return nil
+}
+
+func (q relationalQueries) addForeignKeys(ctx context.Context) error {
+	fkQ := `
+SELECT table_schema, table_name, constraint_name, column_name,
+       referenced_table_schema, referenced_table_name, referenced_column_name
+FROM information_schema.key_column_usage
+WHERE referenced_table_schema IS NOT NULL
+  AND referenced_table_name IS NOT NULL
+  AND referenced_column_name IS NOT NULL
+  AND (table_schema, table_name) IN (` + q.pairs + `)
+ORDER BY table_schema, table_name, constraint_name, ordinal_position`
+	rows, err := q.db.QueryContext(ctx, fkQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("mysql: object fk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, name, col, refNs, refTbl, refCol string
+		if err := rows.Scan(&ns, &tbl, &name, &col, &refNs, &refTbl, &refCol); err != nil {
+			return fmt.Errorf("mysql: object fk scan: %w", err)
+		}
+		q.b.AddForeignKeyColumn(q.refFor(ns, tbl), name, col,
+			metadata.ObjectRef{Scope: metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: refNs}), Kind: "table", Name: refTbl}, refCol)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: object fk rows: %w", err)
+	}
+	return nil
+}
+
+func (q relationalQueries) addIndexes(ctx context.Context) error {
+	idxQ := `
+SELECT s.table_schema, s.table_name, s.index_name, s.non_unique, s.column_name, s.seq_in_index
+FROM information_schema.statistics s
+WHERE (s.table_schema, s.table_name) IN (` + q.pairs + `)
+  AND s.index_name <> 'PRIMARY'
+ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
+	rows, err := q.db.QueryContext(ctx, idxQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("mysql: object indexes: %w", err)
+	}
+	defer rows.Close()
+	type idxKey struct{ ns, tbl, name string }
+	indexes := map[idxKey]*metadata.SecondaryIndex{}
+	var indexOrder []idxKey
+	for rows.Next() {
+		var ns, tbl, name, col string
+		var nonUnique int
+		var seq int
+		if err := rows.Scan(&ns, &tbl, &name, &nonUnique, &col, &seq); err != nil {
+			return fmt.Errorf("mysql: object index scan: %w", err)
+		}
+		key := idxKey{ns: ns, tbl: tbl, name: name}
+		ix, ok := indexes[key]
+		if !ok {
+			ix = &metadata.SecondaryIndex{Name: name, Unique: nonUnique == 0}
+			indexes[key] = ix
+			indexOrder = append(indexOrder, key)
+		}
+		ix.Columns = append(ix.Columns, col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mysql: object index rows: %w", err)
+	}
+	for _, key := range indexOrder {
+		q.b.AddIndex(q.refFor(key.ns, key.tbl), *indexes[key])
+	}
+	return nil
 }
 
 // attachMySQLTableAttributes populates each table object's engine, collation,

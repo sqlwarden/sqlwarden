@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"github.com/sqlwarden/internal/engine/metadata"
+	build "github.com/sqlwarden/internal/engine/metadata/build"
 )
 
 var _ metadata.DefinitionInspector = (*Driver)(nil)
@@ -43,95 +44,17 @@ func (d *Driver) InspectObjectsWith(ctx context.Context, refs []metadata.ObjectR
 // all be in the database that db is connected to. Objects that do not exist are
 // left out.
 func InspectObjectsIn(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
-	var relRefs, mvRefs, fnRefs, seqRefs, procRefs, trigRefs, typeRefs, domainRefs, foreignRefs []metadata.ObjectRef
-	for _, r := range refs {
-		switch r.Kind {
-		case "table", "view":
-			relRefs = append(relRefs, r)
-		case "materialized_view":
-			mvRefs = append(mvRefs, r)
-		case "function":
-			fnRefs = append(fnRefs, r)
-		case "sequence":
-			seqRefs = append(seqRefs, r)
-		case "procedure":
-			procRefs = append(procRefs, r)
-		case "trigger":
-			trigRefs = append(trigRefs, r)
-		case "type":
-			typeRefs = append(typeRefs, r)
-		case "domain":
-			domainRefs = append(domainRefs, r)
-		case "foreign_table":
-			foreignRefs = append(foreignRefs, r)
-		}
-	}
-
-	var out []metadata.Object
-	if len(relRefs) > 0 {
-		objs, err := RelationalObjects(ctx, db, relRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(mvRefs) > 0 {
-		objs, err := MaterializedViewObjects(ctx, db, mvRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(fnRefs) > 0 {
-		objs, err := FunctionObjects(ctx, db, fnRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(seqRefs) > 0 {
-		objs, err := SequenceObjects(ctx, db, seqRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(procRefs) > 0 {
-		objs, err := ProcedureObjects(ctx, db, procRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(trigRefs) > 0 {
-		objs, err := TriggerObjects(ctx, db, trigRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(typeRefs) > 0 {
-		objs, err := TypeObjects(ctx, db, typeRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(domainRefs) > 0 {
-		objs, err := DomainObjects(ctx, db, domainRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	if len(foreignRefs) > 0 {
-		objs, err := ForeignTableObjects(ctx, db, foreignRefs)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, objs...)
-	}
-	return out, nil
+	return build.ObjectsByKind(ctx, db, refs, []build.KindLoader{
+		{Kinds: []string{"table", "view"}, Load: RelationalObjects},
+		{Kinds: []string{"materialized_view"}, Load: MaterializedViewObjects},
+		{Kinds: []string{"function"}, Load: FunctionObjects},
+		{Kinds: []string{"sequence"}, Load: SequenceObjects},
+		{Kinds: []string{"procedure"}, Load: ProcedureObjects},
+		{Kinds: []string{"trigger"}, Load: TriggerObjects},
+		{Kinds: []string{"type"}, Load: TypeObjects},
+		{Kinds: []string{"domain"}, Load: DomainObjects},
+		{Kinds: []string{"foreign_table"}, Load: ForeignTableObjects},
+	})
 }
 
 // InspectDefinition serves one object's canonical text definition on demand so
@@ -152,25 +75,14 @@ func (d *Driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) 
 }
 
 func inspectDefinitionIn(ctx context.Context, db *sql.DB, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
+	if definition, ok := sqlDefinitions[ref.Kind]; ok {
+		body, err := definition.load(ctx, db, ref)
+		if err != nil {
+			return nil, err
+		}
+		return SourceDescriptor(definition.title, "sql", body), nil
+	}
 	switch ref.Kind {
-	case "table":
-		ddl, err := TableDDL(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", ddl), nil
-	case "view":
-		def, err := ViewDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("Definition", "sql", def), nil
-	case "materialized_view":
-		def, err := MaterializedViewDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", def), nil
 	case "function":
 		language, def, err := FunctionDefinition(ctx, db, ref)
 		if err != nil {
@@ -183,37 +95,23 @@ func inspectDefinitionIn(ctx context.Context, db *sql.DB, ref metadata.ObjectRef
 			return nil, err
 		}
 		return SourceDescriptor("Definition", language, def), nil
-	case "trigger":
-		def, err := TriggerDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("Definition", "sql", def), nil
-	case "sequence":
-		def, err := SequenceDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", def), nil
-	case "domain":
-		def, err := DomainDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", def), nil
-	case "type":
-		def, err := TypeDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", def), nil
-	case "foreign_table":
-		def, err := ForeignTableDefinition(ctx, db, ref)
-		if err != nil {
-			return nil, err
-		}
-		return SourceDescriptor("DDL", "sql", def), nil
 	default:
 		return nil, nil
 	}
+}
+
+// sqlDefinitions holds the object kinds whose definition is always SQL. A
+// function or procedure reports its own language.
+var sqlDefinitions = map[string]struct {
+	title string
+	load  func(context.Context, *sql.DB, metadata.ObjectRef) (string, error)
+}{
+	"table":             {"DDL", TableDDL},
+	"view":              {"Definition", ViewDefinition},
+	"materialized_view": {"DDL", MaterializedViewDefinition},
+	"trigger":           {"Definition", TriggerDefinition},
+	"sequence":          {"DDL", SequenceDefinition},
+	"domain":            {"DDL", DomainDefinition},
+	"type":              {"DDL", TypeDefinition},
+	"foreign_table":     {"DDL", ForeignTableDefinition},
 }

@@ -43,142 +43,18 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 	}
 
 	pairs, args := pairFilter(refs, 1)
-
-	colQ := `
-SELECT table_schema, table_name, column_name, udt_name, is_nullable, column_default, ordinal_position
-FROM information_schema.columns
-WHERE table_catalog = current_database()
-  AND (table_schema, table_name) IN (` + pairs + `)
-ORDER BY table_schema, table_name, ordinal_position`
-	crows, err := db.QueryContext(ctx, colQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: object columns: %w", err)
+	queries := relationalQueries{db: db, b: b, refFor: refFor, pairs: pairs, args: args}
+	if err := queries.addColumns(ctx); err != nil {
+		return nil, err
 	}
-	for crows.Next() {
-		var ns, tbl, col, dtype, nullable string
-		var def sql.NullString
-		var ord int
-		if err := crows.Scan(&ns, &tbl, &col, &dtype, &nullable, &def, &ord); err != nil {
-			crows.Close()
-			return nil, fmt.Errorf("postgres: object columns scan: %w", err)
-		}
-		c := metadata.Column{Name: col, DataType: dtype, Nullable: nullable == "YES", Ordinal: ord}
-		if def.Valid {
-			v := def.String
-			c.Default = &v
-		}
-		b.AddColumn(refFor(ns, tbl), c)
+	if err := queries.addPrimaryKeys(ctx); err != nil {
+		return nil, err
 	}
-	if err := crows.Err(); err != nil {
-		crows.Close()
-		return nil, fmt.Errorf("postgres: object columns rows: %w", err)
+	if err := queries.addForeignKeys(ctx); err != nil {
+		return nil, err
 	}
-	crows.Close()
-
-	pkQ := `
-SELECT tc.table_schema, tc.table_name, kcu.column_name
-FROM information_schema.table_constraints tc
-JOIN information_schema.key_column_usage kcu
-  ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
-WHERE tc.constraint_type = 'PRIMARY KEY'
-  AND (tc.table_schema, tc.table_name) IN (` + pairs + `)
-ORDER BY tc.table_schema, tc.table_name, kcu.ordinal_position`
-	prows, err := db.QueryContext(ctx, pkQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: object pk: %w", err)
-	}
-	for prows.Next() {
-		var ns, tbl, col string
-		if err := prows.Scan(&ns, &tbl, &col); err != nil {
-			prows.Close()
-			return nil, fmt.Errorf("postgres: object pk scan: %w", err)
-		}
-		b.AddPrimaryKeyColumn(refFor(ns, tbl), col)
-	}
-	if err := prows.Err(); err != nil {
-		prows.Close()
-		return nil, fmt.Errorf("postgres: object pk rows: %w", err)
-	}
-	prows.Close()
-
-	// ref_schema is the cross-schema fix: foreign keys carry a qualified target.
-	fkQ := `
-SELECT tc.table_schema, tc.table_name, tc.constraint_name, kcu.column_name,
-       ccu.table_schema AS ref_schema, ccu.table_name AS ref_table, ccu.column_name AS ref_column
-FROM information_schema.table_constraints tc
-JOIN information_schema.key_column_usage kcu
-  ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
-JOIN information_schema.constraint_column_usage ccu
-  ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
-WHERE tc.constraint_type = 'FOREIGN KEY'
-  AND (tc.table_schema, tc.table_name) IN (` + pairs + `)
-ORDER BY tc.table_schema, tc.table_name, tc.constraint_name, kcu.ordinal_position`
-	frows, err := db.QueryContext(ctx, fkQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: object fk: %w", err)
-	}
-	for frows.Next() {
-		var ns, tbl, name, col, refNs, refTbl, refCol string
-		if err := frows.Scan(&ns, &tbl, &name, &col, &refNs, &refTbl, &refCol); err != nil {
-			frows.Close()
-			return nil, fmt.Errorf("postgres: object fk scan: %w", err)
-		}
-		source := refFor(ns, tbl)
-		b.AddForeignKeyColumn(source, name, col,
-			metadata.ObjectRef{Scope: source.Scope.With("schema", refNs), Kind: "table", Name: refTbl}, refCol)
-	}
-	if err := frows.Err(); err != nil {
-		frows.Close()
-		return nil, fmt.Errorf("postgres: object fk rows: %w", err)
-	}
-	frows.Close()
-
-	// One row per index key column: pg_get_indexdef(idx, n, true) renders the
-	// n-th key as a column name or expression, so this also covers expression
-	// indexes. Columns are aggregated per index in attnum order.
-	idxQ := `
-SELECT ns.nspname, t.relname, i.relname, ix.indisunique,
-       pg_get_indexdef(i.oid),
-       pg_get_indexdef(i.oid, g.n, true)
-FROM pg_index ix
-JOIN pg_class i ON i.oid = ix.indexrelid
-JOIN pg_class t ON t.oid = ix.indrelid
-JOIN pg_namespace ns ON ns.oid = t.relnamespace
-CROSS JOIN LATERAL generate_series(1, ix.indnkeyatts) AS g(n)
-WHERE (ns.nspname, t.relname) IN (` + pairs + `)
-  AND NOT ix.indisprimary
-  AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = ix.indexrelid)
-ORDER BY ns.nspname, t.relname, i.relname, g.n`
-	irows, err := db.QueryContext(ctx, idxQ, args...)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: object indexes: %w", err)
-	}
-	type idxKey struct{ ns, tbl, name string }
-	indexes := map[idxKey]*metadata.SecondaryIndex{}
-	var indexOrder []idxKey
-	for irows.Next() {
-		var ns, tbl, name, def, col string
-		var unique bool
-		if err := irows.Scan(&ns, &tbl, &name, &unique, &def, &col); err != nil {
-			irows.Close()
-			return nil, fmt.Errorf("postgres: object index scan: %w", err)
-		}
-		key := idxKey{ns: ns, tbl: tbl, name: name}
-		ix, ok := indexes[key]
-		if !ok {
-			ix = &metadata.SecondaryIndex{Name: name, Unique: unique, Attributes: map[string]any{"definition": def}}
-			indexes[key] = ix
-			indexOrder = append(indexOrder, key)
-		}
-		ix.Columns = append(ix.Columns, col)
-	}
-	if err := irows.Err(); err != nil {
-		irows.Close()
-		return nil, fmt.Errorf("postgres: object index rows: %w", err)
-	}
-	irows.Close()
-	for _, key := range indexOrder {
-		b.AddIndex(refFor(key.ns, key.tbl), *indexes[key])
+	if err := queries.addIndexes(ctx); err != nil {
+		return nil, err
 	}
 
 	out := b.Build()
@@ -189,6 +65,158 @@ ORDER BY ns.nspname, t.relname, i.relname, g.n`
 		return nil, err
 	}
 	return out, nil
+}
+
+// relationalQueries adds table and view detail to b, one catalog query at a
+// time. refFor maps a scanned schema and relation name to the requested ref.
+type relationalQueries struct {
+	db     *sql.DB
+	b      *build.RelationalBuilder
+	refFor func(schema, name string) metadata.ObjectRef
+	pairs  string
+	args   []any
+}
+
+func (q relationalQueries) addColumns(ctx context.Context) error {
+	colQ := `
+SELECT table_schema, table_name, column_name, udt_name, is_nullable, column_default, ordinal_position
+FROM information_schema.columns
+WHERE table_catalog = current_database()
+  AND (table_schema, table_name) IN (` + q.pairs + `)
+ORDER BY table_schema, table_name, ordinal_position`
+	rows, err := q.db.QueryContext(ctx, colQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("postgres: object columns: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, col, dtype, nullable string
+		var def sql.NullString
+		var ord int
+		if err := rows.Scan(&ns, &tbl, &col, &dtype, &nullable, &def, &ord); err != nil {
+			return fmt.Errorf("postgres: object columns scan: %w", err)
+		}
+		c := metadata.Column{Name: col, DataType: dtype, Nullable: nullable == "YES", Ordinal: ord}
+		if def.Valid {
+			v := def.String
+			c.Default = &v
+		}
+		q.b.AddColumn(q.refFor(ns, tbl), c)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("postgres: object columns rows: %w", err)
+	}
+	return nil
+}
+
+func (q relationalQueries) addPrimaryKeys(ctx context.Context) error {
+	pkQ := `
+SELECT tc.table_schema, tc.table_name, kcu.column_name
+FROM information_schema.table_constraints tc
+JOIN information_schema.key_column_usage kcu
+  ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
+WHERE tc.constraint_type = 'PRIMARY KEY'
+  AND (tc.table_schema, tc.table_name) IN (` + q.pairs + `)
+ORDER BY tc.table_schema, tc.table_name, kcu.ordinal_position`
+	rows, err := q.db.QueryContext(ctx, pkQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("postgres: object pk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, col string
+		if err := rows.Scan(&ns, &tbl, &col); err != nil {
+			return fmt.Errorf("postgres: object pk scan: %w", err)
+		}
+		q.b.AddPrimaryKeyColumn(q.refFor(ns, tbl), col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("postgres: object pk rows: %w", err)
+	}
+	return nil
+}
+
+// addForeignKeys selects ref_schema so that a foreign key to another schema has
+// a qualified target.
+func (q relationalQueries) addForeignKeys(ctx context.Context) error {
+	fkQ := `
+SELECT tc.table_schema, tc.table_name, tc.constraint_name, kcu.column_name,
+       ccu.table_schema AS ref_schema, ccu.table_name AS ref_table, ccu.column_name AS ref_column
+FROM information_schema.table_constraints tc
+JOIN information_schema.key_column_usage kcu
+  ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema
+JOIN information_schema.constraint_column_usage ccu
+  ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+WHERE tc.constraint_type = 'FOREIGN KEY'
+  AND (tc.table_schema, tc.table_name) IN (` + q.pairs + `)
+ORDER BY tc.table_schema, tc.table_name, tc.constraint_name, kcu.ordinal_position`
+	rows, err := q.db.QueryContext(ctx, fkQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("postgres: object fk: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ns, tbl, name, col, refNs, refTbl, refCol string
+		if err := rows.Scan(&ns, &tbl, &name, &col, &refNs, &refTbl, &refCol); err != nil {
+			return fmt.Errorf("postgres: object fk scan: %w", err)
+		}
+		source := q.refFor(ns, tbl)
+		q.b.AddForeignKeyColumn(source, name, col,
+			metadata.ObjectRef{Scope: source.Scope.With("schema", refNs), Kind: "table", Name: refTbl}, refCol)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("postgres: object fk rows: %w", err)
+	}
+	return nil
+}
+
+// addIndexes reads one row per index key column. pg_get_indexdef(idx, n, true)
+// renders the n-th key as a column name or expression, so this also covers
+// expression indexes. Columns are aggregated per index in attnum order.
+func (q relationalQueries) addIndexes(ctx context.Context) error {
+	idxQ := `
+SELECT ns.nspname, t.relname, i.relname, ix.indisunique,
+       pg_get_indexdef(i.oid),
+       pg_get_indexdef(i.oid, g.n, true)
+FROM pg_index ix
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_namespace ns ON ns.oid = t.relnamespace
+CROSS JOIN LATERAL generate_series(1, ix.indnkeyatts) AS g(n)
+WHERE (ns.nspname, t.relname) IN (` + q.pairs + `)
+  AND NOT ix.indisprimary
+  AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = ix.indexrelid)
+ORDER BY ns.nspname, t.relname, i.relname, g.n`
+	rows, err := q.db.QueryContext(ctx, idxQ, q.args...)
+	if err != nil {
+		return fmt.Errorf("postgres: object indexes: %w", err)
+	}
+	defer rows.Close()
+	type idxKey struct{ ns, tbl, name string }
+	indexes := map[idxKey]*metadata.SecondaryIndex{}
+	var indexOrder []idxKey
+	for rows.Next() {
+		var ns, tbl, name, def, col string
+		var unique bool
+		if err := rows.Scan(&ns, &tbl, &name, &unique, &def, &col); err != nil {
+			return fmt.Errorf("postgres: object index scan: %w", err)
+		}
+		key := idxKey{ns: ns, tbl: tbl, name: name}
+		ix, ok := indexes[key]
+		if !ok {
+			ix = &metadata.SecondaryIndex{Name: name, Unique: unique, Attributes: map[string]any{"definition": def}}
+			indexes[key] = ix
+			indexOrder = append(indexOrder, key)
+		}
+		ix.Columns = append(ix.Columns, col)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("postgres: object index rows: %w", err)
+	}
+	for _, key := range indexOrder {
+		q.b.AddIndex(q.refFor(key.ns, key.tbl), *indexes[key])
+	}
+	return nil
 }
 
 // attachPostgresComments populates table and column "comment" attributes from
@@ -455,7 +483,6 @@ func SourceDescriptor(title, language, body string) *metadata.Descriptor {
 // reproduction. Returns ("", nil) if ref no longer exists.
 func TableDDL(ctx context.Context, db *sql.DB, ref metadata.ObjectRef) (string, error) {
 	args := []any{ref.Scope.Name("schema"), ref.Name}
-	relArg := `format('%I.%I', $1::text, $2::text)::regclass`
 
 	var qualified string
 	if err := db.QueryRowContext(ctx, `SELECT format('%I.%I', $1::text, $2::text)`, args...).Scan(&qualified); err != nil {
@@ -473,25 +500,57 @@ func TableDDL(ctx context.Context, db *sql.DB, ref metadata.ObjectRef) (string, 
 		return "", nil
 	}
 
-	var lines []string
+	lines, err := tableDDLColumns(ctx, db, args)
+	if err != nil {
+		return "", err
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
 
-	colRows, err := db.QueryContext(ctx, `
+	constraints, err := tableDDLConstraints(ctx, db, args)
+	if err != nil {
+		return "", err
+	}
+	lines = append(lines, constraints...)
+
+	var b strings.Builder
+	b.WriteString("CREATE TABLE " + qualified + " (\n" + strings.Join(lines, ",\n") + "\n);")
+
+	indexes, err := tableDDLIndexes(ctx, db, args)
+	if err != nil {
+		return "", err
+	}
+	for _, index := range indexes {
+		b.WriteString("\n\n" + index + ";")
+	}
+
+	return b.String(), nil
+}
+
+// tableDDLRelation resolves the table from the schema and name arguments $1 and
+// $2.
+const tableDDLRelation = `format('%I.%I', $1::text, $2::text)::regclass`
+
+func tableDDLColumns(ctx context.Context, db *sql.DB, args []any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT quote_ident(a.attname), format_type(a.atttypid, a.atttypmod), a.attnotnull,
        pg_get_expr(ad.adbin, ad.adrelid), a.attidentity
 FROM pg_attribute a
 LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-WHERE a.attrelid = `+relArg+` AND a.attnum > 0 AND NOT a.attisdropped
+WHERE a.attrelid = `+tableDDLRelation+` AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`, args...)
 	if err != nil {
-		return "", fmt.Errorf("postgres: ddl columns: %w", err)
+		return nil, fmt.Errorf("postgres: ddl columns: %w", err)
 	}
-	for colRows.Next() {
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
 		var name, typ, identity string
 		var notNull bool
 		var def sql.NullString
-		if err := colRows.Scan(&name, &typ, &notNull, &def, &identity); err != nil {
-			colRows.Close()
-			return "", fmt.Errorf("postgres: ddl columns scan: %w", err)
+		if err := rows.Scan(&name, &typ, &notNull, &def, &identity); err != nil {
+			return nil, fmt.Errorf("postgres: ddl columns scan: %w", err)
 		}
 		line := "  " + name + " " + typ
 		if notNull {
@@ -509,65 +568,60 @@ ORDER BY a.attnum`, args...)
 		}
 		lines = append(lines, line)
 	}
-	if err := colRows.Err(); err != nil {
-		colRows.Close()
-		return "", fmt.Errorf("postgres: ddl columns rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: ddl columns rows: %w", err)
 	}
-	colRows.Close()
-	if len(lines) == 0 {
-		return "", nil
-	}
+	return lines, nil
+}
 
-	conRows, err := db.QueryContext(ctx, `
+func tableDDLConstraints(ctx context.Context, db *sql.DB, args []any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT quote_ident(conname), pg_get_constraintdef(oid)
 FROM pg_constraint
-WHERE conrelid = `+relArg+`
+WHERE conrelid = `+tableDDLRelation+`
 ORDER BY CASE contype WHEN 'p' THEN 0 WHEN 'u' THEN 1 WHEN 'f' THEN 2 WHEN 'c' THEN 3 ELSE 4 END, conname`, args...)
 	if err != nil {
-		return "", fmt.Errorf("postgres: ddl constraints: %w", err)
+		return nil, fmt.Errorf("postgres: ddl constraints: %w", err)
 	}
-	for conRows.Next() {
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
 		var name, def string
-		if err := conRows.Scan(&name, &def); err != nil {
-			conRows.Close()
-			return "", fmt.Errorf("postgres: ddl constraints scan: %w", err)
+		if err := rows.Scan(&name, &def); err != nil {
+			return nil, fmt.Errorf("postgres: ddl constraints scan: %w", err)
 		}
 		lines = append(lines, "  CONSTRAINT "+name+" "+def)
 	}
-	if err := conRows.Err(); err != nil {
-		conRows.Close()
-		return "", fmt.Errorf("postgres: ddl constraints rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: ddl constraints rows: %w", err)
 	}
-	conRows.Close()
+	return lines, nil
+}
 
-	var b strings.Builder
-	b.WriteString("CREATE TABLE " + qualified + " (\n" + strings.Join(lines, ",\n") + "\n);")
-
-	idxRows, err := db.QueryContext(ctx, `
+func tableDDLIndexes(ctx context.Context, db *sql.DB, args []any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `
 SELECT pg_get_indexdef(i.indexrelid)
 FROM pg_index i
-WHERE i.indrelid = `+relArg+`
+WHERE i.indrelid = `+tableDDLRelation+`
   AND NOT i.indisprimary
   AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid)
 ORDER BY i.indexrelid::regclass::text`, args...)
 	if err != nil {
-		return "", fmt.Errorf("postgres: ddl indexes: %w", err)
+		return nil, fmt.Errorf("postgres: ddl indexes: %w", err)
 	}
-	for idxRows.Next() {
+	defer rows.Close()
+	var indexes []string
+	for rows.Next() {
 		var def string
-		if err := idxRows.Scan(&def); err != nil {
-			idxRows.Close()
-			return "", fmt.Errorf("postgres: ddl indexes scan: %w", err)
+		if err := rows.Scan(&def); err != nil {
+			return nil, fmt.Errorf("postgres: ddl indexes scan: %w", err)
 		}
-		b.WriteString("\n\n" + def + ";")
+		indexes = append(indexes, def)
 	}
-	if err := idxRows.Err(); err != nil {
-		idxRows.Close()
-		return "", fmt.Errorf("postgres: ddl indexes rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: ddl indexes rows: %w", err)
 	}
-	idxRows.Close()
-
-	return b.String(), nil
+	return indexes, nil
 }
 
 // ViewDefinition returns ref's view body via pg_get_viewdef, or ("", nil) if

@@ -136,25 +136,50 @@ func (d *sqliteDriver) sqliteNamespaceSet(ctx context.Context) (map[string]bool,
 func (d *sqliteDriver) inspectSQLiteRelational(ctx context.Context, b *build.RelationalBuilder, ref metadata.ObjectRef) ([]metadata.Descriptor, error) {
 	b.Ensure(ref)
 
+	// SQLite cannot bind PRAGMA identifiers, so the queries embed these escaped
+	// forms.
 	tableArg := sqliteQuoteIdent(ref.Name)
 	prefix := sqliteQuoteIdent(ref.Scope.Name("database"))
 
 	enrich := d.sqliteTableEnrichment(ctx, ref)
 
-	// SQLite cannot bind PRAGMA identifiers; both identifiers are escaped above.
+	generatedCols, err := d.addSQLiteColumns(ctx, b, ref, prefix, tableArg, enrich)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.addSQLiteForeignKeys(ctx, b, ref, prefix, tableArg); err != nil {
+		return nil, err
+	}
+	indexes, err := d.sqliteUserIndexes(ctx, prefix, tableArg)
+	if err != nil {
+		return nil, err
+	}
+	for _, ix := range indexes {
+		columns, err := d.sqliteIndexColumns(ctx, ix.Name)
+		if err != nil {
+			return nil, err
+		}
+		ix.Columns = columns
+		b.AddIndex(ref, ix)
+	}
+
+	return sqliteConstraintDescriptors(enrich, generatedCols), nil
+}
+
+func (d *sqliteDriver) addSQLiteColumns(ctx context.Context, b *build.RelationalBuilder, ref metadata.ObjectRef, prefix, tableArg string, enrich *sqliteTableEnrichable) ([]string, error) {
 	colQ := fmt.Sprintf(`PRAGMA %s.table_xinfo(%s)`, prefix, tableArg)
 	// codeql[go/sql-injection]
 	rows, err := d.db.QueryContext(ctx, colQ)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: object columns: %w", err)
 	}
+	defer rows.Close()
 	var generatedCols []string
 	for rows.Next() {
 		var cid, notNull, pk, hidden int
 		var name, dtype string
 		var def sql.NullString
 		if err := rows.Scan(&cid, &name, &dtype, &notNull, &def, &pk, &hidden); err != nil {
-			rows.Close()
 			return nil, fmt.Errorf("sqlite: object columns scan: %w", err)
 		}
 		// table_xinfo.hidden: 0 normal, 1 truly hidden (skip), 2 VIRTUAL
@@ -189,46 +214,48 @@ func (d *sqliteDriver) inspectSQLiteRelational(ctx context.Context, b *build.Rel
 		}
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return nil, fmt.Errorf("sqlite: object columns rows: %w", err)
 	}
-	rows.Close()
+	return generatedCols, nil
+}
 
+func (d *sqliteDriver) addSQLiteForeignKeys(ctx context.Context, b *build.RelationalBuilder, ref metadata.ObjectRef, prefix, tableArg string) error {
 	fkQ := fmt.Sprintf(`PRAGMA %s.foreign_key_list(%s)`, prefix, tableArg)
 	// codeql[go/sql-injection]
-	fkRows, err := d.db.QueryContext(ctx, fkQ)
+	rows, err := d.db.QueryContext(ctx, fkQ)
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: object fk: %w", err)
+		return fmt.Errorf("sqlite: object fk: %w", err)
 	}
-	for fkRows.Next() {
+	defer rows.Close()
+	for rows.Next() {
 		var id, seq int
 		var refTbl, fromCol, toCol, onUpdate, onDelete, match string
-		if err := fkRows.Scan(&id, &seq, &refTbl, &fromCol, &toCol, &onUpdate, &onDelete, &match); err != nil {
-			fkRows.Close()
-			return nil, fmt.Errorf("sqlite: object fk scan: %w", err)
+		if err := rows.Scan(&id, &seq, &refTbl, &fromCol, &toCol, &onUpdate, &onDelete, &match); err != nil {
+			return fmt.Errorf("sqlite: object fk scan: %w", err)
 		}
 		b.AddForeignKeyColumn(ref, fmt.Sprintf("fk_%d", id), fromCol,
 			metadata.ObjectRef{Scope: ref.Scope, Kind: "table", Name: refTbl}, toCol)
 	}
-	if err := fkRows.Err(); err != nil {
-		fkRows.Close()
-		return nil, fmt.Errorf("sqlite: object fk rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("sqlite: object fk rows: %w", err)
 	}
-	fkRows.Close()
+	return nil
+}
 
+func (d *sqliteDriver) sqliteUserIndexes(ctx context.Context, prefix, tableArg string) ([]metadata.SecondaryIndex, error) {
 	idxQ := fmt.Sprintf(`PRAGMA %s.index_list(%s)`, prefix, tableArg)
 	// codeql[go/sql-injection]
-	idxRows, err := d.db.QueryContext(ctx, idxQ)
+	rows, err := d.db.QueryContext(ctx, idxQ)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: object indexes: %w", err)
 	}
+	defer rows.Close()
 	var indexes []metadata.SecondaryIndex
-	for idxRows.Next() {
+	for rows.Next() {
 		var seq, partial int
 		var name, origin string
 		var unique int
-		if err := idxRows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
-			idxRows.Close()
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
 			return nil, fmt.Errorf("sqlite: object index scan: %w", err)
 		}
 		// Only indexes created explicitly by the user are independently
@@ -238,21 +265,10 @@ func (d *sqliteDriver) inspectSQLiteRelational(ctx context.Context, b *build.Rel
 		}
 		indexes = append(indexes, metadata.SecondaryIndex{Name: name, Unique: unique == 1})
 	}
-	if err := idxRows.Err(); err != nil {
-		idxRows.Close()
+	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("sqlite: object index rows: %w", err)
 	}
-	idxRows.Close()
-	for _, ix := range indexes {
-		columns, err := d.sqliteIndexColumns(ctx, ix.Name)
-		if err != nil {
-			return nil, err
-		}
-		ix.Columns = columns
-		b.AddIndex(ref, ix)
-	}
-
-	return sqliteConstraintDescriptors(enrich, generatedCols), nil
+	return indexes, nil
 }
 
 // sqliteIndexColumns returns an index's own key columns in seqno order via

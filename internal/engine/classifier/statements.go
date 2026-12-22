@@ -26,6 +26,34 @@ const (
 // sqlStatementSpans/countSqlStatements lexer so both layers treat the same
 // input identically.
 func statementSpans(text string) [][2]int {
+	semis := statementSemicolons(text)
+	var spans [][2]int
+	start := 0
+	if len(semis) == 0 {
+		if strings.TrimSpace(text) != "" {
+			spans = append(spans, [2]int{0, len(text)})
+		}
+		return spans
+	}
+	for _, semi := range semis {
+		if strings.TrimSpace(text[start:semi+1]) != "" {
+			spans = append(spans, [2]int{start, semi + 1})
+		}
+		nextStart := semi + 1
+		for nextStart < len(text) && isSQLSpace(text[nextStart]) {
+			nextStart++
+		}
+		start = nextStart
+	}
+	if strings.TrimSpace(text[start:]) != "" {
+		spans = append(spans, [2]int{start, len(text)})
+	}
+	return spans
+}
+
+// statementSemicolons returns the offsets of the semicolons outside string
+// literals, quoted identifiers and comments.
+func statementSemicolons(text string) []int {
 	state := stateNormal
 	var semis []int
 
@@ -74,29 +102,7 @@ func statementSpans(text string) [][2]int {
 			}
 		}
 	}
-
-	var spans [][2]int
-	start := 0
-	if len(semis) == 0 {
-		if strings.TrimSpace(text) != "" {
-			spans = append(spans, [2]int{0, len(text)})
-		}
-		return spans
-	}
-	for _, semi := range semis {
-		if strings.TrimSpace(text[start:semi+1]) != "" {
-			spans = append(spans, [2]int{start, semi + 1})
-		}
-		nextStart := semi + 1
-		for nextStart < len(text) && isSQLSpace(text[nextStart]) {
-			nextStart++
-		}
-		start = nextStart
-	}
-	if strings.TrimSpace(text[start:]) != "" {
-		spans = append(spans, [2]int{start, len(text)})
-	}
-	return spans
+	return semis
 }
 
 func isSQLSpace(c byte) bool {
