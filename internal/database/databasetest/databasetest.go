@@ -3,15 +3,22 @@
 package databasetest
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/database"
 )
+
+// closeTimeout bounds how long cleanup waits for a test to release its
+// connection.
+const closeTimeout = 10 * time.Second
 
 // sqliteTemplate returns the contents of a fully migrated SQLite metadata
 // database. Running the migration chain takes about a second, so each test
@@ -52,6 +59,26 @@ func NewSQLite(t testing.TB) *database.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() {
+		if err := closeIdle(db); err != nil {
+			t.Errorf("close SQLite database: %v", err)
+		}
+	})
 	return db
+}
+
+// closeIdle closes db once nothing uses its connection. After a query is
+// cancelled, database/sql rolls the transaction back and replaces the
+// connection on its own goroutines, and DB.Close does not wait for them. A
+// replacement opened late recreates the database file while the test's
+// directory is being removed. The pool holds one connection, so acquiring it
+// proves that neither is still running.
+func closeIdle(db *database.DB) error {
+	ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	conn, err := db.DB.DB.Conn(ctx)
+	if err != nil {
+		return errors.Join(fmt.Errorf("connection still in use after the test: %w", err), db.Close())
+	}
+	return errors.Join(conn.Close(), db.Close())
 }
