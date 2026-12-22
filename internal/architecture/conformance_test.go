@@ -3,6 +3,7 @@ package architecture
 import (
 	"go/ast"
 	"go/token"
+	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,12 +33,14 @@ func TestServicesDoNotImportTransportResponses(t *testing.T) {
 // TestPolicyEvaluatorIsCalledOnlyThroughTheRequirer keeps every permission
 // check on the Requirer, which applies org membership, the principal ceiling
 // and org binding, and denial recording. Only access, which implements the
-// evaluator, and edition, which composes it, call Can on an evaluator. The
-// check is syntactic: a Can call elsewhere must be made on a value named
-// Requirer or returned by a requirer() accessor.
+// evaluator, edition, which composes it, and the edition contract suite call
+// Can on an evaluator. Other packages under edition, such as community, are
+// not exempt. The check is syntactic: a Can call elsewhere must be made on a
+// value named Requirer or returned by a requirer() accessor.
 func TestPolicyEvaluatorIsCalledOnlyThroughTheRequirer(t *testing.T) {
 	walkProductionGo(t, func(_ string, rel string, file *ast.File, fset *token.FileSet) {
-		if owner := internalOwner(rel); owner == "access" || owner == "edition" {
+		dir := path.Dir(rel)
+		if internalOwner(rel) == "access" || dir == "internal/edition" || dir == "internal/edition/editiontest" {
 			return
 		}
 		ast.Inspect(file, func(node ast.Node) bool {

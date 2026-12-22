@@ -1,8 +1,10 @@
 package architecture
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -123,6 +125,63 @@ func TestForbiddenProductionImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestProductionDoesNotImportTestSupport keeps test helpers and contract
+// suites, which link the testing package, out of shipped binaries.
+func TestProductionDoesNotImportTestSupport(t *testing.T) {
+	walkProductionGo(t, func(_ string, rel string, file *ast.File, _ *token.FileSet) {
+		for _, imported := range file.Imports {
+			importPath, err := strconv.Unquote(imported.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if importsTestSupport(rel, importPath) {
+				t.Errorf("%s imports test support %q; only tests and other test support packages may", rel, importPath)
+			}
+		}
+	})
+}
+
+func TestImportsTestSupport(t *testing.T) {
+	for _, tt := range []struct {
+		rel, imported string
+		want          bool
+	}{
+		{"internal/query/service.go", "github.com/sqlwarden/internal/assert", true},
+		{"internal/files/service.go", "github.com/sqlwarden/internal/database/databasetest", true},
+		{"internal/access/requirer.go", "github.com/sqlwarden/internal/access/accesstest", true},
+		{"internal/edition/community/community.go", "github.com/sqlwarden/internal/edition/editiontest", true},
+		{"cmd/sqlwarden/main.go", "github.com/sqlwarden/internal/assert", true},
+		{"ee/enterprise.go", "github.com/sqlwarden/internal/edition/editiontest", true},
+		{"internal/engine/enginetest/suite.go", "github.com/sqlwarden/internal/engine/metadata/metadatatest", false},
+		{"internal/schema/schematest/live.go", "github.com/sqlwarden/internal/assert", false},
+		{"internal/files/service.go", "github.com/sqlwarden/internal/database", false},
+		{"internal/web/server.go", "net/http/httptest", false},
+	} {
+		if got := importsTestSupport(tt.rel, tt.imported); got != tt.want {
+			t.Errorf("importsTestSupport(%q, %q) = %v, want %v", tt.rel, tt.imported, got, tt.want)
+		}
+	}
+}
+
+// importsTestSupport reports whether the production file rel, which is not
+// itself test support, imports a test support package of this module.
+func importsTestSupport(rel, importPath string) bool {
+	pkg, ok := strings.CutPrefix(importPath, modulePrefix)
+	return ok && isTestSupport(pkg) && !isTestSupport(path.Dir(rel))
+}
+
+// isTestSupport reports whether the module-relative package path is
+// internal/assert or lies in a directory named with the "test" suffix, the
+// convention for test support packages (accesstest, databasetest).
+func isTestSupport(pkg string) bool {
+	for _, segment := range strings.Split(pkg, "/") {
+		if strings.HasSuffix(segment, "test") {
+			return true
+		}
+	}
+	return pkg == "internal/assert"
 }
 
 // authzServicePackages own the authorization decisions for their resources.

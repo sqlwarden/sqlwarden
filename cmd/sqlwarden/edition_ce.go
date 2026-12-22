@@ -5,9 +5,9 @@ package main
 import (
 	"errors"
 
-	"github.com/sqlwarden/internal/community"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/edition"
+	"github.com/sqlwarden/internal/edition/community"
 )
 
 func selectedEdition(cfg config.Config) (edition.Edition, error) {
