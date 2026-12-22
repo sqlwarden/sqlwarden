@@ -698,6 +698,25 @@ func TestOpenErrorClassification(t *testing.T) {
 	}
 }
 
+func TestOpenErrorExplainsBlockedTarget(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("open: %w", settings.ErrSQLiteFileTargetDisabled), "SQLite file connections are disabled for this instance."},
+		{settings.ErrSQLiteInMemoryTargetDisabled, "In-memory SQLite connections are disabled for this instance."},
+		{settings.ErrUnsupportedDriver, "This database type is not supported."},
+		{fmt.Errorf("%w: instance settings unavailable", settings.ErrTargetDenied), "This database type is not supported."},
+	}
+	for _, tt := range tests {
+		want := jobs.CodedError{Code: "export_target_blocked", Message: tt.want}
+		if got := openError(tt.err); got != want {
+			t.Errorf("openError(%v) = %+v, want %+v", tt.err, got, want)
+		}
+	}
+}
+
 func TestClassifierLookupByDriver(t *testing.T) {
 	t.Parallel()
 	svc := New(Deps{})

@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/sqlwarden/internal/database"
@@ -51,5 +52,24 @@ func TestTargetPolicyCheck(t *testing.T) {
 				t.Fatalf("Check error = %v, want %v wrapping ErrTargetDenied", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestTargetDeniedMessage(t *testing.T) {
+	t.Parallel()
+	const unsupported = "This database type is not supported."
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("open: %w", ErrSQLiteFileTargetDisabled), "SQLite file connections are disabled for this instance."},
+		{ErrSQLiteInMemoryTargetDisabled, "In-memory SQLite connections are disabled for this instance."},
+		{ErrUnsupportedDriver, unsupported},
+		{fmt.Errorf("%w: instance settings unavailable: %v", ErrTargetDenied, errors.New("db password=secret")), unsupported},
+	}
+	for _, tt := range tests {
+		if got := TargetDeniedMessage(tt.err); got != tt.want {
+			t.Errorf("TargetDeniedMessage(%v) = %q, want %q", tt.err, got, tt.want)
+		}
 	}
 }

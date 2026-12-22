@@ -13,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/execution"
 	queryapp "github.com/sqlwarden/internal/query"
+	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/validator"
 	"github.com/sqlwarden/internal/web/request"
 	"github.com/sqlwarden/internal/web/response"
@@ -116,7 +117,7 @@ func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err
 			app.logWarn(r, "sqlite target connection blocked")
 		}
 		v := validator.Validator{}
-		v.AddFieldError("driver", targetConnectionFieldError(err))
+		v.AddFieldError("driver", settings.TargetDeniedMessage(err))
 		app.failedValidation(w, r, v)
 	default:
 		app.serviceError(w, r, err)
@@ -364,7 +365,7 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 			if isSQLiteTargetDisabled(err) {
 				app.logWarn(r, "sqlite target connection blocked", slog.String("operation", "connect"), slog.Int64("connection_id", ids.ConnectionID))
 			}
-			app.errorMessage(w, r, http.StatusUnprocessableEntity, targetConnectionFieldError(err), nil)
+			app.errorMessage(w, r, http.StatusUnprocessableEntity, settings.TargetDeniedMessage(err), nil)
 			return
 		}
 		var (
