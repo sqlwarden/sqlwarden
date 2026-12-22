@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 			Image:        "yugabytedb/yugabyte:2024.2.11.0-b36",
 			ExposedPorts: []string{"5433/tcp"},
 			Cmd:          []string{"bin/yugabyted", "start", "--background=false"},
-			WaitingFor: wait.ForSQL("5433/tcp", "pgx", func(host string, port nat.Port) string {
+			WaitingFor: wait.ForSQL("5433/tcp", "pgx", func(host string, port network.Port) string {
 				return fmt.Sprintf("postgres://yugabyte:yugabyte@%s:%s/yugabyte?sslmode=disable", host, port.Port())
 			}).WithStartupTimeout(5 * time.Minute),
 		},

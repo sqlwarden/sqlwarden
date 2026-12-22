@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        "pingcap/tidb:v7.5.1",
 			ExposedPorts: []string{"4000/tcp"},
-			WaitingFor: wait.ForSQL("4000/tcp", "mysql", func(host string, port nat.Port) string {
+			WaitingFor: wait.ForSQL("4000/tcp", "mysql", func(host string, port network.Port) string {
 				return fmt.Sprintf("root@tcp(%s:%s)/", host, port.Port())
 			}).WithStartupTimeout(3 * time.Minute),
 		},

@@ -34,16 +34,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	// ConnectionString returns a stdlib-registered pseudo-DSN that pgx.ParseConfig
-	// rejects; ConnectionConfig's own ConnString is the parseable form this
-	// driver's pgx.ParseConfig-based Connect needs.
-	cfg, err := container.ConnectionConfig(ctx)
+	testDSN, err = container.ConnectionString(ctx)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to get connection config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "failed to get connection string: %v\n", err)
 		_ = container.Terminate(ctx)
 		os.Exit(1)
 	}
-	testDSN = cfg.ConnString()
 
 	code := m.Run()
 

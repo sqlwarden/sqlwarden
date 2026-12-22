@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -56,7 +56,7 @@ func TestMain(m *testing.M) {
 				"APP_USER":          appUser,
 				"APP_USER_PASSWORD": appPassword,
 			},
-			WaitingFor: wait.ForSQL("1521/tcp", "oracle", func(host string, port nat.Port) string {
+			WaitingFor: wait.ForSQL("1521/tcp", "oracle", func(host string, port network.Port) string {
 				return fmt.Sprintf("oracle://%s:%s@%s:%s/%s", appUser, appPassword, host, port.Port(), service)
 			}).WithQuery("SELECT 1 FROM DUAL").WithStartupTimeout(5 * time.Minute),
 		},
