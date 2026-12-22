@@ -12,7 +12,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/jobs"
 )
@@ -64,9 +64,9 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 		return nil, jobs.Permanent("invalid_export_input", "Export job input is invalid.")
 	}
 	if input.Format == "" {
-		input.Format = exports.FormatCSV
+		input.Format = resultstream.FormatCSV
 	}
-	if input.Format != exports.FormatCSV {
+	if input.Format != resultstream.FormatCSV {
 		return nil, jobs.Permanent("unsupported_export_format", "Export format is not supported.")
 	}
 	runtime.Events.Info(ctx, "export_started", "Export started.", nil)
@@ -119,7 +119,7 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 	defer reader.Close()
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
-	var streamResult exports.StreamResult
+	var streamResult resultstream.StreamResult
 	streamErr := make(chan error, 1)
 	go func() {
 		defer writer.Close()
@@ -170,7 +170,7 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 }
 
 func (s *Service) logStreamAbort(ctx context.Context, jobID string, connectionID, maxBytes int64, err error) {
-	if errors.Is(err, exports.ErrByteLimitExceeded) {
+	if errors.Is(err, resultstream.ErrByteLimitExceeded) {
 		s.deps.Logger.DebugContext(ctx, "export job aborted at byte limit",
 			slog.String("job_id", jobID), slog.Int64("connection_id", connectionID), slog.Int64("max_bytes", maxBytes))
 	}

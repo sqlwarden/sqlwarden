@@ -7,7 +7,7 @@ import (
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 // TargetPolicy vets a target before any connection to it is attempted.
@@ -34,7 +34,7 @@ type Queries interface {
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
 	Execute(ctx context.Context, scope Scope, req ExecuteRequest) (ExecuteResult, error)
 	Cancel(ctx context.Context, scope Scope, id SessionID) error
-	Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (exports.StreamResult, error)
+	Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (resultstream.StreamResult, error)
 }
 
 type Transactions interface {

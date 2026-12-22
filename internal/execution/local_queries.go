@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/result"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 const (
@@ -309,18 +309,18 @@ func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) er
 // holds the session; background exports open a private (Ephemeral) session so
 // they never block the user's. Callers must classify req.SQL as a single read
 // statement beforehand.
-func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (exports.StreamResult, error) {
+func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (resultstream.StreamResult, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
-		return exports.StreamResult{}, mapError(err, opStream)
+		return resultstream.StreamResult{}, mapError(err, opStream)
 	}
 	touch := func() { r.manager.Get(sess.ID) }
 	touch()
 
-	var res exports.StreamResult
+	var res resultstream.StreamResult
 	err = sess.Stream(ctx, req.SQL, func(ctx context.Context, driver engine.Driver) error {
 		var streamErr error
-		res, streamErr = exports.NewService().Stream(ctx, driver, w, exports.StreamOptions{
+		res, streamErr = resultstream.NewService().Stream(ctx, driver, w, resultstream.StreamOptions{
 			Format:   req.Format,
 			SQL:      req.SQL,
 			MaxBytes: req.Limits.MaxBytes,

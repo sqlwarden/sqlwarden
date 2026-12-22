@@ -22,7 +22,7 @@ import (
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
 	_ "github.com/sqlwarden/internal/engine/engines/sqlite"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/settings"
@@ -115,7 +115,7 @@ type fakeRuntime struct {
 	streams []execution.StreamRequest
 	getErr  error
 	openErr error
-	streamF func(ctx context.Context, w io.Writer) (exports.StreamResult, error)
+	streamF func(ctx context.Context, w io.Writer) (resultstream.StreamResult, error)
 }
 
 func (r *fakeRuntime) Open(_ context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
@@ -145,7 +145,7 @@ func (r *fakeRuntime) Close(_ context.Context, _ execution.Scope, id execution.S
 	return nil
 }
 
-func (r *fakeRuntime) Stream(ctx context.Context, _ execution.Scope, _ execution.SessionID, req execution.StreamRequest, w io.Writer) (exports.StreamResult, error) {
+func (r *fakeRuntime) Stream(ctx context.Context, _ execution.Scope, _ execution.SessionID, req execution.StreamRequest, w io.Writer) (resultstream.StreamResult, error) {
 	r.mu.Lock()
 	r.streams = append(r.streams, req)
 	fn := r.streamF
@@ -154,7 +154,7 @@ func (r *fakeRuntime) Stream(ctx context.Context, _ execution.Scope, _ execution
 		return fn(ctx, w)
 	}
 	n, err := w.Write([]byte("id\n1\n"))
-	return exports.StreamResult{Rows: 1, Bytes: int64(n)}, err
+	return resultstream.StreamResult{Rows: 1, Bytes: int64(n)}, err
 }
 
 func (r *fakeRuntime) untouched() bool {
@@ -430,10 +430,10 @@ func TestDownloadStreamsAfterStart(t *testing.T) {
 	var out bytes.Buffer
 	var filename string
 	startedBeforeBytes := false
-	f.runtime.streamF = func(_ context.Context, w io.Writer) (exports.StreamResult, error) {
+	f.runtime.streamF = func(_ context.Context, w io.Writer) (resultstream.StreamResult, error) {
 		startedBeforeBytes = filename != ""
 		n, err := w.Write([]byte("id\n1\n"))
-		return exports.StreamResult{Rows: 1, Bytes: int64(n)}, err
+		return resultstream.StreamResult{Rows: 1, Bytes: int64(n)}, err
 	}
 
 	result, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT 1"), W: &out, OnStart: func(name string) { filename = name }})
@@ -478,13 +478,13 @@ func TestDownloadSessionFailuresStartNothing(t *testing.T) {
 func TestDownloadByteLimitIsReturnedAfterStart(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-		return exports.StreamResult{}, exports.ErrByteLimitExceeded
+	f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+		return resultstream.StreamResult{}, resultstream.ErrByteLimitExceeded
 	}
 	started := false
 
 	_, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT 1"), W: io.Discard, OnStart: func(string) { started = true }})
-	if !errors.Is(err, exports.ErrByteLimitExceeded) || !started {
+	if !errors.Is(err, resultstream.ErrByteLimitExceeded) || !started {
 		t.Fatalf("err = %v, started = %v", err, started)
 	}
 }
@@ -618,8 +618,8 @@ func TestRunJobOpenAndStreamErrors(t *testing.T) {
 	})
 	t.Run("size limit", func(t *testing.T) {
 		f := newFixture(t)
-		f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-			return exports.StreamResult{}, exports.ErrByteLimitExceeded
+		f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+			return resultstream.StreamResult{}, resultstream.ErrByteLimitExceeded
 		}
 		_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
 		requireCoded(t, err, "export_too_large", false)
@@ -629,16 +629,16 @@ func TestRunJobOpenAndStreamErrors(t *testing.T) {
 	})
 	t.Run("unsupported driver", func(t *testing.T) {
 		f := newFixture(t)
-		f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-			return exports.StreamResult{}, exports.ErrCursorUnsupported
+		f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+			return resultstream.StreamResult{}, resultstream.ErrCursorUnsupported
 		}
 		_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
 		requireCoded(t, err, "export_unsupported_driver", false)
 	})
 	t.Run("target failure", func(t *testing.T) {
 		f := newFixture(t)
-		f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-			return exports.StreamResult{}, errors.New("boom")
+		f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+			return resultstream.StreamResult{}, errors.New("boom")
 		}
 		_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
 		requireCoded(t, err, "export_failed", true)
@@ -650,11 +650,11 @@ func TestRunJobOpenAndStreamErrors(t *testing.T) {
 			_, _ = r.Read(make([]byte, 1))
 			return writeErr
 		}
-		f.runtime.streamF = func(_ context.Context, w io.Writer) (exports.StreamResult, error) {
+		f.runtime.streamF = func(_ context.Context, w io.Writer) (resultstream.StreamResult, error) {
 			chunk := make([]byte, 4096)
 			for {
 				if _, err := w.Write(chunk); err != nil {
-					return exports.StreamResult{}, err
+					return resultstream.StreamResult{}, err
 				}
 			}
 		}
@@ -742,12 +742,12 @@ func TestDownloadByteLimitAbortIsLogged(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	logs := debugLogs(f)
-	f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-		return exports.StreamResult{Rows: 3, Bytes: 100}, exports.ErrByteLimitExceeded
+	f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+		return resultstream.StreamResult{Rows: 3, Bytes: 100}, resultstream.ErrByteLimitExceeded
 	}
 
 	_, err := f.svc.Download(context.Background(), principal(testAccount), DownloadInput{Ref: ref(testWorkspace, testConn), ID: "session", RequestInput: readInput("SELECT secret_column FROM t"), W: io.Discard, OnStart: nil})
-	if !errors.Is(err, exports.ErrByteLimitExceeded) {
+	if !errors.Is(err, resultstream.ErrByteLimitExceeded) {
 		t.Fatalf("err = %v", err)
 	}
 	out := logs.String()
@@ -767,11 +767,11 @@ func TestRunJobLogsEarlyPipeClose(t *testing.T) {
 		_, _ = r.Read(make([]byte, 1))
 		return errors.New("disk full")
 	}
-	f.runtime.streamF = func(_ context.Context, w io.Writer) (exports.StreamResult, error) {
+	f.runtime.streamF = func(_ context.Context, w io.Writer) (resultstream.StreamResult, error) {
 		chunk := make([]byte, 4096)
 		for {
 			if _, err := w.Write(chunk); err != nil {
-				return exports.StreamResult{}, err
+				return resultstream.StreamResult{}, err
 			}
 		}
 	}
@@ -790,9 +790,9 @@ func TestRunJobCancelsStreamWhenFileWriteFails(t *testing.T) {
 	f.files.writeF = func(io.Reader) error {
 		return errors.New("disk full")
 	}
-	f.runtime.streamF = func(ctx context.Context, _ io.Writer) (exports.StreamResult, error) {
+	f.runtime.streamF = func(ctx context.Context, _ io.Writer) (resultstream.StreamResult, error) {
 		<-ctx.Done()
-		return exports.StreamResult{}, ctx.Err()
+		return resultstream.StreamResult{}, ctx.Err()
 	}
 
 	done := make(chan error, 1)
@@ -814,8 +814,8 @@ func TestRunJobLogsByteLimitAbort(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	logs := debugLogs(f)
-	f.runtime.streamF = func(context.Context, io.Writer) (exports.StreamResult, error) {
-		return exports.StreamResult{}, exports.ErrByteLimitExceeded
+	f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {
+		return resultstream.StreamResult{}, resultstream.ErrByteLimitExceeded
 	}
 
 	_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))

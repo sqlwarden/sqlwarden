@@ -11,7 +11,7 @@ import (
 
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 )
 
 // Factory constructs a fresh runtime. Implementations register cleanup
@@ -622,7 +622,7 @@ func testStream(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.
 	id := seedWidgets(t, rt, fx, scope)
 	var buf bytes.Buffer
 	res, err := rt.Stream(context.Background(), scope, id, execution.StreamRequest{
-		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: exports.FormatCSV,
+		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: resultstream.FormatCSV,
 	}, &buf)
 	if err != nil {
 		t.Fatal(err)
@@ -636,7 +636,7 @@ func testStream(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.
 	}
 
 	_, err = rt.Stream(context.Background(), intruderOf(scope), id, execution.StreamRequest{
-		SQL: "SELECT id FROM widgets", Format: exports.FormatCSV,
+		SQL: "SELECT id FROM widgets", Format: resultstream.FormatCSV,
 	}, &bytes.Buffer{})
 	requireCode(t, err, execution.FailureSessionNotFound)
 }
@@ -644,7 +644,7 @@ func testStream(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.
 func testStreamLimit(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	id := seedWidgets(t, rt, fx, scope)
 	_, err := rt.Stream(context.Background(), scope, id, execution.StreamRequest{
-		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: exports.FormatCSV, Limits: execution.Limits{MaxBytes: 5},
+		SQL: "SELECT id, name FROM widgets ORDER BY id", Format: resultstream.FormatCSV, Limits: execution.Limits{MaxBytes: 5},
 	}, &bytes.Buffer{})
 	requireCode(t, err, execution.FailureLimitExceeded)
 	if !errors.Is(err, execution.ErrLimitExceeded) {

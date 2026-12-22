@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/settings"
 )
@@ -87,9 +87,9 @@ func openError(err error) error {
 
 func streamError(err error) error {
 	switch {
-	case errors.Is(err, exports.ErrByteLimitExceeded):
+	case errors.Is(err, resultstream.ErrByteLimitExceeded):
 		return jobs.Permanent("export_too_large", "Export exceeded the configured size limit.")
-	case errors.Is(err, exports.ErrCursorUnsupported):
+	case errors.Is(err, resultstream.ErrCursorUnsupported):
 		return jobs.Permanent("export_unsupported_driver", "This database does not support streaming exports.")
 	case errors.Is(err, context.Canceled):
 		return err
@@ -101,9 +101,9 @@ func streamError(err error) error {
 // ErrorCategory names a stream failure for logs without echoing target text.
 func ErrorCategory(err error) string {
 	switch {
-	case errors.Is(err, exports.ErrByteLimitExceeded):
+	case errors.Is(err, resultstream.ErrByteLimitExceeded):
 		return "byte_limit_exceeded"
-	case errors.Is(err, exports.ErrCursorUnsupported):
+	case errors.Is(err, resultstream.ErrCursorUnsupported):
 		return "unsupported_driver"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"

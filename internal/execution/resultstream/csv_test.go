@@ -1,4 +1,4 @@
-package exports
+package resultstream
 
 import (
 	"bytes"
