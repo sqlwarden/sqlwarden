@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/database/databasetest"
 	"github.com/sqlwarden/internal/filestore"
 )
 
@@ -80,15 +80,7 @@ func newServiceFixture(t *testing.T, config Config) serviceFixture {
 	t.Helper()
 
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "sqlwarden-files-test.db")
-	db, err := database.New("sqlite", dbPath, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.MigrateUp(); err != nil {
-		t.Fatal(err)
-	}
+	db := databasetest.NewSQLite(t)
 
 	store, err := filestore.NewFilesystem(filepath.Join(t.TempDir(), "objects"))
 	if err != nil {

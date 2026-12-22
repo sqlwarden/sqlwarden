@@ -8,11 +8,12 @@ import (
 
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/audit/audittest"
+	"github.com/sqlwarden/internal/database/databasetest"
 )
 
 func TestCoreWriterContract(t *testing.T) {
 	audittest.Run(t, func(t *testing.T) audittest.Subject {
-		store := audit.NewSQLStore(newAuditDB(t).DB)
+		store := audit.NewSQLStore(databasetest.NewSQLite(t).DB)
 		return audittest.Subject{
 			Writer: audit.NewCoreWriter(store, time.Now),
 			Recorded: func(ctx context.Context) ([]audit.Event, error) {
@@ -41,7 +42,7 @@ func TestNormalizeIsIdempotent(t *testing.T) {
 }
 
 func TestEventsAfterUsesInsertionOrderNotEventIdentity(t *testing.T) {
-	store := audit.NewSQLStore(newAuditDB(t).DB)
+	store := audit.NewSQLStore(databasetest.NewSQLite(t).DB)
 	writer := audit.NewCoreWriter(store, time.Now)
 	ctx := context.Background()
 

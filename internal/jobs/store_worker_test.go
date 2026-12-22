@@ -6,23 +6,16 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/database/databasetest"
 )
 
 func newTestStore(t *testing.T) (*DatabaseStore, *database.DB) {
 	t.Helper()
-	db, err := database.New("sqlite", filepath.Join(t.TempDir(), "jobs.db"), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.MigrateUp(); err != nil {
-		t.Fatal(err)
-	}
+	db := databasetest.NewSQLite(t)
 	return NewStore(db), db
 }
 
