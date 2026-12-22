@@ -230,12 +230,12 @@ func TestHooksIntegration(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 		dsn := fmt.Sprintf("test_hooks_%d.db", time.Now().UnixNano())
-		defer os.Remove(dsn)
+		defer func() { assert.Nil(t, os.Remove(dsn)) }()
 
 		db, err := New("sqlite", dsn, logger)
 		assert.Nil(t, err)
 		assert.NotNil(t, db)
-		defer db.Close()
+		defer assert.Close(t, db)
 		db.SetQueryTracing(true)
 
 		// Run a simple query
@@ -258,12 +258,12 @@ func TestHooksIntegration(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 		dsn := fmt.Sprintf("test_hooks_%d.db", time.Now().UnixNano())
-		defer os.Remove(dsn)
+		defer func() { assert.Nil(t, os.Remove(dsn)) }()
 
 		db, err := New("sqlite", dsn, logger)
 		assert.Nil(t, err)
 		assert.NotNil(t, db)
-		defer db.Close()
+		defer assert.Close(t, db)
 		db.SetQueryTracing(true)
 
 		_, err = db.ExecContext(context.Background(), "CREATE TABLE test (id INTEGER)")
@@ -276,12 +276,12 @@ func TestHooksIntegration(t *testing.T) {
 		logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 		dsn := fmt.Sprintf("test_hooks_%d.db", time.Now().UnixNano())
-		defer os.Remove(dsn)
+		defer func() { assert.Nil(t, os.Remove(dsn)) }()
 
 		db, err := New("sqlite", dsn, logger)
 		assert.Nil(t, err)
 		assert.NotNil(t, db)
-		defer db.Close()
+		defer assert.Close(t, db)
 
 		// Run a simple query
 		_, err = db.ExecContext(context.Background(), "CREATE TABLE test (id INTEGER)")

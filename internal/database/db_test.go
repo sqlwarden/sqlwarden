@@ -54,7 +54,7 @@ func TestNew(t *testing.T) {
 		t.Run(tc.name+": Creates DB connection pool", func(t *testing.T) {
 			dsn := "test.db"
 			if tc.driver == "sqlite" {
-				defer os.Remove(dsn)
+				defer func() { assert.Nil(t, os.Remove(dsn)) }()
 			} else {
 				dsn = newRawPostgresTestDSN(t)
 			}
@@ -63,7 +63,7 @@ func TestNew(t *testing.T) {
 			assert.Nil(t, err)
 			assert.NotNil(t, db)
 			assert.NotNil(t, db.DB)
-			defer db.Close()
+			defer assert.Close(t, db)
 
 			err = db.Ping()
 			assert.Nil(t, err)
@@ -98,7 +98,7 @@ func TestMigrateUp(t *testing.T) {
 		t.Run(tc.name+": Applies all up migrations", func(t *testing.T) {
 			dsn := "test.db"
 			if tc.driver == "sqlite" {
-				defer os.Remove(dsn)
+				defer func() { assert.Nil(t, os.Remove(dsn)) }()
 			} else {
 				dsn = newRawPostgresTestDSN(t)
 			}
@@ -106,7 +106,7 @@ func TestMigrateUp(t *testing.T) {
 			db, err := New(tc.driver, dsn, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			assert.Nil(t, err)
 			assert.NotNil(t, db)
-			defer db.Close()
+			defer assert.Close(t, db)
 
 			err = db.MigrateUp()
 			assert.Nil(t, err)

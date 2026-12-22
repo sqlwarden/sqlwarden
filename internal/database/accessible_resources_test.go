@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/assert"
 )
 
 // newEnforcer creates an access.Enforcer backed by the test DB.
@@ -676,8 +677,10 @@ func TestListAccessibleConnections_NoBindings(t *testing.T) {
 	_ = e.SeedOrg(context.Background(), org.ID, ownerID)
 
 	ws := seedWorkspace(t, db, e, org.ID, ownerID, "Main")
-	db.InsertConnection(context.Background(), ws.ID, nil, "db1", "postgres", "open")
-	db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
+	_, err := db.InsertConnection(context.Background(), ws.ID, nil, "db1", "postgres", "open")
+	assert.Nil(t, err)
+	_, err = db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
+	assert.Nil(t, err)
 
 	userID := newAccount(t, db, "user-conn-none@example.com")
 	conns, err := db.ListAccessibleConnections(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
@@ -880,7 +883,8 @@ func TestListAccessibleConnections_DirectConnPermBinding(t *testing.T) {
 
 	ws := seedWorkspace(t, db, e, org.ID, ownerID, "Main")
 	c1, _ := db.InsertConnection(context.Background(), ws.ID, nil, "db1", "postgres", "open")
-	db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
+	_, err := db.InsertConnection(context.Background(), ws.ID, nil, "db2", "postgres", "open")
+	assert.Nil(t, err)
 
 	userID := newAccount(t, db, "user-conn-dirperm@example.com")
 	grantScopedRole(t, db, e, org.ID, nil, "conn-read-c1", "connection", []string{access.PermConnRead}, "account", userID, "connection", c1.ID, ownerID)
@@ -1017,7 +1021,8 @@ func TestListAccessibleConnections_CrossOrgIsolation(t *testing.T) {
 
 	wsA := seedWorkspace(t, db, e, orgA.ID, ownerA, "Main")
 	wsB := seedWorkspace(t, db, e, orgB.ID, ownerB, "Main")
-	db.InsertConnection(context.Background(), wsA.ID, nil, "db-a", "postgres", "open")
+	_, err := db.InsertConnection(context.Background(), wsA.ID, nil, "db-a", "postgres", "open")
+	assert.Nil(t, err)
 	cB, _ := db.InsertConnection(context.Background(), wsB.ID, nil, "db-b", "postgres", "open")
 
 	userID := newAccount(t, db, "user-conn-xorg@example.com")
@@ -1248,8 +1253,10 @@ func TestListAccessibleEnvironments_NoBindings(t *testing.T) {
 	ownerID := newAccount(t, db, "owner-env-none@example.com")
 	_ = e.SeedOrg(context.Background(), org.ID, ownerID)
 	ws := seedWorkspace(t, db, e, org.ID, ownerID, "Main")
-	db.InsertEnvironment(context.Background(), ws.ID, "staging", "")
-	db.InsertEnvironment(context.Background(), ws.ID, "prod", "")
+	_, err := db.InsertEnvironment(context.Background(), ws.ID, "staging", "")
+	assert.Nil(t, err)
+	_, err = db.InsertEnvironment(context.Background(), ws.ID, "prod", "")
+	assert.Nil(t, err)
 
 	userID := newAccount(t, db, "user-env-none@example.com")
 	envs, err := db.ListAccessibleEnvironments(context.Background(), userID, org.ID, ws.ID, access.DiscoveryScope{})
@@ -1324,7 +1331,8 @@ func TestListAccessibleEnvironments_WorkspaceMemberRoleDoesNotRevealEnvironments
 	ownerID := newAccount(t, db, "owner-env-wsmember-no-envs@example.com")
 	_ = e.SeedOrg(context.Background(), org.ID, ownerID)
 	ws := seedWorkspace(t, db, e, org.ID, ownerID, "Main")
-	db.InsertEnvironment(context.Background(), ws.ID, "alpha", "")
+	_, err := db.InsertEnvironment(context.Background(), ws.ID, "alpha", "")
+	assert.Nil(t, err)
 
 	userID := newAccount(t, db, "user-env-wsmember-no-envs@example.com")
 	wsMemberID := findWsRoleID(t, db, org.ID, ws.ID, access.BuiltinWorkspaceMemberRole)
@@ -1348,7 +1356,8 @@ func TestListAccessibleEnvironments_WsReadDoesNotRevealEnvironments(t *testing.T
 	ownerID := newAccount(t, db, "owner-env-wsread@example.com")
 	_ = e.SeedOrg(context.Background(), org.ID, ownerID)
 	ws := seedWorkspace(t, db, e, org.ID, ownerID, "Main")
-	db.InsertEnvironment(context.Background(), ws.ID, "alpha", "")
+	_, err := db.InsertEnvironment(context.Background(), ws.ID, "alpha", "")
+	assert.Nil(t, err)
 
 	userID := newAccount(t, db, "user-env-wsread@example.com")
 	grantScopedRole(t, db, e, org.ID, &ws.ID, "ws-read-only", "workspace", []string{access.PermWsRead}, "account", userID, "workspace", ws.ID, ownerID)

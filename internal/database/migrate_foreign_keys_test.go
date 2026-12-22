@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func TestSQLiteMigrationsRunWithForeignKeysOff(t *testing.T) {
@@ -16,7 +18,7 @@ func TestSQLiteMigrationsRunWithForeignKeysOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { assert.Close(t, db) })
 
 	stream := fstest.MapFS{
 		"sqlite/000001_create.up.sql": {Data: []byte(`

@@ -146,7 +146,7 @@ func (d *oracleDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig)
 	}
 	db := sql.OpenDB(connector)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("oracle: ping: %w", err)
 	}
 	d.db = db

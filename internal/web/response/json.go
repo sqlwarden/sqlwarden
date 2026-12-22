@@ -25,7 +25,9 @@ func JSONWithHeaders(w http.ResponseWriter, status int, data any, headers http.H
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(js)
+	// The status is already sent, so a failed write, normally a client that
+	// disconnected, cannot become an error response.
+	_, _ = w.Write(js)
 
 	return nil
 }

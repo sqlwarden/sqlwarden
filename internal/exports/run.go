@@ -162,13 +162,13 @@ func (s *Service) streamToFile(ctx context.Context, runtime jobs.Runtime, princi
 	}
 
 	reader, writer := io.Pipe()
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
 	var streamed resultstream.StreamResult
 	streamErr := make(chan error, 1)
 	go func() {
-		defer writer.Close()
+		defer func() { _ = writer.Close() }()
 		var err error
 		streamed, err = s.deps.Runtime.Stream(streamCtx, target.scope, target.session, target.request, writer)
 		if err != nil {

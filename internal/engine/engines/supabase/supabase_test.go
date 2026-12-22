@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 
@@ -53,7 +54,7 @@ func connect(t *testing.T) *driver {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: testDSN, Driver: "supabase"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { assert.Close(t, d) })
 	return d
 }
 

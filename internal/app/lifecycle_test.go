@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"runtime"
 	"strings"
 	"testing"
@@ -98,6 +100,25 @@ func TestCloseReleasesResourcesInReverseOrder(t *testing.T) {
 	want := "start:http,close:http,release:web,release:cursors,release:sessions,release:database"
 	if got := strings.Join(events, ","); got != want {
 		t.Fatalf("lifecycle events = %q, want %q", got, want)
+	}
+}
+
+func TestCloseLogsFailedResourceAndReleasesTheRest(t *testing.T) {
+	var logs bytes.Buffer
+	built := newKindsApplication()
+	built.resources.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	released := false
+	built.resources.push("first", func(context.Context) error { released = true; return nil })
+	built.resources.push("database", func(context.Context) error { return errors.New("close failed") })
+
+	if err := built.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !released {
+		t.Fatal("a failed release stopped the remaining releases")
+	}
+	if got := logs.String(); !strings.Contains(got, "resource shutdown failed") || !strings.Contains(got, "resource=database") {
+		t.Fatalf("log = %q, want the failed database release", got)
 	}
 }
 

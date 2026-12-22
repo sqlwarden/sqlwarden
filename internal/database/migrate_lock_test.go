@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func testMigrationDB(t *testing.T) *DB {
@@ -18,7 +20,7 @@ func testMigrationDB(t *testing.T) *DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { assert.Close(t, db) })
 	return db
 }
 

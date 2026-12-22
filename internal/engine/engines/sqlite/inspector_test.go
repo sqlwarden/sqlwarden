@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/metadata"
 )
@@ -14,7 +15,7 @@ func TestSQLiteInspectDefinition(t *testing.T) {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	if _, err := d.Execute(context.Background(), `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -39,7 +40,7 @@ func TestSQLiteInspectObjectsGeneratedAndCheck(t *testing.T) {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	_, err := d.Execute(context.Background(), `
 		CREATE TABLE t (
 			id INTEGER PRIMARY KEY,
@@ -107,7 +108,7 @@ func TestSQLiteInspectObjectsExpressionIndex(t *testing.T) {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	if _, err := d.Execute(context.Background(), `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
@@ -144,7 +145,7 @@ func TestSQLiteInspectObjectsWithoutRowidSecondaryIndex(t *testing.T) {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	if _, err := d.Execute(context.Background(), `
 		CREATE TABLE t (
 			org_id INTEGER NOT NULL,
@@ -187,7 +188,7 @@ func TestSQLiteInspectDefinitionMissing(t *testing.T) {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	ref := metadata.ObjectRef{
 		Scope: metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "main"}),
 		Kind:  "table", Name: "nope",

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/completion/core/mssql"
 	"github.com/sqlwarden/internal/engine/enginetest"
@@ -116,7 +117,7 @@ func navFixture(t *testing.T, d *Driver) {
 	}); err != nil {
 		t.Fatalf("Connect %s: %v", navDatabase, err)
 	}
-	defer nav.Close()
+	defer assert.Close(t, nav)
 	for _, stmt := range []string{
 		`CREATE SCHEMA nav`,
 		`CREATE TABLE nav.parent (id INT CONSTRAINT nav_parent_pk PRIMARY KEY, code NVARCHAR(20) CONSTRAINT nav_parent_uq UNIQUE)`,

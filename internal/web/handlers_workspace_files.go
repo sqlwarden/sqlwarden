@@ -342,7 +342,7 @@ func (app *application) getWorkspaceFileContent(w http.ResponseWriter, r *http.R
 		app.workspaceFileError(w, r, err)
 		return
 	}
-	defer result.Reader.Close()
+	defer func() { _ = result.Reader.Close() }()
 	w.Header().Set("ETag", quoteETag(result.Object.ContentHash))
 	w.Header().Set("X-Content-Hash", result.Object.ContentHash)
 	if result.File.MediaType != "" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/database"
@@ -20,7 +21,7 @@ func seedLegacyConnections(t *testing.T, cfg config.Config, count int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO accounts (id, email, name) VALUES (1, 'owner@example.com', 'Owner');
@@ -77,7 +78,7 @@ func TestStartupConvertsLegacyConnectionsWithoutBlocking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 	ids, err := db.ListLegacyConnectionIDs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +122,7 @@ func setLegacyDSN(t *testing.T, cfg config.Config, id int64, ciphertext string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 	if _, err := db.ExecContext(context.Background(), `UPDATE connections SET dsn_encrypted = ? WHERE id = ?`, ciphertext, id); err != nil {
 		t.Fatal(err)
 	}

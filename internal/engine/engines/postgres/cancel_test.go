@@ -8,6 +8,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -85,7 +87,7 @@ func TestSendCancelRequestWritesProtocolMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer assert.Close(t, listener)
 
 	received := make(chan []byte, 1)
 	go func() {
@@ -94,7 +96,7 @@ func TestSendCancelRequestWritesProtocolMessage(t *testing.T) {
 			received <- nil
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		buf := make([]byte, 16)
 		if _, err := io.ReadFull(conn, buf); err != nil {
 			received <- nil

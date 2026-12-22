@@ -57,7 +57,7 @@ func (r *ContentRotator) RotateContents(ctx context.Context) (scanned, rotated i
 			return scanned, rotated, fmt.Errorf("rotate files: read content %d: %w", content.ID, err)
 		}
 		raw, err := io.ReadAll(reader)
-		reader.Close()
+		_ = reader.Close()
 		if err != nil {
 			return scanned, rotated, fmt.Errorf("rotate files: read content %d: %w", content.ID, err)
 		}

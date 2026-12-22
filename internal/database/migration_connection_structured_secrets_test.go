@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
@@ -63,12 +65,12 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 		VALUES (10, 1, 30, 'Favorite', 'SELECT 1');
 	`)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		t.Fatal(err)
 	}
 
 	if err := db.MigrateUp(); err != nil {
-		db.Close()
+		_ = db.Close()
 		t.Fatal(err)
 	}
 
@@ -78,22 +80,22 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 
 	conn, found, err := db.GetConnection(ctx, 30)
 	if err != nil || !found {
-		db.Close()
+		_ = db.Close()
 		t.Fatalf("GetConnection: found=%v err=%v", found, err)
 	}
 	if string(conn.Params) != `{}` {
-		db.Close()
+		_ = db.Close()
 		t.Fatalf("legacy params = %s, want {}", conn.Params)
 	}
 
 	for _, table := range []string{"organizations", "workspaces", "connections", "role_bindings", "schema_snapshots", "schema_nodes", "query_history", "query_favorites"} {
 		var count int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&count); err != nil {
-			db.Close()
+			_ = db.Close()
 			t.Fatal(err)
 		}
 		if count == 0 {
-			db.Close()
+			_ = db.Close()
 			t.Fatalf("%s rows were not preserved", table)
 		}
 	}
@@ -102,11 +104,11 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 	for roleID, want := range wantPermission {
 		var count int
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM role_permissions WHERE role_id = ? AND permission = 'conn:reveal_secret'", roleID).Scan(&count); err != nil {
-			db.Close()
+			_ = db.Close()
 			t.Fatal(err)
 		}
 		if got := count == 1; got != want {
-			db.Close()
+			_ = db.Close()
 			t.Fatalf("role %d reveal permission = %v, want %v", roleID, got, want)
 		}
 	}
@@ -118,16 +120,16 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 		ValueEncrypted: "ciphertext",
 		KeyID:          "key-1",
 	}); err != nil {
-		db.Close()
+		_ = db.Close()
 		t.Fatal(err)
 	}
 	var foreignKeyViolations int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM pragma_foreign_key_check").Scan(&foreignKeyViolations); err != nil {
-		db.Close()
+		_ = db.Close()
 		t.Fatal(err)
 	}
 	if foreignKeyViolations != 0 {
-		db.Close()
+		_ = db.Close()
 		t.Fatalf("foreign key violations after migration: %d", foreignKeyViolations)
 	}
 
@@ -140,7 +142,7 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 	assertMigration46Column(t, db, "organizations", "mask_connection_credentials_on_edit", true, "0")
 	assertMigration46ColumnMissing(t, db, "organizations", "allow_connection_secret_reveal")
 	assertMigration46ColumnMissing(t, db, "connections", "params")

@@ -177,7 +177,7 @@ func (s *Service) Search(ctx context.Context, p access.Principal, in SearchInput
 			continue
 		}
 		data, readErr := io.ReadAll(io.LimitReader(reader, int64(maxSearchBytesPerFile)))
-		reader.Close()
+		_ = reader.Close()
 		if readErr != nil {
 			continue
 		}

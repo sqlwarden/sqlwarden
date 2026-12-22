@@ -119,7 +119,12 @@ func exec(t *testing.T, rt execution.Runtime, scope execution.Scope, id executio
 	}
 }
 
-func requireCode(t *testing.T, err error, want execution.FailureCode) *execution.Failure {
+func requireCode(t *testing.T, err error, want execution.FailureCode) {
+	t.Helper()
+	_ = requireFailure(t, err, want)
+}
+
+func requireFailure(t *testing.T, err error, want execution.FailureCode) *execution.Failure {
 	t.Helper()
 	var f *execution.Failure
 	if !errors.As(err, &f) || f.Code != want {
@@ -130,8 +135,8 @@ func requireCode(t *testing.T, err error, want execution.FailureCode) *execution
 
 func requireSameFailure(t *testing.T, what string, a, b error, want execution.FailureCode) {
 	t.Helper()
-	fa := requireCode(t, a, want)
-	fb := requireCode(t, b, want)
+	fa := requireFailure(t, a, want)
+	fb := requireFailure(t, b, want)
 	if fa.Retryable != fb.Retryable || a.Error() != b.Error() {
 		t.Fatalf("%s differ: %q (retryable=%v) vs %q (retryable=%v)", what, a, fa.Retryable, b, fb.Retryable)
 	}

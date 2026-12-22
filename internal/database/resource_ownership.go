@@ -8,10 +8,6 @@ import (
 	"github.com/uptrace/bun"
 )
 
-func (db *DB) workspaceHierarchyOwner(ctx context.Context, workspaceID int64) (string, int64, error) {
-	return db.workspaceHierarchyOwnerWithExecutor(ctx, db.DB, workspaceID)
-}
-
 func (db *DB) workspaceHierarchyOwnerWithExecutor(ctx context.Context, exec bun.IDB, workspaceID int64) (string, int64, error) {
 	var ws Workspace
 	err := exec.NewSelect().Model(&ws).Where("id = ?", workspaceID).Scan(ctx)

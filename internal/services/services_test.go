@@ -57,7 +57,7 @@ func newTestDepsOver(t testing.TB, driver, dsn string) Deps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { assert.Close(t, db) })
 	if err := db.MigrateUp(); err != nil {
 		t.Fatal(err)
 	}

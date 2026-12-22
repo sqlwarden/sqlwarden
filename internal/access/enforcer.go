@@ -544,10 +544,6 @@ type rolePermissionInsert struct {
 	Permission    string `bun:"permission"`
 }
 
-func (e *Enforcer) insertRolePermissions(ctx context.Context, roleID int64, permissions []string, ignoreConflicts bool) error {
-	return e.insertRolePermissionsWithExecutor(ctx, e.db, roleID, permissions, ignoreConflicts)
-}
-
 func (e *Enforcer) insertRolePermissionsWithExecutor(ctx context.Context, exec bun.IDB, roleID int64, permissions []string, ignoreConflicts bool) error {
 	if len(permissions) == 0 {
 		return nil
@@ -738,12 +734,8 @@ func (e *Enforcer) UnbindRole(ctx context.Context, bindingID, orgID int64) error
 	return nil
 }
 
-// insertRole inserts a role row and returns its ID. workspaceID=nil creates an org-level role;
+// insertRoleWithExecutor inserts a role row and returns its ID. workspaceID=nil creates an org-level role;
 // non-nil creates a workspace-scoped role. Idempotent: returns existing ID on conflict.
-func (e *Enforcer) insertRole(ctx context.Context, orgID int64, workspaceID *int64, name, description, scopeType string, isBuiltin bool) (int64, error) {
-	return e.insertRoleWithExecutor(ctx, e.db, orgID, workspaceID, name, description, scopeType, isBuiltin)
-}
-
 func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, orgID int64, workspaceID *int64, name, description, scopeType string, isBuiltin bool) (int64, error) {
 	rm := map[string]interface{}{
 		"org_id":       orgID,

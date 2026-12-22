@@ -17,6 +17,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
@@ -103,7 +104,7 @@ func grantPrivileges(ctx context.Context, sysDSN, user string) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	for _, priv := range []string{"CREATE VIEW", "CREATE MATERIALIZED VIEW", "SELECT ANY DICTIONARY", "CREATE SYNONYM", "CREATE DATABASE LINK"} {
 		if _, err := db.ExecContext(ctx, "GRANT "+priv+" TO "+user); err != nil {
 			return fmt.Errorf("grant %q: %w", priv, err)
@@ -339,7 +340,7 @@ func TestOracleQueryAndExecuteTrimTrailingSemicolon(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start query with trailing semicolon: %v", err)
 	}
-	defer qc.Close()
+	defer assert.Close(t, qc)
 	cursorRS, _, err := qc.Fetch(ctx, cursor.ScanOptions{})
 	if err != nil {
 		t.Fatalf("fetch cursor with trailing semicolon: %v", err)
@@ -369,7 +370,7 @@ func TestOracleQueryCursorDoesNotMaterializeLargeResultSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartQuery: %v", err)
 	}
-	defer qc.Close()
+	defer assert.Close(t, qc)
 
 	rs, state, err := qc.Fetch(ctx, cursor.ScanOptions{MaxRows: pageSize})
 	if err != nil {
@@ -818,6 +819,9 @@ func assertColumns(t *testing.T, d *oracleDriver, table string, want []string) {
 			t.Fatal(err)
 		}
 		got = append(got, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read columns: %v", err)
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("%s columns = %v, want %v", table, got, want)

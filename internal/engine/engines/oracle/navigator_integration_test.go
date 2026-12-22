@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/enginetest"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -395,7 +396,7 @@ func navAdmin(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { admin.Close() })
+	t.Cleanup(func() { assert.Close(t, admin) })
 	return admin
 }
 
@@ -423,7 +424,7 @@ func navConnect(t *testing.T, user, password string) *oracleDriver {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: loginURL.String(), Driver: "oracle"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { assert.Close(t, d) })
 	return d
 }
 

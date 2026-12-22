@@ -24,7 +24,7 @@ func gunzipJSON(data []byte, v any) error {
 	if err != nil {
 		return err
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	raw, err := io.ReadAll(gz)
 	if err != nil {
 		return err

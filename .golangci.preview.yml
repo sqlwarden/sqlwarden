@@ -17,6 +17,13 @@ linters:
     # Staticcheck's U1000.
     - unused
   settings:
+    errcheck:
+      exclude-functions:
+        # database/sql closes rows itself after the last Next and reports read
+        # errors through Rows.Err. A later Close returns nil, and a Close after
+        # an early return has no error that the caller can act on. Code that
+        # checks Rows.Err therefore loses nothing here.
+        - (*database/sql.Rows).Close
     funlen:
       # Blank lines count towards the limit; comments do not.
       lines: 80

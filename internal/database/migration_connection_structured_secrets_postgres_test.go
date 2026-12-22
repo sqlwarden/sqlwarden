@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func TestMigration46PostgresPreservesDataAndSeedsRevealPermission(t *testing.T) {
@@ -16,7 +18,7 @@ func TestMigration46PostgresPreservesDataAndSeedsRevealPermission(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer assert.Close(t, db)
 
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO accounts (id, email, name) VALUES (1, 'owner@example.com', 'Owner');

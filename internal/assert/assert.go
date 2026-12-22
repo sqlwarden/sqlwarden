@@ -2,6 +2,7 @@ package assert
 
 import (
 	"errors"
+	"io"
 	"reflect"
 	"regexp"
 	"testing"
@@ -64,6 +65,15 @@ func ErrorAs(t *testing.T, got error, target any) {
 	}
 	if !errors.As(got, target) {
 		t.Errorf("got: %v; want assignable to: %T", got, target)
+	}
+}
+
+// Close closes c and fails the test when closing returns an error. Defer it
+// for a resource that the test opened.
+func Close(t testing.TB, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close %T: %v", c, err)
 	}
 }
 
