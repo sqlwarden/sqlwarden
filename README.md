@@ -195,7 +195,6 @@ internal/engine/              Target database engine integrations and capabiliti
 internal/files/               Workspace file service
 internal/filestore/           File content storage backend
 internal/web/                 HTTP app, config, routes, middleware, handlers
-pkg/result/                   Normalized target query result types
 ```
 
 `cmd/sqlwarden` is intentionally thin. Reusable HTTP behavior belongs in `internal/web` so future entrypoints, including desktop packaging, can wrap the same application.

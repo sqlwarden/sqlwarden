@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 type fakeDriver struct{}

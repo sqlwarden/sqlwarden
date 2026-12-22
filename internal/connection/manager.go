@@ -15,8 +15,8 @@ import (
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
-	"github.com/sqlwarden/pkg/result"
 )
 
 var ErrQueryCursorsUnsupported = errors.New("driver does not support query cursors")

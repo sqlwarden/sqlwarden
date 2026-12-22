@@ -10,8 +10,8 @@ import (
 	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/exports"
-	"github.com/sqlwarden/pkg/result"
 )
 
 const (

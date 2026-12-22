@@ -81,38 +81,36 @@ sqlwarden/
 │       ├── routes/
 │       ├── components/
 │       └── lib/
-├── internal/
-│   ├── access/                       # custom RBAC enforcer and permissions catalog
-│   ├── app/                          # composition root and process kinds (only cmd/* imports it)
-│   ├── catalog/                      # connection, workspace, environment, and workspace member services
-│   ├── connection/                   # live target DB sessions (internal to execution)
-│   ├── credentials/                  # connection secret ports and the encrypted-column provider
-│   ├── database/                     # Bun models and query helpers
-│   ├── engine/                       # external data-system engines and capabilities
-│   ├── encrypt/                      # AES-GCM/keyring helpers
-│   ├── execution/                    # runtime contract for live target DB execution
-│   ├── exportjob/                    # synchronous and background query export service
-│   ├── files/                        # workspace file service
-│   ├── filestore/                    # filesystem object storage
-│   ├── identity/                     # identity chain, principals, auth/session, setup, instance administration
-│   ├── jobs/                         # job runner, supervisor, scheduler, and user-facing job service
-│   ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
-│   ├── orgs/                         # organizations, members, teams, invitations
-│   ├── password/                     # bcrypt hashing
-│   ├── platform/                     # cross-cutting infrastructure (invalidate, clientip, observability)
-│   ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
-│   ├── rbac/                         # roles, policy bindings, permission catalog
-│   ├── request/                      # JSON decoding helpers
-│   ├── response/                     # JSON, pagination, API error envelopes
-│   ├── services/                     # service graph composition (Build, Deps)
-│   ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
-│   ├── smtp/                         # SMTP mailer
-│   ├── token/                        # JWT helpers
-│   ├── validator/                    # validation helpers
-│   ├── version/                      # ldflags version injection
-│   └── web/                          # config, app wiring, routes, middleware, handlers
-└── pkg/
-    └── result/                       # normalized target DB result sets
+└── internal/
+    ├── access/                       # custom RBAC enforcer and permissions catalog
+    ├── app/                          # composition root and process kinds (only cmd/* imports it)
+    ├── catalog/                      # connection, workspace, environment, and workspace member services
+    ├── connection/                   # live target DB sessions (internal to execution)
+    ├── credentials/                  # connection secret ports and the encrypted-column provider
+    ├── database/                     # Bun models and query helpers
+    ├── engine/                       # external data-system engines and capabilities
+    ├── encrypt/                      # AES-GCM/keyring helpers
+    ├── execution/                    # runtime contract for live target DB execution
+    ├── exportjob/                    # synchronous and background query export service
+    ├── files/                        # workspace file service
+    ├── filestore/                    # filesystem object storage
+    ├── identity/                     # identity chain, principals, auth/session, setup, instance administration
+    ├── jobs/                         # job runner, supervisor, scheduler, and user-facing job service
+    ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
+    ├── orgs/                         # organizations, members, teams, invitations
+    ├── password/                     # bcrypt hashing
+    ├── platform/                     # cross-cutting infrastructure (invalidate, clientip, observability)
+    ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
+    ├── rbac/                         # roles, policy bindings, permission catalog
+    ├── request/                      # JSON decoding helpers
+    ├── response/                     # JSON, pagination, API error envelopes
+    ├── services/                     # service graph composition (Build, Deps)
+    ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
+    ├── smtp/                         # SMTP mailer
+    ├── token/                        # JWT helpers
+    ├── validator/                    # validation helpers
+    ├── version/                      # ldflags version injection
+    └── web/                          # config, app wiring, routes, middleware, handlers
 ```
 
 `cmd/sqlwarden` should remain thin. New reusable HTTP behavior belongs in `internal/web`, not in `cmd/sqlwarden`, so future `cmd/desktop` can embed or start the same web application.
@@ -700,6 +698,8 @@ Each engine registers through the `engine` registry and advertises implemented c
 - `rewriter`: query rewrite surface for future pagination/export behavior.
 - `completion`: completion interfaces, requests, results, and vocabulary; `completion/core` holds the shared algorithms and metadata resolution.
 - `cursor`: forward-only query result paging over a live database session.
+
+`internal/engine/result` holds the normalized result set types that every engine returns. The execute and cursor routes encode them, and `internal/web` names them through the `internal/query` aliases (`ResultSet`, `ResultColumn`, `ResultRow`).
 
 Each concrete engine keeps optional capability implementations in separate
 files alongside its driver. PostgreSQL and MySQL implement strict parsing and

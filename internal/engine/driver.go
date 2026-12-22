@@ -5,7 +5,7 @@ import (
 	"net"
 
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // Driver is the connection capability every engine must implement. An engine

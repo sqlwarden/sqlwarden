@@ -66,7 +66,6 @@ var webAllowedImports = map[string]string{
 	"internal/settings":               "settings service and instance settings types",
 	"internal/smtp":                   "ErrDisabled, so a disabled mailer is not reported as an error",
 	"internal/validator":              "request validation",
-	"pkg/result":                      "normalized query result types handlers encode",
 }
 
 // webAllowedExternalImports lists the third-party packages production web may

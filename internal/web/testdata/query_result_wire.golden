@@ -1,0 +1,22 @@
+DDL
+{"columns":null,"rows":null,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+insert
+{"columns":null,"rows":null,"rows_affected":3,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+zero affected rows
+{"columns":null,"rows":null,"rows_affected":0,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+no rows
+{"columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true}],"rows":null,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+execute page
+{"columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true},{"name":"name","type":"text","raw_type":"TEXT","nullable":true}],"rows":[[{"type":"integer","integer":1},{"type":"text","text":"a"}],[{"type":"integer","integer":2},{"type":"null"}]],"duration_ms":0,"truncated":false,"rows_returned":2,"bytes_returned":21,"query_cursor_id":"CURSOR","exhausted":false,"page_size":2,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+execute last page
+{"query_cursor_id":"CURSOR","columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true},{"name":"name","type":"text","raw_type":"TEXT","nullable":true}],"rows":[[{"type":"integer","integer":3},{"type":"text","text":"c"}]],"duration_ms":0,"truncated":false,"rows_returned":1,"bytes_returned":9,"exhausted":true,"page_size":2}
+cursor page
+{"query_cursor_id":"CURSOR","columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true},{"name":"name","type":"text","raw_type":"TEXT","nullable":true}],"rows":[[{"type":"integer","integer":1},{"type":"text","text":"a"}],[{"type":"integer","integer":2},{"type":"null"}]],"duration_ms":0,"truncated":false,"rows_returned":2,"bytes_returned":21,"exhausted":false,"page_size":2}
+cursor last page
+{"query_cursor_id":"CURSOR","columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true},{"name":"name","type":"text","raw_type":"TEXT","nullable":true}],"rows":[[{"type":"integer","integer":3},{"type":"text","text":"c"}]],"duration_ms":0,"truncated":false,"rows_returned":1,"bytes_returned":9,"exhausted":true,"page_size":2}
+cursor no rows
+{"query_cursor_id":"","columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true}],"rows":null,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"exhausted":true,"page_size":200}
+truncated by rows
+{"columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true},{"name":"name","type":"text","raw_type":"TEXT","nullable":true}],"rows":[[{"type":"integer","integer":1},{"type":"text","text":"a"}],[{"type":"integer","integer":2},{"type":"null"}]],"duration_ms":0,"truncated":true,"rows_returned":2,"bytes_returned":21,"truncation_reason":"max_result_rows","transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+cursor truncated by bytes
+{"query_cursor_id":"CURSOR","columns":[{"name":"v","type":"text","raw_type":"","nullable":true}],"rows":[[{"type":"text","text":"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}]],"duration_ms":0,"truncated":true,"rows_returned":1,"bytes_returned":800,"truncation_reason":"max_result_bytes","exhausted":false,"page_size":2}

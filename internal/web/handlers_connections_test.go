@@ -23,9 +23,9 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/token"
-	"github.com/sqlwarden/pkg/result"
 )
 
 func TestTestConnectionUnknownDriver(t *testing.T) {

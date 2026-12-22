@@ -11,9 +11,9 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/explain"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/safety"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/pkg/result"
 )
 
 const actionQueryExecuted = "query.executed"

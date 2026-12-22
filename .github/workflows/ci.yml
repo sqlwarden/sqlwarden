@@ -229,7 +229,6 @@ jobs:
               - '.dockerignore'
               - 'cmd/**'
               - 'internal/**'
-              - 'pkg/**'
               - 'assets/**'
               - 'frontend/**'
               - 'go.mod'

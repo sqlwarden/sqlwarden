@@ -75,6 +75,10 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
 - Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when live database sessions are still being revoked.
 
+## Go Packages
+
+SQLWarden does not offer a supported Go SDK. The `pkg/result` package moved to `internal/engine/result`, and the `pkg/` directory is removed. Go code outside this repository that imported `github.com/sqlwarden/pkg/result`, for example from a fork or a vendored copy, no longer compiles. There is no replacement package; use the HTTP API. The result JSON is unchanged.
+
 ## Encryption Key Rotation
 
 1. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old key.

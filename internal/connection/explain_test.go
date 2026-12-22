@@ -7,7 +7,7 @@ import (
 
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/explain"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // explainMockDriver records call order and can fail the Statement query, to

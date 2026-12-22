@@ -8,7 +8,7 @@ import (
 
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // mockDriver is a test double for engine.Driver that tracks calls.

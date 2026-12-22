@@ -4,8 +4,8 @@ import (
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/statement"
-	"github.com/sqlwarden/pkg/result"
 )
 
 // SessionID is an opaque capability naming one live target-database session.

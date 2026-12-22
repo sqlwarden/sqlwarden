@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 
 	_ "github.com/sqlwarden/internal/engine/engines/sqlite"
 )

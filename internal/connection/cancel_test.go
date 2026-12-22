@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/engine/cancel"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // cancelingTxDriver is a transactional driver with the statement-cancel

@@ -17,7 +17,6 @@ import (
 	"github.com/sqlwarden/internal/request"
 	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/validator"
-	"github.com/sqlwarden/pkg/result"
 )
 
 func (app *application) listConnections(w http.ResponseWriter, r *http.Request) {
@@ -558,7 +557,7 @@ func (app *application) executeQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = response.JSON(w, http.StatusOK, struct {
-		*result.ResultSet
+		*queryapp.ResultSet
 		Transaction transactionStatusView `json:"transaction"`
 	}{ResultSet: out.Result, Transaction: newTransactionStatusView(out.Transaction)})
 	if err != nil {
