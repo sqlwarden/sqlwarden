@@ -100,8 +100,36 @@ if the engine has common alternate names.
   (`SELECT ... FOR UPDATE`) and anything you cannot positively identify to
   `Unknown`; the RBAC layer treats `Unknown` as maximally privileged.
   Classification always runs on the **original** SQL, never a rewrapped form.
+  A classifier is **required**: see *Trying an engine before it has a
+  classifier* below.
 - `safety.go`: at minimum flag `UPDATE`/`DELETE` with no `WHERE`. Return
-  `Source: "omni"` (or your parser's name) and per-statement spans.
+  `Source: "omni"` (or your parser's name) and per-statement spans. A safety
+  checker is required too.
+
+### Trying an engine before it has a classifier
+
+The classifier decides which permission a statement needs, so a normal build
+never guesses. For an engine without a `classifier.Classifier`, every statement
+is `Unknown` and needs `conn:execute`. For an engine without a `safety.Checker`,
+every data-changing statement asks for confirmation. Exports are unavailable.
+
+To try a new engine quickly during development, build with the
+`engine_onboarding` tag. That build guesses the statement class and a missing
+`WHERE` from keywords (`classifier.NewHeuristic`, `safety.NewHeuristic`):
+
+```sh
+go run -tags engine_onboarding ./cmd/sqlwarden
+```
+
+A guess is not safe for real users: it cannot see, for example, what a function
+called by a `SELECT` does. These rules keep it out of a release:
+
+- Without the tag, the keyword classifier is not compiled into the binary.
+- An enterprise build ignores the tag.
+- `TestReleaseBuildsExcludeEngineOnboarding` in `internal/architecture` fails
+  when a release build file mentions the tag.
+- `TestEveryEngineClassifiesItsOwnSQL` in `cmd/sqlwarden` fails while a
+  registered engine has no classifier or no safety checker of its own.
 
 ## 5. EXPLAIN (`explain.go`)
 
@@ -271,6 +299,9 @@ the bastion. Host-key verification is mandatory (no default
 ## 14. Definition-of-done checklist
 
 - [ ] `go.mod` updated; `make tidy`, `make audit` clean.
+- [ ] The engine has its own classifier and safety checker
+      (`go test ./cmd/sqlwarden`), and works in a build without the
+      `engine_onboarding` tag.
 - [ ] Every capability file in the section 2 table present or a documented reason for each omission.
 - [ ] `engine.Register` in `<name>.go`; blank import in `internal/services/drivers.go`.
 - [ ] Dialect constant + `NormalizeName` alias in `internal/engine/driver.go`.

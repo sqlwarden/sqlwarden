@@ -18,8 +18,10 @@ help:
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
-# Together with the untagged Community build, these tags compile every Go file.
+# Together with the untagged Community build, these tags compile every Go file
+# except the engine_onboarding development aids, which enterprise builds exclude.
 LINT_TAGS := enterprise,integration
+ONBOARDING_PACKAGES := ./internal/engine/classifier ./internal/query
 
 ## audit: run quality control checks
 .PHONY: audit
@@ -41,8 +43,10 @@ lint/go:
 	fi
 	go vet ./...
 	go vet -tags $(LINT_TAGS) ./...
+	go vet -tags engine_onboarding $(ONBOARDING_PACKAGES)
 	$(GOLANGCI_LINT) run ./...
 	$(GOLANGCI_LINT) run --build-tags $(LINT_TAGS) ./...
+	$(GOLANGCI_LINT) run --build-tags engine_onboarding $(ONBOARDING_PACKAGES)
 	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 -run '^Test(Doc|FuncLength)LintRules$$' ./internal/architecture
 
 ## vuln/go: check Go dependencies for known vulnerabilities
@@ -54,6 +58,7 @@ vuln/go:
 .PHONY: test
 test:
 	go test $(if $(VERBOSE),-v) -race -buildvcs ./...
+	go test $(if $(VERBOSE),-v) -race -tags engine_onboarding $(ONBOARDING_PACKAGES)
 
 ## test/cover: run all tests and display coverage (use VERBOSE=1 for verbose output)
 .PHONY: test/cover

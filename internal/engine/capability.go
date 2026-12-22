@@ -48,9 +48,9 @@ const (
 	CapabilitySQLGenerate Capability = "sql.generate"
 	// CapabilitySQLSafetyCheck flags UPDATE/DELETE statements with no WHERE
 	// clause so the runtime can require explicit confirmation before running
-	// them. Dialects without a registered checker fall back to a heuristic,
-	// which is why this capability can read false while confirmation gating
-	// still applies (see EngineAnalyzers.SafetyChecker in internal/query).
+	// them. Without a checker every statement needs confirmation, so gating still
+	// applies when this capability reads false (see EngineAnalyzers.SafetyChecker
+	// in internal/query).
 	CapabilitySQLSafetyCheck Capability = "sql.safety_check"
 	// CapabilitySQLExplain produces an EXPLAIN form of a single statement
 	// without executing it as-is. See explain.Explainer for the analyze-mode
