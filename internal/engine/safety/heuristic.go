@@ -15,6 +15,7 @@ type heuristic struct{}
 // makes for the same dialects.
 func NewHeuristic() Checker { return heuristic{} }
 
+// Check implements [Checker]. It recognizes statements by their first keyword.
 func (heuristic) Check(_ context.Context, req Request) (Result, error) {
 	var statements []UnsafeStatement
 	offset := 0

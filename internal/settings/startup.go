@@ -11,7 +11,10 @@ import (
 // StartupStore is the metadata the startup helpers read and seed.
 type StartupStore interface {
 	InstanceSettingsStore
+	// HasAnyInstanceAdmin reports whether the instance is set up.
 	HasAnyInstanceAdmin(ctx context.Context) (bool, error)
+	// InitializeInstanceBaseURL stores baseURL only when none is stored, and
+	// returns the settings in effect afterwards.
 	InitializeInstanceBaseURL(ctx context.Context, baseURL string) (database.InstanceSettings, error)
 }
 

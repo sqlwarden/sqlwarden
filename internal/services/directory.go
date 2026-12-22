@@ -26,6 +26,7 @@ type directoryAdapter struct {
 
 var _ access.Directory = directoryAdapter{}
 
+// GetOrg implements [access.Directory].
 func (d directoryAdapter) GetOrg(ctx context.Context, id int64) (access.Org, bool, error) {
 	if d.store == nil {
 		return access.Org{}, false, errDirectoryStoreNotConfigured
@@ -37,6 +38,7 @@ func (d directoryAdapter) GetOrg(ctx context.Context, id int64) (access.Org, boo
 	return access.Org{ID: org.ID, Slug: org.Slug, Name: org.Name}, true, nil
 }
 
+// IsOrgMember implements [access.Directory].
 func (d directoryAdapter) IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error) {
 	if d.store == nil {
 		return false, errDirectoryStoreNotConfigured
@@ -44,6 +46,7 @@ func (d directoryAdapter) IsOrgMember(ctx context.Context, orgID, accountID int6
 	return d.store.IsOrgMember(ctx, orgID, accountID)
 }
 
+// IsEffectiveWorkspaceMember implements [access.Directory].
 func (d directoryAdapter) IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error) {
 	if d.store == nil {
 		return false, errDirectoryStoreNotConfigured
@@ -51,6 +54,7 @@ func (d directoryAdapter) IsEffectiveWorkspaceMember(ctx context.Context, orgID,
 	return d.store.IsEffectiveWorkspaceMember(ctx, orgID, workspaceID, accountID)
 }
 
+// GetWorkspace implements [access.Directory].
 func (d directoryAdapter) GetWorkspace(ctx context.Context, id int64) (access.Workspace, bool, error) {
 	if d.store == nil {
 		return access.Workspace{}, false, errDirectoryStoreNotConfigured
@@ -68,6 +72,7 @@ func (d directoryAdapter) GetWorkspace(ctx context.Context, id int64) (access.Wo
 	}, true, nil
 }
 
+// GetConnection implements [access.Directory].
 func (d directoryAdapter) GetConnection(ctx context.Context, id int64) (access.Connection, bool, error) {
 	if d.store == nil {
 		return access.Connection{}, false, errDirectoryStoreNotConfigured

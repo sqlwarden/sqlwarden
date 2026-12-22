@@ -13,8 +13,10 @@ var _ explain.Explainer = (*Driver)(nil)
 
 var postgresExplainSpec = explain.Spec{SupportsAnalyze: true}
 
+// ExplainSpec implements [explain.Explainer].
 func (*Driver) ExplainSpec() explain.Spec { return postgresExplainSpec }
 
+// Explain implements [explain.Explainer].
 func (*Driver) Explain(sql string, mode explain.Mode) (explain.Plan, error) {
 	if err := validateExplainable(sql); err != nil {
 		return explain.Plan{}, err

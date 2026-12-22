@@ -16,6 +16,7 @@ import (
 // CompleteFunc is the stable dialect-neutral shape exercised by the suite.
 type CompleteFunc func(context.Context, string, int, core.MetadataResolver) ([]core.Candidate, error)
 
+// Expected is a candidate that must or must not be suggested.
 type Expected struct {
 	Text string
 	Type core.CandidateType
@@ -55,6 +56,8 @@ func Run(t *testing.T, complete CompleteFunc, catalog core.MetadataResolver, sce
 	}
 }
 
+// Caret removes the single | marker from marked and returns the SQL with the
+// marker's byte offset. It stops the test unless there is exactly one marker.
 func Caret(t *testing.T, marked string) (string, int) {
 	t.Helper()
 	if strings.Count(marked, "|") != 1 {
@@ -64,6 +67,9 @@ func Caret(t *testing.T, marked string) (string, int) {
 	return marked[:cursor] + marked[cursor+1:], cursor
 }
 
+// Metadata returns a resolver over a small film rental schema in the given
+// database and namespace. The namespace is a schema for "postgres" and is
+// ignored for other engines.
 func Metadata(engine, database, namespace string) core.MetadataResolver {
 	nested := engine == "postgres"
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: database})

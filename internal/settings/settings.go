@@ -45,24 +45,37 @@ type Effective struct {
 
 // Store is the metadata the settings service reads and writes.
 type Store interface {
+	// GetInstanceSettings returns the stored settings, or false when none have
+	// been saved.
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
 	// UpdateInstanceSettings stores what fn returns for the current row,
 	// with no other update between the read and the write.
 	UpdateInstanceSettings(ctx context.Context, fn func(current database.InstanceSettings, found bool) (database.InstanceSettings, error)) (database.InstanceSettings, error)
+	// GetOrganizationRuntimeSettings returns the overrides of the organization,
+	// or false when it has none.
 	GetOrganizationRuntimeSettings(ctx context.Context, orgID int64) (database.OrganizationRuntimeSettings, bool, error)
 	// UpdateOrganizationRuntimeSettings stores what fn returns for orgID's
 	// current overrides, with no other update between the read and the
 	// write.
 	UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(current database.OrganizationRuntimeSettings, found bool) (database.OrganizationRuntimeSettings, error)) (database.OrganizationRuntimeSettings, error)
+	// ClearQueryHistoryForOrg deletes the history of every account on the
+	// organization's connections.
 	ClearQueryHistoryForOrg(ctx context.Context, orgID int64) error
+	// ClearQueryFavoritesForOrg deletes the favorites of every account in the
+	// organization's workspaces.
 	ClearQueryFavoritesForOrg(ctx context.Context, orgID int64) error
+	// QueryHistoryHasRowsForOrg reports whether the organization has stored
+	// history.
 	QueryHistoryHasRowsForOrg(ctx context.Context, orgID int64) (bool, error)
+	// QueryFavoritesHasRowsForOrg reports whether the organization has stored
+	// favorites.
 	QueryFavoritesHasRowsForOrg(ctx context.Context, orgID int64) (bool, error)
 }
 
 // Sealer encrypts instance secrets, such as the SMTP password, before they
 // are stored.
 type Sealer interface {
+	// Encrypt seals plaintext with the primary key.
 	Encrypt(plaintext string) (string, error)
 }
 
@@ -70,6 +83,7 @@ type Sealer interface {
 // instance settings are a singleton row, so every change uses the same key.
 const InstanceKey = "instance"
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Store    Store
 	Requirer *access.Requirer
@@ -97,6 +111,7 @@ type Service struct {
 	logger          *slog.Logger
 }
 
+// New returns a Service. A nil Logger discards logs.
 func New(deps Deps) *Service {
 	logger := deps.Logger
 	if logger == nil {

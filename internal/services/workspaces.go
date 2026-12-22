@@ -15,6 +15,8 @@ type workspaceStore struct {
 	enforcer *access.Enforcer
 }
 
+// CreateOwnedWorkspace creates the workspace with its builtin roles, and binds
+// its creator, in one transaction.
 func (s workspaceStore) CreateOwnedWorkspace(ctx context.Context, orgID, creatorAccountID int64, name, description string) (database.Workspace, error) {
 	var ws database.Workspace
 	err := s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

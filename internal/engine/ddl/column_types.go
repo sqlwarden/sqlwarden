@@ -14,6 +14,8 @@ type ParameterizedColumnType struct {
 	Parameters []ColumnTypeParameter `json:"parameters"`
 }
 
+// ColumnTypeParameter is one integer argument of a parameterized type, with its
+// inclusive range.
 type ColumnTypeParameter struct {
 	Name     string `json:"name"`
 	Min      int    `json:"min"`
@@ -21,6 +23,9 @@ type ColumnTypeParameter struct {
 	Optional bool   `json:"optional,omitempty"`
 }
 
+// CanonicalColumnType returns the driver's spelling of a column type, or false
+// when the driver does not allow it. Only an accepted value is safe to place in
+// a statement, because types cannot be quoted.
 func (s Spec) CanonicalColumnType(value string) (string, bool) {
 	if canonical, ok := CanonicalColumnType(value, s.ColumnTypes); ok {
 		return canonical, true

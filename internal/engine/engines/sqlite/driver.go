@@ -32,6 +32,7 @@ func (d *sqliteDriver) conn() execer {
 	return d.db
 }
 
+// Connect implements [engine.Driver].
 func (d *sqliteDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error {
 	db, err := sql.Open("sqlite", cfg.DSN)
 	if err != nil {
@@ -52,18 +53,22 @@ func (d *sqliteDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig)
 	return nil
 }
 
+// Ping implements [engine.Driver].
 func (d *sqliteDriver) Ping(ctx context.Context) error {
 	return d.db.PingContext(ctx)
 }
 
+// Close implements [engine.Driver].
 func (d *sqliteDriver) Close() error {
 	return d.db.Close()
 }
 
+// Query implements [engine.Driver].
 func (d *sqliteDriver) Query(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.QueryWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// QueryWithOptions implements [cursor.ResultLimitDriver].
 func (d *sqliteDriver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -74,10 +79,14 @@ func (d *sqliteDriver) QueryWithOptions(ctx context.Context, query string, opts 
 	return cursor.ScanRows(rows, opts)
 }
 
+// Execute implements [engine.Driver]. It reports only the affected row count.
 func (d *sqliteDriver) Execute(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.ExecuteWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// ExecuteWithOptions implements [cursor.ResultLimitDriver]. It ignores the
+// limits and reports only the affected row count. Use QueryWithOptions for a
+// statement that returns rows.
 func (d *sqliteDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -92,6 +101,7 @@ func (d *sqliteDriver) ExecuteWithOptions(ctx context.Context, query string, _ c
 	return result.NewExecutionResult(rowsAffected), nil
 }
 
+// Dialect implements [engine.Driver].
 func (d *sqliteDriver) Dialect() engine.Dialect {
 	return engine.DialectSQLite
 }

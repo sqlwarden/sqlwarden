@@ -41,6 +41,8 @@ func (p *databasePools) close() error {
 	return errors.Join(errs...)
 }
 
+// Querier implements [metadata.SchemaInspector]. Another database than the
+// connected one gets its own small pool.
 func (d *Driver) Querier(ctx context.Context, database string) (metadata.Querier, error) {
 	return d.databaseFor(ctx, database)
 }

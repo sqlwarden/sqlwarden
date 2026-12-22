@@ -37,6 +37,7 @@ type Column struct {
 // ColumnType is a normalized, database-agnostic column type.
 type ColumnType string
 
+// The normalized column types.
 const (
 	ColumnTypeText     ColumnType = "text"
 	ColumnTypeInteger  ColumnType = "integer"
@@ -66,6 +67,7 @@ type Value struct {
 // ValueType identifies the kind of value stored in a Value.
 type ValueType string
 
+// The kinds of value. The kind decides which field of a Value is set.
 const (
 	ValueTypeNull    ValueType = "null"
 	ValueTypeText    ValueType = "text"

@@ -21,6 +21,7 @@ var (
 	_ engine.SSHTunnelCapable = (*driver)(nil)
 )
 
+// Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectCockroachDB }
 
 func init() {

@@ -14,6 +14,7 @@ var _ explain.Explainer = (*oracleDriver)(nil)
 
 var oracleExplainSpec = explain.Spec{SupportsAnalyze: true}
 
+// ExplainSpec implements [explain.Explainer].
 func (*oracleDriver) ExplainSpec() explain.Spec { return oracleExplainSpec }
 
 // Explain builds the statement sequence for an Oracle EXPLAIN. Unlike the other

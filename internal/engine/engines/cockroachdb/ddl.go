@@ -50,6 +50,7 @@ var cockroachdbDDLSpec = ddl.Spec{
 	},
 }
 
+// DDLSpec implements [ddl.Executor].
 func (d *driver) DDLSpec() ddl.Spec {
 	return cockroachdbDDLSpec
 }

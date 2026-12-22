@@ -12,6 +12,8 @@ import (
 
 var _ safety.Checker = (*Driver)(nil)
 
+// Check implements [safety.Checker]. SQL that does not parse is not flagged,
+// because it cannot run.
 func (d *Driver) Check(ctx context.Context, req safety.Request) (safety.Result, error) {
 	statements, spans, err := parsePostgres(ctx, req.SQL)
 	if err != nil {

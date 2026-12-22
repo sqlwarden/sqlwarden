@@ -11,8 +11,10 @@ var sqliteStatementSpec = statement.Spec{Objects: []statement.ObjectSpec{
 	{Kind: "view", Operations: []statement.Operation{statement.OperationSelect}},
 }}
 
+// StatementSpec implements [statement.Generator].
 func (*sqliteDriver) StatementSpec() statement.Spec { return sqliteStatementSpec }
 
+// Generate implements [statement.Generator].
 func (*sqliteDriver) Generate(request statement.Request) (string, error) {
 	if err := statement.Validate(request, sqliteStatementSpec); err != nil {
 		return "", err

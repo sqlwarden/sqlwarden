@@ -60,10 +60,12 @@ var postgresDDLSpec = ddl.Spec{
 	},
 }
 
+// DDLSpec implements [ddl.Executor].
 func (d *Driver) DDLSpec() ddl.Spec {
 	return postgresDDLSpec
 }
 
+// ApplyDDL implements [ddl.Executor].
 func (d *Driver) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if err := ddl.Validate(request, postgresDDLSpec); err != nil {
 		return err

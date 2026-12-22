@@ -12,6 +12,7 @@ import (
 
 var _ parser.Parser = (*sqliteDriver)(nil)
 
+// Parse implements [parser.Parser].
 func (d *sqliteDriver) Parse(ctx context.Context, req parser.Request) (parser.Result, error) {
 	stmts, spans, err := parseSQLite(ctx, req.SQL)
 	if err != nil {

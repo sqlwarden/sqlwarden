@@ -6,6 +6,7 @@ import (
 	"github.com/sqlwarden/internal/web/response"
 )
 
+// EditionFeature is an edition feature with its state in the running instance.
 type EditionFeature struct {
 	Key         string  `json:"key"`
 	Label       string  `json:"label"`
@@ -15,6 +16,8 @@ type EditionFeature struct {
 	State       string  `json:"state"`
 }
 
+// EditionCapabilities is the edition information that the capabilities endpoint
+// returns.
 type EditionCapabilities struct {
 	Name     string           `json:"edition"`
 	Features []EditionFeature `json:"features"`

@@ -17,8 +17,10 @@ var oracleStatementSpec = statement.Spec{Objects: []statement.ObjectSpec{
 	{Kind: "materialized_view", Operations: []statement.Operation{statement.OperationSelect}},
 }}
 
+// StatementSpec implements [statement.Generator].
 func (*oracleDriver) StatementSpec() statement.Spec { return oracleStatementSpec }
 
+// Generate implements [statement.Generator].
 func (*oracleDriver) Generate(request statement.Request) (string, error) {
 	if err := statement.Validate(request, oracleStatementSpec); err != nil {
 		return "", err

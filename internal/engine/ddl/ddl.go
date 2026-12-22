@@ -11,8 +11,10 @@ import (
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
+// Operation is a kind of structured schema change.
 type Operation string
 
+// The schema changes a Request can describe.
 const (
 	OperationCreateTable  Operation = "create_table"
 	OperationDropObject   Operation = "drop_object"
@@ -25,8 +27,10 @@ const (
 	OperationCreateIndex  Operation = "create_index"
 )
 
+// ErrUnsupported reports an operation that the driver does not offer.
 var ErrUnsupported = errors.New("DDL is not supported")
 
+// ColumnDefinition describes a column to create. Default is an SQL expression.
 type ColumnDefinition struct {
 	Name       string  `json:"name"`
 	DataType   string  `json:"data_type"`
@@ -43,6 +47,7 @@ type ColumnChanges struct {
 	Default  *string `json:"default,omitempty"`
 }
 
+// IndexColumn is one column of an index to create.
 type IndexColumn struct {
 	Name       string `json:"name"`
 	Descending bool   `json:"descending,omitempty"`
@@ -91,6 +96,7 @@ type Executor interface {
 	ApplyDDL(context.Context, Request) error
 }
 
+// Supports reports whether the driver offers operation.
 func (s Spec) Supports(operation Operation) bool {
 	for _, candidate := range s.Operations {
 		if candidate == operation {
@@ -100,10 +106,13 @@ func (s Spec) Supports(operation Operation) bool {
 	return false
 }
 
+// SupportsObjectKind reports whether objects of kind can be dropped.
 func (s Spec) SupportsObjectKind(kind string) bool {
 	return contains(s.DroppableObjectKinds, kind)
 }
 
+// SupportsScopeKind reports whether scopes of kind, such as schemas, can be
+// dropped.
 func (s Spec) SupportsScopeKind(kind string) bool {
 	return contains(s.DroppableScopeKinds, kind)
 }
@@ -315,6 +324,9 @@ func validateObjectScope(ref *metadata.ObjectRef, spec Spec) error {
 	return nil
 }
 
+// ValidateIdentifier checks a name before it is quoted. The error starts with
+// label, which names the field. Length and quoting rules are the driver's
+// responsibility.
 func ValidateIdentifier(value, label string) error {
 	if value == "" || strings.TrimSpace(value) != value {
 		return fmt.Errorf("%s must not be empty or have surrounding whitespace", label)
@@ -325,6 +337,8 @@ func ValidateIdentifier(value, label string) error {
 	return nil
 }
 
+// CanonicalColumnType returns the entry of supported that equals value without
+// regard to case, or false when there is none.
 func CanonicalColumnType(value string, supported []string) (string, bool) {
 	trimmed := strings.TrimSpace(value)
 	for _, candidate := range supported {

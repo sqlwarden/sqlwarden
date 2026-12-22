@@ -12,6 +12,8 @@ var _ transaction.SavepointController = (*oracleDriver)(nil)
 
 var errAlreadyInTransaction = errors.New("transaction already open")
 
+// BeginTx implements [transaction.Controller]. Beginning a second transaction
+// is an error.
 func (d *oracleDriver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("oracle: begin tx: %w", errAlreadyInTransaction)
@@ -24,6 +26,7 @@ func (d *oracleDriver) BeginTx(ctx context.Context) error {
 	return nil
 }
 
+// Commit implements [transaction.Controller].
 func (d *oracleDriver) Commit(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -36,6 +39,7 @@ func (d *oracleDriver) Commit(ctx context.Context) error {
 	return nil
 }
 
+// Rollback implements [transaction.Controller].
 func (d *oracleDriver) Rollback(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -48,8 +52,10 @@ func (d *oracleDriver) Rollback(ctx context.Context) error {
 	return nil
 }
 
+// InTransaction implements [transaction.Controller].
 func (d *oracleDriver) InTransaction() bool { return d.currentTx != nil }
 
+// Savepoint implements [transaction.SavepointController].
 func (d *oracleDriver) Savepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -62,6 +68,7 @@ func (d *oracleDriver) Savepoint(ctx context.Context, name string) error {
 	return nil
 }
 
+// RollbackToSavepoint implements [transaction.SavepointController].
 func (d *oracleDriver) RollbackToSavepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction

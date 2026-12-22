@@ -124,12 +124,15 @@ func NewSQLRowsCursor(rows *sql.Rows) (*SQLRowsCursor, error) {
 	}, nil
 }
 
+// Columns implements [QueryCursor]. It returns a copy.
 func (c *SQLRowsCursor) Columns() []result.Column {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]result.Column(nil), c.columns...)
 }
 
+// Fetch implements [QueryCursor]. The rows are closed as soon as they are
+// exhausted.
 func (c *SQLRowsCursor) Fetch(ctx context.Context, opts ScanOptions) (*result.ResultSet, QueryCursorState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -171,6 +174,7 @@ func (c *SQLRowsCursor) Fetch(ctx context.Context, opts ScanOptions) (*result.Re
 	return cursorPageResult(rs, false), cursorState(rs, false), nil
 }
 
+// Close implements [QueryCursor].
 func (c *SQLRowsCursor) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

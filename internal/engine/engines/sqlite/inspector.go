@@ -15,6 +15,7 @@ import (
 
 var _ metadata.DefinitionInspector = (*sqliteDriver)(nil)
 
+// InspectObjects implements [metadata.ObjectInspector].
 func (d *sqliteDriver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	allowed, err := d.sqliteNamespaceSet(ctx)
 	if err != nil {

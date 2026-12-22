@@ -28,6 +28,9 @@ type SchemaResolver struct {
 	seen          map[metadata.Demand]int
 }
 
+// NewSchemaResolver returns a resolver over view that uses defaultSchema for
+// unqualified names. A nil view knows no objects. The resolver serves one
+// completion and is not safe for concurrent use.
 func NewSchemaResolver(view *metadata.CompletionView, defaultSchema string) *SchemaResolver {
 	if view == nil {
 		view = metadata.NewCompletionView(metadata.Tree{}, "", "", nil, nil)
@@ -65,13 +68,18 @@ func (r *SchemaResolver) priorityFor(database, namespace string) int {
 	return demandDefault
 }
 
+// DefaultDatabase implements [MetadataResolver].
 func (r *SchemaResolver) DefaultDatabase() string { return r.view.DefaultScope().Name("database") }
-func (r *SchemaResolver) DefaultSchema() string   { return r.defaultSchema }
 
+// DefaultSchema implements [MetadataResolver].
+func (r *SchemaResolver) DefaultSchema() string { return r.defaultSchema }
+
+// DatabaseNames implements [MetadataResolver].
 func (r *SchemaResolver) DatabaseNames() []string {
 	return scopeNames(r.scopes("", demandDefault), "database")
 }
 
+// SchemaNames implements [MetadataResolver].
 func (r *SchemaResolver) SchemaNames(database string) []string {
 	parent, ok := r.databaseScope(database, demandExplicit)
 	if !ok {
@@ -83,6 +91,8 @@ func (r *SchemaResolver) SchemaNames(database string) []string {
 	return scopeNames(r.scopes(parent, demandDefault), "schema")
 }
 
+// Relations implements [MetadataResolver]. Without qualifiers it searches the
+// scopes that unqualified names resolve in.
 func (r *SchemaResolver) Relations(database, namespace string) []Relation {
 	if database == "" && namespace == "" {
 		if scopes := r.searchScopes(demandDefault); scopes != nil {
@@ -105,6 +115,7 @@ func (r *SchemaResolver) Relations(database, namespace string) []Relation {
 	return r.relations(refs)
 }
 
+// FindRelation implements [MetadataResolver].
 func (r *SchemaResolver) FindRelation(database, namespace, name string) (Relation, bool) {
 	if database == "" && namespace == "" {
 		if scopes := r.searchScopes(demandReferenced); scopes != nil {
@@ -134,6 +145,7 @@ func (r *SchemaResolver) FindRelation(database, namespace, name string) (Relatio
 	return Relation{}, false
 }
 
+// CatalogObjects implements [CatalogResolver].
 func (r *SchemaResolver) CatalogObjects(database, namespace string, kinds ...string) []metadata.ObjectRef {
 	if database == "" && namespace == "" {
 		if scopes := r.searchScopes(demandDefault); scopes != nil {

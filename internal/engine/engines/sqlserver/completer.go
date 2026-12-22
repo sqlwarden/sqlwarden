@@ -11,6 +11,7 @@ import (
 	"github.com/sqlwarden/internal/engine/completion/core/mssql"
 )
 
+// Complete implements [completion.Completer].
 func (d *Driver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
 		return completion.Result{}, fmt.Errorf("sqlserver completion cursor offset %d is out of range", req.CursorOffset)

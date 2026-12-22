@@ -22,6 +22,7 @@ var (
 	oracleVocabulary     completion.Vocabulary
 )
 
+// Complete implements [completion.Completer].
 func (d *oracleDriver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
 		return completion.Result{}, fmt.Errorf("oracle completion cursor offset %d is out of range", req.CursorOffset)
@@ -76,6 +77,8 @@ func (d *oracleDriver) Complete(ctx context.Context, req completion.Request) (co
 	return result, ctx.Err()
 }
 
+// CompletionVocabulary implements [completion.VocabularyProvider]. The
+// vocabulary is built once per process.
 func (d *oracleDriver) CompletionVocabulary() completion.Vocabulary {
 	oracleVocabularyOnce.Do(func() {
 		var items []completion.Suggestion

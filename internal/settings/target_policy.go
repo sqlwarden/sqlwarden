@@ -17,6 +17,7 @@ import (
 // tell a policy decision apart from a failure to reach the target.
 var ErrTargetDenied = errors.New("target connection denied")
 
+// Reasons a target is refused. Each matches ErrTargetDenied.
 var (
 	ErrUnsupportedDriver            = fmt.Errorf("%w: unsupported driver", ErrTargetDenied)
 	ErrSQLiteFileTargetDisabled     = fmt.Errorf("%w: sqlite file target connections are disabled for this instance", ErrTargetDenied)
@@ -39,6 +40,8 @@ func TargetDeniedMessage(err error) string {
 
 // InstanceSettingsStore reads the singleton instance settings row.
 type InstanceSettingsStore interface {
+	// GetInstanceSettings returns the stored settings, or false when none have
+	// been saved.
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
 }
 
@@ -49,6 +52,8 @@ type TargetPolicy struct {
 	store InstanceSettingsStore
 }
 
+// NewTargetPolicy returns a policy that reads the settings from store on every
+// check, so changes apply at once.
 func NewTargetPolicy(store InstanceSettingsStore) *TargetPolicy {
 	return &TargetPolicy{store: store}
 }

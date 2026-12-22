@@ -41,6 +41,7 @@ func (d *Driver) conn() execer {
 	return d.db
 }
 
+// Connect implements [engine.Driver].
 func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error {
 	params, err := msdsn.Parse(cfg.DSN)
 	if err != nil {
@@ -81,18 +82,22 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 // go-mssqldb's mssql.Dialer interface.
 type sshDialer func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// DialContext dials addr through the tunnel.
 func (f sshDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	return f(ctx, network, addr)
 }
 
+// Ping implements [engine.Driver].
 func (d *Driver) Ping(ctx context.Context) error {
 	return d.db.PingContext(ctx)
 }
 
+// Close implements [engine.Driver].
 func (d *Driver) Close() error {
 	return d.db.Close()
 }
 
+// Query implements [engine.Driver].
 func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -103,6 +108,7 @@ func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.
 	return cursor.ScanRows(rows, d.scanOptions)
 }
 
+// Execute implements [engine.Driver]. It reports only the affected row count.
 func (d *Driver) Execute(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -117,6 +123,7 @@ func (d *Driver) Execute(ctx context.Context, query string, args ...any) (*resul
 	return result.NewExecutionResult(rowsAffected), nil
 }
 
+// Dialect implements [engine.Driver].
 func (d *Driver) Dialect() engine.Dialect {
 	return engine.DialectSQLServer
 }

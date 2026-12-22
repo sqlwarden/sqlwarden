@@ -17,6 +17,8 @@ const PurposePagination Purpose = "pagination"
 // Rewriter transforms SQL when it can do so safely for the requested Purpose.
 // Stateless; needs no connection.
 type Rewriter interface {
+	// Rewrite returns the rewritten SQL. SQL that cannot be rewritten safely is
+	// returned unchanged with a reason, not as an error.
 	Rewrite(ctx context.Context, req Request) (Result, error)
 }
 

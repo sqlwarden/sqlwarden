@@ -13,6 +13,7 @@ var sqlServerStatementSpec = statement.Spec{Objects: []statement.ObjectSpec{
 	{Kind: "view", Operations: []statement.Operation{statement.OperationSelect}},
 }}
 
+// StatementSpec implements [statement.Generator].
 func (*Driver) StatementSpec() statement.Spec { return sqlServerStatementSpec }
 
 // Generate builds INSERT/UPDATE/DELETE/SELECT templates using bracket

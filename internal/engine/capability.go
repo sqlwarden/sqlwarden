@@ -70,6 +70,8 @@ const (
 // Resolved by type assertion on an unconnected probe, like TLSCapable. There is
 // no spec: tunnelling behaves the same for every engine.
 type SSHTunnelCapable interface {
+	// SupportsSSHTunnel reports whether the driver dials through
+	// ConnectionConfig.SSHDialer.
 	SupportsSSHTunnel() bool
 }
 

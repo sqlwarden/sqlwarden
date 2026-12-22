@@ -12,6 +12,8 @@ import (
 
 var _ safety.Checker = (*Driver)(nil)
 
+// Check implements [safety.Checker]. SQL that does not parse is not flagged,
+// because it cannot run.
 func (d *Driver) Check(ctx context.Context, req safety.Request) (safety.Result, error) {
 	tree, spans, err := parseMySQL(ctx, req.SQL)
 	if err != nil {

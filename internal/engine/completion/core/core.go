@@ -20,6 +20,7 @@ import (
 // parser's native enums.
 type CandidateType string
 
+// The kinds of candidate a dialect engine suggests.
 const (
 	CandidateKeyword          CandidateType = "keyword"
 	CandidateDatabase         CandidateType = "database"
@@ -83,17 +84,30 @@ type Relation struct {
 // relations without owning another prepared lookup structure.
 // Implementations must not fetch a live database.
 type MetadataResolver interface {
+	// DefaultDatabase returns the database that unqualified names refer to, or
+	// an empty string.
 	DefaultDatabase() string
+	// DefaultSchema returns the schema that unqualified names refer to, or an
+	// empty string.
 	DefaultSchema() string
+	// DatabaseNames returns the names of the known databases.
 	DatabaseNames() []string
+	// SchemaNames returns the names of the known schemas in database. An empty
+	// database means the default one.
 	SchemaNames(database string) []string
+	// Relations returns the table-like objects of a schema. Empty names mean
+	// the defaults.
 	Relations(database, schema string) []Relation
+	// FindRelation returns the named relation with its columns, or false when
+	// it is not known. Empty qualifiers mean the defaults.
 	FindRelation(database, schema, name string) (Relation, bool)
 }
 
 // CatalogResolver optionally exposes non-relational names from the same
 // immutable index used for tables and columns.
 type CatalogResolver interface {
+	// CatalogObjects returns the objects of the given kinds in a schema. Empty
+	// names mean the defaults.
 	CatalogObjects(database, schema string, kinds ...string) []metadata.ObjectRef
 }
 

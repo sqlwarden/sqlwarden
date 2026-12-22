@@ -13,6 +13,7 @@ import (
 // Operation identifies a statement template the engine can generate.
 type Operation string
 
+// The statement templates a generator can offer.
 const (
 	OperationSelect Operation = "select"
 	OperationInsert Operation = "insert"
@@ -20,6 +21,8 @@ const (
 	OperationDelete Operation = "delete"
 )
 
+// ErrUnsupported reports an operation that the driver does not offer for the
+// object.
 var ErrUnsupported = errors.New("statement generation is not supported")
 
 // ObjectSpec describes the operations available for one metadata object kind.

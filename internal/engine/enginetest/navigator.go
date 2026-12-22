@@ -8,6 +8,8 @@ import (
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
+// NavigatorCase names a folder that a navigator test loads for a batch of
+// parents.
 type NavigatorCase struct {
 	NodeKind string
 	Folder   string

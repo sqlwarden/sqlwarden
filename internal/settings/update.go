@@ -16,6 +16,7 @@ import (
 	"github.com/sqlwarden/internal/validator"
 )
 
+// Audit actions of settings changes.
 const (
 	ActionInstanceSettingsUpdated = "instance_settings.updated"
 	ActionOrgSettingsUpdated      = "org_settings.updated"
@@ -42,6 +43,8 @@ type Patch[T any] struct {
 	Value *T
 }
 
+// UnmarshalJSON implements [json.Unmarshaler]. The decoder calls it only for a
+// field that is present.
 func (p *Patch[T]) UnmarshalJSON(data []byte) error {
 	p.Set = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
@@ -457,6 +460,7 @@ func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (
 	return next, nil
 }
 
+// GetOrgInput names the organization whose settings are read.
 type GetOrgInput struct {
 	OrgID int64
 }
@@ -544,6 +548,8 @@ func applyPatch[T any](dst **T, patch Patch[T]) {
 	}
 }
 
+// PurgeOrgHistoryInput names the organization whose stored query history is
+// deleted for every account.
 type PurgeOrgHistoryInput struct {
 	OrgID int64
 }
@@ -564,6 +570,8 @@ func (s *Service) PurgeOrgHistory(ctx context.Context, p access.Principal, in Pu
 	return nil
 }
 
+// PurgeOrgFavoritesInput names the organization whose stored favorites are
+// deleted for every account.
 type PurgeOrgFavoritesInput struct {
 	OrgID int64
 }

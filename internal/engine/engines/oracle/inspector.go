@@ -142,6 +142,7 @@ func oracleSourceDescriptor(title, body string) *metadata.Descriptor {
 	}
 }
 
+// InspectObjects implements [metadata.ObjectInspector].
 func (d *oracleDriver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	var relational, mviews, sequences, routines, catalog []metadata.ObjectRef
 	for _, ref := range refs {

@@ -23,10 +23,12 @@ var sqliteDDLSpec = ddl.Spec{
 	DroppableObjectKinds:     []string{"table", "view"},
 }
 
+// DDLSpec implements [ddl.Executor].
 func (d *sqliteDriver) DDLSpec() ddl.Spec {
 	return sqliteDDLSpec
 }
 
+// ApplyDDL implements [ddl.Executor].
 func (d *sqliteDriver) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if err := ddl.Validate(request, sqliteDDLSpec); err != nil {
 		return err

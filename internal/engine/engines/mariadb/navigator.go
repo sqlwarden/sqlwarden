@@ -9,6 +9,7 @@ import (
 
 var _ metadata.SchemaInspector = (*driver)(nil)
 
+// Tree implements [metadata.SchemaInspector].
 func (d *driver) Tree() metadata.Tree {
 	return navigatorTree
 }

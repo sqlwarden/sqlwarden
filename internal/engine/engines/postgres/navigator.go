@@ -14,6 +14,7 @@ var (
 	_ metadata.SessionScoper   = (*Driver)(nil)
 )
 
+// Tree implements [metadata.SchemaInspector].
 func (d *Driver) Tree() metadata.Tree {
 	return navigatorTree
 }
@@ -232,6 +233,7 @@ WHERE d.datallowconn
   AND has_database_privilege(d.datname, 'CONNECT')
 ORDER BY d.datname`
 
+// ListDatabases lists the databases the session can see.
 func ListDatabases(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listPerDatabase(ctx, q, parents, "databases", listDatabasesSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		child := metadata.Child{Kind: "database"}
@@ -248,6 +250,7 @@ FROM pg_catalog.pg_namespace n
 WHERE has_schema_privilege(n.oid, 'USAGE')
 ORDER BY n.nspname`
 
+// ListSchemas lists the schemas of a database.
 func ListSchemas(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listPerDatabase(ctx, q, parents, "schemas", listSchemasSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		child := metadata.Child{Kind: "schema"}
@@ -261,6 +264,7 @@ SELECT e.evtname, e.evtevent, e.evtenabled <> 'D' AS enabled
 FROM pg_catalog.pg_event_trigger e
 ORDER BY e.evtname`
 
+// ListEventTriggers lists the event triggers of a database.
 func ListEventTriggers(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listPerDatabase(ctx, q, parents, "event triggers", listEventTriggersSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		var name, event string
@@ -276,6 +280,7 @@ FROM pg_catalog.pg_extension x
 JOIN pg_catalog.pg_namespace n ON n.oid = x.extnamespace
 ORDER BY x.extname`
 
+// ListExtensions lists the installed extensions of a database.
 func ListExtensions(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listPerDatabase(ctx, q, parents, "extensions", listExtensionsSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		var name, version, schema string
@@ -312,6 +317,7 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = ANY($1) AND c.relkind = 'm'
 ORDER BY n.nspname, c.relname`
 
+// ListTables lists the tables of every parent.
 func ListTables(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "tables", listTablesSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -326,14 +332,17 @@ func ListTables(ctx context.Context, q metadata.Querier, parents []metadata.Scop
 	})
 }
 
+// ListForeignTables lists the foreign tables of every parent schema.
 func ListForeignTables(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listSchemaRelations(ctx, q, parents, "foreign tables", listForeignTablesSQL, "foreign_table")
 }
 
+// ListViews lists the views of every parent.
 func ListViews(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listSchemaRelations(ctx, q, parents, "views", listViewsSQL, "view")
 }
 
+// ListMaterializedViews lists the materialized views of every parent schema.
 func ListMaterializedViews(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "materialized views", listMaterializedViewsSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -368,6 +377,7 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = ANY($1) AND c.relkind = 'S'
 ORDER BY n.nspname, c.relname`
 
+// ListSequences lists the sequences of every parent.
 func ListSequences(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listSchemaRelations(ctx, q, parents, "sequences", listSequencesSQL, "sequence")
 }
@@ -390,6 +400,8 @@ WHERE n.nspname = ANY($1) AND p.prokind = 'a'
 GROUP BY n.nspname, p.proname
 ORDER BY n.nspname, p.proname`
 
+// ListRoutines lists the functions and procedures of every parent schema.
+// Overloads share one entry that counts them.
 func ListRoutines(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "routines", listRoutinesSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -403,6 +415,8 @@ func ListRoutines(ctx context.Context, q metadata.Querier, parents []metadata.Sc
 	})
 }
 
+// ListAggregates lists the aggregate functions of every parent schema.
+// Overloads share one entry that counts them.
 func ListAggregates(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "aggregates", listAggregatesSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -430,6 +444,8 @@ ORDER BY n.nspname, t.typname`
 
 var dataTypeKinds = map[string]string{"c": "composite", "d": "domain", "e": "enum", "r": "range"}
 
+// ListDataTypes lists the user-defined types and domains of every parent
+// schema.
 func ListDataTypes(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "data types", listDataTypesSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -463,6 +479,8 @@ JOIN pg_catalog.pg_am am ON am.oid = i.relam
 WHERE n.nspname = ANY($1)
 ORDER BY n.nspname, i.relname`
 
+// ListRelationIndexes lists the indexes of every parent table or materialized
+// view.
 func ListRelationIndexes(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "indexes", listRelationIndexesSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, method string
@@ -474,6 +492,8 @@ func ListRelationIndexes(ctx context.Context, q metadata.Querier, parents []meta
 	})
 }
 
+// ListSchemaIndexes lists the indexes of every parent schema with the table
+// each belongs to.
 func ListSchemaIndexes(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	names, index := schemaNames(parents)
 	return scanListing(ctx, q, parents, "schema indexes", listSchemaIndexesSQL, []any{names}, func(rows *sql.Rows) (metadata.ScopePath, metadata.Child, bool, error) {
@@ -500,6 +520,8 @@ JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
 WHERE a.attnum > 0 AND NOT a.attisdropped
 ORDER BY n.nspname, c.relname, a.attnum`
 
+// ListColumns lists the columns of every parent relation with their type,
+// nullability and key membership.
 func ListColumns(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "columns", listColumnsSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, dataType string
@@ -533,6 +555,7 @@ ORDER BY n.nspname, c.relname, k.conname, 4`
 
 var constraintTypes = map[string]string{"p": "primary_key", "u": "unique", "c": "check", "x": "exclusion"}
 
+// ListConstraints lists the constraints of every parent table with their type.
 func ListConstraints(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "constraints", listConstraintsSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, contype string
@@ -543,6 +566,8 @@ func ListConstraints(ctx context.Context, q metadata.Querier, parents []metadata
 	})
 }
 
+// ListForeignKeys lists the foreign keys of every parent table with the table
+// each refers to.
 func ListForeignKeys(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "foreign keys", listForeignKeysSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, target string
@@ -553,6 +578,8 @@ func ListForeignKeys(ctx context.Context, q metadata.Querier, parents []metadata
 	})
 }
 
+// ListReferences lists the foreign keys of other tables that refer to every
+// parent table.
 func ListReferences(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "references", listReferencesSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, source string
@@ -576,6 +603,8 @@ JOIN pg_catalog.pg_class dc ON dc.oid = r.ev_class AND dc.oid <> c.oid AND dc.re
 JOIN pg_catalog.pg_namespace dn ON dn.oid = dc.relnamespace
 ORDER BY 1, 2, 3`
 
+// ListDependencies lists the views and materialized views that read every
+// parent relation.
 func ListDependencies(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "dependencies", listDependenciesSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, kind string
@@ -595,6 +624,7 @@ JOIN pg_catalog.pg_class pc ON pc.oid = h.inhrelid AND pc.relispartition
 JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
 ORDER BY 1, 2, 3`
 
+// ListPartitions lists the partitions of every parent table with their bounds.
 func ListPartitions(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "partitions", listPartitionsSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name string
@@ -611,6 +641,7 @@ SELECT n.nspname, c.relname, t.tgname, t.tgenabled <> 'D' AS enabled, t.tgfoid::
 JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid AND NOT t.tgisinternal
 ORDER BY n.nspname, c.relname, t.tgname`
 
+// ListTriggers lists the triggers of every parent relation.
 func ListTriggers(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "triggers", listTriggersSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, function string
@@ -628,6 +659,7 @@ SELECT n.nspname, c.relname, r.rulename,
 JOIN pg_catalog.pg_rewrite r ON r.ev_class = c.oid AND r.rulename <> '_RETURN'
 ORDER BY n.nspname, c.relname, r.rulename`
 
+// ListRules lists the rewrite rules of every parent relation.
 func ListRules(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "rules", listRulesSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, event string
@@ -645,6 +677,7 @@ SELECT n.nspname, c.relname, pol.polname,
 JOIN pg_catalog.pg_policy pol ON pol.polrelid = c.oid
 ORDER BY n.nspname, c.relname, pol.polname`
 
+// ListPolicies lists the row level security policies of every parent table.
 func ListPolicies(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "policies", listPoliciesSQL, func(rows *sql.Rows, key *relationKey) (metadata.Child, error) {
 		var name, command string

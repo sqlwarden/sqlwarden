@@ -10,6 +10,7 @@ var _ explain.Explainer = (*Driver)(nil)
 
 var sqlServerExplainSpec = explain.Spec{SupportsAnalyze: false}
 
+// ExplainSpec implements [explain.Explainer].
 func (*Driver) ExplainSpec() explain.Spec { return sqlServerExplainSpec }
 
 // Explain wraps sql with SET SHOWPLAN_XML ON as Setup and OFF as Teardown,

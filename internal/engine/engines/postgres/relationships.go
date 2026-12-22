@@ -9,6 +9,7 @@ import (
 
 var _ metadata.RelationshipInspector = (*Driver)(nil)
 
+// InspectRelationshipsInScope implements [metadata.RelationshipInspector].
 func (d *Driver) InspectRelationshipsInScope(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	namespace := scope.Name("schema")
 	q := `

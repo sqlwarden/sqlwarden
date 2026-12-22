@@ -416,6 +416,7 @@ func (i *Infra) applyQueryTracing(_ context.Context, in settings.Instance) error
 // revision policy.
 type fileRevisions struct{ settings *settings.Service }
 
+// WorkspaceRevisions implements [files.RevisionSource].
 func (r fileRevisions) WorkspaceRevisions(ctx context.Context, ws access.Workspace) (files.Revisions, error) {
 	e, err := r.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
@@ -432,6 +433,7 @@ func (r fileRevisions) WorkspaceRevisions(ctx context.Context, ws access.Workspa
 // policy.
 type queryPolicies struct{ settings *settings.Service }
 
+// ForWorkspace implements [query.Settings].
 func (q queryPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (query.Policy, error) {
 	e, err := q.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
@@ -451,6 +453,7 @@ func (q queryPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (q
 // limits of a connection test probe.
 type probeLimits struct{ settings *settings.Service }
 
+// ForWorkspace implements [catalog.ProbeLimits].
 func (l probeLimits) ForWorkspace(ctx context.Context, ws access.Workspace) (execution.Limits, error) {
 	e, err := l.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
@@ -463,6 +466,7 @@ func (l probeLimits) ForWorkspace(ctx context.Context, ws access.Workspace) (exe
 // effective settings.
 type accessTokenPolicy struct{ settings *settings.Service }
 
+// AccessTokenTTL implements [identity.TokenPolicy].
 func (p accessTokenPolicy) AccessTokenTTL(ctx context.Context) (time.Duration, error) {
 	e, err := p.settings.EffectiveForOrg(ctx, nil)
 	if err != nil {
@@ -475,6 +479,7 @@ func (p accessTokenPolicy) AccessTokenTTL(ctx context.Context) (time.Duration, e
 // export policy.
 type exportPolicies struct{ settings *settings.Service }
 
+// ForWorkspace implements [exports.Settings].
 func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (exports.Policy, error) {
 	e, err := p.settings.EffectiveForWorkspace(ctx, ws)
 	if err != nil {
@@ -492,10 +497,12 @@ type queuedRevoker struct {
 	logger  *slog.Logger
 }
 
+// CountForConnection implements [catalog.SessionRevoker].
 func (r queuedRevoker) CountForConnection(ctx context.Context, connectionID string) (int, error) {
 	return r.revoker.CountForConnection(ctx, connectionID)
 }
 
+// RevokeConnection implements [revocation.Revoker].
 func (r queuedRevoker) RevokeConnection(ctx context.Context, connectionID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeConnection, ConnectionID: connectionID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
@@ -503,6 +510,7 @@ func (r queuedRevoker) RevokeConnection(ctx context.Context, connectionID string
 	})
 }
 
+// RevokeWorkspaceAccount implements [revocation.Revoker].
 func (r queuedRevoker) RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeWorkspaceAccount, WorkspaceID: workspaceID, AccountID: accountID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
@@ -510,6 +518,7 @@ func (r queuedRevoker) RevokeWorkspaceAccount(ctx context.Context, workspaceID, 
 	})
 }
 
+// RevokeOrgAccount implements [revocation.Revoker].
 func (r queuedRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID string) (revocation.Status, error) {
 	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeOrgAccount, OrgID: orgID, AccountID: accountID}
 	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {

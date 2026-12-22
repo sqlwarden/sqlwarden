@@ -49,6 +49,8 @@ type Fixture struct {
 	Refs         []metadata.ObjectRef
 }
 
+// Build returns a completion view of the world in f. It panics when f does not
+// fit tree.
 func Build(tree metadata.Tree, f Fixture) *metadata.CompletionView {
 	listings := map[metadata.ListingKey][]metadata.Child{}
 	objects := map[metadata.ObjectRef]metadata.Object{}

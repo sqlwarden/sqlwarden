@@ -12,6 +12,7 @@ type Demand struct {
 	Folder string
 }
 
+// ListingKey addresses the listing of one folder of a parent.
 type ListingKey struct {
 	Parent ScopePath
 	Folder string
@@ -63,6 +64,7 @@ func (v *CompletionView) deriveDefaultScope(session ScopePath) ScopePath {
 	return session
 }
 
+// Tree returns the navigator grammar of the connection's driver.
 func (v *CompletionView) Tree() Tree { return v.tree }
 
 // DefaultScope is the scope unqualified names resolve against: the
@@ -104,12 +106,15 @@ func (v *CompletionView) SearchScopes() []ScopePath {
 	return out
 }
 
+// Empty reports whether the view holds no listings and no objects.
 func (v *CompletionView) Empty() bool { return len(v.listings) == 0 && len(v.objects) == 0 }
 
 func (v *CompletionView) node(path ScopePath) (Node, bool) {
 	return v.tree.Node(v.tree.NodeKindOf(path))
 }
 
+// ScopeFolders returns the folders of parent that list scopes, such as
+// databases or schemas.
 func (v *CompletionView) ScopeFolders(parent ScopePath) []Folder {
 	node, ok := v.node(parent)
 	if !ok {
@@ -124,6 +129,9 @@ func (v *CompletionView) ScopeFolders(parent ScopePath) []Folder {
 	return out
 }
 
+// Scopes returns the listed child scopes of parent. The second result is false
+// when at least one of the folders is not listed, and the scopes are then
+// incomplete.
 func (v *CompletionView) Scopes(parent ScopePath) ([]ScopePath, bool) {
 	loaded := true
 	var out []ScopePath
@@ -143,6 +151,8 @@ func (v *CompletionView) Scopes(parent ScopePath) ([]ScopePath, bool) {
 	return slices.Compact(out), loaded
 }
 
+// ScopeDemands returns the folders that must be listed before Scopes is
+// complete.
 func (v *CompletionView) ScopeDemands(parent ScopePath) []Demand {
 	return v.unlisted(parent, v.ScopeFolders(parent))
 }
@@ -161,6 +171,9 @@ func (v *CompletionView) objectFolders(scope ScopePath, kinds []string) []Folder
 	return out
 }
 
+// Objects returns the listed objects of the given kinds in scope. The second
+// result is false when at least one of the folders is not listed, and the
+// objects are then incomplete.
 func (v *CompletionView) Objects(scope ScopePath, kinds ...string) ([]ObjectRef, bool) {
 	seen := map[ObjectRef]bool{}
 	var out []ObjectRef
@@ -192,10 +205,14 @@ func (v *CompletionView) Objects(scope ScopePath, kinds ...string) ([]ObjectRef,
 	return out, loaded
 }
 
+// ObjectDemands returns the folders that must be listed before Objects is
+// complete.
 func (v *CompletionView) ObjectDemands(scope ScopePath, kinds ...string) []Demand {
 	return v.unlisted(scope, v.objectFolders(scope, kinds))
 }
 
+// Object returns the cached details of an object, or false when they are not
+// cached.
 func (v *CompletionView) Object(ref ObjectRef) (Object, bool) {
 	object, ok := v.objects[ref]
 	return object, ok
@@ -226,6 +243,9 @@ func (v *CompletionView) columnFolder(kind string) (Folder, bool) {
 	return Folder{}, false
 }
 
+// Columns returns the columns of an object from its details or its column
+// listing. The second result is false when neither is cached. An object kind
+// without columns returns none and true.
 func (v *CompletionView) Columns(ref ObjectRef) ([]Column, bool) {
 	if object, ok := v.objects[ref]; ok && object.Relational != nil {
 		return object.Relational.Columns, true
@@ -248,6 +268,8 @@ func (v *CompletionView) Columns(ref ObjectRef) ([]Column, bool) {
 	return columns, true
 }
 
+// ColumnDemands returns the folder that must be listed before Columns can
+// answer.
 func (v *CompletionView) ColumnDemands(ref ObjectRef) []Demand {
 	folder, ok := v.columnFolder(ref.Kind)
 	if !ok {
@@ -296,6 +318,7 @@ func (v *CompletionView) ScopePaths() []ScopePath {
 	return slices.Compact(out)
 }
 
+// Refs returns every listed object once, without scopes and columns.
 func (v *CompletionView) Refs() []ObjectRef {
 	seen := map[ObjectRef]bool{}
 	var out []ObjectRef

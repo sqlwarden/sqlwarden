@@ -144,10 +144,10 @@ func TestBadRequest(t *testing.T) {
 		req := newTestRequest(t, http.MethodGet, "/test", nil)
 
 		res := send(t, req, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			app.badRequest(w, r, errors.New("This is a baaaad request."))
+			app.badRequest(w, r, errors.New("this is a baaaad request"))
 		}))
 		assert.Equal(t, res.StatusCode, http.StatusBadRequest)
-		assertAPIError(t, res, apiErrorBadRequest, "This is a baaaad request.")
+		assertAPIError(t, res, apiErrorBadRequest, "this is a baaaad request")
 	})
 }
 

@@ -34,6 +34,7 @@ var managedSchemas = map[string]bool{
 	"vault":              true,
 }
 
+// Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectPostgres }
 
 func init() {

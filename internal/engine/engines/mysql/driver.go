@@ -164,6 +164,7 @@ func ensureParams(dsn string) string {
 	return base + "?" + query + "&" + addition
 }
 
+// Connect implements [engine.Driver].
 func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error {
 	dsn := ensureParams(cfg.DSN)
 	if selectedDatabase := cfg.DefaultScope.Name("database"); selectedDatabase != "" {
@@ -197,19 +198,24 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 	return nil
 }
 
+// Ping implements [engine.Driver].
 func (d *Driver) Ping(ctx context.Context) error {
 	return d.db.PingContext(ctx)
 }
 
+// Close implements [engine.Driver]. It also releases the TLS and dialer
+// registrations of the connection.
 func (d *Driver) Close() error {
 	defer d.releaseRegistrations()
 	return d.db.Close()
 }
 
+// Query implements [engine.Driver].
 func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.QueryWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// QueryWithOptions implements [cursor.ResultLimitDriver].
 func (d *Driver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -220,10 +226,14 @@ func (d *Driver) QueryWithOptions(ctx context.Context, query string, opts cursor
 	return cursor.ScanRows(rows, opts)
 }
 
+// Execute implements [engine.Driver]. It reports only the affected row count.
 func (d *Driver) Execute(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.ExecuteWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// ExecuteWithOptions implements [cursor.ResultLimitDriver]. It ignores the
+// limits and reports only the affected row count. Use QueryWithOptions for a
+// statement that returns rows.
 func (d *Driver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
@@ -238,6 +248,7 @@ func (d *Driver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.
 	return result.NewExecutionResult(rowsAffected), nil
 }
 
+// Dialect implements [engine.Driver].
 func (d *Driver) Dialect() engine.Dialect {
 	return engine.DialectMySQL
 }

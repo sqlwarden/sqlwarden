@@ -7,6 +7,9 @@ import (
 	"strings"
 )
 
+// NewVocabulary returns the vocabulary of a dialect with the suggestions
+// sorted. It drops suggestions without a label and duplicates of the same kind
+// and label.
 func NewVocabulary(dialect string, suggestions []Suggestion) Vocabulary {
 	seen := make(map[string]bool)
 	items := make([]Suggestion, 0, len(suggestions))

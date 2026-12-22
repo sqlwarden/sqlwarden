@@ -39,6 +39,9 @@ func (d *Driver) InspectObjectsWith(ctx context.Context, refs []metadata.ObjectR
 	return out, nil
 }
 
+// InspectObjectsIn returns the details of the objects named by refs, which must
+// all be in the database that db is connected to. Objects that do not exist are
+// left out.
 func InspectObjectsIn(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	var relRefs, mvRefs, fnRefs, seqRefs, procRefs, trigRefs, typeRefs, domainRefs, foreignRefs []metadata.ObjectRef
 	for _, r := range refs {

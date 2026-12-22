@@ -16,6 +16,7 @@ type firstRunStore struct {
 	enforcer *access.Enforcer
 }
 
+// CreateFirstRun implements [identity.FirstRunStore].
 func (s firstRunStore) CreateFirstRun(ctx context.Context, in identity.FirstRun) (identity.FirstRunRecords, error) {
 	var out identity.FirstRunRecords
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

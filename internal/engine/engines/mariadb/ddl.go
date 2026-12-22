@@ -20,6 +20,7 @@ var _ ddl.Executor = (*driver)(nil)
 // through untouched.
 type defaultDecoder struct{}
 
+// DecodeColumnDefault implements [mysql.ColumnDefaultDecoder].
 func (defaultDecoder) DecodeColumnDefault(def mysql.ColumnDefault) string {
 	return def.Raw
 }

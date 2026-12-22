@@ -12,6 +12,7 @@ import (
 
 var _ parser.Parser = (*oracleDriver)(nil)
 
+// Parse implements [parser.Parser].
 func (d *oracleDriver) Parse(ctx context.Context, req parser.Request) (parser.Result, error) {
 	statements, spans, err := parseOracle(ctx, req.SQL)
 	if err != nil {

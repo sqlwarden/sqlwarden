@@ -220,14 +220,17 @@ func isLibpqSpace(r rune) bool {
 	}
 }
 
+// Fields implements [engine.ConnectionSpec].
 func (*Driver) Fields() []engine.FieldSpec {
 	return ConnectionFields("5432", false, "", "")
 }
 
+// BuildDSN implements [engine.ConnectionSpec].
 func (*Driver) BuildDSN(params engine.Params, secrets engine.Secrets) (string, error) {
 	return BuildConnectionDSN(params, secrets, false)
 }
 
+// ParseDSN implements [engine.ConnectionSpec].
 func (*Driver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 	return ParseConnectionDSN(dsn, "5432")
 }
@@ -251,6 +254,7 @@ func LegacyTLSMode(native string) engine.TLSMode {
 	}
 }
 
+// LegacyTLSMode implements [engine.LegacyTLSMapper].
 func (*Driver) LegacyTLSMode(native string) engine.TLSMode { return LegacyTLSMode(native) }
 
 // NormalizeLegacyDSN fills an absent database with the user name, the libpq

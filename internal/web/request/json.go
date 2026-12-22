@@ -9,10 +9,14 @@ import (
 	"strings"
 )
 
+// DecodeJSON decodes a request body of at most 1 MiB with exactly one JSON
+// value into dst and ignores unknown fields. Its errors are safe to show to the
+// client. It panics when dst is not a non-nil pointer.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst interface{}) error {
 	return decodeJSON(w, r, dst, false)
 }
 
+// DecodeJSONStrict is DecodeJSON but rejects unknown fields.
 func DecodeJSONStrict(w http.ResponseWriter, r *http.Request, dst interface{}) error {
 	return decodeJSON(w, r, dst, true)
 }

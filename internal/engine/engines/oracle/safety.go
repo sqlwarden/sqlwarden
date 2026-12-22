@@ -12,6 +12,8 @@ import (
 
 var _ safety.Checker = (*oracleDriver)(nil)
 
+// Check implements [safety.Checker]. SQL that does not parse is not flagged,
+// because it cannot run.
 func (d *oracleDriver) Check(ctx context.Context, req safety.Request) (safety.Result, error) {
 	statements, spans, err := parseOracle(ctx, req.SQL)
 	if err != nil {

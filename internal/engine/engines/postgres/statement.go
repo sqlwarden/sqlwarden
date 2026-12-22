@@ -14,8 +14,10 @@ var postgresStatementSpec = statement.Spec{Objects: []statement.ObjectSpec{
 	{Kind: "materialized_view", Operations: []statement.Operation{statement.OperationSelect}},
 }}
 
+// StatementSpec implements [statement.Generator].
 func (*Driver) StatementSpec() statement.Spec { return postgresStatementSpec }
 
+// Generate implements [statement.Generator].
 func (*Driver) Generate(request statement.Request) (string, error) {
 	if err := statement.Validate(request, postgresStatementSpec); err != nil {
 		return "", err

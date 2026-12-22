@@ -138,12 +138,15 @@ func splitTCPAddress(address, defaultPort string) (string, string, error) {
 	return host, port, nil
 }
 
+// Fields implements [engine.ConnectionSpec].
 func (*Driver) Fields() []engine.FieldSpec { return ConnectionFields("3306") }
 
+// BuildDSN implements [engine.ConnectionSpec].
 func (*Driver) BuildDSN(params engine.Params, secrets engine.Secrets) (string, error) {
 	return BuildConnectionDSN(params, secrets)
 }
 
+// ParseDSN implements [engine.ConnectionSpec].
 func (*Driver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 	return ParseConnectionDSN(dsn, "3306")
 }
@@ -161,4 +164,5 @@ func LegacyTLSMode(native string) engine.TLSMode {
 	}
 }
 
+// LegacyTLSMode implements [engine.LegacyTLSMapper].
 func (*Driver) LegacyTLSMode(native string) engine.TLSMode { return LegacyTLSMode(native) }
