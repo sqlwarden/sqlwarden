@@ -46,16 +46,29 @@ type Fixture struct {
 	// recursive CTE.
 	SlowPages string
 
+	// ManyRows is a read that returns rows without a pause, and far more of
+	// them than a test can read. Defaults to a SQLite recursive CTE.
+	ManyRows string
+
+	// ReturningInsert inserts ReturningInsertRows widgets and returns enough
+	// data for each that the target cannot send all of it before it is read.
+	// It is empty for an engine without such a statement.
+	ReturningInsert string
+
 	// RunningStatements asks the target itself how many statements it is
 	// running for the scope's database. It is nil for an embedded engine,
 	// where a call that has returned is not running anywhere else.
 	RunningStatements func(t testing.TB, scope execution.Scope) int
 }
 
+// ReturningInsertRows is the number of rows Fixture.ReturningInsert inserts.
+const ReturningInsertRows = 5000
+
 const (
 	defaultWidgetsDDL = "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)"
 	defaultSlowQuery  = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT count(*) FROM c"
 	defaultSlowPages  = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT x FROM c WHERE x <= 3 OR x = 5000000000"
+	defaultManyRows   = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT x FROM c"
 )
 
 func (fx Fixture) widgetsDDL() string {
@@ -77,6 +90,13 @@ func (fx Fixture) slowPages() string {
 		return fx.SlowPages
 	}
 	return defaultSlowPages
+}
+
+func (fx Fixture) manyRows() string {
+	if fx.ManyRows != "" {
+		return fx.ManyRows
+	}
+	return defaultManyRows
 }
 
 func (fx Fixture) isolated(suffix string) execution.Scope {
@@ -115,6 +135,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 		testCancelInTransaction(t, rt, fx, fx.isolated("cancel-tx"))
 	})
 	t.Run("cancel stops statements on the target", func(t *testing.T) { testCancelStopsStatements(t, rt, fx) })
+	t.Run("closing a cursor stops its statement", func(t *testing.T) { testCloseStopsStatements(t, rt, fx) })
 	t.Run("revoker closes the matching sessions", func(t *testing.T) { testRevoker(t, rt, fx.isolated("revoke")) })
 	t.Run("stream writes the full result", func(t *testing.T) { testStream(t, rt, fx, fx.isolated("stream")) })
 	t.Run("stream over the byte limit is limit exceeded", func(t *testing.T) {

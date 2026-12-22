@@ -516,8 +516,8 @@ func TestQueryCursorManagerRemoveClosesSessionCursor(t *testing.T) {
 		Cursor:        handle,
 	})
 
-	if !m.Remove(record.ID) {
-		t.Fatal("expected cursor record to be removed")
+	if removed, err := m.Remove(record.ID); !removed || err != nil {
+		t.Fatalf("Remove() = %v, %v, want the cursor record removed", removed, err)
 	}
 	if len(sess.cursors) != 0 {
 		t.Fatalf("tracked cursors = %d, want 0", len(sess.cursors))

@@ -76,11 +76,14 @@ type Session struct {
 	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
 	tunnelHealth      atomic.Pointer[func() *bool] // SSH tunnel health probe; unset when the session has no tunnel; lock-free so listing never waits on a running statement
 	mu                sync.Mutex                   // serializes Query/Execute on this session
-	cursors           map[string]*QueryCursorHandle
-	lastUsed          atomic.Int64 // unix nanoseconds; touched under mu by session methods and under the manager lock by Get, so it must be atomic
+	lastUsed          atomic.Int64                 // unix nanoseconds; touched under mu by session methods and under the manager lock by Get, so it must be atomic
 	txMode            TxMode
 	pendingStatements []string
 	savepointSeq      int
+	// cursorsMu guards cursors separately from mu, so that a cursor can be
+	// closed while another statement runs.
+	cursorsMu sync.Mutex
+	cursors   map[string]*QueryCursorHandle
 	// runningMu guards running separately from mu, which is held for the
 	// whole statement, so CancelStatement can reach a statement in flight.
 	// Cursor fetches do not hold mu, so several calls can be in flight.
@@ -351,7 +354,7 @@ func (s *Session) RollbackTransaction(ctx context.Context) error {
 	if !ok {
 		return transaction.ErrNoOpenTransaction
 	}
-	s.closeCursorsLocked()
+	s.discardCursorsLocked()
 	err := controller.Rollback(ctx)
 	// See the matching comment in CommitTransaction: the driver's own tx
 	// state is gone after this call regardless of error, so local bookkeeping
@@ -444,7 +447,8 @@ func (s *Session) Stream(ctx context.Context, description string, fn func(ctx co
 // duration, and those methods re-lock it.
 //
 // If a manual transaction is already open, its statements already share
-// that transaction's pinned connection, so fn runs directly. Otherwise
+// that transaction's pinned connection, so fn runs directly, after the open
+// cursors are closed like for any other statement on it. Otherwise
 // RunPinned opens a driver transaction for fn's duration and always rolls
 // it back afterward: the pinning exists for session-scoped toggles, not
 // data changes, so there is nothing to commit.
@@ -454,7 +458,11 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 	s.touch()
 
 	controller, ok := s.Conn.(transaction.Controller)
-	if !ok || controller.InTransaction() {
+	if !ok {
+		return fn(s.Conn)
+	}
+	if controller.InTransaction() {
+		s.closeCursorsLocked()
 		return fn(s.Conn)
 	}
 	if err := controller.BeginTx(ctx); err != nil {
@@ -966,12 +974,12 @@ func (s *Session) close() {
 	// to finish on its own while holding the caller (and the manager) up.
 	s.CancelStatement()
 	s.mu.Lock()
-	// Closing an unread cursor reads the rest of its result, so interrupt idle
+	// Closing a cursor can read the rest of its result, so interrupt idle
 	// cursors too.
-	for _, handle := range s.cursors {
+	for _, handle := range s.trackedCursors() {
 		handle.statement.cancel(ErrStatementCanceled)
 	}
-	s.closeCursorsLocked()
+	s.discardCursorsLocked()
 	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
 		_ = controller.Rollback(context.Background())
 	}
