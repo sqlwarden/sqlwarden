@@ -1195,6 +1195,8 @@ Backend tests are substantial and should be extended with every behavior change:
 
 Database tests use testcontainers where needed; Docker must be available locally.
 
+Tests outside `internal/database` that need a SQLite metadata database call `databasetest.NewSQLite` (`internal/database/databasetest`). It gives each test its own copy of a template that the test binary migrates once. Tests of the migrations themselves call `MigrateUp` on an empty database.
+
 Frontend tests currently cover editor state, Y.Doc registry, and SQL cursor statement behavior. Add tests for new complex client-side behavior.
 
 ## Build And Operations

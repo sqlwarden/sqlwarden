@@ -168,6 +168,25 @@ Each batch can be approved separately. Before removing a test, SQLW-265, SQLW-26
 
 W1 to W3 follow the SQLW-258 approval. W6 changes which error bodies the client accepts, so it needs its own decision. Recommendation: remove the reader and its test, and keep the fallback for unknown payloads. All `keep` and `unknown` rows stay.
 
+### Batch 1 result (SQLW-266)
+
+- **B1:** `TestSQLStoreContract` is removed. Each of its five subtests has the same name and body under `TestCoreWriterContract`. Four temporary breaks in `CoreWriter` and `SQLStore` (dropped field, overwritten identity, repeated identity, skipped validation) each failed the matching retained subtest.
+- **B2:** the four fixtures use `databasetest.NewSQLite`, which copies a template that each test binary migrates once. No other test was removed.
+
+Three-run medians for the services group, same machine and command, under the shared lock:
+
+| | Inventory | Before, re-measured | After |
+|---|---|---|---|
+| Wall | 47.6 s | 52.4 s | **18.3 s** |
+| `services` | 46.7 s | 51.4 s | 4.2 s |
+| `files` | 43.6 s | 47.8 s | 5.3 s |
+| `jobs` | 38.2 s | 41.1 s | 4.9 s |
+| `audit` | 17.2 s | 19.2 s | 1.7 s |
+| `execution` (not changed) | 20.7 s | 21.6 s | 17.3 s |
+| Passed, skipped | 1,176, 0 | 1,176, 0 | 1,170, 0 |
+
+`execution` now sets the wall time. The six fewer passes are `TestSQLStoreContract` and its subtests.
+
 ## Not Verified
 
 - No saving was measured, because no test was changed.

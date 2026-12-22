@@ -1,0 +1,57 @@
+// Package databasetest provides migrated metadata databases for tests outside
+// internal/database.
+package databasetest
+
+import (
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/sqlwarden/internal/database"
+)
+
+// sqliteTemplate returns the contents of a fully migrated SQLite metadata
+// database. Running the migration chain takes about a second, so each test
+// binary runs it once.
+var sqliteTemplate = sync.OnceValues(func() (contents []byte, err error) {
+	dir, err := os.MkdirTemp("", "sqlwarden-databasetest-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+
+	path := filepath.Join(dir, "template.db")
+	db, err := database.New("sqlite", path, slog.New(slog.DiscardHandler))
+	if err != nil {
+		return nil, err
+	}
+	// The file is complete only after every connection to it is closed.
+	if err := errors.Join(db.MigrateUp(), db.Close()); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+// NewSQLite returns a migrated SQLite metadata database that belongs to t
+// alone. It is closed and removed when t ends. Tests of the migrations
+// themselves must call database.DB.MigrateUp on an empty database instead.
+func NewSQLite(t testing.TB) *database.DB {
+	t.Helper()
+	contents, err := sqliteTemplate()
+	if err != nil {
+		t.Fatalf("build migrated SQLite template: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "sqlwarden.db")
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.New("sqlite", path, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}

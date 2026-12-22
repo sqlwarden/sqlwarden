@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/database"
+	"github.com/sqlwarden/internal/database/databasetest"
 	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
@@ -46,14 +46,7 @@ func (p *recordingPolicy) EffectivePermissions(context.Context, int64, int64, st
 func newTestDeps(t *testing.T) Deps {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	db, err := database.New("sqlite", filepath.Join(t.TempDir(), "services.db"), logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.MigrateUp(); err != nil {
-		t.Fatal(err)
-	}
+	db := databasetest.NewSQLite(t)
 	enforcer, err := access.New(db.DB)
 	if err != nil {
 		t.Fatal(err)
