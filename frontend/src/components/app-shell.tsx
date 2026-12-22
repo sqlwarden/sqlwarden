@@ -1,11 +1,8 @@
-import { logoutSession } from '#/lib/api/query'
 import type { ReactElement, ReactNode } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { Icon, type AppIcon } from '#/lib/icons'
 import type { SessionResponse } from '#/lib/api/types'
-import { clearAccessToken } from '#/lib/auth/access-token'
-import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
+import { useSignOut } from '#/hooks/use-sign-out'
 import { UserAvatar } from '#/components/UserAvatar'
 import {
   DropdownMenu,
@@ -176,18 +173,8 @@ function AppShellNavMenuItem({ item, isActive }: { item: AppShellNavItem; isActi
 }
 
 export function AppShellUserMenu({ session }: { session: SessionResponse }) {
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
+  const { signOut, isPending: isSigningOut } = useSignOut()
   const menuItems = buildUserMenuItems({ session })
-
-  const logout = useMutation({
-    mutationFn: async () => logoutSession(),
-    onSettled: async () => {
-      clearAccessToken()
-      clearAuthScopedQueryCache(queryClient)
-      await navigate({ to: '/login', replace: true })
-    },
-  })
 
   return (
     <SidebarMenu>
@@ -243,15 +230,9 @@ export function AppShellUserMenu({ session }: { session: SessionResponse }) {
               ))}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={logout.isPending}
-              onClick={() => {
-                logout.mutate()
-              }}
-            >
+            <DropdownMenuItem variant="destructive" disabled={isSigningOut} onClick={signOut}>
               <Icon name="logout-03" size={20} />
-              {logout.isPending ? 'Signing out...' : 'Sign out'}
+              {isSigningOut ? 'Signing out...' : 'Sign out'}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

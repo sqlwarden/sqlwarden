@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
-import { setAccessToken } from '#/lib/auth/access-token'
+import { getAccessToken, setAccessToken } from '#/lib/auth/access-token'
 import { renderRoute } from '#/test/render'
 import { server } from '#/test/server'
 import { setupStatusHandler } from '#/test/handlers'
@@ -213,6 +213,36 @@ describe('authentication route behavior', () => {
 
     await waitFor(() => expect(router.state.location.href).toBe(redirect))
     expect(localStorage.getItem('sqlwarden.access_token')).toBe('new-token')
+  })
+
+  it('signs out of the organization picker even when the logout request fails', async () => {
+    setAccessToken('existing-token')
+    const organizations = [
+      organizationFixture({ id: 1, slug: 'acme', name: 'Acme Cloud' }),
+      organizationFixture({ id: 2, slug: 'globex', name: 'Globex' }),
+    ]
+    server.use(
+      setupStatusHandler(),
+      http.get('/api/v1/session', () => HttpResponse.json(sessionFixture({ organizations }))),
+      http.get('/api/v1/account/orgs', () =>
+        HttpResponse.json({ items: organizations, page: 1, page_size: 50, total: 2 }),
+      ),
+      http.get('/api/v1/orgs/:slug/permissions/effective', () =>
+        HttpResponse.json({ permissions: [] }),
+      ),
+      http.post('/api/v1/auth/logout', () =>
+        HttpResponse.json({ error: { message: 'Unavailable' } }, { status: 503 }),
+      ),
+    )
+    const { queryClient, router, user } = renderRoute('/')
+    queryClient.setQueryData(['permissions', 'acme'], ['org:read'])
+
+    await user.click(await screen.findByRole('button', { name: 'Alex Ward' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+    expect(getAccessToken()).toBeNull()
+    expect(queryClient.getQueryData(['permissions', 'acme'])).toBeUndefined()
   })
 
   it('redirects anonymous landing-page visits to login', async () => {
