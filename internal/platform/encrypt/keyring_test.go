@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/encrypt"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func TestKeyringRoundTrip(t *testing.T) {
@@ -230,5 +230,34 @@ func TestKeyringDuplicatePassphraseDeduped(t *testing.T) {
 	}
 	if got != "data" {
 		t.Errorf("expected %q, got %q", "data", got)
+	}
+}
+
+// The fixed ciphertexts pin the stored format: values already in a metadata
+// database must stay readable, so never regenerate them to make this pass.
+func TestKeyringDecryptsStoredCiphertext(t *testing.T) {
+	kr, err := encrypt.NewKeyring("interop-primary", "interop-previous")
+	if err != nil {
+		t.Fatalf("NewKeyring failed: %v", err)
+	}
+	for _, tt := range []struct {
+		name, ciphertext string
+		needsRotation    bool
+	}{
+		{"primary key", "k2.4uDCvIY5.hy3DYclW_KZggxbESW9VAgd0Nz5ukP407p1TnV618i1wddbNGWIkefSocLYY", false},
+		{"previous key", "k2.s4cnHPqX.KMCzfEFg1b3UL4Nh_fFhSc-mFDurV30lgO56YZ3vdUZcNh_ddfIrmjliovg1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := kr.Decrypt(tt.ciphertext)
+			if err != nil {
+				t.Fatalf("Decrypt failed: %v", err)
+			}
+			if got != "interop plaintext" {
+				t.Errorf("plaintext = %q", got)
+			}
+			if got := kr.NeedsRotation(tt.ciphertext); got != tt.needsRotation {
+				t.Errorf("NeedsRotation = %v, want %v", got, tt.needsRotation)
+			}
+		})
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
 	_ "github.com/sqlwarden/internal/engine/engines/cockroachdb"
 	_ "github.com/sqlwarden/internal/engine/engines/mariadb"
@@ -22,6 +21,7 @@ import (
 	_ "github.com/sqlwarden/internal/engine/engines/supabase"
 	_ "github.com/sqlwarden/internal/engine/engines/tidb"
 	_ "github.com/sqlwarden/internal/engine/engines/yugabyte"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 type fakeLegacyRow struct {

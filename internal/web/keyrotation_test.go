@@ -11,10 +11,10 @@ import (
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/keyrotation"
+	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/settings"
 )
 

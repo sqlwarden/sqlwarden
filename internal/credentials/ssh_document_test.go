@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/credentials"
-	"github.com/sqlwarden/internal/encrypt"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func TestSSHDocumentRoundTrip(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/credentials"
-	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func TestConnectionSecretsStore(t *testing.T) {

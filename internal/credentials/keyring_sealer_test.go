@@ -3,7 +3,7 @@ package credentials
 import (
 	"testing"
 
-	"github.com/sqlwarden/internal/encrypt"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func TestKeyringSealerRoundTripsAndReportsPrimaryKey(t *testing.T) {

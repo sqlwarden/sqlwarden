@@ -12,8 +12,8 @@ import (
 
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/credentials/credentialstest"
-	"github.com/sqlwarden/internal/encrypt"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func TestConnectionRowLock(t *testing.T) {

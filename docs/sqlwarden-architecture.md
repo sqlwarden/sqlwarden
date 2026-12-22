@@ -89,7 +89,6 @@ sqlwarden/
     ├── credentials/                  # connection secret ports and the encrypted-column provider
     ├── database/                     # Bun models and query helpers
     ├── engine/                       # external data-system engines and capabilities
-    ├── encrypt/                      # AES-GCM/keyring helpers
     ├── execution/                    # runtime contract for live target DB execution
     ├── exportjob/                    # synchronous and background query export service
     ├── files/                        # workspace file service
@@ -99,7 +98,7 @@ sqlwarden/
     ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
     ├── orgs/                         # organizations, members, teams, invitations
     ├── password/                     # bcrypt hashing
-    ├── platform/                     # cross-cutting infrastructure (invalidate, clientip, observability)
+    ├── platform/                     # cross-cutting infrastructure (clientip, encrypt, invalidate, observability)
     ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
     ├── rbac/                         # roles, policy bindings, permission catalog
     ├── request/                      # JSON decoding helpers
@@ -185,7 +184,7 @@ HTTP request
 
 `internal/web` is transport only. Route middleware does authentication, `orgScope` org entry, and path id parsing into the request's `pathIDs`; a malformed or non-positive path id is 404. No middleware reads a store or checks a permission. Every service method authorizes its `access.Principal` before validation, storage, or runtime work, so the service is the only authorization boundary. The service graph is built once by `services.Build(services.Deps)` in `internal/services`; web receives only the `Services` bundle (see Services And Infrastructure).
 
-`internal/web` never imports `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
+`internal/web` never imports `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
 
 Every authenticated handler takes the request principal before it reads the body, query, or headers; a request that reaches a handler without one gets 401 `authentication_required`. The handlers that take no principal are the unauthenticated endpoints: register, login, refresh, logout, edition capabilities, setup, setup status, and invitation lookup and acceptance.
 
@@ -1186,7 +1185,7 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/database/*_test.go`: query helpers and persistence behavior.
 - `internal/files/*_test.go` and `internal/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exportjob, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
-- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
+- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
 - `internal/architecture/bundle_test.go` (`TestWebImportsAreAllowListed`): production `internal/web` code may import only the packages in `webAllowedImports`, each with a reason. The test is strict in both directions: an unlisted import fails, a stale entry fails, and an entry that is on the deny-list fails.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each; production web never names `services.Infra`.
 - `internal/architecture/webdb_test.go`: any `.db` selector, on any receiver, in production `internal/web` code is ratcheted at an exact ceiling of 0: handlers reach metadata only through services.

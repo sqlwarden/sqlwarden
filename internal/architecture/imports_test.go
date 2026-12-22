@@ -133,7 +133,7 @@ var authzServicePackages = map[string]bool{"query": true, "catalog": true, "file
 // the metadata and engine types handlers encode, so handlers never need these.
 var webForbiddenImports = []string{
 	"internal/database",
-	"internal/encrypt",
+	"internal/platform/encrypt",
 	"internal/connection",
 	"internal/engine",
 	"internal/schema",
