@@ -80,28 +80,9 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 	// caller's original SQL; EXPLAIN never changes what permission a statement
 	// requires or whether it needs unsafe confirmation.
 	explainMode := explain.Mode(in.Explain)
-	var plan *explain.Plan
-	if in.Explain != "" {
-		explainer, ok := s.deps.Analyzers.Explainer(conn.Driver)
-		if !ok {
-			return ExecuteOutput{}, ErrExplainUnsupported
-		}
-		if explainMode == explain.ModeAnalyze && !explainer.ExplainSpec().SupportsAnalyze {
-			return ExecuteOutput{}, ErrExplainAnalyzeUnsupported
-		}
-		built, explainErr := explainer.Explain(in.SQL, explainMode)
-		if explainErr != nil {
-			switch {
-			case errors.Is(explainErr, explain.ErrMultipleStatements):
-				s.deps.Logger.WarnContext(ctx, "explain refused for multi-statement input", logAttrs...)
-				return ExecuteOutput{}, ErrExplainMultiple
-			case errors.Is(explainErr, explain.ErrAlreadyExplained):
-				return ExecuteOutput{}, ErrExplainAlready
-			default:
-				return ExecuteOutput{}, explainErr
-			}
-		}
-		plan = &built
+	plan, err := s.explainPlan(ctx, conn.Driver, in, logAttrs)
+	if err != nil {
+		return ExecuteOutput{}, err
 	}
 
 	if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
@@ -114,46 +95,15 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 	// no-WHERE confirmation gate, which exists to stop real mutations, does
 	// not apply. EXPLAIN ANALYZE runs the statement and stays gated.
 	if classification.Kind == classifier.KindDML && !in.ConfirmUnsafe && explainMode != explain.ModePlain {
-		checked, safetyErr := s.deps.Analyzers.SafetyChecker(conn.Driver).Check(ctx, safety.Request{SQL: in.SQL})
-		if safetyErr != nil {
-			return ExecuteOutput{}, safetyErr
-		}
-		if checked.Unsafe {
-			s.deps.Logger.WarnContext(ctx, "unsafe query refused pending confirmation", append(logAttrs, "unsafe_statement_count", len(checked.Statements))...)
-			return ExecuteOutput{}, &UnsafeError{Statements: checked.Statements}
+		if err := s.refuseUnsafe(ctx, conn.Driver, in.SQL, logAttrs); err != nil {
+			return ExecuteOutput{}, err
 		}
 	}
 
 	start := time.Now()
-	lim := limits(policy)
-	var out ExecuteOutput
-	switch {
-	case plan != nil:
-		// The plan statement always yields the plan as a result set, whatever
-		// the underlying statement's class, and runs as an execution because
-		// ANALYZE carries out the statement it plans.
-		res, runErr := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: session.ID, Limits: lim, Explain: plan})
-		out, err = ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, runErr
-	case classification.Kind == classifier.KindDQL:
-		res, runErr := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
-			SessionID: session.ID,
-			SQL:       in.SQL,
-			Limits:    lim,
-			UseCursor: in.UseCursor == nil || *in.UseCursor,
-			PageSize:  cursorPageSize(in.PageSize, policy),
-		})
-		out, err = ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, runErr
-	default:
-		res, runErr := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: session.ID, SQL: in.SQL, Limits: lim})
-		out, err = ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, runErr
-	}
+	out, err := s.runStatement(ctx, sc, session.ID, in, plan, classification.Kind, policy)
 	if err != nil {
-		var failure *execution.Failure
-		if (errors.As(err, &failure) && failure.Code == execution.FailureExecutionOutcomeUnknown) || isCanceled(ctx, err) {
-			s.deps.Logger.WarnContext(ctx, "query cancelled", append(logAttrs, "duration_ms", time.Since(start).Milliseconds())...)
-		} else {
-			s.deps.Logger.WarnContext(ctx, "query execution failed", append(logAttrs, s.failureAttrs(conn.Driver, err, start)...)...)
-		}
+		s.logExecuteFailure(ctx, conn.Driver, err, start, logAttrs)
 		return ExecuteOutput{}, err
 	}
 	if out.Result == nil {
@@ -172,6 +122,80 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		s.emitExecuted(ctx, p, ref, conn, classification.Kind)
 	}
 	return out, nil
+}
+
+// explainPlan builds the plan statement for the requested explain mode. It
+// returns nil when the caller did not ask for EXPLAIN.
+func (s *Service) explainPlan(ctx context.Context, driver string, in ExecuteInput, logAttrs []any) (*explain.Plan, error) {
+	if in.Explain == "" {
+		return nil, nil
+	}
+	mode := explain.Mode(in.Explain)
+	explainer, ok := s.deps.Analyzers.Explainer(driver)
+	if !ok {
+		return nil, ErrExplainUnsupported
+	}
+	if mode == explain.ModeAnalyze && !explainer.ExplainSpec().SupportsAnalyze {
+		return nil, ErrExplainAnalyzeUnsupported
+	}
+	built, explainErr := explainer.Explain(in.SQL, mode)
+	if explainErr != nil {
+		switch {
+		case errors.Is(explainErr, explain.ErrMultipleStatements):
+			s.deps.Logger.WarnContext(ctx, "explain refused for multi-statement input", logAttrs...)
+			return nil, ErrExplainMultiple
+		case errors.Is(explainErr, explain.ErrAlreadyExplained):
+			return nil, ErrExplainAlready
+		default:
+			return nil, explainErr
+		}
+	}
+	return &built, nil
+}
+
+func (s *Service) refuseUnsafe(ctx context.Context, driver, sql string, logAttrs []any) error {
+	checked, safetyErr := s.deps.Analyzers.SafetyChecker(driver).Check(ctx, safety.Request{SQL: sql})
+	if safetyErr != nil {
+		return safetyErr
+	}
+	if checked.Unsafe {
+		s.deps.Logger.WarnContext(ctx, "unsafe query refused pending confirmation", append(logAttrs, "unsafe_statement_count", len(checked.Statements))...)
+		return &UnsafeError{Statements: checked.Statements}
+	}
+	return nil
+}
+
+func (s *Service) runStatement(ctx context.Context, sc execution.Scope, sessionID execution.SessionID, in ExecuteInput, plan *explain.Plan, kind classifier.Kind, policy Policy) (ExecuteOutput, error) {
+	lim := limits(policy)
+	switch {
+	case plan != nil:
+		// The plan statement always yields the plan as a result set, whatever
+		// the underlying statement's class, and runs as an execution because
+		// ANALYZE carries out the statement it plans.
+		res, err := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: sessionID, Limits: lim, Explain: plan})
+		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
+	case kind == classifier.KindDQL:
+		res, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
+			SessionID: sessionID,
+			SQL:       in.SQL,
+			Limits:    lim,
+			UseCursor: in.UseCursor == nil || *in.UseCursor,
+			PageSize:  cursorPageSize(in.PageSize, policy),
+		})
+		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
+	default:
+		res, err := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: sessionID, SQL: in.SQL, Limits: lim})
+		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
+	}
+}
+
+func (s *Service) logExecuteFailure(ctx context.Context, driver string, err error, start time.Time, logAttrs []any) {
+	var failure *execution.Failure
+	if (errors.As(err, &failure) && failure.Code == execution.FailureExecutionOutcomeUnknown) || isCanceled(ctx, err) {
+		s.deps.Logger.WarnContext(ctx, "query cancelled", append(logAttrs, "duration_ms", time.Since(start).Milliseconds())...)
+	} else {
+		s.deps.Logger.WarnContext(ctx, "query execution failed", append(logAttrs, s.failureAttrs(driver, err, start)...)...)
+	}
 }
 
 // failureAttrs describes a failed execution without its message: target errors

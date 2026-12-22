@@ -459,7 +459,6 @@ func (s *Service) Get(ctx context.Context, p access.Principal, in GetInput) (dat
 // Update renames and/or moves an authorized file/folder and keeps file-mode
 // storage paths in sync when that mode is active.
 func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (database.WorkspaceFile, error) {
-	input := in
 	req := in.Scope
 	fileID := in.FileID
 
@@ -475,18 +474,49 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	if err != nil {
 		return database.WorkspaceFile{}, err
 	}
-	if input.Name == nil && !input.ParentIDSet {
+	updated, err := s.planLocation(ctx, scope, file, in)
+	if err != nil {
+		return database.WorkspaceFile{}, err
+	}
+
+	planner := s.planner()
+	relocations, err := planner.Relocations(ctx, s, scope, file, updated)
+	if err != nil {
+		return database.WorkspaceFile{}, err
+	}
+	if err := s.stageRelocations(ctx, relocations); err != nil {
+		return database.WorkspaceFile{}, err
+	}
+	storageKeys := make(map[int64]string, len(relocations))
+	for _, relocation := range relocations {
+		storageKeys[relocation.contentID] = relocation.newKey
+	}
+	if err := s.db.UpdateWorkspaceFileLocation(ctx, updated, scope.AccountID, storageKeys); err != nil {
+		s.rollbackRelocations(ctx, relocations)
+		return database.WorkspaceFile{}, locationError(err)
+	}
+	s.finishRelocations(ctx, planner, scope, file, relocations)
+	if err := s.enrichFileWithCurrentContent(ctx, &updated); err != nil {
+		return database.WorkspaceFile{}, err
+	}
+	return updated, nil
+}
+
+// planLocation applies the requested name and parent to file and checks the
+// result. The caller holds the workspace lock.
+func (s *Service) planLocation(ctx context.Context, scope treeScope, file database.WorkspaceFile, in UpdateInput) (database.WorkspaceFile, error) {
+	if in.Name == nil && !in.ParentIDSet {
 		return database.WorkspaceFile{}, ErrMissingUpdate
 	}
 	updated := file
-	if input.Name != nil {
-		updated.Name = strings.TrimSpace(*input.Name)
+	if in.Name != nil {
+		updated.Name = strings.TrimSpace(*in.Name)
 		if !ValidName(updated.Name) {
 			return database.WorkspaceFile{}, ErrInvalidName
 		}
 	}
-	if input.ParentIDSet {
-		updated.ParentID = input.ParentID
+	if in.ParentIDSet {
+		updated.ParentID = in.ParentID
 	}
 	ownerID := updated.OwnerAccountID
 	if updated.ParentID != nil {
@@ -508,37 +538,20 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 			}
 		}
 	}
-
-	planner := s.planner()
-	relocations, err := planner.Relocations(ctx, s, scope, file, updated)
-	if err != nil {
-		return database.WorkspaceFile{}, err
-	}
-	if err := s.stageRelocations(ctx, relocations); err != nil {
-		return database.WorkspaceFile{}, err
-	}
-	storageKeys := make(map[int64]string, len(relocations))
-	for _, relocation := range relocations {
-		storageKeys[relocation.contentID] = relocation.newKey
-	}
-	if err := s.db.UpdateWorkspaceFileLocation(ctx, updated, scope.AccountID, storageKeys); err != nil {
-		s.rollbackRelocations(ctx, relocations)
-		if errors.Is(err, database.ErrWorkspaceFileMoveCycle) {
-			return database.WorkspaceFile{}, ErrMoveCycle
-		}
-		if errors.Is(err, database.ErrInvalidWorkspaceFileParent) {
-			return database.WorkspaceFile{}, ErrInvalidParent
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return database.WorkspaceFile{}, ErrNotFound
-		}
-		return database.WorkspaceFile{}, nameConflict(err)
-	}
-	s.finishRelocations(ctx, planner, scope, file, relocations)
-	if err := s.enrichFileWithCurrentContent(ctx, &updated); err != nil {
-		return database.WorkspaceFile{}, err
-	}
 	return updated, nil
+}
+
+func locationError(err error) error {
+	if errors.Is(err, database.ErrWorkspaceFileMoveCycle) {
+		return ErrMoveCycle
+	}
+	if errors.Is(err, database.ErrInvalidWorkspaceFileParent) {
+		return ErrInvalidParent
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return nameConflict(err)
 }
 
 // Duplicate copies a file's current content into an independent file beside
@@ -578,17 +591,23 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, in Duplicat
 		return database.WorkspaceFile{}, err
 	}
 
-	cleanupCtx := context.WithoutCancel(ctx)
-	cleanupMetadata := func(cause error) error {
-		if cleanupErr := s.db.PurgeWorkspaceFile(cleanupCtx, duplicate.ID); cleanupErr != nil {
-			return errors.Join(cause, cleanupErr)
+	copied, err := s.copyCurrentContent(ctx, scope, source, duplicate)
+	if err != nil {
+		if cleanupErr := s.db.PurgeWorkspaceFile(context.WithoutCancel(ctx), duplicate.ID); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
 		}
-		return cause
+		return database.WorkspaceFile{}, err
 	}
+	return copied, nil
+}
 
+// copyCurrentContent stores a copy of source's current content for duplicate
+// and returns duplicate with that content. If it fails, it deletes the object
+// it stored; the caller removes the duplicate's metadata.
+func (s *Service) copyCurrentContent(ctx context.Context, scope treeScope, source, duplicate database.WorkspaceFile) (database.WorkspaceFile, error) {
 	current, found, err := s.db.CurrentWorkspaceFileContent(ctx, source)
 	if err != nil {
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	if !found {
 		return duplicate, nil
@@ -596,38 +615,39 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, in Duplicat
 
 	sourceStore, err := s.storeForContent(ctx, current)
 	if err != nil {
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	reader, _, err := sourceStore.Get(ctx, current.StorageKey)
 	if err != nil {
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 
 	revisions, err := s.workspaceRevisions(ctx, scope)
 	if err != nil {
 		_ = reader.Close()
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	planner := s.contentPlanner(revisions)
 	storageKey, err := planner.ContentKey(ctx, s, scope, duplicate, database.WorkspaceFileContent{}, false)
 	if err != nil {
 		_ = reader.Close()
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	activeBackendID := s.activeBackendID()
 	destinationStore, err := s.storeForBackend(ctx, activeBackendID)
 	if err != nil {
 		_ = reader.Close()
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
+	cleanupCtx := context.WithoutCancel(ctx)
 	object, putErr := destinationStore.Put(ctx, storageKey, reader)
 	closeErr := reader.Close()
 	if putErr != nil {
-		return database.WorkspaceFile{}, cleanupMetadata(putErr)
+		return database.WorkspaceFile{}, putErr
 	}
 	if closeErr != nil {
 		_ = destinationStore.Delete(cleanupCtx, object.Key)
-		return database.WorkspaceFile{}, cleanupMetadata(closeErr)
+		return database.WorkspaceFile{}, closeErr
 	}
 
 	externalModifiedAt := object.ModifiedTime
@@ -643,7 +663,7 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, in Duplicat
 		if cleanupErr != nil {
 			err = errors.Join(err, cleanupErr)
 		}
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	duplicate.CurrentContentID = &saved.ID
 	if err := s.enrichFileWithCurrentContent(ctx, &duplicate); err != nil {
@@ -651,7 +671,7 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, in Duplicat
 		if cleanupErr != nil {
 			err = errors.Join(err, cleanupErr)
 		}
-		return database.WorkspaceFile{}, cleanupMetadata(err)
+		return database.WorkspaceFile{}, err
 	}
 	return duplicate, nil
 }
@@ -782,7 +802,6 @@ type WriteContentInput struct {
 func (s *Service) WriteContent(ctx context.Context, p access.Principal, in WriteContentInput) (database.WorkspaceFileContent, error) {
 	req := in.Scope
 	fileID := in.FileID
-	expectedHash := in.ExpectedHash
 	content := in.Content
 
 	scope, err := s.resolve(ctx, p, req)
@@ -805,21 +824,8 @@ func (s *Service) WriteContent(ctx context.Context, p access.Principal, in Write
 		return database.WorkspaceFileContent{}, err
 	}
 	if found {
-		store, err := s.storeForContent(ctx, current)
-		if err != nil {
+		if err := s.checkContentPrecondition(ctx, current, in.ExpectedHash); err != nil {
 			return database.WorkspaceFileContent{}, err
-		}
-		reader, object, err := store.Get(ctx, current.StorageKey)
-		if err != nil {
-			return database.WorkspaceFileContent{}, err
-		}
-		_ = reader.Close()
-		expectedHash = strings.Trim(strings.TrimSpace(expectedHash), "\"")
-		if expectedHash == "" {
-			return database.WorkspaceFileContent{}, ErrPreconditionRequired
-		}
-		if expectedHash != object.ContentHash {
-			return database.WorkspaceFileContent{}, ErrStaleContent
 		}
 	}
 
@@ -856,6 +862,28 @@ func (s *Service) WriteContent(ctx context.Context, p access.Principal, in Write
 		s.enqueueFileContentRevisionCleanup(ctx, file, revisions.KeepLatest)
 	}
 	return saved, nil
+}
+
+// checkContentPrecondition compares the caller's expected hash with the stored
+// object, not with metadata, so a change made outside SQLWarden is detected.
+func (s *Service) checkContentPrecondition(ctx context.Context, current database.WorkspaceFileContent, expectedHash string) error {
+	store, err := s.storeForContent(ctx, current)
+	if err != nil {
+		return err
+	}
+	reader, object, err := store.Get(ctx, current.StorageKey)
+	if err != nil {
+		return err
+	}
+	_ = reader.Close()
+	expectedHash = strings.Trim(strings.TrimSpace(expectedHash), "\"")
+	if expectedHash == "" {
+		return ErrPreconditionRequired
+	}
+	if expectedHash != object.ContentHash {
+		return ErrStaleContent
+	}
+	return nil
 }
 
 // enqueueFileContentRevisionCleanup records stale non-current revisions for the

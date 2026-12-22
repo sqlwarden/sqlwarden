@@ -164,38 +164,9 @@ func (s *Service) Search(ctx context.Context, p access.Principal, in SearchInput
 	lowerQuery := strings.ToLower(query)
 	results := make([]SearchFileResult, 0, len(candidates))
 	for _, file := range candidates {
-		content, found, err := s.db.CurrentWorkspaceFileContent(ctx, file)
-		if err != nil || !found {
-			continue
+		if result, ok := s.searchFile(ctx, file, lowerQuery); ok {
+			results = append(results, result)
 		}
-		store, err := s.storeForContent(ctx, content)
-		if err != nil {
-			continue
-		}
-		reader, _, err := store.Get(ctx, content.StorageKey)
-		if err != nil {
-			continue
-		}
-		data, readErr := io.ReadAll(io.LimitReader(reader, int64(maxSearchBytesPerFile)))
-		_ = reader.Close()
-		if readErr != nil {
-			continue
-		}
-
-		matchCount, snippets := scanContentForMatches(data, lowerQuery, maxSearchSnippetsPerFile)
-		if matchCount == 0 {
-			continue
-		}
-		path, err := s.pathSegments(ctx, file)
-		if err != nil {
-			continue
-		}
-		results = append(results, SearchFileResult{
-			File:       file,
-			Path:       path,
-			MatchCount: matchCount,
-			Snippets:   snippets,
-		})
 	}
 
 	sort.Slice(results, func(i, j int) bool {
@@ -214,4 +185,41 @@ func (s *Service) Search(ctx context.Context, p access.Principal, in SearchInput
 		FilesScanned: len(candidates),
 		Truncated:    truncated,
 	}, nil
+}
+
+// searchFile reports false for a file without a match and for a file whose
+// content cannot be read, so one broken file does not fail the search.
+func (s *Service) searchFile(ctx context.Context, file database.WorkspaceFile, lowerQuery string) (SearchFileResult, bool) {
+	content, found, err := s.db.CurrentWorkspaceFileContent(ctx, file)
+	if err != nil || !found {
+		return SearchFileResult{}, false
+	}
+	store, err := s.storeForContent(ctx, content)
+	if err != nil {
+		return SearchFileResult{}, false
+	}
+	reader, _, err := store.Get(ctx, content.StorageKey)
+	if err != nil {
+		return SearchFileResult{}, false
+	}
+	data, readErr := io.ReadAll(io.LimitReader(reader, int64(maxSearchBytesPerFile)))
+	_ = reader.Close()
+	if readErr != nil {
+		return SearchFileResult{}, false
+	}
+
+	matchCount, snippets := scanContentForMatches(data, lowerQuery, maxSearchSnippetsPerFile)
+	if matchCount == 0 {
+		return SearchFileResult{}, false
+	}
+	path, err := s.pathSegments(ctx, file)
+	if err != nil {
+		return SearchFileResult{}, false
+	}
+	return SearchFileResult{
+		File:       file,
+		Path:       path,
+		MatchCount: matchCount,
+		Snippets:   snippets,
+	}, true
 }

@@ -153,32 +153,15 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
 		return revocation.Status{}, err
 	}
-	fields := map[string]string{}
-	if role == "" {
-		addField(fields, "role", "Role is required.")
-	}
-	if !ValidMemberRole(role) {
-		addField(fields, "role", "Role must be Owner, Administrator, or Baseline Access.")
-	}
-	if len(fields) != 0 {
-		return revocation.Status{}, &ValidationError{Fields: fields}
+	if err := validateMemberRole(role); err != nil {
+		return revocation.Status{}, err
 	}
 
 	roles, err := s.store.ListOrgRoles(ctx, orgID)
 	if err != nil {
 		return revocation.Status{}, err
 	}
-	var targetID int64
-	var replaced []int64
-	for _, r := range roles {
-		if !r.IsBuiltin || !ValidMemberRole(r.Name) {
-			continue
-		}
-		replaced = append(replaced, r.ID)
-		if r.Name == role && targetID == 0 {
-			targetID = r.ID
-		}
-	}
+	targetID, replaced := builtinRoleIDs(roles, role)
 	if targetID == 0 {
 		return revocation.Status{}, ErrNotFound
 	}
@@ -201,18 +184,9 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 	if !found {
 		return revocation.Status{}, ErrNotFound
 	}
-	losesAccess := true
-	for _, r := range roles {
-		if !r.IsBuiltin || r.Name != member.Role {
-			continue
-		}
-		current, ok, err := s.store.GetRole(ctx, r.ID, orgID)
-		if err != nil {
-			return revocation.Status{}, err
-		}
-		if ok {
-			losesAccess = !containsAll(target.Permissions, current.Permissions)
-		}
+	losesAccess, err := s.losesPermissions(ctx, orgID, roles, member.Role, target)
+	if err != nil {
+		return revocation.Status{}, err
 	}
 
 	if err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID); err != nil {
@@ -226,6 +200,57 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 	}
 	s.emit(ctx, p, orgID, ActionMemberRoleChanged, "account", accountID, map[string]string{"role_id": strconv.FormatInt(target.ID, 10)})
 	return status, nil
+}
+
+func validateMemberRole(role string) error {
+	fields := map[string]string{}
+	if role == "" {
+		addField(fields, "role", "Role is required.")
+	}
+	if !ValidMemberRole(role) {
+		addField(fields, "role", "Role must be Owner, Administrator, or Baseline Access.")
+	}
+	if len(fields) != 0 {
+		return &ValidationError{Fields: fields}
+	}
+	return nil
+}
+
+// builtinRoleIDs returns the ID of the builtin member role with the given name,
+// or 0, and the IDs of all builtin member roles that an assignment replaces.
+func builtinRoleIDs(roles []database.Role, name string) (int64, []int64) {
+	var targetID int64
+	var replaced []int64
+	for _, r := range roles {
+		if !r.IsBuiltin || !ValidMemberRole(r.Name) {
+			continue
+		}
+		replaced = append(replaced, r.ID)
+		if r.Name == name && targetID == 0 {
+			targetID = r.ID
+		}
+	}
+	return targetID, replaced
+}
+
+// losesPermissions reports whether moving a member from the builtin role
+// currentRole to target removes a permission. An unknown current role counts as
+// a loss.
+func (s *Service) losesPermissions(ctx context.Context, orgID int64, roles []database.Role, currentRole string, target database.Role) (bool, error) {
+	losesAccess := true
+	for _, r := range roles {
+		if !r.IsBuiltin || r.Name != currentRole {
+			continue
+		}
+		current, ok, err := s.store.GetRole(ctx, r.ID, orgID)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			losesAccess = !containsAll(target.Permissions, current.Permissions)
+		}
+	}
+	return losesAccess, nil
 }
 
 func containsAll(have, want []string) bool {

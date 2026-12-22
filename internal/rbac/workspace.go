@@ -334,24 +334,8 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 	if in.ResourceType == "" {
 		in.ResourceType = "workspace"
 	}
-	fields := map[string]string{}
-	if in.RoleID <= 0 {
-		addField(fields, "role_id", "Role is required.")
-	}
-	if !validWorkspaceSubjectType(in.SubjectType) {
-		addField(fields, "subject_type", "Choose who to assign the role to: account, team, org_members, or workspace_members.")
-	}
-	if in.SubjectID <= 0 {
-		addField(fields, "subject_id", "Choose who to assign the role to.")
-	}
-	if !workspaceResourceTypes[in.ResourceType] {
-		addField(fields, "resource_type", "Resource type must be workspace, environment, or connection.")
-	}
-	if in.ResourceType != "workspace" && in.ResourceID <= 0 {
-		addField(fields, "resource_id", "Resource is required for non-workspace resources.")
-	}
-	if len(fields) != 0 {
-		return 0, &ValidationError{Fields: fields}
+	if err := validateWorkspaceGrant(in); err != nil {
+		return 0, err
 	}
 
 	exists, err := s.workspaceSubjectExists(ctx, orgID, workspaceID, in.SubjectType, in.SubjectID)
@@ -410,6 +394,29 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 		"resource_id":   strconv.FormatInt(resourceID, 10),
 	})
 	return resourceID, nil
+}
+
+func validateWorkspaceGrant(in GrantWorkspacePolicyInput) error {
+	fields := map[string]string{}
+	if in.RoleID <= 0 {
+		addField(fields, "role_id", "Role is required.")
+	}
+	if !validWorkspaceSubjectType(in.SubjectType) {
+		addField(fields, "subject_type", "Choose who to assign the role to: account, team, org_members, or workspace_members.")
+	}
+	if in.SubjectID <= 0 {
+		addField(fields, "subject_id", "Choose who to assign the role to.")
+	}
+	if !workspaceResourceTypes[in.ResourceType] {
+		addField(fields, "resource_type", "Resource type must be workspace, environment, or connection.")
+	}
+	if in.ResourceType != "workspace" && in.ResourceID <= 0 {
+		addField(fields, "resource_id", "Resource is required for non-workspace resources.")
+	}
+	if len(fields) != 0 {
+		return &ValidationError{Fields: fields}
+	}
+	return nil
 }
 
 // RevokeWorkspacePolicyInput names a binding on a workspace or a resource in it
