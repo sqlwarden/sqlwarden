@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -187,41 +188,8 @@ func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspac
 	filtered := make([]workspacePolicyListRow, 0, len(rows))
 	search := strings.ToLower(strings.TrimSpace(params.Search))
 	for _, row := range rows {
-		item := row.item
-		if params.SubjectID > 0 && item.SubjectID != params.SubjectID {
+		if !row.matches(params, search) {
 			continue
-		}
-		if params.SubjectType != "" && item.SubjectType != params.SubjectType {
-			continue
-		}
-		if params.Permission != "" {
-			matched := false
-			for _, permission := range row.rolePermissions {
-				if permission == params.Permission {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		if params.ResourceID > 0 && item.ResourceID != params.ResourceID {
-			continue
-		}
-		if params.ResourceType != "" && item.ResourceType != params.ResourceType {
-			continue
-		}
-		if search != "" {
-			haystack := strings.ToLower(strings.Join([]string{
-				item.SubjectName,
-				item.ResourceName,
-				item.RoleName,
-				strings.Join(row.rolePermissions, " "),
-			}, " "))
-			if !strings.Contains(haystack, search) {
-				continue
-			}
 		}
 		filtered = append(filtered, row)
 	}
@@ -255,6 +223,39 @@ func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspac
 		PageSize: params.PageSize,
 		Total:    total,
 	}, nil
+}
+
+// matches applies the list filters. search is the trimmed, lowercase search
+// text.
+func (row workspacePolicyListRow) matches(params ListWorkspacePoliciesParams, search string) bool {
+	item := row.item
+	if params.SubjectID > 0 && item.SubjectID != params.SubjectID {
+		return false
+	}
+	if params.SubjectType != "" && item.SubjectType != params.SubjectType {
+		return false
+	}
+	if params.Permission != "" && !slices.Contains(row.rolePermissions, params.Permission) {
+		return false
+	}
+	if params.ResourceID > 0 && item.ResourceID != params.ResourceID {
+		return false
+	}
+	if params.ResourceType != "" && item.ResourceType != params.ResourceType {
+		return false
+	}
+	if search != "" {
+		haystack := strings.ToLower(strings.Join([]string{
+			item.SubjectName,
+			item.ResourceName,
+			item.RoleName,
+			strings.Join(row.rolePermissions, " "),
+		}, " "))
+		if !strings.Contains(haystack, search) {
+			return false
+		}
+	}
+	return true
 }
 
 // ListOrgPoliciesPage returns one page of the organization level role bindings

@@ -461,19 +461,8 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 			return ConnectionView{}, err
 		}
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	in.Driver = strings.TrimSpace(in.Driver)
-	if in.Name == "" {
-		return ConnectionView{}, validationError("name", "Name is required.")
-	}
-	if in.Driver == "" {
-		return ConnectionView{}, validationError("driver", "Database type is required.")
-	}
-	if in.AccessMode == "" {
-		in.AccessMode = "open"
-	}
-	if in.AccessMode != "open" && in.AccessMode != "restricted" {
-		return ConnectionView{}, validationError("access_mode", "Access mode must be open or restricted.")
+	if err := normalizeCreateInput(&in); err != nil {
+		return ConnectionView{}, err
 	}
 	params, spec, err := s.validateParams(in.Driver, in.Params)
 	if err != nil {
@@ -536,6 +525,24 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	return view, nil
 }
 
+func normalizeCreateInput(in *CreateInput) error {
+	in.Name = strings.TrimSpace(in.Name)
+	in.Driver = strings.TrimSpace(in.Driver)
+	if in.Name == "" {
+		return validationError("name", "Name is required.")
+	}
+	if in.Driver == "" {
+		return validationError("driver", "Database type is required.")
+	}
+	if in.AccessMode == "" {
+		in.AccessMode = "open"
+	}
+	if in.AccessMode != "open" && in.AccessMode != "restricted" {
+		return validationError("access_mode", "Access mode must be open or restricted.")
+	}
+	return nil
+}
+
 // Get returns the connection when p may read it. Secrets are described, never
 // returned.
 func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (ConnectionView, error) {
@@ -572,21 +579,8 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	if err != nil {
 		return none, err
 	}
-	if in.Name != nil {
-		name := strings.TrimSpace(*in.Name)
-		if name == "" {
-			return none, validationError("name", "Name must not be empty.")
-		}
-		in.Name = &name
-	}
-	if in.AccessMode != nil && *in.AccessMode != "open" && *in.AccessMode != "restricted" {
-		return none, validationError("access_mode", "Access mode must be open or restricted.")
-	}
-	if in.SchemaSnapshotPolicy != nil && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyInherit && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled {
-		return none, validationError("schema_snapshot_policy", "Schema snapshot policy must be inherit or disabled.")
-	}
-	if in.Name == nil && in.Params == nil && in.TLSConfig == nil && in.SSHConfig == nil && in.Secrets == nil && in.AccessMode == nil && in.SchemaSnapshotPolicy == nil && in.DefaultScope == nil && in.ShowSystemSchemas == nil && in.ShowAllDatabases == nil {
-		return none, validationError("request", "At least one setting is required.")
+	if err := normalizeUpdateInput(&in); err != nil {
+		return none, err
 	}
 	writer, err := s.transactionalWriter(in.Secrets)
 	if err != nil {
@@ -652,6 +646,26 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	}
 	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", plan.targetChanged, "scope_changed", plan.scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
 	return status, nil
+}
+
+func normalizeUpdateInput(in *UpdateInput) error {
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return validationError("name", "Name must not be empty.")
+		}
+		in.Name = &name
+	}
+	if in.AccessMode != nil && *in.AccessMode != "open" && *in.AccessMode != "restricted" {
+		return validationError("access_mode", "Access mode must be open or restricted.")
+	}
+	if in.SchemaSnapshotPolicy != nil && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyInherit && *in.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled {
+		return validationError("schema_snapshot_policy", "Schema snapshot policy must be inherit or disabled.")
+	}
+	if in.Name == nil && in.Params == nil && in.TLSConfig == nil && in.SSHConfig == nil && in.Secrets == nil && in.AccessMode == nil && in.SchemaSnapshotPolicy == nil && in.DefaultScope == nil && in.ShowSystemSchemas == nil && in.ShowAllDatabases == nil {
+		return validationError("request", "At least one setting is required.")
+	}
+	return nil
 }
 
 // connectionUpdate is the outcome of planning an update against one state of

@@ -403,26 +403,9 @@ func Compose(ctx context.Context, candidate Edition, deps Dependencies) (*Compos
 	if candidate.Name() == "" {
 		return nil, errors.New("edition name is required")
 	}
-	licenser := candidate.Licenser()
-	if licenser == nil {
-		return nil, fmt.Errorf("edition %q has no licenser", candidate.Name())
-	}
-	license, err := licenser.Check(ctx)
+	license, err := checkLicense(ctx, candidate, deps)
 	if err != nil {
-		return nil, fmt.Errorf("check %s license: %w", candidate.Name(), err)
-	}
-	now := deps.Now
-	if now == nil {
-		now = time.Now
-	}
-	if license.ExpiresAt != nil && !now().Before(*license.ExpiresAt) {
-		logger := deps.Logger
-		if logger == nil {
-			logger = slog.New(slog.DiscardHandler)
-		}
-		logger.WarnContext(ctx, "edition license expired; licensed features are disabled",
-			"edition", candidate.Name(), "expired_at", license.ExpiresAt.UTC())
-		license.Features = nil
+		return nil, err
 	}
 
 	states := make(map[string]State, len(Catalog))
@@ -470,6 +453,33 @@ func Compose(ctx context.Context, candidate Edition, deps Dependencies) (*Compos
 	}
 	sort.Slice(capabilities.Features, func(i, j int) bool { return capabilities.Features[i].Key < capabilities.Features[j].Key })
 	return &Composition{name: candidate.Name(), capabilities: capabilities, registrar: registrar}, nil
+}
+
+// checkLicense returns the candidate's license. An expired license is not an
+// error; it only loses its features.
+func checkLicense(ctx context.Context, candidate Edition, deps Dependencies) (License, error) {
+	licenser := candidate.Licenser()
+	if licenser == nil {
+		return License{}, fmt.Errorf("edition %q has no licenser", candidate.Name())
+	}
+	license, err := licenser.Check(ctx)
+	if err != nil {
+		return License{}, fmt.Errorf("check %s license: %w", candidate.Name(), err)
+	}
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	if license.ExpiresAt != nil && !now().Before(*license.ExpiresAt) {
+		logger := deps.Logger
+		if logger == nil {
+			logger = slog.New(slog.DiscardHandler)
+		}
+		logger.WarnContext(ctx, "edition license expired; licensed features are disabled",
+			"edition", candidate.Name(), "expired_at", license.ExpiresAt.UTC())
+		license.Features = nil
+	}
+	return license, nil
 }
 
 // Name returns the name of the composed edition.

@@ -321,6 +321,13 @@ func trimmed(value *string) *string {
 }
 
 func checkInstanceInput(v *validator.Validator, in UpdateInstanceInput) {
+	checkGeneralInput(v, in)
+	checkQueryAndExportInput(v, in)
+	checkJobsInput(v, in)
+	checkSMTPInput(v, in)
+}
+
+func checkGeneralInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.InstanceName != nil {
 		v.CheckField(*in.InstanceName != "", "instance_name", "Instance name is required.")
 		v.CheckField(validator.MaxRunes(*in.InstanceName, 120), "instance_name", "Instance name must be 120 characters or fewer.")
@@ -337,6 +344,18 @@ func checkInstanceInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.JWTAccessTokenTTLSeconds != nil {
 		v.CheckField(*in.JWTAccessTokenTTLSeconds > 0 && *in.JWTAccessTokenTTLSeconds <= MaxDurationSeconds, "jwt_access_token_ttl_seconds", "Access token lifetime is outside the supported range.")
 	}
+	if in.FileRevisionsKeepLatest != nil {
+		v.CheckField(*in.FileRevisionsKeepLatest >= 0, "file_revisions_keep_latest", "Revision retention must be 0 or greater.")
+	}
+	if in.ErrorNotificationEmail != nil {
+		v.CheckField(*in.ErrorNotificationEmail == "" || validator.IsEmail(*in.ErrorNotificationEmail), "error_notification_email", "Error notification email must be a valid email address.")
+	}
+	if in.LogLevel != nil {
+		v.CheckField(config.IsSupportedLogLevel(*in.LogLevel), "log_level", "Log level must be debug, info, warn, or error.")
+	}
+}
+
+func checkQueryAndExportInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.QueryMaxResultRows != nil {
 		v.CheckField(*in.QueryMaxResultRows > 0, "query_max_result_rows", "Query row limit must be greater than 0.")
 	}
@@ -352,15 +371,21 @@ func checkInstanceInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.ExportsBackgroundMaxBytes != nil {
 		v.CheckField(*in.ExportsBackgroundMaxBytes >= 0, "exports_background_max_bytes", "Background export limit must be 0 or greater.")
 	}
-	if in.FileRevisionsKeepLatest != nil {
-		v.CheckField(*in.FileRevisionsKeepLatest >= 0, "file_revisions_keep_latest", "Revision retention must be 0 or greater.")
+	if in.QueryHistoryMode != nil {
+		v.CheckField(IsSupportedHistoryMode(*in.QueryHistoryMode), "query_history_mode", "Query history mode must be backend, local, or off.")
 	}
-	if in.ErrorNotificationEmail != nil {
-		v.CheckField(*in.ErrorNotificationEmail == "" || validator.IsEmail(*in.ErrorNotificationEmail), "error_notification_email", "Error notification email must be a valid email address.")
+	if in.QueryHistoryRetentionCount != nil {
+		v.CheckField(*in.QueryHistoryRetentionCount >= 1, "query_history_retention_count", "Retention count must be at least 1.")
 	}
-	if in.LogLevel != nil {
-		v.CheckField(config.IsSupportedLogLevel(*in.LogLevel), "log_level", "Log level must be debug, info, warn, or error.")
+	if in.QueryHistoryRetentionCountMax != nil {
+		v.CheckField(*in.QueryHistoryRetentionCountMax >= 1, "query_history_retention_count_max", "Retention count maximum must be at least 1.")
 	}
+	if in.QueryFavoritesMode != nil {
+		v.CheckField(IsSupportedHistoryMode(*in.QueryFavoritesMode), "query_favorites_mode", "Query favorites mode must be backend, local, or off.")
+	}
+}
+
+func checkJobsInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.JobsWorkerCount != nil {
 		v.CheckField(*in.JobsWorkerCount > 0 && *in.JobsWorkerCount <= 256, "jobs_worker_count", "Worker count must be between 1 and 256.")
 	}
@@ -373,6 +398,9 @@ func checkInstanceInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.JobsCompletedRetentionSeconds != nil {
 		v.CheckField(*in.JobsCompletedRetentionSeconds > 0 && *in.JobsCompletedRetentionSeconds <= 31536000, "jobs_completed_retention_seconds", "Completed job retention must be between 1 and 31536000 seconds.")
 	}
+}
+
+func checkSMTPInput(v *validator.Validator, in UpdateInstanceInput) {
 	if in.SMTPHost != nil {
 		v.CheckField(validator.MaxRunes(*in.SMTPHost, 253), "smtp_host", "SMTP host must be 253 characters or fewer.")
 	}
@@ -387,18 +415,6 @@ func checkInstanceInput(v *validator.Validator, in UpdateInstanceInput) {
 	}
 	if in.SMTPFrom != nil {
 		v.CheckField(validator.MaxRunes(*in.SMTPFrom, 500), "smtp_from", "SMTP sender must be 500 characters or fewer.")
-	}
-	if in.QueryHistoryMode != nil {
-		v.CheckField(IsSupportedHistoryMode(*in.QueryHistoryMode), "query_history_mode", "Query history mode must be backend, local, or off.")
-	}
-	if in.QueryHistoryRetentionCount != nil {
-		v.CheckField(*in.QueryHistoryRetentionCount >= 1, "query_history_retention_count", "Retention count must be at least 1.")
-	}
-	if in.QueryHistoryRetentionCountMax != nil {
-		v.CheckField(*in.QueryHistoryRetentionCountMax >= 1, "query_history_retention_count_max", "Retention count maximum must be at least 1.")
-	}
-	if in.QueryFavoritesMode != nil {
-		v.CheckField(IsSupportedHistoryMode(*in.QueryFavoritesMode), "query_favorites_mode", "Query favorites mode must be backend, local, or off.")
 	}
 }
 

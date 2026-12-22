@@ -163,35 +163,39 @@ func (db *DB) SplitLegacyConnection(
 			return nil
 		}
 		split = true
-		now := time.Now()
-		for i, name := range secretNames {
-			if strings.TrimSpace(name) == "" {
-				return fmt.Errorf("split connection %d: secret name is empty", connectionID)
-			}
-			secret := ConnectionSecret{
-				ConnectionID:   connectionID,
-				Name:           name,
-				Source:         "stored",
-				ValueEncrypted: secretCiphertexts[i],
-				KeyID:          secretKeyIDs[i],
-				UpdatedAt:      now,
-			}
-			if _, err := tx.NewInsert().Model(&secret).
-				On("CONFLICT (connection_id, name) DO UPDATE").
-				Set("source = EXCLUDED.source").
-				Set("value_encrypted = EXCLUDED.value_encrypted").
-				Set("key_id = EXCLUDED.key_id").
-				Set("updated_at = EXCLUDED.updated_at").
-				Exec(ctx); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeSplitSecrets(ctx, tx, connectionID, secretNames, secretCiphertexts, secretKeyIDs)
 	})
 	if err != nil {
 		return false, err
 	}
 	return split, nil
+}
+
+func writeSplitSecrets(ctx context.Context, tx bun.Tx, connectionID int64, names, ciphertexts, keyIDs []string) error {
+	now := time.Now()
+	for i, name := range names {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("split connection %d: secret name is empty", connectionID)
+		}
+		secret := ConnectionSecret{
+			ConnectionID:   connectionID,
+			Name:           name,
+			Source:         "stored",
+			ValueEncrypted: ciphertexts[i],
+			KeyID:          keyIDs[i],
+			UpdatedAt:      now,
+		}
+		if _, err := tx.NewInsert().Model(&secret).
+			On("CONFLICT (connection_id, name) DO UPDATE").
+			Set("source = EXCLUDED.source").
+			Set("value_encrypted = EXCLUDED.value_encrypted").
+			Set("key_id = EXCLUDED.key_id").
+			Set("updated_at = EXCLUDED.updated_at").
+			Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListConnectionIDsWithSecrets returns the distinct connections that hold at
