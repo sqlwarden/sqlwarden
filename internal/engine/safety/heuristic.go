@@ -7,12 +7,11 @@ import (
 
 type heuristic struct{}
 
-// NewHeuristic returns the conservative, dialect-agnostic WHERE-clause
-// checker used as a fallback for dialects without a registered Checker
-// (currently sqlite). Best-effort, not exact: a WHERE keyword inside a
-// subquery in the SET clause of an UPDATE is misread as satisfying the
-// check. This mirrors the accuracy tradeoff classifier.heuristic already
-// makes for the same dialects.
+// NewHeuristic returns the dialect-agnostic WHERE-clause checker that the
+// sqlite engine uses for SQL its parser rejects, and that engine_onboarding
+// development builds use for an engine without a Checker. Best-effort, not
+// exact: a WHERE keyword inside a subquery in the SET clause of an UPDATE is
+// misread as satisfying the check.
 func NewHeuristic() Checker { return heuristic{} }
 
 // Check implements [Checker]. It recognizes statements by their first keyword.

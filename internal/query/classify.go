@@ -11,7 +11,8 @@ import (
 // Analyzers resolves the stateless per-driver SQL capabilities the query use
 // cases depend on.
 type Analyzers interface {
-	// Classifier returns the driver's classifier.
+	// Classifier returns the driver's classifier. It is never nil: SQL of a
+	// driver without one must be classified as unknown, not as a read.
 	Classifier(driver string) classifier.Classifier
 	// SafetyChecker returns the driver's checker for statements that affect
 	// every row.
@@ -40,17 +41,19 @@ func RegisteredClassifier(driver string) (classifier.Classifier, bool) {
 	return c, ok
 }
 
-// Classifier falls back to the conservative heuristic when the driver does
-// not implement classification.
+// Classifier implements [Analyzers]. Every shipped engine has its own
+// classifier; without one, each statement is unknown and needs the broad execute
+// permission. Only an engine_onboarding development build guesses instead.
 func (EngineAnalyzers) Classifier(driver string) classifier.Classifier {
 	if c, ok := RegisteredClassifier(driver); ok {
 		return c
 	}
-	return classifier.NewHeuristic()
+	return fallbackClassifier()
 }
 
-// SafetyChecker falls back to the conservative heuristic when the driver does
-// not implement safety.Checker.
+// SafetyChecker implements [Analyzers]. Every shipped engine has its own
+// checker; without one, each statement needs confirmation. Only an
+// engine_onboarding development build guesses instead.
 func (EngineAnalyzers) SafetyChecker(driver string) safety.Checker {
 	d, err := engine.New(driver)
 	if err == nil {
@@ -58,7 +61,7 @@ func (EngineAnalyzers) SafetyChecker(driver string) safety.Checker {
 			return c
 		}
 	}
-	return safety.NewHeuristic()
+	return fallbackSafetyChecker()
 }
 
 // Explainer has no heuristic fallback: an engine either has a real EXPLAIN

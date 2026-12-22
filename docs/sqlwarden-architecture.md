@@ -471,9 +471,14 @@ Query permissions:
 PostgreSQL and MySQL use strict Omni parsing and fail-closed AST classification.
 SQLite implements strict parsing via `github.com/rqlite/sql` and fail-closed AST
 classification. Only proven read-only statements receive `conn:dql`; ambiguous
-constructs require `conn:execute`. Engines without a registered dialect classifier
-use the conservative keyword heuristic for runtime authorization. SQL export never
-uses that fallback and is unavailable for such engines.
+constructs require `conn:execute`. Every engine must have
+its own classifier and safety checker; a test over the registered engines enforces
+it. If one is missing anyway, the server does not guess: without a classifier every
+statement requires `conn:execute` and SQL export is unavailable, and without a safety
+checker every data-changing statement requires confirmation. A keyword heuristic
+exists only behind the `engine_onboarding` build tag, for trying a new engine during
+development; release and enterprise builds do not contain it (see
+[Adding a Database Engine](adding-a-database-engine.md)).
 
 ### Roles
 
