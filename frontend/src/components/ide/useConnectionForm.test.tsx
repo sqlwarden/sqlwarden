@@ -2,7 +2,7 @@ import type { PropsWithChildren } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { Environment } from '#/lib/api/types'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
@@ -48,7 +48,7 @@ function stubEngine(overrides: Record<string, unknown> = {}) {
 
 describe('useConnectionForm', () => {
   const queryClient = createTestQueryClient()
-  let onOpenChange: ReturnType<typeof vi.fn>
+  let onOpenChange: Mock<(open: boolean) => void>
 
   beforeEach(() => {
     queryClient.clear()

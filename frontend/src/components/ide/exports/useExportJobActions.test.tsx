@@ -2,7 +2,7 @@ import type { PropsWithChildren } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { JobRecord, Workspace, WorkspaceFile } from '#/lib/api/types'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
@@ -63,7 +63,7 @@ function job(id: string, status: JobRecord['status'] = 'succeeded'): JobRecord {
 
 describe('useExportJobActions', () => {
   let store: ReturnType<typeof createIdeStore>
-  let refresh: ReturnType<typeof vi.fn>
+  let refresh: Mock<() => void>
   const queryClient = createTestQueryClient()
 
   beforeEach(() => {
