@@ -60,7 +60,7 @@ func TestConnectionResponsesReportSecretStateWithoutValues(t *testing.T) {
 
 	clearRes := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, connID),
 		map[string]any{"secrets": map[string]any{"password": nil}, "force": true}, tok), app.routes())
-	assert.Equal(t, clearRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, clearRes.StatusCode, http.StatusOK)
 	after := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	state := after.BodyFields["secrets"].(map[string]any)["password"].(map[string]any)
 	assert.Equal(t, state["set"], false)
@@ -242,7 +242,9 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 
 	record("get", send(t, newAuthRequest(t, http.MethodGet, connURL, nil, tok), app.routes()))
 	record("list", send(t, newAuthRequest(t, http.MethodGet, base, nil, tok), app.routes()))
-	record("update", send(t, newAuthRequest(t, http.MethodPatch, connURL, full(map[string]any{"name": "Leaky 2", "force": true}), tok), app.routes()))
+	updateRes := record("update", send(t, newAuthRequest(t, http.MethodPatch, connURL, full(map[string]any{"name": "Leaky 2", "force": true}), tok), app.routes()))
+	assert.Equal(t, updateRes.StatusCode, http.StatusOK)
+	assert.Equal(t, updateRes.BodyFields["name"], "Leaky 2")
 	record("test", send(t, newAuthRequest(t, http.MethodPost, base+"/test", full(map[string]any{"driver": "postgres"}), tok), app.routes()))
 	record("test stored", send(t, newAuthRequest(t, http.MethodPost, base+"/test", map[string]any{"driver": "postgres", "connection_id": createRes.BodyFields["id"], "params": params}, tok), app.routes()))
 

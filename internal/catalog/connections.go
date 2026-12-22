@@ -572,9 +572,17 @@ const updateAttempts = 3
 // secrets read under the lock differ from the state the update was planned on.
 var errConnectionMoved = errors.New("catalog: connection changed while the update was planned")
 
+// UpdateResult is the outcome of Update. Connection is the connection as saved,
+// with the version a next update can expect, or nil when the principal may
+// update the connection but not read it. Revocation reports the sessions the
+// update closed.
+type UpdateResult struct {
+	Connection *ConnectionView
+	Revocation revocation.Status
+}
+
 // Update changes the connection's settings. A change that moves the target or
-// its scope while sessions are live requires in.Force, and then closes them;
-// the returned status reports that revocation.
+// its scope while sessions are live requires in.Force, and then closes them.
 //
 // The update is planned from a snapshot of the row and its secrets, because
 // planning consults authorization, the credential provider and the session
@@ -583,11 +591,11 @@ var errConnectionMoved = errors.New("catalog: connection changed while the updat
 // and secrets read under that lock still equal the snapshot; otherwise the
 // update is planned again from the newer state. in.ExpectedVersion is compared
 // with each snapshot, so it holds for the state the update commits on.
-func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (revocation.Status, error) {
+func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (UpdateResult, error) {
 	ctx = access.BeginOperation(ctx)
 	ref := in.Ref
 
-	var none revocation.Status
+	var none UpdateResult
 	conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnUpdate)
 	if err != nil {
 		return none, err
@@ -600,7 +608,55 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		return none, err
 	}
 
-	var plan connectionUpdate
+	readable := s.deps.Requirer.Can(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, access.PermConnRead)
+	saved, err := s.saveUpdate(ctx, p, ws, conn, writer, in)
+	if err != nil {
+		return none, err
+	}
+	conn, plan := saved.before, saved.plan
+
+	if conn.HasLegacyColumns() && in.Params != nil {
+		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
+	}
+	var result UpdateResult
+	if plan.dropSessions || plan.restricted {
+		result.Revocation = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
+	}
+	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
+	if plan.targetChanged || plan.snapshotsDisabled {
+		if err := s.purgeSchema(ctx, conn.ID); err != nil {
+			return none, err
+		}
+	}
+	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", plan.targetChanged, "scope_changed", plan.scopeChanged, "sessions_revoked", result.Revocation.Revoked, "session_revocation_pending", result.Revocation.Pending)
+	if !readable {
+		return result, nil
+	}
+	view, err := s.storedConnectionView(ctx, saved.gate, saved.after)
+	if err != nil {
+		s.deps.Logger.WarnContext(ctx, "updated connection could not be read back", "connection_id", conn.ID, "error", err)
+		return none, err
+	}
+	result.Connection = &view
+	return result, nil
+}
+
+// savedUpdate is a committed update: the row it was planned on, the connection
+// it left, and the gate that decided on revealing secrets while planning.
+type savedUpdate struct {
+	before database.Connection
+	after  storedConnection
+	plan   connectionUpdate
+	gate   *revealGate
+}
+
+// saveUpdate plans and commits the update, planning again when the connection
+// changed in between. conn is the row the first plan starts from.
+func (s *Service) saveUpdate(ctx context.Context, p access.Principal, ws access.Workspace, conn database.Connection, writer credentials.TransactionalWriter, in UpdateInput) (savedUpdate, error) {
+	ref := in.Ref
+
+	var none savedUpdate
+	var after storedConnection
 	for attempt := 1; ; attempt++ {
 		sources, ciphertexts, err := s.deps.Store.ListConnectionSecretValues(ctx, conn.ID)
 		if err != nil {
@@ -611,7 +667,8 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		if err := checkExpectedVersion(in.ExpectedVersion, conn, sources, ciphertexts); err != nil {
 			return none, err
 		}
-		plan, err = s.planUpdate(ctx, p, ref, ws, conn, in)
+		gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
+		plan, err := s.planUpdate(ctx, gate, conn, in)
 		if err != nil {
 			return none, err
 		}
@@ -626,13 +683,17 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 			if !sameConnectionState(conn, current) || !maps.Equal(sources, currentSources) || !maps.Equal(ciphertexts, currentCiphertexts) {
 				return errConnectionMoved
 			}
-			return s.applyUpdate(ctx, tx, writer, ref, conn, plan, in)
+			if err := s.applyUpdate(ctx, tx, writer, ref, conn, plan, in); err != nil {
+				return err
+			}
+			after, err = readStoredConnection(ctx, tx, conn.ID)
+			return err
 		})
 		if !errors.Is(err, errConnectionMoved) {
 			if err != nil {
 				return none, err
 			}
-			break
+			return savedUpdate{before: conn, after: after, plan: plan, gate: gate}, nil
 		}
 		if attempt == updateAttempts {
 			s.deps.Logger.WarnContext(ctx, "connection update gave up after concurrent changes", "connection_id", conn.ID, "attempts", attempt)
@@ -648,22 +709,6 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		}
 		conn = reloaded
 	}
-
-	if conn.HasLegacyColumns() && in.Params != nil {
-		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
-	}
-	var status revocation.Status
-	if plan.dropSessions || plan.restricted {
-		status = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
-	}
-	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
-	if plan.targetChanged || plan.snapshotsDisabled {
-		if err := s.purgeSchema(ctx, conn.ID); err != nil {
-			return status, err
-		}
-	}
-	s.deps.Logger.Info("connection updated", "connection_id", conn.ID, "target_changed", plan.targetChanged, "scope_changed", plan.scopeChanged, "sessions_revoked", status.Revoked, "session_revocation_pending", status.Pending)
-	return status, nil
 }
 
 func normalizeUpdateInput(in *UpdateInput) error {
@@ -708,9 +753,9 @@ type connectionUpdate struct {
 
 // planUpdate validates in against conn and decides what the update writes and
 // which sessions it invalidates. It writes nothing.
-func (s *Service) planUpdate(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection, in UpdateInput) (connectionUpdate, error) {
+func (s *Service) planUpdate(ctx context.Context, gate *revealGate, conn database.Connection, in UpdateInput) (connectionUpdate, error) {
 	var none connectionUpdate
-	target, err := s.planTarget(ctx, p, ref, ws, conn, in)
+	target, err := s.planTarget(ctx, gate, conn, in)
 	if err != nil {
 		return none, err
 	}
@@ -751,7 +796,8 @@ type targetUpdate struct {
 // planTarget validates the parameters, transport configuration and secrets the
 // update leaves the connection with, and refuses to point a stored secret at a
 // target the principal could not have revealed it to.
-func (s *Service) planTarget(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection, in UpdateInput) (targetUpdate, error) {
+func (s *Service) planTarget(ctx context.Context, gate *revealGate, conn database.Connection, in UpdateInput) (targetUpdate, error) {
+	ref := gate.ref
 	var none targetUpdate
 	currentParams, currentTLS, currentSSH, err := decodeConfigs(conn)
 	if err != nil {
@@ -789,7 +835,6 @@ func (s *Service) planTarget(ctx context.Context, p access.Principal, ref ConnRe
 	currentTarget := canonicalConnectionTarget(baseline, currentTLS, currentSSH)
 	nextTarget := canonicalConnectionTarget(next.params, next.tls, next.ssh)
 	if connectionTargetChanged(spec, currentTarget, nextTarget) {
-		gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
 		if err := requireSecretsResupplied(ctx, states, in.Secrets, gate); err != nil {
 			return none, err
 		}
@@ -1507,26 +1552,57 @@ func (s *Service) mergeStoredSecrets(ctx context.Context, ref ConnRef, read secr
 	return merged, nil
 }
 
-func (s *Service) connectionView(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection) (ConnectionView, error) {
-	params, tlsConfig, sshConfig, err := decodeConfigs(conn)
+// storedConnection is a connection row with the stored form of its secrets,
+// which together give its version.
+type storedConnection struct {
+	conn        database.Connection
+	sources     map[string]string
+	ciphertexts map[string]string
+}
+
+// readStoredConnection reads the connection through tx, so it returns what the
+// transaction is about to commit.
+func readStoredConnection(ctx context.Context, tx database.ConnectionTx, id int64) (storedConnection, error) {
+	conn, found, err := tx.GetConnection(ctx, id)
 	if err != nil {
-		return ConnectionView{}, err
+		return storedConnection{}, err
 	}
-	// Read before the secret states below: a secret written in between makes the
-	// version outdated, never newer than what the view shows.
+	if !found {
+		return storedConnection{}, ErrNotFound
+	}
+	sources, ciphertexts, err := tx.ListConnectionSecretValues(ctx, id)
+	if err != nil {
+		return storedConnection{}, err
+	}
+	return storedConnection{conn: conn, sources: sources, ciphertexts: ciphertexts}, nil
+}
+
+func (s *Service) connectionView(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection) (ConnectionView, error) {
 	sources, ciphertexts, err := s.deps.Store.ListConnectionSecretValues(ctx, conn.ID)
 	if err != nil {
 		return ConnectionView{}, err
 	}
-	version, err := connectionVersion(conn, sources, ciphertexts)
-	if err != nil {
-		return ConnectionView{}, err
-	}
-	states, err := s.describeSecrets(ctx, ref)
-	if err != nil {
-		return ConnectionView{}, err
-	}
 	gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
+	return s.storedConnectionView(ctx, gate, storedConnection{conn: conn, sources: sources, ciphertexts: ciphertexts})
+}
+
+// storedConnectionView describes stored to the gate's principal, who may read
+// it. The secret states are read after stored was, so a secret written in between makes
+// the version outdated, never newer than what the view shows.
+func (s *Service) storedConnectionView(ctx context.Context, gate *revealGate, stored storedConnection) (ConnectionView, error) {
+	conn := stored.conn
+	params, tlsConfig, sshConfig, err := decodeConfigs(conn)
+	if err != nil {
+		return ConnectionView{}, err
+	}
+	version, err := connectionVersion(conn, stored.sources, stored.ciphertexts)
+	if err != nil {
+		return ConnectionView{}, err
+	}
+	states, err := s.describeSecrets(ctx, gate.ref)
+	if err != nil {
+		return ConnectionView{}, err
+	}
 	secretViews := make(map[credentials.SecretName]SecretView, len(allSecretNames))
 	for _, name := range allSecretNames {
 		state := states[name]

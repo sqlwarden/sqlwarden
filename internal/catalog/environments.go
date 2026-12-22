@@ -97,7 +97,7 @@ func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, in Get
 	if err != nil {
 		return Environment{}, err
 	}
-	ok, err := s.deps.Workspaces.HasAccessibleEnvironment(ctx, p.Subject.ID, orgID, workspaceID, environmentID, s.deps.Requirer.DiscoveryScope(p))
+	ok, err := s.environmentReadable(ctx, p, orgID, workspaceID, environmentID)
 	if err != nil {
 		return Environment{}, err
 	}
@@ -105,6 +105,12 @@ func (s *Service) GetEnvironment(ctx context.Context, p access.Principal, in Get
 		return Environment{}, ErrNotFound
 	}
 	return env, nil
+}
+
+// environmentReadable reports whether GetEnvironment shows the environment to a
+// principal that already entered the organization.
+func (s *Service) environmentReadable(ctx context.Context, p access.Principal, orgID, workspaceID, environmentID int64) (bool, error) {
+	return s.deps.Workspaces.HasAccessibleEnvironment(ctx, p.Subject.ID, orgID, workspaceID, environmentID, s.deps.Requirer.DiscoveryScope(p))
 }
 
 // UpdateEnvironmentInput mirrors the update request. The workspace is
@@ -118,14 +124,16 @@ type UpdateEnvironmentInput struct {
 	WorkspaceID      *int64
 }
 
-// UpdateEnvironment renames the environment and replaces its description.
-func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in UpdateEnvironmentInput) error {
+// UpdateEnvironment renames the environment, replaces its description, and
+// returns it as saved. The environment is nil when the principal may update it
+// but not read it.
+func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in UpdateEnvironmentInput) (*Environment, error) {
 	orgID := in.OrgID
 	workspaceID := in.ScopeWorkspaceID
 	environmentID := in.EnvironmentID
 
 	if _, err := s.requireEnvironment(ctx, p, orgID, workspaceID, environmentID, access.PermEnvWrite); err != nil {
-		return err
+		return nil, err
 	}
 	fields := map[string]string{}
 	if in.Name == "" {
@@ -135,16 +143,27 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in 
 		fields["workspace_id"] = "Workspace is immutable."
 	}
 	if len(fields) != 0 {
-		return &ValidationError{Fields: fields}
+		return nil, &ValidationError{Fields: fields}
 	}
-	if err := s.deps.Workspaces.UpdateEnvironment(ctx, environmentID, in.Name, in.Description); err != nil {
+	readable, err := s.environmentReadable(ctx, p, orgID, workspaceID, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	updated, found, err := s.deps.Workspaces.UpdateEnvironment(ctx, environmentID, in.Name, in.Description)
+	if err != nil {
 		if database.IsUniqueViolation(err) {
-			return duplicateEnvironmentName()
+			return nil, duplicateEnvironmentName()
 		}
-		return err
+		return nil, err
+	}
+	if !found {
+		return nil, ErrNotFound
 	}
 	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionEnvironmentUpdated, "environment", environmentID, nil)
-	return nil
+	if !readable {
+		return nil, nil
+	}
+	return &updated, nil
 }
 
 // DeleteEnvironmentInput names an environment to delete. An environment with

@@ -103,7 +103,7 @@ func (app *application) updateWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ids := contextGetPathIDs(r)
-	err := app.services.Catalog.UpdateWorkspace(r.Context(), principal, catalog.UpdateWorkspaceInput{
+	ws, err := app.services.Catalog.UpdateWorkspace(r.Context(), principal, catalog.UpdateWorkspaceInput{
 		ScopeOrgID:  ids.OrgID,
 		WorkspaceID: ids.WorkspaceID,
 		Name:        input.Name,
@@ -118,7 +118,7 @@ func (app *application) updateWorkspace(w http.ResponseWriter, r *http.Request) 
 	}
 
 	app.logInfo(r, "workspace updated", slog.Int64("workspace_id", ids.WorkspaceID))
-	w.WriteHeader(http.StatusNoContent)
+	writeUpdated(app, w, r, ws, false)
 }
 
 func (app *application) deleteWorkspace(w http.ResponseWriter, r *http.Request) {

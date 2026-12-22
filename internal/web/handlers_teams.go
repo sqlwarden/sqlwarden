@@ -100,9 +100,10 @@ func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ids := contextGetPathIDs(r)
+	slug := chi.URLParam(r, "team_slug")
 	team, err := app.services.Orgs.UpdateTeam(r.Context(), principal, orgs.UpdateTeamInput{
 		OrganizationID: ids.OrgID,
-		TeamSlug:       chi.URLParam(r, "team_slug"),
+		TeamSlug:       slug,
 		Name:           input.Name,
 		Slug:           input.Slug,
 		OrgID:          input.OrgID,
@@ -111,8 +112,8 @@ func (app *application) updateTeam(w http.ResponseWriter, r *http.Request) {
 		app.orgError(w, r, err, "")
 		return
 	}
-	app.logInfo(r, "team updated", slog.Int64("org_id", ids.OrgID), slog.Int64("team_id", team.ID), slog.String("team_slug", team.Slug))
-	w.WriteHeader(http.StatusNoContent)
+	app.logInfo(r, "team updated", slog.Int64("org_id", ids.OrgID), slog.String("team_slug", slug))
+	writeUpdated(app, w, r, team, false)
 }
 
 func (app *application) deleteTeam(w http.ResponseWriter, r *http.Request) {

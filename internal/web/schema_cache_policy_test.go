@@ -40,7 +40,7 @@ func TestDisablingConnectionSnapshotsPurgesNodeCache(t *testing.T) {
 
 	res := send(t, newAuthRequest(t, http.MethodPatch, f.base,
 		map[string]any{"schema_snapshot_policy": database.SchemaSnapshotPolicyDisabled}, f.tok), f.app.routes())
-	if res.StatusCode != http.StatusNoContent {
+	if res.StatusCode != http.StatusOK {
 		t.Fatalf("disable snapshots: status=%d body=%s", res.StatusCode, res.BodyBytes)
 	}
 	assert.Equal(t, cachedListingCount(t, f.app, f.conn.ID), 0)
@@ -74,7 +74,7 @@ func TestRotatingConnectionDSNPurgesNodeCache(t *testing.T) {
 
 	res := send(t, newAuthRequest(t, http.MethodPatch, f.base,
 		map[string]any{"params": map[string]any{"dsn": "other-dsn"}}, f.tok), f.app.routes())
-	if res.StatusCode != http.StatusNoContent {
+	if res.StatusCode != http.StatusOK {
 		t.Fatalf("rotate dsn: status=%d body=%s", res.StatusCode, res.BodyBytes)
 	}
 	assert.Equal(t, cachedListingCount(t, f.app, f.conn.ID), 0)

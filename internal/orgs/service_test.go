@@ -182,12 +182,12 @@ func (s *fakeStore) GetRole(_ context.Context, id, _ int64) (database.Role, bool
 	return database.Role{}, false, nil
 }
 
-func (s *fakeStore) ReplaceOrgMemberBuiltinRole(_ context.Context, _, accountID, roleID int64, replaced []int64, _ int64) error {
+func (s *fakeStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replaced []int64, _ int64) (database.OrgMemberListItem, error) {
 	if s.replaceErr != nil {
-		return s.replaceErr
+		return database.OrgMemberListItem{}, s.replaceErr
 	}
 	if roleID != ownerRoleID && s.leavesNoOwner(accountID) {
-		return database.ErrLastOrgOwner
+		return database.OrgMemberListItem{}, database.ErrLastOrgOwner
 	}
 	s.replaced = append(s.replaced, replaceCall{accountID: accountID, roleID: roleID, replacedRoleIDs: replaced})
 	delete(s.owners, accountID)
@@ -202,7 +202,8 @@ func (s *fakeStore) ReplaceOrgMemberBuiltinRole(_ context.Context, _, accountID,
 			s.roleNames[accountID] = r.Name
 		}
 	}
-	return nil
+	member, _, err := s.GetOrgMember(ctx, orgID, accountID)
+	return member, err
 }
 
 type fakeDirectory struct{ store *fakeStore }

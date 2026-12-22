@@ -69,12 +69,12 @@ func TestUpdateConnectionAppliesShowAllDatabasesRule(t *testing.T) {
 	target := c.one(created.BodyFields["id"])
 
 	res := c.send(t, http.MethodPatch, target, map[string]any{"show_all_databases": false})
-	assert.Equal(t, res.StatusCode, http.StatusNoContent)
+	assert.Equal(t, res.StatusCode, http.StatusOK)
 	got := c.send(t, http.MethodGet, target, nil)
 	assert.Equal[any](t, got.BodyFields["show_all_databases"], false)
 
 	res = c.send(t, http.MethodPatch, target, map[string]any{"default_scope": []any{}})
-	assert.Equal(t, res.StatusCode, http.StatusNoContent)
+	assert.Equal(t, res.StatusCode, http.StatusOK)
 	got = c.send(t, http.MethodGet, target, nil)
 	assert.Equal[any](t, got.BodyFields["show_all_databases"], true)
 }

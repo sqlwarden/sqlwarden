@@ -24,6 +24,8 @@ type fakeTeamStore struct {
 	scopes    map[int64]database.TeamAccessScope
 	insertErr error
 	addErr    error
+	// vanished makes UpdateTeam find no row, like a concurrent delete.
+	vanished bool
 
 	inserted []string
 	updated  []string
@@ -75,9 +77,9 @@ func (s *fakeTeamStore) GetTeam(_ context.Context, orgID int64, slug string) (da
 	return database.Team{}, false, nil
 }
 
-func (s *fakeTeamStore) UpdateTeam(_ context.Context, _, _ int64, name string) error {
+func (s *fakeTeamStore) UpdateTeam(_ context.Context, id, orgID int64, name string) (database.Team, bool, error) {
 	s.updated = append(s.updated, name)
-	return nil
+	return database.Team{ID: id, OrgID: orgID, Slug: "core", Name: name}, !s.vanished, nil
 }
 
 func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64) error {

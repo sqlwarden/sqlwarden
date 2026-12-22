@@ -107,13 +107,14 @@ type UpdateTeamInput struct {
 	OrgID          *int64
 }
 
-// UpdateTeam renames the team.
-func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, in UpdateTeamInput) (Team, error) {
+// UpdateTeam renames the team and returns it as saved. The team is nil when the
+// principal may update teams but not read them.
+func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, in UpdateTeamInput) (*Team, error) {
 	orgID := in.OrganizationID
 	slug := in.TeamSlug
 
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return Team{}, err
+		return nil, err
 	}
 	fields := map[string]string{}
 	if in.Name == "" {
@@ -126,18 +127,25 @@ func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, in UpdateT
 		addField(fields, "org_id", "Organization is immutable.")
 	}
 	if len(fields) != 0 {
-		return Team{}, &ValidationError{Fields: fields}
+		return nil, &ValidationError{Fields: fields}
 	}
 
 	team, err := s.loadTeam(ctx, orgID, slug)
 	if err != nil {
-		return Team{}, err
+		return nil, err
 	}
-	if err := s.teams.UpdateTeam(ctx, team.ID, orgID, in.Name); err != nil {
-		return Team{}, err
+	readable := s.requirer.Can(ctx, p, orgID, "org", "org", orgID, access.PermOrgRead)
+	updated, found, err := s.teams.UpdateTeam(ctx, team.ID, orgID, in.Name)
+	if err != nil {
+		return nil, err
 	}
-	team.Name = in.Name
-	return team, nil
+	if !found {
+		return nil, ErrNotFound
+	}
+	if !readable {
+		return nil, nil
+	}
+	return &updated, nil
 }
 
 // DeleteTeamInput names a team to delete with the access it grants.

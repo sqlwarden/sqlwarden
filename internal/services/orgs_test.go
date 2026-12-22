@@ -111,7 +111,7 @@ func TestOrgStoreReplaceBuiltinRoleRollsBackWhenNewBindingFails(t *testing.T) {
 
 	store := orgStore{DB: deps.DB, enforcer: deps.Enforcer}
 	replaced := []int64{ids[access.BuiltinOrgOwnerRole], adminRoleID}
-	if err := store.ReplaceOrgMemberBuiltinRole(ctx, org.ID, member.ID, 99999999, replaced, owner.ID); err == nil {
+	if _, err := store.ReplaceOrgMemberBuiltinRole(ctx, org.ID, member.ID, 99999999, replaced, owner.ID); err == nil {
 		t.Fatal("expected invalid role binding failure")
 	}
 	hasAdmin, err := deps.DB.AccountHasRoleBinding(ctx, org.ID, adminRoleID, member.ID, "org", org.ID)

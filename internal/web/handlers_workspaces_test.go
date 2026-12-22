@@ -181,5 +181,5 @@ func TestWorkspaceUpdatePermission(t *testing.T) {
 	})
 	patchReq.Header.Set("Authorization", "Bearer "+ownerTok)
 	patchRes := send(t, patchReq, app.routes())
-	assert.Equal(t, patchRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, patchRes.StatusCode, http.StatusOK)
 }

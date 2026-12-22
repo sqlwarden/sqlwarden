@@ -311,10 +311,13 @@ func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID in
 
 // ReplaceOrgMemberBuiltinRole deletes the account's organization bindings to
 // replacedRoleIDs and binds roleID on the organization, granted by grantorID.
-// It changes nothing and returns ErrLastOrgOwner when the replacement would
-// leave the organization without an owner. The caller drops cached policy.
-func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error {
-	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+// It returns the member as saved. It changes nothing and returns
+// ErrLastOrgOwner when the replacement would leave the organization without an
+// owner, or ErrNotOrgMember when the account does not belong to it. The caller
+// drops cached policy.
+func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (OrgMemberListItem, error) {
+	var member OrgMemberListItem
+	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
 		}
@@ -340,6 +343,21 @@ func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID,
 		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
 			return err
 		}
-		return db.requireOrgOwner(ctx, tx, orgID)
+		if err := db.requireOrgOwner(ctx, tx, orgID); err != nil {
+			return err
+		}
+		saved, found, err := getOrgMember(ctx, tx, orgID, accountID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNotOrgMember
+		}
+		member = saved
+		return nil
 	})
+	if err != nil {
+		return OrgMemberListItem{}, err
+	}
+	return member, nil
 }

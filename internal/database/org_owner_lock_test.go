@@ -261,18 +261,32 @@ func TestReplaceOrgMemberBuiltinRole(t *testing.T) {
 				return held
 			}
 
-			if err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, bob, admin, []int64{owner}, alice); err != nil {
+			if member, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, bob, admin, []int64{owner}, alice); err != nil {
 				t.Fatalf("demote one of two owners: %v", err)
+			} else if read, _, err := db.GetOrgMember(ctx, orgID, bob); err != nil || member != read || member.Role != access.BuiltinOrgAdminRole {
+				t.Fatalf("returned member = %+v, read = %+v, %v", member, read, err)
 			}
 			if holds(bob, owner) || !holds(bob, admin) || !holds(alice, owner) {
 				t.Fatal("the replacement did not move only bob from owner to admin")
 			}
 
-			if err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, alice, admin, []int64{owner}, alice); !errors.Is(err, ErrLastOrgOwner) {
+			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, alice, admin, []int64{owner}, alice); !errors.Is(err, ErrLastOrgOwner) {
 				t.Fatalf("demote the last owner: err = %v, want ErrLastOrgOwner", err)
 			}
 			if !holds(alice, owner) || holds(alice, admin) {
 				t.Fatal("a refused replacement changed the last owner's bindings")
+			}
+
+			account, err := db.InsertAccount(ctx, "replace-role-outsider@example.com", "Outsider", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outsider := account.ID
+			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, outsider, admin, nil, alice); !errors.Is(err, ErrNotOrgMember) {
+				t.Fatalf("replace the role of a non-member: err = %v, want ErrNotOrgMember", err)
+			}
+			if holds(outsider, admin) {
+				t.Fatal("a non-member kept a role binding")
 			}
 		})
 	}

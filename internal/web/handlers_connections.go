@@ -235,7 +235,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ref := connectionRef(r)
-	revoked, err := app.catalogService().Update(r.Context(), principal, catalog.UpdateInput{
+	updated, err := app.catalogService().Update(r.Context(), principal, catalog.UpdateInput{
 		Ref:                  ref,
 		Name:                 input.Name,
 		Params:               input.Params,
@@ -254,7 +254,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		app.catalogError(w, r, err)
 		return
 	}
-	app.writeAccessRemoved(w, r, revoked.Pending)
+	writeUpdated(app, w, r, updated.Connection, updated.Revocation.Pending)
 }
 
 func (app *application) deleteConnection(w http.ResponseWriter, r *http.Request) {

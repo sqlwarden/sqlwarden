@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
+import { sendRecordUpdate } from '#/lib/api/record-update'
 import type {
   Connection,
   ConnectionDetail,
@@ -227,7 +228,13 @@ export function updateConnection(
   connectionId: string | number,
   body: Record<string, unknown> & { expected_version: string },
 ) {
-  return api.patch(`${connectionsBase(slug, workspaceId)}/${connectionId}`, body)
+  return sendRecordUpdate((options) =>
+    api.patch<ConnectionDetail | undefined>(
+      `${connectionsBase(slug, workspaceId)}/${connectionId}`,
+      body,
+      options,
+    ),
+  )
 }
 
 export function orgWorkspaceJobsQueryOptions(
@@ -258,7 +265,7 @@ export function updateOrgWorkspace(
   workspaceId: string | number,
   body: { name: string; description: string },
 ) {
-  return api.patch<void>(workspaceBase(slug, workspaceId), body)
+  return api.patch<Workspace | undefined>(workspaceBase(slug, workspaceId), body)
 }
 
 export function deleteOrgWorkspace(slug: string, workspaceId: string | number) {
@@ -303,7 +310,9 @@ export function updateWorkspaceRole(
   roleId: string | number,
   body: { name: string; description: string; permissions: string[] },
 ) {
-  return api.patch<Role>(`${workspaceBase(slug, workspaceId)}/roles/${roleId}`, body)
+  return sendRecordUpdate((options) =>
+    api.patch<Role>(`${workspaceBase(slug, workspaceId)}/roles/${roleId}`, body, options),
+  )
 }
 
 export function deleteWorkspaceRole(
@@ -352,7 +361,10 @@ export function updateWorkspaceEnvironment(
   environmentId: string | number,
   body: { name: string; description: string },
 ) {
-  return api.patch<void>(`${workspaceBase(slug, workspaceId)}/environments/${environmentId}`, body)
+  return api.patch<Environment | undefined>(
+    `${workspaceBase(slug, workspaceId)}/environments/${environmentId}`,
+    body,
+  )
 }
 
 export function deleteWorkspaceEnvironment(

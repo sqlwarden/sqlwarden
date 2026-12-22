@@ -95,7 +95,7 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 			return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%d", orgSlug, f.workspace.ID, f.workspaceConn.ID)
 		},
 		body:              map[string]any{"name": "Workspace Updated"},
-		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
+		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
 		name: "workspace-level test", method: http.MethodPost,

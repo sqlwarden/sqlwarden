@@ -2,9 +2,7 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 
 	"github.com/uptrace/bun"
 
@@ -15,6 +13,9 @@ import (
 // methods match the credentials Store port, so a credentials writer bound to
 // it stores secrets in the same transaction as the connection row.
 type ConnectionTx interface {
+	// GetConnection returns the connection as the transaction sees it, or false
+	// when it does not exist.
+	GetConnection(ctx context.Context, id int64) (Connection, bool, error)
 	// UpdateConnectionWithScopeAndPolicy replaces the connection's name, access
 	// mode and navigator settings.
 	UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error
@@ -48,6 +49,11 @@ type ConnectionTx interface {
 type connectionTx struct{ tx bun.Tx }
 
 var _ ConnectionTx = connectionTx{}
+
+// GetConnection implements [ConnectionTx].
+func (c connectionTx) GetConnection(ctx context.Context, id int64) (Connection, bool, error) {
+	return getConnection(ctx, c.tx, id)
+}
 
 // UpdateConnectionWithScopeAndPolicy implements [ConnectionTx].
 func (c connectionTx) UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error {
@@ -160,12 +166,8 @@ func (db *DB) UpdateConnectionLocked(ctx context.Context, id int64, fn func(ctx 
 		if err := lock.ConnectionRow(ctx, tx, id); err != nil {
 			return err
 		}
-		var current Connection
-		found := true
-		err := tx.NewSelect().Model(&current).Where("id = ?", id).Scan(ctx)
-		if errors.Is(err, sql.ErrNoRows) {
-			current, found = Connection{}, false
-		} else if err != nil {
+		current, found, err := getConnection(ctx, tx, id)
+		if err != nil {
 			return err
 		}
 		return fn(ctx, connectionTx{tx: tx}, current, found)

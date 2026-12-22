@@ -46,8 +46,10 @@ type Store interface {
 	// organization has no such role.
 	GetRole(ctx context.Context, id, orgID int64) (database.Role, bool, error)
 	// ReplaceOrgMemberBuiltinRole removes the account's org bindings to
-	// replacedRoleIDs and binds roleID in one transaction.
-	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error
+	// replacedRoleIDs and binds roleID in one transaction, and returns the
+	// member read in it. It returns database.ErrNotOrgMember when the account
+	// does not belong to the organization.
+	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (database.OrgMemberListItem, error)
 }
 
 // TeamStore is the team metadata the service reads and writes. Teams are
@@ -59,8 +61,9 @@ type TeamStore interface {
 	InsertTeam(ctx context.Context, orgID int64, slug, name string) (database.Team, error)
 	// GetTeam returns the team, or false when the slug does not exist.
 	GetTeam(ctx context.Context, orgID int64, slug string) (database.Team, bool, error)
-	// UpdateTeam renames the team.
-	UpdateTeam(ctx context.Context, id, orgID int64, name string) error
+	// UpdateTeam renames the team and returns it as saved, or false when it does
+	// not exist.
+	UpdateTeam(ctx context.Context, id, orgID int64, name string) (database.Team, bool, error)
 	// DeleteTeam removes the team and every role binding granted to it.
 	DeleteTeam(ctx context.Context, id, orgID int64) error
 	// ListTeamMembersPage returns a page of members with account details.

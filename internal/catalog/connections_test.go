@@ -973,8 +973,9 @@ func TestUpdateReadsSecretStatesAtMostOncePerPlan(t *testing.T) {
 			if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, tc.input)); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
-			if provider.describeCalls != tc.want {
-				t.Fatalf("secret states read %d times, want %d", provider.describeCalls, tc.want)
+			// The returned connection describes the secrets once more, as saved.
+			if want := tc.want + 1; provider.describeCalls != want {
+				t.Fatalf("secret states read %d times, want %d", provider.describeCalls, want)
 			}
 		})
 	}
@@ -2186,12 +2187,12 @@ func TestUpdateSecretOnlyTunnelAndTLSChangesRequireForce(t *testing.T) {
 				t.Fatalf("denied update side effects: revoked=%d cache_deletes=%d purged=%v", revoker.revoked, store.cacheDeletes, schema.purged)
 			}
 			in.Force = true
-			status, err := service.Update(context.Background(), principal, updateInputFor(ref, in))
+			result, err := service.Update(context.Background(), principal, updateInputFor(ref, in))
 			if err != nil {
 				t.Fatalf("forced Update: %v", err)
 			}
-			if revoker.revoked != 1 || status.Revoked != 1 || status.Pending {
-				t.Fatalf("forced update: revoked=%d status=%+v", revoker.revoked, status)
+			if revoker.revoked != 1 || result.Revocation.Revoked != 1 || result.Revocation.Pending {
+				t.Fatalf("forced update: revoked=%d status=%+v", revoker.revoked, result.Revocation)
 			}
 		})
 	}
@@ -2202,12 +2203,12 @@ func TestUpdateWithoutLiveSessionsSkipsForceForSecretOnlyChange(t *testing.T) {
 	revoker := &fakeRevoker{}
 	service.deps.Revoker = revoker
 	value := "rotated"
-	status, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &value}}))
+	result, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Secrets: map[credentials.SecretName]*string{credentials.SecretSSHPassword: &value}}))
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if revoker.revoked != 0 || status.Pending {
-		t.Fatalf("revoked=%d status=%+v", revoker.revoked, status)
+	if revoker.revoked != 0 || result.Revocation.Pending {
+		t.Fatalf("revoked=%d status=%+v", revoker.revoked, result.Revocation)
 	}
 }
 
@@ -2264,12 +2265,12 @@ func TestUpdateFailureLeavesSchemaAndSessions(t *testing.T) {
 func TestUpdateReportsPendingRevocation(t *testing.T) {
 	service, _, _, principal := catalogFixture()
 	service.deps.Revoker = &fakeRevoker{active: 1, connectionErr: errors.New("runtime unavailable")}
-	status, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}, Force: true}))
+	result, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, UpdateInput{Params: engine.Params{"host": "new"}, Force: true}))
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if !status.Pending {
-		t.Fatalf("status = %+v, want pending", status)
+	if !result.Revocation.Pending {
+		t.Fatalf("status = %+v, want pending", result.Revocation)
 	}
 }
 

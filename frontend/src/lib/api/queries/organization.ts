@@ -1,5 +1,6 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
+import { sendRecordUpdate } from '#/lib/api/record-update'
 import type {
   EffectivePermissions,
   ListQuery,
@@ -213,7 +214,7 @@ export function createOrgTeam(slug: string, body: { name: string; slug: string }
 }
 
 export function updateOrgTeam(slug: string, teamSlug: string, body: { name: string }) {
-  return api.patch<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}`, body)
+  return api.patch<Team | undefined>(`/api/v1/orgs/${slug}/teams/${teamSlug}`, body)
 }
 
 export function addOrgTeamMember(slug: string, teamSlug: string, accountId: number) {
@@ -227,7 +228,13 @@ export function removeOrgTeamMember(slug: string, teamSlug: string, accountId: s
 }
 
 export function updateOrgMemberRole(slug: string, accountId: string | number, role: string) {
-  return api.patch<void>(`/api/v1/orgs/${slug}/members/${accountId}`, { role })
+  return sendRecordUpdate((options) =>
+    api.patch<OrgMember | undefined>(
+      `/api/v1/orgs/${slug}/members/${accountId}`,
+      { role },
+      options,
+    ),
+  )
 }
 
 export function inviteOrgUser(slug: string, email: string) {
@@ -258,7 +265,9 @@ export function updateOrgRole(
   roleId: string | number,
   body: { name: string; description: string; permissions: string[] },
 ) {
-  return api.patch<Role>(`/api/v1/orgs/${slug}/roles/${roleId}`, body)
+  return sendRecordUpdate((options) =>
+    api.patch<Role>(`/api/v1/orgs/${slug}/roles/${roleId}`, body, options),
+  )
 }
 
 export function deleteOrgRole(slug: string, roleId: string | number) {

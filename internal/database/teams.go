@@ -155,18 +155,24 @@ func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
 	})
 }
 
-// UpdateTeam renames the team. A team missing from the organization is not an
-// error.
-func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) error {
+// UpdateTeam renames the team and returns the saved row. It returns false when
+// the organization has no such team.
+func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) (Team, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Team)(nil)).
+	var updated Team
+	res, err := db.NewUpdate().Model(&updated).
 		Set("name = ?", name).
 		Set("updated_at = ?", time.Now()).
 		Where("id = ? AND org_id = ?", id, orgID).
+		Returning("*").
 		Exec(ctx)
-	return err
+	found, err := updatedOne(res, err)
+	if err != nil || !found {
+		return Team{}, false, err
+	}
+	return updated, true, nil
 }
 
 // AddTeamMember adds an account to the team. It fails when the account is

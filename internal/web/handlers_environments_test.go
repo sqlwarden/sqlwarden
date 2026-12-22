@@ -54,7 +54,7 @@ func TestEnvironmentLifecycle(t *testing.T) {
 	patchRes := send(t, newAuthRequest(t, http.MethodPatch,
 		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/environments/"+envID,
 		map[string]any{"name": "production", "description": "Production env"}, tok), app.routes())
-	assert.Equal(t, patchRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, patchRes.StatusCode, http.StatusOK)
 
 	// Delete environment.
 	delRes := send(t, newAuthRequest(t, http.MethodDelete,
@@ -229,7 +229,7 @@ func TestEnvironmentMutationsRequireScopedPermissions(t *testing.T) {
 
 	updateAllowed := send(t, newAuthRequest(t, http.MethodPatch, envURL,
 		map[string]any{"name": "qa-renamed"}, memberTok), app.routes())
-	assert.Equal(t, updateAllowed.StatusCode, http.StatusNoContent)
+	assert.Equal(t, updateAllowed.StatusCode, http.StatusOK)
 
 	deleteDenied := send(t, newAuthRequest(t, http.MethodDelete, envURL, nil, memberTok), app.routes())
 	assert.Equal(t, deleteDenied.StatusCode, http.StatusForbidden)

@@ -41,7 +41,7 @@ func TestEnvironmentCRUD(t *testing.T) {
 		t.Fatalf("expected 2 environments including Default, got %d", len(envs.Items))
 	}
 
-	err = db.UpdateEnvironment(context.Background(), env.ID, "production", "Updated env")
+	_, _, err = db.UpdateEnvironment(context.Background(), env.ID, "production", "Updated env")
 	if err != nil {
 		t.Fatal(err)
 	}
