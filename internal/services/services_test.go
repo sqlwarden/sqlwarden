@@ -17,8 +17,8 @@ import (
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/platform/observability"
+	"github.com/sqlwarden/internal/platform/smtp"
 	"github.com/sqlwarden/internal/settings"
-	"github.com/sqlwarden/internal/smtp"
 )
 
 type denyReveal struct{}

@@ -58,13 +58,13 @@ var webAllowedImports = map[string]string{
 	"internal/orgs":                   "organization service and the invitation policy",
 	"internal/platform/clientip":      "client IP resolution over trusted proxies",
 	"internal/platform/observability": "request id context",
+	"internal/platform/smtp":          "ErrDisabled, so a disabled mailer is not reported as an error",
 	"internal/query":                  "query service and its error and result types",
 	"internal/rbac":                   "RBAC service and its types",
 	"internal/request":                "JSON request decoding",
 	"internal/response":               "JSON response and error envelopes",
 	"internal/services":               "the transport bundle",
 	"internal/settings":               "settings service and instance settings types",
-	"internal/smtp":                   "ErrDisabled, so a disabled mailer is not reported as an error",
 	"internal/validator":              "request validation",
 }
 
