@@ -20,7 +20,7 @@ This guide covers what changes for operators and API clients when you move a v0.
 
 ## Database Migrations
 
-With `db.automigrate` true (the default), the server applies migrations 000043 through 000047 at startup. To run them as a separate step, set `db.automigrate=false` and run `sqlwarden migrate` before you start the server.
+With `db.automigrate` true (the default), the server applies migrations 000043 through 000048 at startup. To run them as a separate step, set `db.automigrate=false` and run `sqlwarden migrate` before you start the server.
 
 | Migration | Effect |
 | --- | --- |
@@ -29,6 +29,7 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | 000045 | Record the sign-in method on sign-in sessions. |
 | 000046 | Add structured connection parameters, TLS and SSH configuration, and individually encrypted secrets. Legacy DSN columns are kept until each row is converted. |
 | 000047 | Delete personal spaces and all of their data. |
+| 000048 | Reword the descriptions of the built-in Owner and Workspace Admin roles. Access does not change, and custom roles are not touched. |
 
 ## Connections
 

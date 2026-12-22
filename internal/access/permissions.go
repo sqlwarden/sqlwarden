@@ -206,7 +206,7 @@ var OrgBuiltinRoles = map[string][]string{
 // OrgBuiltinRoleDescriptions maps each builtin organization role name to its
 // description. Treat it as read-only.
 var OrgBuiltinRoleDescriptions = map[string]string{
-	BuiltinOrgOwnerRole:  "Full organization owner access, including all organization, workspace, environment, connection, and policy permissions.",
+	BuiltinOrgOwnerRole:  "Full organization owner access, including all organization, workspace, environment, connection, role, and role assignment permissions.",
 	BuiltinOrgAdminRole:  "Administrative organization access for day-to-day management without ownership transfer or organization deletion.",
 	BuiltinOrgMemberRole: "Baseline organization access with read access to organization-level information.",
 }
@@ -230,7 +230,7 @@ var WorkspaceBuiltinRoles = map[string][]string{
 // WorkspaceBuiltinRoleDescriptions maps each builtin workspace role name to its
 // description. Treat it as read-only.
 var WorkspaceBuiltinRoleDescriptions = map[string]string{
-	BuiltinWorkspaceAdminRole:  "Full workspace administration access, including shared files, workspace updates, environments, connections, queries, and workspace policies.",
+	BuiltinWorkspaceAdminRole:  "Full workspace administration access, including shared files, workspace updates, environments, connections, queries, roles, and role assignments.",
 	BuiltinWorkspaceMemberRole: "Baseline workspace member access with workspace visibility.",
 }
 
