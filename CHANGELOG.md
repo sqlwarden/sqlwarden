@@ -1,5 +1,80 @@
 # Changelog
 
+## [0.9.6](https://github.com/sqlwarden/sqlwarden/compare/v0.9.5...v0.9.6) (2026-12-22)
+
+
+### Features
+
+* **app:** establish composition and configuration foundation (SQLW-208) ([027e3c1](https://github.com/sqlwarden/sqlwarden/commit/027e3c176be4561c8e27c264e64ab1faa730cb38))
+* **authz:** enforce outsider 404, credential ceiling, and deny audit in the requirer (SQLW-219) ([03a09e9](https://github.com/sqlwarden/sqlwarden/commit/03a09e95aa9134d1bb9d09c64549b5d8e7a81faa))
+* **authz:** move organization and catalog authorization into services (SQLW-214) ([d8d1c82](https://github.com/sqlwarden/sqlwarden/commit/d8d1c82eb1fdc1002df2781698da5ee1c4217641))
+* **authz:** move query and workspace authorization into services (SQLW-213) ([ad3ac2f](https://github.com/sqlwarden/sqlwarden/commit/ad3ac2f9d168e3788d650596467a06b0ddddcb37))
+* **connections:** auto-convert legacy connections, flag needs re-entry, and remove personal spaces (SQLW-229, SQLW-231, SQLW-232) ([81d4e85](https://github.com/sqlwarden/sqlwarden/commit/81d4e85ce72b5edcbbd9e23ac9fc475549a68d9e))
+* **credentials:** add structured secrets and audited reveal (SQLW-212) ([addd565](https://github.com/sqlwarden/sqlwarden/commit/addd565f01b5545632432c79f20e2e962c849db6))
+* **edition:** add edition composition and expiring role bindings (SQLW-210) ([371d8a1](https://github.com/sqlwarden/sqlwarden/commit/371d8a11a13f0314b44a16574abefcc1e68f4424))
+* **execution:** add runtime-owned target sessions (SQLW-211) ([680523a](https://github.com/sqlwarden/sqlwarden/commit/680523a944b4cfd395a9d75410a4a0efd613040c))
+* **execution:** cancel running statements without dropping the session (SQLW-223) ([70d2a7c](https://github.com/sqlwarden/sqlwarden/commit/70d2a7cbd274cd88904db589534475304690b3ad))
+* **identity:** add deployment profiles and principal authentication (SQLW-209) ([471b464](https://github.com/sqlwarden/sqlwarden/commit/471b4645b6dc23380c34af6b76a447b2f21b6f7f))
+* **scaling:** add process kinds, cache invalidation, services bundle, and Helm chart (SQLW-215) ([4dcbeca](https://github.com/sqlwarden/sqlwarden/commit/4dcbeca6c0b31eb06642442091d96b0c32d4b148))
+* **sessions:** revoke live sessions on every access removal and report pending revocation (SQLW-220) ([2a721c3](https://github.com/sqlwarden/sqlwarden/commit/2a721c3d0eabfd7468cc10e22e38702f2a9e17ba))
+
+
+### Bug Fixes
+
+* **access:** list connections only for read or runtime permissions (SQLW-247) ([e95186b](https://github.com/sqlwarden/sqlwarden/commit/e95186be1ebdee5ff317f14b07afb865ad246fa6))
+* **auth:** keep the wrong-account flow for accepted invitations (SQLW-247) ([b54e129](https://github.com/sqlwarden/sqlwarden/commit/b54e129ab4e0750e5f63f824772c6d71d6ae67a6))
+* **authz:** revoke sessions on access reduction, enforce org sessions, guard owners transactionally, and close audit gaps (SQLW-233, SQLW-234, SQLW-235, SQLW-236, SQLW-237, SQLW-238) ([7fdf4e0](https://github.com/sqlwarden/sqlwarden/commit/7fdf4e0fc9a2dc493c50a839d76e8f4624d7ac3e))
+* **build:** restore assets static placeholder and correct upgrade notes (SQLW-245) ([3e7c518](https://github.com/sqlwarden/sqlwarden/commit/3e7c518a289a61de1f7662b4a0312f0d5eba107d))
+* **catalog:** bound list discovery by binding expiry, ceiling and policy decorators (SQLW-247) ([dd8aa45](https://github.com/sqlwarden/sqlwarden/commit/dd8aa4547eb9674e41d259c8d31cf092accd83f5))
+* **catalog:** write connection create and update in one transaction under the row lock (SQLW-247) ([9eedeee](https://github.com/sqlwarden/sqlwarden/commit/9eedeee90a0b0030d8d4fa3303ea4400b0e61f9d))
+* **credentials:** keep legacy connections unconverted when the engine cannot rebuild their dsn (SQLW-247) ([6b362ff](https://github.com/sqlwarden/sqlwarden/commit/6b362ff9e86f5cfffa0098bdf18eda7592601e3f))
+* **credentials:** widen legacy DSN parsing, add prefer TLS, and make key rotation compare-and-swap (SQLW-221) ([e5ef8b7](https://github.com/sqlwarden/sqlwarden/commit/e5ef8b78a9d7685cd3cbbab322c4fe7f1eb3b6ff))
+* **database:** keep SQL and bound values out of slow-query logs (SQLW-247) ([ca643fc](https://github.com/sqlwarden/sqlwarden/commit/ca643fc3b632e5e30ac7d46851072c967167dc2f))
+* **deploy:** cap serving replicas and apply desktop dsn default after load (SQLW-218) ([16dd72d](https://github.com/sqlwarden/sqlwarden/commit/16dd72dc33160c4a47dc906960ef227bbf96391a))
+* **edition:** stop restrictive policy mutating the baseline permissions (SQLW-247) ([729307a](https://github.com/sqlwarden/sqlwarden/commit/729307a0a26683fcc3ce11c66ba50a68e203a3f8))
+* **engines:** protect transactions on explain cancel, wire statement cancel, and move editor dialect into the engine registry (SQLW-242) ([3152119](https://github.com/sqlwarden/sqlwarden/commit/3152119b9f3d4f2f4e8c523a4e7ea3b5dcd89999))
+* **execution:** run EXPLAIN teardown once on the pinned connection (SQLW-247) ([e19ee69](https://github.com/sqlwarden/sqlwarden/commit/e19ee6904285cf7eeee348304c62cafc41e49da3))
+* **execution:** serialize export streams with the session (SQLW-247) ([72d9c20](https://github.com/sqlwarden/sqlwarden/commit/72d9c20e5eda95a4f3a49f76af810f1690f1f4d1))
+* **exportjob:** cancel the stream when the file write fails (SQLW-247) ([46fcfb7](https://github.com/sqlwarden/sqlwarden/commit/46fcfb75a377338961e031dbdf01e8e43182b501))
+* **frontend:** single edition gate decision, engine registry ids, and prefer TLS mode (SQLW-224) ([8fdadb9](https://github.com/sqlwarden/sqlwarden/commit/8fdadb9dea6d8d00071c8b54acf12fe79999f310))
+* **ide:** adopt only the signed-in account's sessions (SQLW-247) ([ab9f3d1](https://github.com/sqlwarden/sqlwarden/commit/ab9f3d1dfdc373ab054e16575eae6c021237294e))
+* **ide:** gate connection form submit on field spec readiness (SQLW-247) ([b28d5da](https://github.com/sqlwarden/sqlwarden/commit/b28d5da842baeacce6d1988afd0deee734dd03a2))
+* **ide:** hide revealed secrets when TLS or SSH is disabled (SQLW-247) ([a67cece](https://github.com/sqlwarden/sqlwarden/commit/a67cecea4c770d336371c89c2195b77f54088ba2))
+* **ide:** normalize resource ids in query keys (SQLW-247) ([882a834](https://github.com/sqlwarden/sqlwarden/commit/882a8348c0fb1b0b241e1e79179710733b068874))
+* **identity:** generate refresh tokens from crypto/rand (SQLW-247) ([57a972e](https://github.com/sqlwarden/sqlwarden/commit/57a972e0e70e0bafc31aadaff35a93021bdf054c))
+* **ide:** send one server cancel per toolbar cancel (SQLW-247) ([5df7551](https://github.com/sqlwarden/sqlwarden/commit/5df75512702299f83eca9805c25f3c5b5d56370c))
+* **ide:** stop edit connection resending stale access mode (SQLW-247) ([2c1be96](https://github.com/sqlwarden/sqlwarden/commit/2c1be962c76d94a53dfa2c855e79fdb13fb99442))
+* **lint:** resolve staticcheck findings ([6f1abab](https://github.com/sqlwarden/sqlwarden/commit/6f1ababe83456ed0117a301f019a3b4c0bd58da8))
+* **orgs:** audit team membership changes and redirect already accepted invitations (SQLW-243) ([d16ed2f](https://github.com/sqlwarden/sqlwarden/commit/d16ed2f2bc442f091d01d362d9569a34179a7647))
+* **orgs:** revoke sessions when demoting a member (SQLW-247) ([4bec5f4](https://github.com/sqlwarden/sqlwarden/commit/4bec5f4fb6d63d0b45ece3d2a251f436b643d17b))
+* **orgs:** revoke team member sessions across team policy scopes (SQLW-247) ([089725d](https://github.com/sqlwarden/sqlwarden/commit/089725d3382e718aa63a55a62d4d4c68c65c8e38))
+* **platform:** bounded shutdown, readiness ping, settings appliers outside web, and architecture guards (SQLW-225) ([5be28d4](https://github.com/sqlwarden/sqlwarden/commit/5be28d42d36cc41fe9da8c17fef9b35f1469e4ad))
+* **query:** log engine error codes instead of driver error text (SQLW-247) ([76938b3](https://github.com/sqlwarden/sqlwarden/commit/76938b3e5cd69baec758150609654aaf7204a0ec))
+* **query:** record statement-class refusals as access denials (SQLW-247) ([e73adc0](https://github.com/sqlwarden/sqlwarden/commit/e73adc0b804a063983fd6719aec1b38198c5a75b))
+* **query:** refuse non-read statements on query cursors (SQLW-247) ([68be4a9](https://github.com/sqlwarden/sqlwarden/commit/68be4a96f77a363d67e7a9efd73f810aabcd6f44))
+* **rbac:** check and bind policy grants in one locked transaction (SQLW-247) ([39435d7](https://github.com/sqlwarden/sqlwarden/commit/39435d714dca5840929da2eb5df7aeb1a18ddddc))
+* **rbac:** report duplicate org role names as validation errors (SQLW-247) ([6137692](https://github.com/sqlwarden/sqlwarden/commit/6137692533ede867fbd50b218a2e48d746703929))
+* **services:** cache instance admin lookup, trim metadata reads, and tighten audit and error paths (SQLW-240) ([08ef849](https://github.com/sqlwarden/sqlwarden/commit/08ef84982844d2f97bb52a565543bf3bb556ac9e))
+* **settings:** apply settings updates under a row lock (SQLW-247) ([d32f031](https://github.com/sqlwarden/sqlwarden/commit/d32f0313c820e75422926587f228a2f9e52f38b6))
+* **web:** abort failed exports, harden file content and proxy trust, honor org probe limits, and align list keys (SQLW-227) ([4254f08](https://github.com/sqlwarden/sqlwarden/commit/4254f0889d428a1d0c93ccb76ad58350f279ffa9))
+* **web:** align handler order, shared error mapping, and transport contracts (SQLW-222) ([51ddfc5](https://github.com/sqlwarden/sqlwarden/commit/51ddfc5f6612146344537055ebac6600ac49db1f))
+
+
+### Documentation
+
+* consolidate dynamic completion architecture (SQLW-190, SQLW-191) ([e3049d8](https://github.com/sqlwarden/sqlwarden/commit/e3049d89f3ba5fb52f04ecf329277c1e40d61401))
+* **rbac:** document the scope of the hold-to-grant rule (SQLW-243) ([4f4acf9](https://github.com/sqlwarden/sqlwarden/commit/4f4acf9bfef41d07be2502e28031a7ffb1321de9))
+* **readme:** require Go 1.26.11 or newer ([455d5e9](https://github.com/sqlwarden/sqlwarden/commit/455d5e9b6ccd4b12c006e766d1af561246782bdc))
+
+
+### Code Refactoring
+
+* **access:** read authorization from the database on every check (SQLW-247) ([d8ca3ee](https://github.com/sqlwarden/sqlwarden/commit/d8ca3ee843d4f19c8fde09448a703f10a386ceaf))
+* **catalog:** require the injected requirer (SQLW-247) ([7b30134](https://github.com/sqlwarden/sqlwarden/commit/7b301343f14dc6255a0f3904d8a58f06795afb44))
+* **frontend:** route API calls through lib/api/queries and guard the client boundary (SQLW-230) ([ad323e1](https://github.com/sqlwarden/sqlwarden/commit/ad323e17a4c1e2d23254ea1c1f251b835ea64fee))
+* **services:** consolidate shared helpers and ports (SQLW-239) ([75be1e1](https://github.com/sqlwarden/sqlwarden/commit/75be1e1bd477dfa5c157a8bc1a46b1057f5a9633))
+* **services:** input structs, neutral pagination, validation unwrap, New(Deps), and mutation audits (SQLW-226) ([2d545c1](https://github.com/sqlwarden/sqlwarden/commit/2d545c17a5724a12bab86d32d84af830b7b45eff))
+
 ## [0.9.5](https://github.com/sqlwarden/sqlwarden/compare/v0.9.4...v0.9.5) (2026-12-07)
 
 
