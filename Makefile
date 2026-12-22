@@ -54,6 +54,11 @@ lint/go:
 vuln/go:
 	$(GOVULNCHECK) ./...
 
+## vuln/frontend: check frontend packages for known vulnerabilities; fails only for packages in the shipped web app
+.PHONY: vuln/frontend
+vuln/frontend:
+	cd frontend && bun run audit:shipped
+
 ## test: run all tests (use VERBOSE=1 for verbose output)
 .PHONY: test
 test:
