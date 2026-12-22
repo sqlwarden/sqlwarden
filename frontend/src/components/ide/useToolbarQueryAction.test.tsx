@@ -12,7 +12,6 @@ import { createTestQueryClient } from '#/test/render'
 import { createEditorViewRegistry, EditorViewRegistryContext } from './useEditorViewRegistry'
 import { createIdeStore, IdeStoreContext, type EditorTab } from './useIdeStore'
 import * as useQueryExecutionModule from './useQueryExecution'
-import * as useRunAllStatementsModule from './useRunAllStatements'
 import { createQueryRunRegistry, QueryRunRegistryContext } from './useQueryRunRegistry'
 import { createYDocRegistry, YDocRegistryContext } from './useYDocRegistry'
 import { resolveEditorSql, useToolbarQueryAction } from './useToolbarQueryAction'
@@ -112,14 +111,9 @@ describe('useToolbarQueryAction', () => {
     vi.clearAllMocks()
     vi.spyOn(useQueryExecutionModule, 'useQueryExecution').mockReturnValue({
       cancel: vi.fn(),
-      confirmAt: vi.fn(),
+      confirmPending: vi.fn(),
       isRunning: false,
       run: mocks.run,
-    })
-    vi.spyOn(useRunAllStatementsModule, 'useRunAllStatements').mockReturnValue({
-      cancel: vi.fn(),
-      confirmAt: vi.fn(),
-      isRunning: false,
       runAll: vi.fn(),
     })
     store = createIdeStore('acme', 1, 'ephemeral')
@@ -159,7 +153,6 @@ describe('useToolbarQueryAction', () => {
     { mode: 'Run All', resume: true },
   ])('cancels $mode exactly once (resumed: $resume)', async ({ mode, resume }) => {
     vi.mocked(useQueryExecutionModule.useQueryExecution).mockRestore()
-    vi.mocked(useRunAllStatementsModule.useRunAllStatements).mockRestore()
     store.setState({ sessions: mocks.sessions })
     const { result } = renderHook(
       () =>
@@ -195,7 +188,9 @@ describe('useToolbarQueryAction', () => {
     )
     let pending: Promise<void>
     act(() => {
-      pending = resume ? result.current.confirmAt(0) : start()
+      pending = resume
+        ? result.current.confirmPending(store.getState().pendingConfirmations[tab.id])
+        : start()
     })
     const signal = vi.mocked(runConnectionQuery).mock.lastCall?.[5]?.signal
     expect(signal?.aborted).toBe(false)

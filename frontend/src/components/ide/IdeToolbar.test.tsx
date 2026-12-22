@@ -19,7 +19,7 @@ vi.mock('./object-detail/ReadOnlySqlView', () => ({
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   closeExplainAnalyzeConfirm: vi.fn(),
-  confirmAt: vi.fn(() => Promise.resolve()),
+  confirmPending: vi.fn(() => Promise.resolve()),
   confirmExplainAnalyze: vi.fn(),
   download: vi.fn(),
   handleExplainAnalyzeClick: vi.fn(),
@@ -41,7 +41,7 @@ vi.mock('./useToolbarQueryAction', () => ({
     canExplain: mocks.canExplain,
     canExplainAnalyze: mocks.canExplainAnalyze,
     closeExplainAnalyzeConfirm: mocks.closeExplainAnalyzeConfirm,
-    confirmAt: mocks.confirmAt,
+    confirmPending: mocks.confirmPending,
     confirmExplainAnalyze: mocks.confirmExplainAnalyze,
     explainAnalyzeConfirmSql: mocks.explainAnalyzeConfirmSql,
     handleExplainAnalyzeClick: mocks.handleExplainAnalyzeClick,
@@ -400,7 +400,7 @@ describe('IdeToolbar', () => {
     )
   })
 
-  it('resumes a paused run confirmation via confirmAt and clears it on confirm', async () => {
+  it('confirms the paused run shown in the dialog', async () => {
     store.getState().openTab(scratchTab)
     const runId = store.getState().beginRun(scratchTab.id, ['select 1', 'DELETE FROM widgets'])
     store.getState().setPendingConfirmation(scratchTab.id, {
@@ -408,14 +408,16 @@ describe('IdeToolbar', () => {
       statements: [],
       runId,
       statementIndex: 1,
+      sqls: ['select 1', 'DELETE FROM widgets'],
+      connectionId: 7,
     })
+    const pending = store.getState().pendingConfirmations[scratchTab.id]
     const { user } = renderToolbar()
 
     await user.click(screen.getByRole('button', { name: 'Run Anyway' }))
 
-    expect(mocks.confirmAt).toHaveBeenCalledWith(1)
+    expect(mocks.confirmPending).toHaveBeenCalledWith(pending)
     expect(mocks.run).not.toHaveBeenCalled()
-    expect(store.getState().pendingConfirmations[scratchTab.id]).toBeUndefined()
   })
 
   it('abandons the rest of a run when a pending confirmation is dismissed', async () => {
@@ -428,6 +430,8 @@ describe('IdeToolbar', () => {
       statements: [],
       runId,
       statementIndex: 1,
+      sqls: ['select 1', 'DELETE FROM widgets', 'select 3'],
+      connectionId: 7,
     })
     const { user } = renderToolbar()
 

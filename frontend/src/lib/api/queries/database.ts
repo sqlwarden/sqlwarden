@@ -538,6 +538,9 @@ export function connectionPreviewCountQueryKey(
   return queryKeys.connectionPreviewCount(slug, String(workspaceId), String(connectionId), ref)
 }
 
+/** How the backend explains a statement: the plan only, or the plan after running it. */
+export type ExplainMode = 'plain' | 'analyze'
+
 /** Runs a query on a connection. Pass useCursor to get a cursor-backed first
  *  page that can be paged with fetchConnectionCursorPage; pageSize sets that
  *  first page's size (the backend default is small). */
@@ -550,7 +553,7 @@ export type RunConnectionQueryOptions = {
   /** When set, the backend wraps `sql` in its EXPLAIN (or EXPLAIN ANALYZE)
    *  form for the connection's engine before executing it. The engine's
    *  EXPLAIN support is reported by GET /engines, not decided client-side. */
-  explain?: 'plain' | 'analyze'
+  explain?: ExplainMode
   signal?: AbortSignal
 }
 

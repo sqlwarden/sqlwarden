@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { createStore, useStore } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { get as idbGet } from 'idb-keyval'
+import type { ExplainMode } from '#/lib/api/queries/database'
 import type {
   Connection,
   ObjectRef,
@@ -54,14 +55,20 @@ export type QueryResult =
   | { status: 'cancelled'; sql: string }
   | { status: 'skipped'; sql: string }
 
-/** A query the backend refused to run unconfirmed because it looked unsafe
- *  (e.g. UPDATE/DELETE with no WHERE clause), awaiting Cancel/Run Anyway.
- *  `runId`/`statementIndex` identify which run and statement to resume on confirm. */
+/** A run paused because the backend refused a statement that looks unsafe, such
+ *  as an UPDATE or DELETE with no WHERE clause. It carries everything needed to
+ *  resume, so any component can confirm or dismiss it, not only the one that
+ *  started it. */
 export type PendingUnsafeQuery = {
+  /** The statement waiting for confirmation: `sqls[statementIndex]`. */
   sql: string
   statements: UnsafeStatement[]
   runId: string
   statementIndex: number
+  sqls: string[]
+  /** The connection the run started on; the tab may have moved to another since. */
+  connectionId: number
+  explain?: ExplainMode
 }
 
 /** One execution of a query or Run All batch, holding one result per statement.

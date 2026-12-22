@@ -1,114 +1,120 @@
-import { useCallback, useRef } from 'react'
-import { runConnectionQuery } from '#/lib/api/query'
-import type { BatchExecutionDependencies } from './runStatementBatch'
+import { useCallback } from 'react'
+import { runConnectionQuery, type ExplainMode } from '#/lib/api/query'
+import type { BatchExecutionDependencies, BatchExecutionRequest } from './runStatementBatch'
 import { useEnsureSession } from './sessionErrors'
 import { useRefreshTransactionState } from './transactionState'
 import { useBeginRun } from './useBeginRun'
 import { useHistoryRecorder } from './useHistoryRecorder'
-import { useIde } from './useIdeStore'
+import { useIde, useIdeStoreApi, type PendingUnsafeQuery } from './useIdeStore'
 import { useStatementRunner } from './useStatementRunner'
 
+/**
+ * Runs statements for a tab. Several components mount this hook for the same
+ * tab (the toolbar and the editor context menu), so anything a later confirm or
+ * cancel needs lives outside the hook instance: a paused run in the IDE store,
+ * a running one in `useStatementRunner`.
+ */
 export function useQueryExecution(
   orgSlug: string,
   workspaceId: number,
   tabId: string | undefined,
   connectionId: number | undefined,
 ) {
+  const store = useIdeStoreApi()
   const ensureSession = useEnsureSession(orgSlug, workspaceId)
   const recordHistory = useHistoryRecorder(orgSlug, workspaceId, connectionId ?? 0)
   const beginRun = useBeginRun(orgSlug, workspaceId, tabId, connectionId)
-  const previousController = useIde((state) => (tabId ? state.abortControllers[tabId] : undefined))
   const isRunning = useIde((state) => Boolean(tabId && state.runningTabs[tabId]))
-  const pendingRunId = useIde((state) =>
-    tabId ? state.pendingConfirmations[tabId]?.runId : undefined,
-  )
-  const setRunStatementResult = useIde((state) => state.setRunStatementResult)
-  const markRunRemainingSkipped = useIde((state) => state.markRunRemainingSkipped)
-  const setRunning = useIde((state) => state.setTabRunning)
-  const setController = useIde((state) => state.setTabController)
-  const setPendingConfirmation = useIde((state) => state.setPendingConfirmation)
-  const setTransactionState = useIde((state) => state.setTransactionState)
   const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
   const { execute, cancel } = useStatementRunner(orgSlug, workspaceId, tabId)
 
-  const runIdRef = useRef('')
-  const sqlRef = useRef('')
-  const explainRef = useRef<'plain' | 'analyze' | undefined>(undefined)
-  const runConnectionIdRef = useRef<number | undefined>(undefined)
-
   const executeBatch = useCallback(
-    (sql: string, options: { runId: string; startAt?: number; confirmUnsafeAt?: number }) => {
-      const targetConnectionId = runConnectionIdRef.current ?? connectionId
-      if (!tabId || !targetConnectionId) return Promise.resolve('')
+    (request: Omit<BatchExecutionRequest, 'controller'>) => {
+      const actions = store.getState()
       const deps: BatchExecutionDependencies = {
         ensureSession,
-        runStatement: (sessionId, statementSql, confirmUnsafe, signal) =>
-          runConnectionQuery(orgSlug, workspaceId, targetConnectionId, sessionId, statementSql, {
+        runStatement: (sessionId, sql, confirmUnsafe, signal) =>
+          runConnectionQuery(orgSlug, workspaceId, request.connectionId, sessionId, sql, {
             useCursor: true,
             confirmUnsafe,
-            explain: explainRef.current,
+            explain: request.explain,
             signal,
           }),
-        beginRun: (_tabId, sqls) => beginRun(sqls, targetConnectionId),
-        setRunStatementResult,
-        markRunRemainingSkipped,
-        setRunning,
-        setController,
-        setPendingConfirmation,
-        recordHistory: (entry) => recordHistory(entry, targetConnectionId),
-        setTransactionState,
+        beginRun: (_tabId, sqls) => beginRun(sqls, request.connectionId),
+        setRunStatementResult: actions.setRunStatementResult,
+        markRunRemainingSkipped: actions.markRunRemainingSkipped,
+        setRunning: actions.setTabRunning,
+        setController: actions.setTabController,
+        setPendingConfirmation: actions.setPendingConfirmation,
+        recordHistory: (entry) => recordHistory(entry, request.connectionId),
+        setTransactionState: actions.setTransactionState,
         refreshTransactionState,
       }
-      return execute({ tabId, connectionId: targetConnectionId, sqls: [sql], ...options }, deps)
+      return execute(request, deps)
     },
     [
       beginRun,
-      connectionId,
       ensureSession,
       execute,
-      markRunRemainingSkipped,
       orgSlug,
       recordHistory,
       refreshTransactionState,
-      setController,
-      setPendingConfirmation,
-      setRunStatementResult,
-      setRunning,
-      setTransactionState,
-      tabId,
+      store,
       workspaceId,
     ],
   )
 
-  const run = useCallback(
-    async (sql: string, explain?: 'plain' | 'analyze', connectionOverrideId?: number) => {
-      const targetConnectionId = connectionOverrideId ?? connectionId
-      if (!tabId || !targetConnectionId || isRunning) return
+  const runAll = useCallback(
+    async (
+      sqls: string[],
+      options: { explain?: ExplainMode; connectionId?: number } = {},
+    ): Promise<void> => {
+      const targetConnectionId = options.connectionId ?? connectionId
+      if (!tabId || !targetConnectionId || sqls.length === 0) return
+      const state = store.getState()
+      if (state.runningTabs[tabId]) return
 
-      previousController?.abort()
-      sqlRef.current = sql
-      explainRef.current = explain
-      runConnectionIdRef.current = connectionOverrideId
-      const runId = beginRun([sql], targetConnectionId)
-      runIdRef.current = runId
-      await executeBatch(sql, { runId })
-    },
-    [beginRun, connectionId, executeBatch, isRunning, previousController, tabId],
-  )
-
-  const confirmAt = useCallback(
-    async (index: number) => {
-      if (!tabId || !(runConnectionIdRef.current ?? connectionId)) return
-      if (!runIdRef.current || runIdRef.current !== pendingRunId) return
-
-      await executeBatch(sqlRef.current, {
-        runId: runIdRef.current,
-        startAt: index,
-        confirmUnsafeAt: index,
+      state.abortControllers[tabId]?.abort()
+      // A paused run cannot be resumed once a newer run replaces it.
+      state.abandonPendingRunConfirmation(tabId)
+      const runId = beginRun(sqls, targetConnectionId)
+      await executeBatch({
+        tabId,
+        connectionId: targetConnectionId,
+        sqls,
+        runId,
+        explain: options.explain,
       })
     },
-    [connectionId, executeBatch, pendingRunId, tabId],
+    [beginRun, connectionId, executeBatch, store, tabId],
   )
 
-  return { cancel, confirmAt, isRunning, run }
+  const run = useCallback(
+    (sql: string, explain?: ExplainMode, connectionOverrideId?: number) =>
+      runAll([sql], { explain, connectionId: connectionOverrideId }),
+    [runAll],
+  )
+
+  /** Resumes the paused run the user was shown, on the connection it started on.
+   *  Does nothing if that pause was already confirmed, dismissed or replaced. */
+  const confirmPending = useCallback(
+    async (pending: PendingUnsafeQuery): Promise<void> => {
+      if (!tabId) return
+      const state = store.getState()
+      if (state.pendingConfirmations[tabId] !== pending || state.runningTabs[tabId]) return
+      state.clearPendingConfirmation(tabId)
+      await executeBatch({
+        tabId,
+        connectionId: pending.connectionId,
+        sqls: pending.sqls,
+        explain: pending.explain,
+        runId: pending.runId,
+        startAt: pending.statementIndex,
+        confirmUnsafeAt: pending.statementIndex,
+      })
+    },
+    [executeBatch, store, tabId],
+  )
+
+  return { cancel, confirmPending, isRunning, run, runAll }
 }

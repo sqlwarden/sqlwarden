@@ -721,6 +721,8 @@ describe('query results', () => {
       statements: [],
       runId,
       statementIndex: 1,
+      sqls: ['select 1', 'select 2', 'select 3'],
+      connectionId: 7,
     })
     store.getState().abandonPendingRunConfirmation('tab-1')
     expect(store.getState().pendingConfirmations['tab-1']).toBeUndefined()
