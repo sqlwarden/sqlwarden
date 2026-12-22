@@ -73,7 +73,6 @@ func newTestDependenciesWithDB(t *testing.T) (Dependencies, *database.DB) {
 		CredentialWriter: core,
 		RevealPolicy:     server.New(db).RevealPolicy(),
 		TargetPolicy:     policy,
-		SecretSealer:     keyring,
 		Keyring:          keyring,
 		SignIn:           identity.PasswordSignIn(db),
 		Setup:            identity.FormSetup,

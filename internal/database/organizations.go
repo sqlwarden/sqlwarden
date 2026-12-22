@@ -298,7 +298,7 @@ func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error
 // It returns ErrLastOrgOwner instead of removing the organization's last owner.
 func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := db.LockOrgOwners(ctx, tx, orgID); err != nil {
+		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
 		}
 		// The membership row goes first: its row lock makes a concurrent
@@ -338,7 +338,7 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 		if err != nil {
 			return err
 		}
-		return db.RequireOrgOwner(ctx, tx, orgID)
+		return db.requireOrgOwner(ctx, tx, orgID)
 	})
 }
 

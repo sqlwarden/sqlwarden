@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -21,9 +20,6 @@ type orgStore struct {
 }
 
 func (s orgStore) CreateOwnedOrg(ctx context.Context, slug, name string, ownerAccountID int64) (database.Organization, error) {
-	if s.enforcer == nil {
-		return database.Organization{}, errors.New("services: enforcer is required to seed organization roles")
-	}
 	var org database.Organization
 	err := s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
@@ -34,37 +30,6 @@ func (s orgStore) CreateOwnedOrg(ctx context.Context, slug, name string, ownerAc
 		return database.Organization{}, err
 	}
 	return org, nil
-}
-
-func (s orgStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error {
-	return s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := s.LockOrgOwners(ctx, tx, orgID); err != nil {
-			return err
-		}
-		if len(replacedRoleIDs) > 0 {
-			if _, err := tx.NewDelete().
-				Model((*database.RoleBinding)(nil)).
-				Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
-					orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
-				Exec(ctx); err != nil {
-				return err
-			}
-		}
-		binding := database.RoleBinding{
-			OrgID:        orgID,
-			RoleID:       roleID,
-			SubjectType:  "account",
-			SubjectID:    accountID,
-			ResourceType: "org",
-			ResourceID:   orgID,
-			CreatedBy:    &grantorID,
-			CreatedAt:    time.Now(),
-		}
-		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
-			return err
-		}
-		return s.RequireOrgOwner(ctx, tx, orgID)
-	})
 }
 
 func (s orgStore) AcceptOrganizationInvitation(ctx context.Context, invitation database.OrganizationInvitation, accountID int64, newAccount *orgs.InvitedAccount) (database.Account, error) {

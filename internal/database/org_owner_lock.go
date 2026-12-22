@@ -225,9 +225,9 @@ func (db *DB) writeLock() (WriteLock, error) {
 	return locks.write, nil
 }
 
-// LockOrgOwners takes the owner set lock of orgID inside tx. Take it before
+// lockOrgOwners takes the owner set lock of orgID inside tx. Take it before
 // the writes whose result requireOrgOwner checks.
-func (db *DB) LockOrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error {
+func (db *DB) lockOrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error {
 	lock, err := db.writeLock()
 	if err != nil {
 		return err
@@ -235,11 +235,11 @@ func (db *DB) LockOrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error {
 	return lock.OrgOwners(ctx, tx, orgID)
 }
 
-// RequireOrgOwner returns ErrLastOrgOwner when no account holds an unexpired
+// requireOrgOwner returns ErrLastOrgOwner when no account holds an unexpired
 // binding of orgID's builtin owner role on the organization. An organization
 // without a builtin owner role is not checked. Call it inside the transaction
-// that holds LockOrgOwners, after the writes.
-func (db *DB) RequireOrgOwner(ctx context.Context, exec bun.IDB, orgID int64) error {
+// that holds lockOrgOwners, after the writes.
+func (db *DB) requireOrgOwner(ctx context.Context, exec bun.IDB, orgID int64) error {
 	var ownerRoleIDs []int64
 	if err := exec.NewSelect().TableExpr("roles").Column("id").
 		Where("org_id = ? AND workspace_id IS NULL AND name = ? AND is_builtin = ?", orgID, access.BuiltinOrgOwnerRole, true).
@@ -266,12 +266,47 @@ func (db *DB) RequireOrgOwner(ctx context.Context, exec bun.IDB, orgID int64) er
 // organization without an owner.
 func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID int64) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := db.LockOrgOwners(ctx, tx, orgID); err != nil {
+		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
 		}
 		if _, err := tx.NewDelete().TableExpr("role_bindings").Where("id = ? AND org_id = ?", bindingID, orgID).Exec(ctx); err != nil {
 			return err
 		}
-		return db.RequireOrgOwner(ctx, tx, orgID)
+		return db.requireOrgOwner(ctx, tx, orgID)
+	})
+}
+
+// ReplaceOrgMemberBuiltinRole deletes the account's organization bindings to
+// replacedRoleIDs and binds roleID on the organization, granted by grantorID.
+// It changes nothing and returns ErrLastOrgOwner when the replacement would
+// leave the organization without an owner. The caller drops cached policy.
+func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) error {
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
+			return err
+		}
+		if len(replacedRoleIDs) > 0 {
+			if _, err := tx.NewDelete().
+				Model((*RoleBinding)(nil)).
+				Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
+					orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
+				Exec(ctx); err != nil {
+				return err
+			}
+		}
+		binding := RoleBinding{
+			OrgID:        orgID,
+			RoleID:       roleID,
+			SubjectType:  "account",
+			SubjectID:    accountID,
+			ResourceType: "org",
+			ResourceID:   orgID,
+			CreatedBy:    &grantorID,
+			CreatedAt:    time.Now(),
+		}
+		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
+			return err
+		}
+		return db.requireOrgOwner(ctx, tx, orgID)
 	})
 }

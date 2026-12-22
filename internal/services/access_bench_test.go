@@ -295,7 +295,7 @@ type accessOp struct {
 func (f *accessFixture) ops(grant benchGrant) []accessOp {
 	ops := []accessOp{
 		{"check", func(ctx context.Context) error {
-			if !f.svc.deps.Policy.Can(ctx, f.reader.Subject.ID, f.orgID, "org", "connection", f.allowed, access.PermConnDQL) {
+			if !f.deps.Policy.Can(ctx, f.reader.Subject.ID, f.orgID, "org", "connection", f.allowed, access.PermConnDQL) {
 				return errors.New("reader lost conn:dql")
 			}
 			return nil

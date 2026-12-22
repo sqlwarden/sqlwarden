@@ -49,7 +49,7 @@ func TestRequireOrgOwner(t *testing.T) {
 			alice := testUsers["alice"].id
 			orgID := seedOwnedOrg(t, db, "require-owner-"+driver, alice)
 
-			if err := db.RequireOrgOwner(ctx, db, orgID); err != nil {
+			if err := db.requireOrgOwner(ctx, db, orgID); err != nil {
 				t.Fatalf("expected owned org to pass, got %v", err)
 			}
 
@@ -59,7 +59,7 @@ func TestRequireOrgOwner(t *testing.T) {
 				Exec(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.RequireOrgOwner(ctx, db, orgID); !errors.Is(err, ErrLastOrgOwner) {
+			if err := db.requireOrgOwner(ctx, db, orgID); !errors.Is(err, ErrLastOrgOwner) {
 				t.Fatalf("expected an expired owner binding not to count, got %v", err)
 			}
 
@@ -67,7 +67,7 @@ func TestRequireOrgOwner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.RequireOrgOwner(ctx, db, bare.ID); err != nil {
+			if err := db.requireOrgOwner(ctx, db, bare.ID); err != nil {
 				t.Fatalf("expected an org without an owner role to be skipped, got %v", err)
 			}
 		})
@@ -238,6 +238,41 @@ func TestAddOrgWorkspaceMemberRacingOrgRemovalLeavesNoOrphan(t *testing.T) {
 			wsRows := countTableRows(t, db, "workspace_members", "workspace_id = ? AND account_id = ?", ws.ID, bob)
 			if !member && wsRows != 0 {
 				t.Fatal("expected no workspace membership for an account removed from the org")
+			}
+		})
+	}
+}
+
+func TestReplaceOrgMemberBuiltinRole(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			alice, bob := testUsers["alice"].id, testUsers["bob"].id
+			orgID := seedOwnedOrg(t, db, "replace-role-"+driver, alice, bob)
+			owner := findOrgRoleID(t, db, orgID, access.BuiltinOrgOwnerRole)
+			admin := findOrgRoleID(t, db, orgID, access.BuiltinOrgAdminRole)
+			holds := func(accountID, roleID int64) bool {
+				t.Helper()
+				held, err := db.AccountHasRoleBinding(ctx, orgID, roleID, accountID, "org", orgID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return held
+			}
+
+			if err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, bob, admin, []int64{owner}, alice); err != nil {
+				t.Fatalf("demote one of two owners: %v", err)
+			}
+			if holds(bob, owner) || !holds(bob, admin) || !holds(alice, owner) {
+				t.Fatal("the replacement did not move only bob from owner to admin")
+			}
+
+			if err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, alice, admin, []int64{owner}, alice); !errors.Is(err, ErrLastOrgOwner) {
+				t.Fatalf("demote the last owner: err = %v, want ErrLastOrgOwner", err)
+			}
+			if !holds(alice, owner) || holds(alice, admin) {
+				t.Fatal("a refused replacement changed the last owner's bindings")
 			}
 		})
 	}

@@ -4,17 +4,20 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/assert"
+	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/database/databasetest"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/platform/observability"
 	"github.com/sqlwarden/internal/platform/smtp"
@@ -83,12 +86,12 @@ func newTestDepsWith(t testing.TB, db *database.DB) Deps {
 	return Deps{
 		DB:               db,
 		Enforcer:         enforcer,
+		Policy:           enforcer,
 		Runtime:          runtime,
 		Logger:           logger,
 		Credentials:      core,
 		CredentialWriter: core,
 		RevealPolicy:     denyReveal{},
-		SecretSealer:     keyring,
 		Keyring:          keyring,
 	}
 }
@@ -164,11 +167,11 @@ func TestInfraSettingsAppliersSetLogLevelAndAccessLogs(t *testing.T) {
 	}
 }
 
-func TestBuildRequiresSecretSealer(t *testing.T) {
+func TestBuildRequiresEnforcer(t *testing.T) {
 	deps := newTestDeps(t)
-	deps.SecretSealer = nil
+	deps.Enforcer = nil
 	if _, _, err := Build(deps); err == nil {
-		t.Fatal("Build without a secret sealer returned no error")
+		t.Fatal("Build without an enforcer returned no error")
 	}
 }
 
@@ -224,6 +227,16 @@ func TestBuildProjectsEffectiveSettingsOntoServicePolicies(t *testing.T) {
 	assert.Equal(t, limits.MaxBytes, instance.QueryMaxResultBytes)
 }
 
+// Web receives Services, so an unexported field would carry infrastructure
+// past the architecture test, which pins only the exported ones.
+func TestServicesHoldsNoHiddenDependencies(t *testing.T) {
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[Services]()) {
+		if !field.IsExported() {
+			t.Errorf("Services has the unexported field %s; keep infrastructure on Infra", field.Name)
+		}
+	}
+}
+
 func accountPrincipal(id int64) access.Principal {
 	return access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: id}}
 }
@@ -238,7 +251,7 @@ func TestBuildRequiresDatabase(t *testing.T) {
 
 func TestBuildWiresRequirerOverDatabaseDirectory(t *testing.T) {
 	deps := newTestDeps(t)
-	_, infra, err := Build(deps)
+	svc, _, err := Build(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +272,11 @@ func TestBuildWiresRequirerOverDatabaseDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := infra.Requirer.Org(ctx, accountPrincipal(member.ID), org.ID)
+	got, err := svc.Orgs.Get(ctx, accountPrincipal(member.ID), orgs.GetInput{OrgID: org.ID})
 	assert.Nil(t, err)
 	assert.Equal(t, got.Slug, "acme")
 
-	_, err = infra.Requirer.Org(ctx, accountPrincipal(outsider.ID), org.ID)
+	_, err = svc.Orgs.Get(ctx, accountPrincipal(outsider.ID), orgs.GetInput{OrgID: org.ID})
 	assert.ErrorIs(t, err, access.ErrNotFound)
 }
 
@@ -271,7 +284,7 @@ func TestBuildPassesPolicyToRequirer(t *testing.T) {
 	deps := newTestDeps(t)
 	policy := &recordingPolicy{}
 	deps.Policy = policy
-	_, infra, err := Build(deps)
+	svc, _, err := Build(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,11 +305,10 @@ func TestBuildPassesPolicyToRequirer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = infra.Requirer.Workspace(ctx, accountPrincipal(account.ID), org.ID, ws.ID, "workspace:read")
+	err = svc.Catalog.UpdateWorkspace(ctx, accountPrincipal(account.ID), catalog.UpdateWorkspaceInput{ScopeOrgID: org.ID, WorkspaceID: ws.ID, Name: "Renamed"})
 	assert.ErrorIs(t, err, access.ErrForbidden)
 	assert.Equal(t, len(policy.calls), 1)
-	assert.Equal(t, policy.calls[0], "workspace:read")
-	assert.Equal(t, infra.Policy, access.PolicyEvaluator(policy))
+	assert.Equal(t, policy.calls[0], access.PermWsWrite)
 }
 
 type recordingDirectoryStore struct {

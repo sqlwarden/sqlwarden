@@ -76,14 +76,7 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	switch err := s.classify(ctx, conn.Driver, input.SQL); {
-	case errors.Is(err, ErrClassifierUnavailable):
-		return nil, jobs.Permanent("export_classifier_unavailable", messageClassifierUnavailable)
-	case errors.Is(err, errNotReadQuery):
-		return nil, jobs.Permanent("export_not_read_query", messageNotReadQuery)
-	case errors.Is(err, errMultiStatement):
-		return nil, jobs.Permanent("export_multi_statement", messageMultiStatement)
-	case err != nil:
+	if err := s.classifyJob(ctx, conn.Driver, input.SQL); err != nil {
 		return nil, err
 	}
 
@@ -103,70 +96,110 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	fileService, err := s.deps.Files.ForWorkspace(ctx, ws)
-	if err != nil {
-		return nil, err
-	}
 
 	fileScope := files.Scope{OrgID: input.OrgID, WorkspaceID: ws.ID, Visibility: database.FileVisibilityPrivate}
-	file, err := s.createFile(ctx, fileService, principal, fileScope, input.Filename)
+	file, err := s.createFile(ctx, principal, fileScope, input.Filename)
 	if err != nil {
 		return nil, err
 	}
 	runtime.Events.Info(ctx, "file_created", "Export file created.", map[string]any{"file_id": file.ID, "filename": file.Name})
 
+	streamed, err := s.streamToFile(ctx, runtime, principal, fileTarget{
+		scope:   scope,
+		session: session.ID,
+		connID:  conn.ID,
+		request: execution.StreamRequest{
+			Format: input.Format,
+			SQL:    input.SQL,
+			Limits: execution.Limits{MaxBytes: policy.BackgroundMaxBytes},
+		},
+		fileScope: fileScope,
+		fileID:    file.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	runtime.Events.Info(ctx, "export_succeeded", "Export completed.", map[string]any{"file_id": file.ID, "rows": streamed.Rows, "bytes": streamed.Bytes})
+	return JobOutput{FileID: file.ID, Filename: file.Name, Format: input.Format, RowCount: streamed.Rows, ByteCount: streamed.Bytes}, nil
+}
+
+// classifyJob is classify with the refusals a queued job reports. They are
+// permanent, because the stored SQL does not change between attempts.
+func (s *Service) classifyJob(ctx context.Context, driver, sql string) error {
+	err := s.classify(ctx, driver, sql)
+	switch {
+	case errors.Is(err, ErrClassifierUnavailable):
+		return jobs.Permanent("export_classifier_unavailable", messageClassifierUnavailable)
+	case errors.Is(err, errNotReadQuery):
+		return jobs.Permanent("export_not_read_query", messageNotReadQuery)
+	case errors.Is(err, errMultiStatement):
+		return jobs.Permanent("export_multi_statement", messageMultiStatement)
+	default:
+		return err
+	}
+}
+
+// fileTarget is one stream of a session's query result into a stored file.
+type fileTarget struct {
+	scope     execution.Scope
+	session   execution.SessionID
+	connID    int64
+	request   execution.StreamRequest
+	fileScope files.Scope
+	fileID    int64
+}
+
+// streamToFile runs the query and writes its result as the file's content. It
+// returns only after the stream has stopped, so the caller may close the
+// session.
+func (s *Service) streamToFile(ctx context.Context, runtime jobs.Runtime, principal access.Principal, target fileTarget) (resultstream.StreamResult, error) {
+	var lastProgress int64
+	target.request.OnProgress = func(rows int64, bytes int64) {
+		if rows-lastProgress >= progressEveryRows {
+			lastProgress = rows
+			runtime.Events.Info(ctx, "rows_streamed", "Rows exported.", map[string]any{"rows": rows, "bytes": bytes})
+		}
+	}
+
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
-	var streamResult resultstream.StreamResult
+	var streamed resultstream.StreamResult
 	streamErr := make(chan error, 1)
 	go func() {
 		defer writer.Close()
-		var lastProgress int64
 		var err error
-		streamResult, err = s.deps.Runtime.Stream(streamCtx, scope, session.ID, execution.StreamRequest{
-			Format: input.Format,
-			SQL:    input.SQL,
-			Limits: execution.Limits{MaxBytes: policy.BackgroundMaxBytes},
-			OnProgress: func(rows int64, bytes int64) {
-				if rows-lastProgress >= progressEveryRows {
-					lastProgress = rows
-					runtime.Events.Info(ctx, "rows_streamed", "Rows exported.", map[string]any{"rows": rows, "bytes": bytes})
-				}
-			},
-		}, writer)
+		streamed, err = s.deps.Runtime.Stream(streamCtx, target.scope, target.session, target.request, writer)
 		if err != nil {
 			_ = writer.CloseWithError(err)
 		}
 		streamErr <- err
 	}()
-	_, writeErr := fileService.WriteContent(ctx, principal, files.WriteContentInput{Scope: fileScope, FileID: file.ID, Content: reader})
+	_, writeErr := s.deps.Files.WriteContent(ctx, principal, files.WriteContentInput{Scope: target.fileScope, FileID: target.fileID, Content: reader})
 	if writeErr != nil {
 		_ = reader.Close()
 		// Cancelling stops a target query that is not currently writing, so
 		// it cannot keep running until it next fills the pipe.
 		cancelStream()
-		// The stream fails with a closed-pipe or cancellation error only
-		// because the write side was abandoned; the write failure is the
-		// root cause.
-		if err := <-streamErr; err != nil {
-			abandoned := errors.Is(err, io.ErrClosedPipe) || (errors.Is(err, context.Canceled) && ctx.Err() == nil)
-			if !abandoned {
-				s.logStreamAbort(ctx, runtime.Job.ID, conn.ID, policy.BackgroundMaxBytes, err)
-				return nil, streamError(err)
-			}
-			s.deps.Logger.DebugContext(ctx, "export stream stopped after the file write ended early",
-				slog.String("job_id", runtime.Job.ID), slog.Int64("connection_id", conn.ID))
-		}
-		return nil, writeErr
 	}
-	if err := <-streamErr; err != nil {
-		s.logStreamAbort(ctx, runtime.Job.ID, conn.ID, policy.BackgroundMaxBytes, err)
-		return nil, streamError(err)
+	err := <-streamErr
+	if err != nil && writeErr != nil && streamAbandoned(ctx, err) {
+		s.deps.Logger.DebugContext(ctx, "export stream stopped after the file write ended early",
+			slog.String("job_id", runtime.Job.ID), slog.Int64("connection_id", target.connID))
+		return resultstream.StreamResult{}, writeErr
 	}
-	runtime.Events.Info(ctx, "export_succeeded", "Export completed.", map[string]any{"file_id": file.ID, "rows": streamResult.Rows, "bytes": streamResult.Bytes})
-	return JobOutput{FileID: file.ID, Filename: file.Name, Format: input.Format, RowCount: streamResult.Rows, ByteCount: streamResult.Bytes}, nil
+	if err != nil {
+		s.logStreamAbort(ctx, runtime.Job.ID, target.connID, target.request.Limits.MaxBytes, err)
+		return resultstream.StreamResult{}, streamError(err)
+	}
+	return streamed, writeErr
+}
+
+// streamAbandoned reports whether a stream failed only because its file write
+// had already failed, which makes the write failure the root cause.
+func streamAbandoned(ctx context.Context, err error) bool {
+	return errors.Is(err, io.ErrClosedPipe) || (errors.Is(err, context.Canceled) && ctx.Err() == nil)
 }
 
 func (s *Service) logStreamAbort(ctx context.Context, jobID string, connectionID, maxBytes int64, err error) {
@@ -176,14 +209,14 @@ func (s *Service) logStreamAbort(ctx context.Context, jobID string, connectionID
 	}
 }
 
-func (s *Service) createFile(ctx context.Context, service FileWriter, principal access.Principal, scope files.Scope, requested string) (database.WorkspaceFile, error) {
-	folder, err := ensureExportsFolder(ctx, principal, service, scope)
+func (s *Service) createFile(ctx context.Context, principal access.Principal, scope files.Scope, requested string) (database.WorkspaceFile, error) {
+	folder, err := s.ensureExportsFolder(ctx, principal, scope)
 	if err != nil {
 		return database.WorkspaceFile{}, err
 	}
 	name := safeFilename(requested, s.deps.Now())
 	for attempt := 0; attempt < 100; attempt++ {
-		file, err := service.Create(ctx, principal, files.CreateInput{
+		file, err := s.deps.Files.Create(ctx, principal, files.CreateInput{
 			Scope:     scope,
 			Name:      uniqueName(name, attempt),
 			ParentID:  &folder.ID,
@@ -209,20 +242,20 @@ func findExportsFolder(children []database.WorkspaceFile) (database.WorkspaceFil
 	return database.WorkspaceFile{}, false
 }
 
-func ensureExportsFolder(ctx context.Context, principal access.Principal, service FileWriter, scope files.Scope) (database.WorkspaceFile, error) {
-	children, err := service.List(ctx, principal, files.ListInput{Scope: scope})
+func (s *Service) ensureExportsFolder(ctx context.Context, principal access.Principal, scope files.Scope) (database.WorkspaceFile, error) {
+	children, err := s.deps.Files.List(ctx, principal, files.ListInput{Scope: scope})
 	if err != nil {
 		return database.WorkspaceFile{}, err
 	}
 	if folder, ok := findExportsFolder(children); ok {
 		return folder, nil
 	}
-	folder, err := service.Create(ctx, principal, files.CreateInput{Scope: scope, Name: "Exports", ObjectType: database.FileObjectTypeFolder})
+	folder, err := s.deps.Files.Create(ctx, principal, files.CreateInput{Scope: scope, Name: "Exports", ObjectType: database.FileObjectTypeFolder})
 	if err == nil {
 		return folder, nil
 	}
 	if database.IsUniqueViolation(err) {
-		children, listErr := service.List(ctx, principal, files.ListInput{Scope: scope})
+		children, listErr := s.deps.Files.List(ctx, principal, files.ListInput{Scope: scope})
 		if listErr != nil {
 			return database.WorkspaceFile{}, listErr
 		}

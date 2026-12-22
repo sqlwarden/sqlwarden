@@ -13,6 +13,7 @@ import (
 
 type discoveryParityFixture struct {
 	svc        *Services
+	deps       Deps
 	orgID      int64
 	memberID   int64
 	workspaces []int64
@@ -59,7 +60,7 @@ func newDiscoveryParityFixture(t *testing.T) discoveryParityFixture {
 		t.Fatal(err)
 	}
 
-	f := discoveryParityFixture{svc: svc, orgID: org.ID, memberID: member.ID, envs: map[int64][]int64{}, conns: map[int64][]database.Connection{}}
+	f := discoveryParityFixture{svc: svc, deps: deps, orgID: org.ID, memberID: member.ID, envs: map[int64][]int64{}, conns: map[int64][]database.Connection{}}
 	for _, name := range []string{"Bound", "Unbound"} {
 		in := catalog.CreateWorkspaceInput{Name: name}
 		in.OrgID = org.ID
@@ -100,7 +101,7 @@ func (f discoveryParityFixture) assertListsMatchOpenPaths(t *testing.T, p access
 	t.Helper()
 	ctx := context.Background()
 	cat := f.svc.Catalog
-	requirer := access.NewRequirer(directoryAdapter{store: f.svc.deps.DB}, f.svc.deps.Policy)
+	requirer := access.NewRequirer(directoryAdapter{store: f.deps.DB}, f.deps.Policy)
 
 	wsPage, err := cat.ListWorkspaces(ctx, p, catalog.ListWorkspacesInput{OrgID: f.orgID, Query: catalog.ListQuery{PageSize: 100}})
 	if err != nil {
@@ -179,8 +180,8 @@ func TestCatalogListsMatchOpenPathsWithExpiredBindingAndCeiling(t *testing.T) {
 func TestCatalogListsConnectionsByReadOrRuntimePermission(t *testing.T) {
 	f := newDiscoveryParityFixture(t)
 	unbound := f.conns[f.workspaces[1]]
-	bindTestRole(t, f.svc.deps, f.orgID, "query only", []string{access.PermConnDQL}, f.memberID, "connection", unbound[0].ID, nil)
-	bindTestRole(t, f.svc.deps, f.orgID, "detail only", []string{access.PermConnUpdate, access.PermConnDelete, access.PermConnRevealSecret}, f.memberID, "connection", unbound[1].ID, nil)
+	bindTestRole(t, f.deps, f.orgID, "query only", []string{access.PermConnDQL}, f.memberID, "connection", unbound[0].ID, nil)
+	bindTestRole(t, f.deps, f.orgID, "detail only", []string{access.PermConnUpdate, access.PermConnDelete, access.PermConnRevealSecret}, f.memberID, "connection", unbound[1].ID, nil)
 	live := f.conns[f.workspaces[0]][0].ID
 
 	member := accountPrincipal(f.memberID)

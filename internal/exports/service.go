@@ -46,15 +46,11 @@ type Runtime interface {
 }
 
 // FileWriter is the workspace-file surface an export file is written through.
+// It authorizes each call and applies the workspace's current file policy.
 type FileWriter interface {
 	List(ctx context.Context, p access.Principal, in files.ListInput) ([]database.WorkspaceFile, error)
 	Create(ctx context.Context, p access.Principal, in files.CreateInput) (database.WorkspaceFile, error)
 	WriteContent(ctx context.Context, p access.Principal, in files.WriteContentInput) (database.WorkspaceFileContent, error)
-}
-
-// Files resolves the file service that applies a workspace's file policy.
-type Files interface {
-	ForWorkspace(ctx context.Context, ws access.Workspace) (FileWriter, error)
 }
 
 // Queue persists background jobs.
@@ -70,7 +66,7 @@ type Deps struct {
 	Queue    Queue
 	Runtime  Runtime
 	Settings Settings
-	Files    Files
+	Files    FileWriter
 	// Classifier defaults to query.RegisteredClassifier.
 	Classifier ClassifierLookup
 	Audit      audit.Writer

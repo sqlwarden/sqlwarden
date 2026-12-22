@@ -301,7 +301,7 @@ func TestGrantRoleCheckedAfterUncommittedRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.LockOrgOwners(ctx, tx, orgID); err != nil {
+	if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.NewDelete().Model((*OrgMember)(nil)).Where("org_id = ? AND account_id = ?", orgID, bob).Exec(ctx); err != nil {

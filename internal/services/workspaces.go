@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -17,9 +16,6 @@ type workspaceStore struct {
 }
 
 func (s workspaceStore) CreateOwnedWorkspace(ctx context.Context, orgID, creatorAccountID int64, name, description string) (database.Workspace, error) {
-	if s.enforcer == nil {
-		return database.Workspace{}, errors.New("services: enforcer is required to seed workspace roles")
-	}
 	var ws database.Workspace
 	err := s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
