@@ -19,6 +19,8 @@ import (
 	"github.com/sqlwarden/internal/engine/transaction"
 )
 
+// ErrQueryCursorsUnsupported reports that the target's driver cannot stream a
+// query through a cursor.
 var ErrQueryCursorsUnsupported = errors.New("driver does not support query cursors")
 
 // TxMode is a Session's transaction mode: statements commit immediately
@@ -26,6 +28,7 @@ var ErrQueryCursorsUnsupported = errors.New("driver does not support query curso
 // rolled back (manual).
 type TxMode string
 
+// The transaction modes of a Session. A new session starts in TxModeAuto.
 const (
 	TxModeAuto   TxMode = "auto"
 	TxModeManual TxMode = "manual"
@@ -84,12 +87,16 @@ type Session struct {
 	running   context.CancelCauseFunc
 }
 
+// QueryCursorHandle is an open cursor of a Session. Its methods serialize
+// access to Cursor, so callers must not use Cursor directly while others hold
+// the handle.
 type QueryCursorHandle struct {
 	ID     string
 	Cursor cursor.QueryCursor
 	mu     sync.Mutex
 }
 
+// SessionMetadata labels a session with the owner and driver it is opened for.
 type SessionMetadata struct {
 	OrgID       string
 	WorkspaceID string
@@ -338,6 +345,9 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 	return rs, err
 }
 
+// QueryWithOptions runs a read query like Query and applies the row and cell
+// limits in opts when the driver supports them. Other drivers return the full
+// result.
 func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -485,6 +495,9 @@ func (s *Session) Execute(ctx context.Context, sql string, args ...any) (*result
 	return rs, err
 }
 
+// ExecuteWithOptions runs a statement like Execute and applies the row and cell
+// limits in opts when the driver supports them. Other drivers return the full
+// result.
 func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -551,6 +564,8 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, args ...any)
 	return handle, nil
 }
 
+// CloseCursor closes a cursor and releases it from the session. An unknown or
+// already closed id is not an error.
 func (s *Session) CloseCursor(cursorID string) error {
 	s.mu.Lock()
 	handle, ok := s.cursors[cursorID]
@@ -586,16 +601,21 @@ func (s *Session) closeCursorsLocked() {
 	}
 }
 
+// Columns returns the columns of the cursor's result.
 func (h *QueryCursorHandle) Columns() []result.Column {
 	return h.Cursor.Columns()
 }
 
+// Fetch returns the next rows within opts. It waits for a concurrent Fetch or
+// Close to finish.
 func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) (*result.ResultSet, cursor.QueryCursorState, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.Cursor.Fetch(ctx, opts)
 }
 
+// Close closes the cursor after any running Fetch. Use Session.CloseCursor to
+// also release it from its session.
 func (h *QueryCursorHandle) Close() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

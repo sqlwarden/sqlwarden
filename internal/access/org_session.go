@@ -36,6 +36,9 @@ func OrgSessionRejection(s OrgSession, now time.Time) string {
 // holds for an organization. Enforced reports whether session revocation is
 // on; when it is off no organization access session is checked.
 type OrgSessions interface {
+	// OrgSession returns the organization access session that the given auth
+	// session holds for the account. Found is false when there is none; s is
+	// then the zero value.
 	OrgSession(ctx context.Context, authSessionID string, orgID, accountID int64) (s OrgSession, found, enforced bool, err error)
 }
 

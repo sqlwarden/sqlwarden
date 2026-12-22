@@ -13,6 +13,8 @@ import (
 // Environment is a workspace environment as the service returns it.
 type Environment = database.Environment
 
+// ListEnvironmentsInput selects a page of the environments the caller can
+// discover in a workspace.
 type ListEnvironmentsInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -37,11 +39,13 @@ func (s *Service) ListEnvironments(ctx context.Context, p access.Principal, in L
 	return pagination.PaginateItems(envs, q.Page, q.PageSize), nil
 }
 
+// EnvironmentInput holds the editable fields of an environment.
 type EnvironmentInput struct {
 	Name        string
 	Description string
 }
 
+// CreateEnvironmentInput describes a new environment of a workspace.
 type CreateEnvironmentInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -70,6 +74,8 @@ func (s *Service) CreateEnvironment(ctx context.Context, p access.Principal, in 
 	return env, nil
 }
 
+// GetEnvironmentInput names an environment and the hierarchy it was routed
+// through.
 type GetEnvironmentInput struct {
 	OrgID         int64
 	WorkspaceID   int64
@@ -141,6 +147,8 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p access.Principal, in 
 	return nil
 }
 
+// DeleteEnvironmentInput names an environment to delete. An environment with
+// connections is refused with ErrEnvironmentHasConnections.
 type DeleteEnvironmentInput struct {
 	OrgID         int64
 	WorkspaceID   int64

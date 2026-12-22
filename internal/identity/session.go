@@ -14,8 +14,13 @@ import (
 
 // SessionStore loads accounts and authentication sessions.
 type SessionStore interface {
+	// GetAccount returns the account, or false when it does not exist.
 	GetAccount(ctx context.Context, id int64) (database.Account, bool, error)
+	// GetAuthSession returns the account's session, or false when it does not
+	// exist. Revoked and expired sessions are returned too.
 	GetAuthSession(ctx context.Context, id string, accountID int64) (database.AuthSession, bool, error)
+	// TouchAuthSession records that the session was used. Implementations may
+	// skip frequent updates.
 	TouchAuthSession(ctx context.Context, id string) error
 }
 
@@ -31,6 +36,8 @@ type AuthStore interface {
 // lets a transport assemble the chain without holding the AuthStore.
 type Authentication interface {
 	InstanceAdminLookup
+	// SessionAuthenticator returns an authenticator for bearer tokens signed
+	// with secret. It checks the stored session while revocation reports true.
 	SessionAuthenticator(secret string, revocation RevocationSetting, now func() time.Time) Authenticator
 }
 
@@ -50,10 +57,12 @@ type authentication struct {
 	admins InstanceAdminLookup
 }
 
+// IsInstanceAdmin implements [InstanceAdminLookup].
 func (a authentication) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
 	return a.admins.IsInstanceAdmin(ctx, accountID)
 }
 
+// SessionAuthenticator implements [Authentication].
 func (a authentication) SessionAuthenticator(secret string, revocation RevocationSetting, now func() time.Time) Authenticator {
 	return NewSessionAuthenticator(a.store, secret, revocation, now)
 }
@@ -73,6 +82,8 @@ func NewSessionAuthenticator(store SessionStore, secret string, revocation Revoc
 	return sessionAuthenticator{store: store, secret: secret, revocation: revocation, now: now}
 }
 
+// Authenticate implements [Authenticator]. It leaves a request without a
+// well-formed bearer header to the next authenticator.
 func (a sessionAuthenticator) Authenticate(ctx context.Context, p Presented) (Authenticated, bool, error) {
 	raw, ok := strings.CutPrefix(p.Authorization, "Bearer ")
 	if !ok || raw == "" || strings.Contains(raw, " ") {

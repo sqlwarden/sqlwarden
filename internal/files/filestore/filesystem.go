@@ -15,8 +15,12 @@ import (
 	"time"
 )
 
+// ErrInvalidKey reports a storage key that is empty, absolute or leaves the
+// store.
 var ErrInvalidKey = errors.New("invalid storage key")
 
+// StoredObject describes stored bytes. ContentHash is the hex encoded SHA-256
+// of the content.
 type StoredObject struct {
 	Key          string
 	SizeBytes    int64
@@ -24,22 +28,35 @@ type StoredObject struct {
 	ModifiedTime time.Time
 }
 
+// Store keeps content under slash separated keys. Implementations must be safe
+// for concurrent use.
 type Store interface {
+	// Put stores the content of the reader under a key, replacing what is
+	// there.
 	Put(context.Context, string, io.Reader) (StoredObject, error)
+	// Get opens the object under a key. The caller must close the reader. A
+	// missing object matches fs.ErrNotExist.
 	Get(context.Context, string) (io.ReadCloser, StoredObject, error)
+	// Delete removes the object under a key. A missing object is not an error.
 	Delete(context.Context, string) error
 }
 
 // EmptyDirectoryPruner is implemented by directory-backed stores whose visible
 // layout should not retain empty paths after tracked objects move or are removed.
 type EmptyDirectoryPruner interface {
+	// PruneEmptyDirectories removes the directory with the given key and its
+	// parents as long as they are empty.
 	PruneEmptyDirectories(context.Context, string) error
 }
 
+// Filesystem is a Store in a directory. It refuses keys that lead through a
+// symbolic link, so content cannot escape the root.
 type Filesystem struct {
 	root string
 }
 
+// NewFilesystem returns a store rooted at root and creates the directory when
+// it is missing.
 func NewFilesystem(root string) (*Filesystem, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, fmt.Errorf("filesystem root is required")
@@ -58,10 +75,13 @@ func NewFilesystem(root string) (*Filesystem, error) {
 	return &Filesystem{root: root}, nil
 }
 
+// Root returns the absolute path of the store with symbolic links resolved.
 func (s *Filesystem) Root() string {
 	return s.root
 }
 
+// Put implements [Store]. It writes a temporary file and renames it, so readers
+// never see partial content.
 func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (_ StoredObject, err error) {
 	clean, parts, err := validKey(key)
 	if err != nil {
@@ -120,6 +140,7 @@ func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (_ St
 	}, nil
 }
 
+// Get implements [Store].
 func (s *Filesystem) Get(_ context.Context, key string) (io.ReadCloser, StoredObject, error) {
 	clean, parts, err := validKey(key)
 	if err != nil {
@@ -161,6 +182,7 @@ func (s *Filesystem) Get(_ context.Context, key string) (io.ReadCloser, StoredOb
 	}, nil
 }
 
+// Delete implements [Store].
 func (s *Filesystem) Delete(_ context.Context, key string) error {
 	clean, parts, err := validKey(key)
 	if err != nil {
@@ -184,6 +206,7 @@ func (s *Filesystem) Delete(_ context.Context, key string) error {
 	return err
 }
 
+// PruneEmptyDirectories implements [EmptyDirectoryPruner].
 func (s *Filesystem) PruneEmptyDirectories(_ context.Context, key string) error {
 	dir, _, err := validKey(key)
 	if err != nil {

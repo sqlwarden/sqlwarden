@@ -8,6 +8,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// QueryFavorite is a query an account saved in a workspace. A nil ConnectionID
+// means that it is not tied to a connection.
 type QueryFavorite struct {
 	bun.BaseModel `bun:"table:query_favorites" json:"-"`
 
@@ -21,6 +23,8 @@ type QueryFavorite struct {
 	UpdatedAt    time.Time `bun:",notnull"          json:"updated_at"`
 }
 
+// CreateQueryFavorite stores fav and returns it with its id. It overwrites the
+// timestamps in fav.
 func (db *DB) CreateQueryFavorite(ctx context.Context, fav QueryFavorite) (QueryFavorite, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -35,6 +39,8 @@ func (db *DB) CreateQueryFavorite(ctx context.Context, fav QueryFavorite) (Query
 	return fav, nil
 }
 
+// ListQueryFavorites returns the account's favorites in the workspace by name.
+// A non-empty search matches part of the name or SQL.
 func (db *DB) ListQueryFavorites(ctx context.Context, workspaceID, accountID int64, search string) ([]QueryFavorite, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -50,6 +56,8 @@ func (db *DB) ListQueryFavorites(ctx context.Context, workspaceID, accountID int
 	return favorites, err
 }
 
+// UpdateQueryFavorite changes the name and SQL of a favorite. It returns false
+// unless the favorite belongs to the account and workspace.
 func (db *DB) UpdateQueryFavorite(ctx context.Context, id, workspaceID, accountID int64, name, sqlText string) (QueryFavorite, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -75,6 +83,8 @@ func (db *DB) UpdateQueryFavorite(ctx context.Context, id, workspaceID, accountI
 	return updated, true, nil
 }
 
+// DeleteQueryFavorite deletes a favorite. It returns false unless the favorite
+// belongs to the account and workspace.
 func (db *DB) DeleteQueryFavorite(ctx context.Context, id, workspaceID, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -92,6 +102,8 @@ func (db *DB) DeleteQueryFavorite(ctx context.Context, id, workspaceID, accountI
 	return affected > 0, nil
 }
 
+// ClearQueryFavoritesForOrg deletes the favorites of every account in the
+// organization's workspaces.
 func (db *DB) ClearQueryFavoritesForOrg(ctx context.Context, orgID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -102,6 +114,8 @@ func (db *DB) ClearQueryFavoritesForOrg(ctx context.Context, orgID int64) error 
 	return err
 }
 
+// QueryFavoritesHasRowsForOrg reports whether any favorite exists in the
+// organization's workspaces.
 func (db *DB) QueryFavoritesHasRowsForOrg(ctx context.Context, orgID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

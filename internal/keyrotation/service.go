@@ -32,17 +32,23 @@ type Options struct{}
 // ConnectionRotator converts legacy connection rows and re-seals stored
 // connection secrets.
 type ConnectionRotator interface {
+	// Run processes every connection and reports the counts. An error can leave
+	// some connections rotated.
 	Run(ctx context.Context) (credentials.RotationReport, error)
 }
 
 // SMTPRotator re-seals the stored SMTP password. scanned reports whether a
 // password is stored at all.
 type SMTPRotator interface {
+	// RotateSMTPPassword re-seals the password unless the primary key already
+	// sealed it.
 	RotateSMTPPassword(ctx context.Context) (scanned, rotated bool, err error)
 }
 
 // FileRotator re-seals application-encrypted file contents.
 type FileRotator interface {
+	// RotateContents re-seals every encrypted content that the primary key did
+	// not seal, and returns how many it looked at and changed.
 	RotateContents(ctx context.Context) (scanned, rotated int, err error)
 }
 
@@ -64,6 +70,7 @@ type Service struct {
 	logger      *slog.Logger
 }
 
+// New returns a Service. A nil Logger discards logs.
 func New(deps Deps) *Service {
 	logger := deps.Logger
 	if logger == nil {

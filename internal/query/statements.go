@@ -10,6 +10,8 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+// Errors of statement generation. The first concerns the driver, the second one
+// kind of object.
 var (
 	ErrStatementsUnsupported = errors.New("query: statement generation is not supported by this driver")
 	ErrStatementUnsupported  = errors.New("query: statement is not supported for this object")
@@ -24,6 +26,7 @@ type StatementError struct {
 func (e *StatementError) Error() string { return e.Err.Error() }
 func (e *StatementError) Unwrap() error { return e.Err }
 
+// GenerateStatementInput asks for a statement template for an object.
 type GenerateStatementInput struct {
 	Ref       access.ConnRef
 	ID        execution.SessionID

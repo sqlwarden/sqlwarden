@@ -11,16 +11,26 @@ import (
 
 // ContentKeyring is the keyring surface content rotation opens and seals with.
 type ContentKeyring interface {
+	// Decrypt opens ciphertext with whichever current or previous key sealed
+	// it.
 	Decrypt(ciphertext string) (string, error)
+	// Encrypt seals plaintext with the primary key.
 	Encrypt(plaintext string) (string, error)
+	// NeedsRotation reports whether ciphertext was sealed by a key other than
+	// the primary one.
 	NeedsRotation(ciphertext string) bool
+	// PrimaryKeyID identifies the key that Encrypt uses.
 	PrimaryKeyID() string
 }
 
 // ContentRotationStore is the metadata surface content rotation reads and
 // updates.
 type ContentRotationStore interface {
+	// ListApplicationEncryptedFileContents returns the encrypted contents of
+	// every organization.
 	ListApplicationEncryptedFileContents(ctx context.Context) ([]database.WorkspaceFileContent, error)
+	// UpdateWorkspaceFileContentEncryption records the new hash and key of
+	// content that was rewritten in place.
 	UpdateWorkspaceFileContentEncryption(ctx context.Context, id int64, contentHash, encryptionKeyID string) error
 }
 
@@ -33,6 +43,7 @@ type ContentRotator struct {
 	keys   ContentKeyring
 }
 
+// NewContentRotator returns a rotator for the contents recorded in db.
 func NewContentRotator(db ContentRotationStore, stores StoreResolver, keys ContentKeyring) *ContentRotator {
 	return &ContentRotator{db: db, stores: stores, keys: keys}
 }

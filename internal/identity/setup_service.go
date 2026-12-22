@@ -32,6 +32,7 @@ type FirstRun struct {
 	Auth             database.SessionAuth
 }
 
+// FirstRunRecords are the rows that first-run setup created.
 type FirstRunRecords struct {
 	Account     database.Account
 	Org         database.Organization
@@ -44,11 +45,14 @@ type FirstRunRecords struct {
 // already exists inside that transaction, and it serializes concurrent calls so
 // at most one of them configures the instance.
 type FirstRunStore interface {
+	// CreateFirstRun writes all records of in, or none of them.
 	CreateFirstRun(ctx context.Context, in FirstRun) (FirstRunRecords, error)
 }
 
 // PolicyCache drops an organization's cached policy after its roles change.
 type PolicyCache interface {
+	// InvalidateOrgPolicy drops the cached roles and bindings of the
+	// organization.
 	InvalidateOrgPolicy(orgID int64)
 }
 

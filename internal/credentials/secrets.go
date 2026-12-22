@@ -11,6 +11,7 @@ import (
 // SecretName is a stable connection-secret key.
 type SecretName string
 
+// The secrets a connection can have.
 const (
 	SecretPassword      SecretName = "password"
 	SecretSSHPassword   SecretName = "ssh_password"
@@ -30,6 +31,8 @@ var secretNames = [...]SecretName{
 // SecretSource describes where a provider obtains a secret.
 type SecretSource string
 
+// SourceStored marks a value that SQLWarden stores encrypted, SourceReference
+// one that is kept elsewhere.
 const (
 	SourceStored    SecretSource = "stored"
 	SourceReference SecretSource = "reference"
@@ -52,17 +55,27 @@ var ErrUnknownSecret = errors.New("credentials: unknown secret name")
 // methods deliberately use standard-library and primitive types so metadata
 // stores can satisfy it without importing this package.
 type Store interface {
+	// LoadConnectionCredentials returns the structured settings of a connection
+	// without its secrets. Found is false unless the connection belongs to the
+	// organization and workspace. NeedsReentry reports a legacy row that was
+	// not converted.
 	LoadConnectionCredentials(ctx context.Context, orgID, workspaceID, connectionID int64) (
 		driver, defaultScope string,
 		params, tlsConfig, sshConfig json.RawMessage,
 		needsReentry, found bool,
 		err error,
 	)
+	// ListConnectionSecretValues returns the source and ciphertext of every
+	// secret, keyed by secret name.
 	ListConnectionSecretValues(ctx context.Context, connectionID int64) (
 		sources, ciphertexts map[string]string,
 		err error,
 	)
+	// UpsertConnectionSecretValue stores an already sealed value, replacing the
+	// secret with the same name.
 	UpsertConnectionSecretValue(ctx context.Context, connectionID int64, name, source, ciphertext, keyID string) error
+	// DeleteConnectionSecret removes a secret. A missing secret is not an
+	// error.
 	DeleteConnectionSecret(ctx context.Context, connectionID int64, name string) error
 }
 
@@ -70,7 +83,9 @@ type Store interface {
 // from the ciphertext envelope; keyID is retained separately for inventory and
 // rotation.
 type Sealer interface {
+	// Seal encrypts plaintext and returns the id of the key it used.
 	Seal(plaintext string) (ciphertext, keyID string, err error)
+	// Open decrypts a ciphertext that Seal returned.
 	Open(ciphertext string) (string, error)
 }
 

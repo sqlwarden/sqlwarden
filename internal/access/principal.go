@@ -10,6 +10,7 @@ import (
 // SubjectKind identifies the kind of principal subject.
 type SubjectKind string
 
+// Kinds of subject a principal can be or act on behalf of.
 const (
 	SubjectAccount        SubjectKind = "account"
 	SubjectTeam           SubjectKind = "team"
@@ -25,6 +26,9 @@ type SubjectRef struct {
 // CredentialKind identifies the kind of credential used to authenticate.
 type CredentialKind string
 
+// Kinds of credential a principal can authenticate with. CredentialJob marks a
+// principal rebuilt for a background job, and CredentialLocal an operator
+// running a local command.
 const (
 	CredentialSession    CredentialKind = "session"
 	CredentialAPIKey     CredentialKind = "api_key"
@@ -37,6 +41,7 @@ const (
 // AAL identifies an authentication assurance level.
 type AAL string
 
+// Assurance levels in increasing order of strength.
 const (
 	AAL1 AAL = "aal1"
 	AAL2 AAL = "aal2"
@@ -108,6 +113,8 @@ type Principal struct {
 // Effect identifies the outcome of an access decision.
 type Effect string
 
+// Outcomes of an access decision. EffectStepUp denies until the principal
+// satisfies the decision's Requirement.
 const (
 	EffectAllow  Effect = "allow"
 	EffectDeny   Effect = "deny"
@@ -141,7 +148,11 @@ type Target struct {
 
 // Condition validates and evaluates a conditional access rule.
 type Condition interface {
+	// Kind returns the stable identifier under which the condition is stored.
 	Kind() string
+	// Validate reports whether params are acceptable when a rule is authored.
 	Validate(params map[string]string) error
+	// Evaluate decides whether the rule allows p to act on t. Params have
+	// passed Validate.
 	Evaluate(ctx context.Context, p Principal, t Target, params map[string]string) Decision
 }

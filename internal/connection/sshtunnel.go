@@ -18,6 +18,7 @@ import (
 // SSHAuthMethod is how the tunnel authenticates to the bastion.
 type SSHAuthMethod string
 
+// The supported bastion authentication methods.
 const (
 	SSHAuthPassword   SSHAuthMethod = "password"
 	SSHAuthPrivateKey SSHAuthMethod = "private_key"

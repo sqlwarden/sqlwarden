@@ -21,6 +21,7 @@ import (
 // issued for it.
 const RefreshTokenTTL = 7 * 24 * time.Hour
 
+// Errors the service returns for callers to match with errors.Is.
 var (
 	ErrForbidden  = access.ErrForbidden
 	ErrNotFound   = access.ErrNotFound
@@ -55,6 +56,7 @@ type RefreshRejection struct {
 func (e *RefreshRejection) Error() string { return ErrInvalidRefreshToken.Error() }
 func (e *RefreshRejection) Unwrap() error { return ErrInvalidRefreshToken }
 
+// Deps are the ports and settings of a Service.
 type Deps struct {
 	Store Store
 	// SignIn is the profile's sign-in strategy. It defaults to
@@ -99,6 +101,7 @@ type Service struct {
 	now      func() time.Time
 }
 
+// New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
 	if deps.SignIn == nil {
 		deps.SignIn = SignInUnavailable
@@ -141,6 +144,8 @@ type Issued struct {
 	RefreshTTL    time.Duration
 }
 
+// RegisterInput is a self-service registration. Password is plaintext and must
+// not be logged.
 type RegisterInput struct {
 	Email    string
 	Name     string
@@ -194,6 +199,8 @@ func (s *Service) SignInEnabled() bool {
 	return s.signIn.Enabled()
 }
 
+// LoginInput is a password sign-in. Password is plaintext and must not be
+// logged.
 type LoginInput struct {
 	Email    string
 	Password string
@@ -294,6 +301,7 @@ func (s *Service) accessToken(ctx context.Context, account database.Account, aut
 	return accessToken, err
 }
 
+// RefreshInput carries the raw refresh token to exchange.
 type RefreshInput struct {
 	RefreshToken string
 }
@@ -368,6 +376,7 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput, attrs access.Req
 	}, nil
 }
 
+// LogoutInput carries the raw refresh token whose session ends.
 type LogoutInput struct {
 	RefreshToken string
 }

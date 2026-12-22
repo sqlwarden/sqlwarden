@@ -39,6 +39,8 @@ func (db *DB) AccountHasRoleBinding(ctx context.Context, orgID, roleID, accountI
 	return n > 0, err
 }
 
+// RoleBinding grants a role to a subject on a resource. A binding whose
+// ExpiresAt has passed grants nothing but stays stored.
 type RoleBinding struct {
 	ID           int64      `bun:",pk,autoincrement" json:"id"`
 	OrgID        int64      `bun:",notnull"          json:"org_id"`
@@ -52,6 +54,9 @@ type RoleBinding struct {
 	CreatedAt    time.Time  `bun:",notnull"          json:"created_at"`
 }
 
+// ListWorkspacePoliciesParams filters, sorts and pages the role bindings of a
+// workspace. Zero values do not filter. Permission keeps the bindings whose
+// role contains it.
 type ListWorkspacePoliciesParams struct {
 	OrgID        int64
 	WorkspaceID  int64
@@ -67,6 +72,9 @@ type ListWorkspacePoliciesParams struct {
 	PageSize     int
 }
 
+// ListOrgPoliciesParams filters, sorts and pages the organization level role
+// bindings. Zero values do not filter. Permission keeps the bindings whose role
+// contains it.
 type ListOrgPoliciesParams struct {
 	OrgID       int64
 	Search      string
@@ -79,6 +87,8 @@ type ListOrgPoliciesParams struct {
 	PageSize    int
 }
 
+// WorkspacePolicyListItem is a role binding with the names of its subject,
+// resource and role. It describes both organization and workspace bindings.
 type WorkspacePolicyListItem struct {
 	BindingKind  string    `json:"binding_kind"`
 	BindingID    int64     `json:"binding_id"`
@@ -98,6 +108,8 @@ type workspacePolicyListRow struct {
 	rolePermissions []string
 }
 
+// GetRoleBinding returns the binding if it belongs to the organization, or
+// false.
 func (db *DB) GetRoleBinding(ctx context.Context, id, orgID int64) (RoleBinding, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -157,6 +169,8 @@ func (db *DB) listWorkspacePolicies(ctx context.Context, orgID, wsID int64) ([]R
 	return rbs, nil
 }
 
+// ListWorkspacePoliciesPage returns one page of the workspace's role bindings
+// that match params.
 func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspacePoliciesParams) (pagination.Page[WorkspacePolicyListItem], error) {
 	params = normalizeWorkspacePolicyParams(params)
 
@@ -243,6 +257,8 @@ func (db *DB) ListWorkspacePoliciesPage(ctx context.Context, params ListWorkspac
 	}, nil
 }
 
+// ListOrgPoliciesPage returns one page of the organization level role bindings
+// that match params.
 func (db *DB) ListOrgPoliciesPage(ctx context.Context, params ListOrgPoliciesParams) (pagination.Page[WorkspacePolicyListItem], error) {
 	params = normalizeOrgPolicyParams(params)
 

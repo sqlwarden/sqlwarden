@@ -23,15 +23,32 @@ const (
 
 // Store is the persistence the query use cases need.
 type Store interface {
+	// InsertQueryHistoryEntry records entry and deletes the account's oldest
+	// entries on the connection beyond retentionCount.
 	InsertQueryHistoryEntry(ctx context.Context, entry database.QueryHistoryEntry, retentionCount int) (database.QueryHistoryEntry, error)
+	// ListQueryHistory returns a page of the account's history on a connection,
+	// newest first.
 	ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error)
+	// ListQueryHistoryForWorkspace returns a page of the account's history
+	// across a workspace, or on one connection when connectionID is set.
 	ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, accountID int64, connectionID *int64, search string, page, pageSize int) (pagination.Page[database.QueryHistoryEntry], error)
+	// DeleteQueryHistoryEntry returns false unless the entry belongs to the
+	// account and connection.
 	DeleteQueryHistoryEntry(ctx context.Context, id, connectionID, accountID int64) (bool, error)
+	// ClearQueryHistoryForConnection deletes the account's history on the
+	// connection.
 	ClearQueryHistoryForConnection(ctx context.Context, connectionID, accountID int64) error
 
+	// ListQueryFavorites returns the account's favorites in the workspace by
+	// name.
 	ListQueryFavorites(ctx context.Context, workspaceID, accountID int64, search string) ([]database.QueryFavorite, error)
+	// CreateQueryFavorite stores fav and returns it with its id.
 	CreateQueryFavorite(ctx context.Context, fav database.QueryFavorite) (database.QueryFavorite, error)
+	// UpdateQueryFavorite returns false unless the favorite belongs to the
+	// account and workspace.
 	UpdateQueryFavorite(ctx context.Context, id, workspaceID, accountID int64, name, sqlText string) (database.QueryFavorite, bool, error)
+	// DeleteQueryFavorite returns false unless the favorite belongs to the
+	// account and workspace.
 	DeleteQueryFavorite(ctx context.Context, id, workspaceID, accountID int64) (bool, error)
 }
 
@@ -47,6 +64,7 @@ type Policy struct {
 
 // Settings resolves the effective Policy for a workspace.
 type Settings interface {
+	// ForWorkspace returns the policy in effect now for ws.
 	ForWorkspace(ctx context.Context, ws access.Workspace) (Policy, error)
 }
 
@@ -59,6 +77,7 @@ type Runtime interface {
 	execution.Capabilities
 }
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Store     Store
 	Settings  Settings
@@ -78,10 +97,13 @@ type Deps struct {
 	Logger     *slog.Logger
 }
 
+// Service implements the query use cases on live target sessions. Every method
+// authorizes the principal itself.
 type Service struct {
 	deps Deps
 }
 
+// New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

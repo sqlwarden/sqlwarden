@@ -13,12 +13,18 @@ import (
 // SchemaStore reads the per-connection settings the schema navigator applies
 // at read time.
 type SchemaStore interface {
+	// GetNavigatorSettings returns the settings of the connection, or false
+	// when it does not exist.
 	GetNavigatorSettings(ctx context.Context, connectionID int64) (database.NavigatorSettings, bool, error)
 }
 
 // SchemaEngines resolves the static schema capabilities of a driver.
 type SchemaEngines interface {
+	// Describe returns the static capabilities of the driver, or false when it
+	// is not registered.
 	Describe(driver string) (engine.CapabilitySet, bool)
+	// StatementGenerator returns false when the driver cannot generate
+	// statements.
 	StatementGenerator(driver string) (statement.Generator, bool)
 }
 
@@ -27,10 +33,12 @@ type EngineRegistry struct{}
 
 var _ SchemaEngines = EngineRegistry{}
 
+// Describe implements [SchemaEngines].
 func (EngineRegistry) Describe(driver string) (engine.CapabilitySet, bool) {
 	return engine.Describe(driver)
 }
 
+// StatementGenerator implements [SchemaEngines].
 func (EngineRegistry) StatementGenerator(driver string) (statement.Generator, bool) {
 	return engine.StatementGenerator(driver)
 }

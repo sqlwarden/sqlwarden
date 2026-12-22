@@ -6,6 +6,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 )
 
+// Errors the service returns for callers to match with errors.Is.
 var (
 	ErrForbidden  = access.ErrForbidden
 	ErrNotFound   = access.ErrNotFound

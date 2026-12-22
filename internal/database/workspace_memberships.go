@@ -13,6 +13,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// WorkspaceMember is an account's direct membership in a workspace.
 type WorkspaceMember struct {
 	WorkspaceID int64     `bun:",pk"      json:"workspace_id"`
 	AccountID   int64     `bun:",pk"      json:"account_id"`
@@ -20,6 +21,7 @@ type WorkspaceMember struct {
 	CreatedAt   time.Time `bun:",notnull" json:"created_at"`
 }
 
+// WorkspaceTeam gives every member of a team membership in a workspace.
 type WorkspaceTeam struct {
 	WorkspaceID int64     `bun:",pk"      json:"workspace_id"`
 	TeamID      int64     `bun:",pk"      json:"team_id"`
@@ -27,6 +29,7 @@ type WorkspaceTeam struct {
 	CreatedAt   time.Time `bun:",notnull" json:"created_at"`
 }
 
+// WorkspaceMemberListItem is a direct workspace member with account details.
 type WorkspaceMemberListItem struct {
 	WorkspaceID int64     `json:"workspace_id"`
 	AccountID   int64     `json:"account_id"`
@@ -36,6 +39,8 @@ type WorkspaceMemberListItem struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+// WorkspaceMembershipSource is one reason an account belongs to a workspace: a
+// direct membership, or a team, which the team fields then describe.
 type WorkspaceMembershipSource struct {
 	Type      string     `json:"type"`
 	TeamID    *int64     `json:"team_id,omitempty"`
@@ -44,6 +49,8 @@ type WorkspaceMembershipSource struct {
 	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
+// WorkspaceEffectiveMemberListItem is an account that belongs to a workspace,
+// with every source of the membership.
 type WorkspaceEffectiveMemberListItem struct {
 	WorkspaceID    int64                       `json:"workspace_id"`
 	AccountID      int64                       `json:"account_id"`
@@ -54,6 +61,7 @@ type WorkspaceEffectiveMemberListItem struct {
 	CreatedAt      time.Time                   `json:"created_at"`
 }
 
+// WorkspaceTeamListItem is a workspace team with its member count.
 type WorkspaceTeamListItem struct {
 	WorkspaceID int64     `json:"workspace_id"`
 	TeamID      int64     `json:"team_id"`
@@ -64,6 +72,9 @@ type WorkspaceTeamListItem struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+// ListWorkspaceMembersParams filters, sorts and pages the members of a
+// workspace. Search matches part of the name or email. Unknown Sort or Order
+// values fall back to name order.
 type ListWorkspaceMembersParams struct {
 	WorkspaceID int64
 	Search      string
@@ -73,6 +84,9 @@ type ListWorkspaceMembersParams struct {
 	PageSize    int
 }
 
+// ListWorkspaceTeamsParams filters, sorts and pages the teams of a workspace.
+// Search matches part of the name or slug. Unknown Sort or Order values fall
+// back to name order.
 type ListWorkspaceTeamsParams struct {
 	WorkspaceID int64
 	Search      string
@@ -82,6 +96,8 @@ type ListWorkspaceTeamsParams struct {
 	PageSize    int
 }
 
+// AddWorkspaceMember adds a direct member. Adding an existing member changes
+// nothing. It does not check organization membership.
 func (db *DB) AddWorkspaceMember(ctx context.Context, workspaceID, accountID int64, createdBy *int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -248,6 +264,8 @@ SELECT EXISTS (
 	return exists, err
 }
 
+// ListWorkspaceMembersPage returns one page of the direct members that match
+// params. It leaves out accounts that belong only through a team.
 func (db *DB) ListWorkspaceMembersPage(ctx context.Context, params ListWorkspaceMembersParams) (pagination.Page[WorkspaceMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -275,6 +293,9 @@ WHERE wm.workspace_id = ?`
 	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
+// ListWorkspaceEffectiveMembersPage returns one page of the direct and team
+// members that match params, one item per account. Accounts outside the
+// organization are left out.
 func (db *DB) ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params ListWorkspaceMembersParams) (pagination.Page[WorkspaceEffectiveMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -331,6 +352,8 @@ WHERE wt.workspace_id = ?`
 	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
+// ListWorkspaceTeamsPage returns one page of the workspace's teams that match
+// params.
 func (db *DB) ListWorkspaceTeamsPage(ctx context.Context, params ListWorkspaceTeamsParams) (pagination.Page[WorkspaceTeamListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -474,6 +497,8 @@ func compareInt64(a, b int64) int {
 	return 0
 }
 
+// ListWorkspaceTeamMemberAccountIDs returns the accounts in a team. It does not
+// check that the team belongs to the workspace.
 func (db *DB) ListWorkspaceTeamMemberAccountIDs(ctx context.Context, workspaceID, teamID int64) ([]int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -487,6 +512,8 @@ func (db *DB) ListWorkspaceTeamMemberAccountIDs(ctx context.Context, workspaceID
 	return ids, err
 }
 
+// DeleteWorkspaceMembershipsForAccount removes the account's direct memberships
+// in all workspaces of the organization. Memberships through teams remain.
 func (db *DB) DeleteWorkspaceMembershipsForAccount(ctx context.Context, orgID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

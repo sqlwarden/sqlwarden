@@ -73,16 +73,31 @@ type cachedRoleBinding struct {
 // It is intentionally domain-specific rather than a generic byte cache because
 // permission checks are hot-path and should avoid serialization overhead.
 type AuthorizationCache interface {
+	// GetOrgPolicy returns the cached policy of an organization. Callers share
+	// the returned policy and must not modify it.
 	GetOrgPolicy(orgID int64) (*OrgPolicy, bool)
+	// SetOrgPolicy stores a policy the caller must not modify afterwards.
 	SetOrgPolicy(orgID int64, policy *OrgPolicy)
+	// InvalidateOrgPolicy drops the policy after a role or binding of the
+	// organization changed.
 	InvalidateOrgPolicy(orgID int64)
 
+	// GetPrincipals returns the cached memberships of an account in an
+	// organization.
 	GetPrincipals(orgID, accountID int64) (Principals, bool)
+	// SetPrincipals stores the memberships of an account in an organization.
 	SetPrincipals(orgID, accountID int64, principals Principals)
+	// InvalidatePrincipals drops the memberships after the account's
+	// organization, team or workspace membership changed.
 	InvalidatePrincipals(orgID, accountID int64)
 
+	// GetAncestry returns the cached owner levels of a resource. Callers must
+	// not modify the slice.
 	GetAncestry(resourceType string, resourceID int64) ([]AncestorLevel, bool)
+	// SetAncestry stores the owner levels of a resource.
 	SetAncestry(resourceType string, resourceID int64, ancestry []AncestorLevel)
+	// InvalidateAncestry drops the owner levels after the resource was deleted
+	// or moved.
 	InvalidateAncestry(resourceType string, resourceID int64)
 }
 
@@ -90,17 +105,34 @@ type AuthorizationCache interface {
 // metadata database.
 type uncachedAuthorization struct{}
 
+// GetOrgPolicy always reports a miss.
 func (uncachedAuthorization) GetOrgPolicy(int64) (*OrgPolicy, bool) { return nil, false }
-func (uncachedAuthorization) SetOrgPolicy(int64, *OrgPolicy)        {}
-func (uncachedAuthorization) InvalidateOrgPolicy(int64)             {}
+
+// SetOrgPolicy stores nothing.
+func (uncachedAuthorization) SetOrgPolicy(int64, *OrgPolicy) {}
+
+// InvalidateOrgPolicy has nothing to drop.
+func (uncachedAuthorization) InvalidateOrgPolicy(int64) {}
+
+// GetPrincipals always reports a miss.
 func (uncachedAuthorization) GetPrincipals(int64, int64) (Principals, bool) {
 	return Principals{}, false
 }
-func (uncachedAuthorization) SetPrincipals(int64, int64, Principals)            {}
-func (uncachedAuthorization) InvalidatePrincipals(int64, int64)                 {}
+
+// SetPrincipals stores nothing.
+func (uncachedAuthorization) SetPrincipals(int64, int64, Principals) {}
+
+// InvalidatePrincipals has nothing to drop.
+func (uncachedAuthorization) InvalidatePrincipals(int64, int64) {}
+
+// GetAncestry always reports a miss.
 func (uncachedAuthorization) GetAncestry(string, int64) ([]AncestorLevel, bool) { return nil, false }
-func (uncachedAuthorization) SetAncestry(string, int64, []AncestorLevel)        {}
-func (uncachedAuthorization) InvalidateAncestry(string, int64)                  {}
+
+// SetAncestry stores nothing.
+func (uncachedAuthorization) SetAncestry(string, int64, []AncestorLevel) {}
+
+// InvalidateAncestry has nothing to drop.
+func (uncachedAuthorization) InvalidateAncestry(string, int64) {}
 
 // MemoryAuthorizationCache is an in-process RBAC cache with TTL-based expiry.
 // When built with an Invalidator, every Invalidate* call is also broadcast on
@@ -131,6 +163,8 @@ type cachedPrincipals struct {
 	expiresAt  time.Time
 }
 
+// Principals holds the memberships through which an account can receive role
+// bindings in one organization.
 type Principals struct {
 	OrgID              int64
 	TeamIDs            []int64
@@ -172,6 +206,7 @@ func newMemoryAuthorizationCache(bus invalidate.Invalidator, logger *slog.Logger
 	return c
 }
 
+// GetOrgPolicy implements [AuthorizationCache]. An expired entry is a miss.
 func (c *MemoryAuthorizationCache) GetOrgPolicy(orgID int64) (*OrgPolicy, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -182,17 +217,22 @@ func (c *MemoryAuthorizationCache) GetOrgPolicy(orgID int64) (*OrgPolicy, bool) 
 	return entry.policy, true
 }
 
+// SetOrgPolicy implements [AuthorizationCache]. The entry expires after the
+// cache TTL.
 func (c *MemoryAuthorizationCache) SetOrgPolicy(orgID int64, policy *OrgPolicy) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.orgPolicies[orgID] = &cachedOrgPolicy{policy: policy, expiresAt: c.now().Add(authorizationCacheTTL)}
 }
 
+// InvalidateOrgPolicy implements [AuthorizationCache]. It also publishes the
+// invalidation to other caches.
 func (c *MemoryAuthorizationCache) InvalidateOrgPolicy(orgID int64) {
 	c.dropOrgPolicy(orgID)
 	c.publish(orgPolicyKey(orgID))
 }
 
+// GetPrincipals implements [AuthorizationCache]. An expired entry is a miss.
 func (c *MemoryAuthorizationCache) GetPrincipals(orgID, accountID int64) (Principals, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -203,17 +243,22 @@ func (c *MemoryAuthorizationCache) GetPrincipals(orgID, accountID int64) (Princi
 	return entry.principals, true
 }
 
+// SetPrincipals implements [AuthorizationCache]. The entry expires after the
+// cache TTL.
 func (c *MemoryAuthorizationCache) SetPrincipals(orgID, accountID int64, principals Principals) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.principals[principalKey{orgID, accountID}] = &cachedPrincipals{principals: principals, expiresAt: c.now().Add(authorizationCacheTTL)}
 }
 
+// InvalidatePrincipals implements [AuthorizationCache]. It also publishes the
+// invalidation to other caches.
 func (c *MemoryAuthorizationCache) InvalidatePrincipals(orgID, accountID int64) {
 	c.dropPrincipals(orgID, accountID)
 	c.publish(principalsKey(orgID, accountID))
 }
 
+// GetAncestry implements [AuthorizationCache]. An expired entry is a miss.
 func (c *MemoryAuthorizationCache) GetAncestry(resourceType string, resourceID int64) ([]AncestorLevel, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -224,12 +269,16 @@ func (c *MemoryAuthorizationCache) GetAncestry(resourceType string, resourceID i
 	return entry.levels, true
 }
 
+// SetAncestry implements [AuthorizationCache]. The entry expires after the
+// cache TTL.
 func (c *MemoryAuthorizationCache) SetAncestry(resourceType string, resourceID int64, ancestry []AncestorLevel) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ancestries[resourceKey{resourceType, resourceID}] = &cachedAncestry{levels: ancestry, expiresAt: c.now().Add(authorizationCacheTTL)}
 }
 
+// InvalidateAncestry implements [AuthorizationCache]. It also publishes the
+// invalidation to other caches.
 func (c *MemoryAuthorizationCache) InvalidateAncestry(resourceType string, resourceID int64) {
 	c.dropAncestry(resourceType, resourceID)
 	c.publish(ancestryKey(resourceType, resourceID))

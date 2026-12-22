@@ -35,6 +35,8 @@ func (r *LocalRuntime) LoadChildren(ctx context.Context, scope Scope, id Session
 	return children, nil
 }
 
+// InspectObjects implements [Metadata]. It returns ErrSchemaUnsupported when
+// the driver cannot inspect objects.
 func (r *LocalRuntime) InspectObjects(ctx context.Context, scope Scope, id SessionID, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -51,6 +53,8 @@ func (r *LocalRuntime) InspectObjects(ctx context.Context, scope Scope, id Sessi
 	return objects, nil
 }
 
+// InspectRelationships implements [Metadata]. It returns
+// ErrRelationshipsUnsupported when the driver cannot inspect relationships.
 func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id SessionID, path metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -67,6 +71,8 @@ func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id
 	return graph, nil
 }
 
+// InspectDefinition implements [Metadata]. It returns ErrDefinitionUnsupported
+// when the driver cannot inspect definitions.
 func (r *LocalRuntime) InspectDefinition(ctx context.Context, scope Scope, id SessionID, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {

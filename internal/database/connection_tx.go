@@ -15,18 +15,33 @@ import (
 // methods match the credentials Store port, so a credentials writer bound to
 // it stores secrets in the same transaction as the connection row.
 type ConnectionTx interface {
+	// UpdateConnectionWithScopeAndPolicy replaces the connection's name, access
+	// mode and navigator settings.
 	UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error
+	// UpdateConnectionStructured replaces the connection's parameters and its
+	// TLS and SSH configuration. None of them may contain a secret.
 	UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error
+	// ClearLegacyConnectionColumns drops the encrypted single-DSN columns once
+	// their content has been converted.
 	ClearLegacyConnectionColumns(ctx context.Context, id int64) error
 
+	// LoadConnectionCredentials returns the structured settings of a connection
+	// that belongs to the organization and workspace. Secrets are not included.
+	// NeedsReentry reports a row whose legacy columns are not converted.
 	LoadConnectionCredentials(ctx context.Context, orgID, workspaceID, connectionID int64) (
 		driver, defaultScope string,
 		params, tlsConfig, sshConfig json.RawMessage,
 		needsReentry, found bool,
 		err error,
 	)
+	// ListConnectionSecretValues returns the source and ciphertext of every
+	// secret, keyed by secret name.
 	ListConnectionSecretValues(ctx context.Context, connectionID int64) (sources, ciphertexts map[string]string, err error)
+	// UpsertConnectionSecretValue stores an already encrypted value, replacing
+	// the secret with the same name.
 	UpsertConnectionSecretValue(ctx context.Context, connectionID int64, name, source, ciphertext, keyID string) error
+	// DeleteConnectionSecret removes a secret. A missing secret is not an
+	// error.
 	DeleteConnectionSecret(ctx context.Context, connectionID int64, name string) error
 }
 
@@ -34,18 +49,22 @@ type connectionTx struct{ tx bun.Tx }
 
 var _ ConnectionTx = connectionTx{}
 
+// UpdateConnectionWithScopeAndPolicy implements [ConnectionTx].
 func (c connectionTx) UpdateConnectionWithScopeAndPolicy(ctx context.Context, id int64, name, accessMode, snapshotPolicy string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) error {
 	return updateConnectionSettings(ctx, c.tx, id, name, accessMode, snapshotPolicy, defaultScope, showSystemSchemas, showAllDatabases)
 }
 
+// UpdateConnectionStructured implements [ConnectionTx].
 func (c connectionTx) UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error {
 	return updateConnectionStructured(ctx, c.tx, id, params, tlsConfig, sshConfig)
 }
 
+// ClearLegacyConnectionColumns implements [ConnectionTx].
 func (c connectionTx) ClearLegacyConnectionColumns(ctx context.Context, id int64) error {
 	return clearLegacyConnectionColumns(ctx, c.tx, id)
 }
 
+// LoadConnectionCredentials implements [ConnectionTx].
 func (c connectionTx) LoadConnectionCredentials(ctx context.Context, orgID, workspaceID, connectionID int64) (
 	driver, defaultScope string,
 	params, tlsConfig, sshConfig json.RawMessage,
@@ -55,6 +74,7 @@ func (c connectionTx) LoadConnectionCredentials(ctx context.Context, orgID, work
 	return loadConnectionCredentials(ctx, c.tx, orgID, workspaceID, connectionID)
 }
 
+// ListConnectionSecretValues implements [ConnectionTx].
 func (c connectionTx) ListConnectionSecretValues(ctx context.Context, connectionID int64) (sources, ciphertexts map[string]string, err error) {
 	secrets, err := listConnectionSecrets(ctx, c.tx, connectionID)
 	if err != nil {
@@ -64,6 +84,7 @@ func (c connectionTx) ListConnectionSecretValues(ctx context.Context, connection
 	return sources, ciphertexts, nil
 }
 
+// UpsertConnectionSecretValue implements [ConnectionTx].
 func (c connectionTx) UpsertConnectionSecretValue(ctx context.Context, connectionID int64, name, source, ciphertext, keyID string) error {
 	return upsertConnectionSecret(ctx, c.tx, ConnectionSecret{
 		ConnectionID:   connectionID,
@@ -74,6 +95,7 @@ func (c connectionTx) UpsertConnectionSecretValue(ctx context.Context, connectio
 	})
 }
 
+// DeleteConnectionSecret implements [ConnectionTx].
 func (c connectionTx) DeleteConnectionSecret(ctx context.Context, connectionID int64, name string) error {
 	return deleteConnectionSecret(ctx, c.tx, connectionID, name)
 }

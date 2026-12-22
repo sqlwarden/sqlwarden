@@ -28,6 +28,7 @@ func (s *Service) GetAccount(ctx context.Context, p access.Principal) (database.
 	return s.loadAccount(ctx, p.Subject.ID)
 }
 
+// UpdateAccountInput is the new profile of the calling account.
 type UpdateAccountInput struct {
 	Name string
 }
@@ -44,6 +45,8 @@ func (s *Service) UpdateAccount(ctx context.Context, p access.Principal, in Upda
 	return s.store.UpdateAccountName(ctx, p.Subject.ID, name)
 }
 
+// UpdatePasswordInput changes the calling account's password. Both passwords
+// are plaintext and must not be logged.
 type UpdatePasswordInput struct {
 	CurrentPassword string
 	NewPassword     string
@@ -91,6 +94,7 @@ func (s *Service) UpdatePassword(ctx context.Context, p access.Principal, in Upd
 	return nil
 }
 
+// ListOrgsInput filters, sorts and pages the calling account's organizations.
 type ListOrgsInput struct {
 	Search   string
 	Sort     string
@@ -149,6 +153,7 @@ func (s *Service) ListOwnSessions(ctx context.Context, p access.Principal, page 
 	return s.listSessions(ctx, p.Subject.ID, page)
 }
 
+// RevokeOwnSessionInput names an auth session of the calling account.
 type RevokeOwnSessionInput struct {
 	SessionID string
 }

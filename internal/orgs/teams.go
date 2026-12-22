@@ -22,6 +22,7 @@ type ListTeamsParams = database.ListTeamsParams
 // ListTeamMembersParams filters and pages a team member list.
 type ListTeamMembersParams = database.ListTeamMembersParams
 
+// ListTeamsInput selects a page of an organization's teams.
 type ListTeamsInput struct {
 	OrgID  int64
 	Params ListTeamsParams
@@ -40,6 +41,7 @@ func (s *Service) ListTeams(ctx context.Context, p access.Principal, in ListTeam
 	return s.teams.ListTeamsPage(ctx, params)
 }
 
+// CreateTeamInput describes a new team.
 type CreateTeamInput struct {
 	OrgID int64
 	Slug  string
@@ -77,6 +79,7 @@ func (s *Service) CreateTeam(ctx context.Context, p access.Principal, in CreateT
 	return team, nil
 }
 
+// GetTeamInput names a team of an organization by slug.
 type GetTeamInput struct {
 	OrgID int64
 	Slug  string
@@ -137,6 +140,7 @@ func (s *Service) UpdateTeam(ctx context.Context, p access.Principal, in UpdateT
 	return team, nil
 }
 
+// DeleteTeamInput names a team to delete with the access it grants.
 type DeleteTeamInput struct {
 	OrgID int64
 	Slug  string
@@ -173,6 +177,7 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteT
 	return team, status, nil
 }
 
+// ListTeamMembersInput selects a page of a team's members.
 type ListTeamMembersInput struct {
 	OrgID  int64
 	Slug   string
@@ -197,6 +202,7 @@ func (s *Service) ListTeamMembers(ctx context.Context, p access.Principal, in Li
 	return s.teams.ListTeamMembersPage(ctx, params)
 }
 
+// AddTeamMemberInput names an organization member to add to a team.
 type AddTeamMemberInput struct {
 	OrgID     int64
 	Slug      string
@@ -239,6 +245,7 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddT
 	return team, nil
 }
 
+// RemoveTeamMemberInput names an account to remove from a team.
 type RemoveTeamMemberInput struct {
 	OrgID     int64
 	Slug      string

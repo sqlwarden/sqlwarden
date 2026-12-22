@@ -80,6 +80,7 @@ func (s *Service) Engines(ctx context.Context, p access.Principal) (EngineCatalo
 	return EngineCatalog{Items: views}, nil
 }
 
+// EngineInput names an engine by its id.
 type EngineInput struct {
 	EngineID string
 }
@@ -98,6 +99,7 @@ func (s *Service) Engine(ctx context.Context, p access.Principal, in EngineInput
 	return engineToView(set), nil
 }
 
+// EngineConnectionFieldsInput names a driver by its registered name.
 type EngineConnectionFieldsInput struct {
 	Driver string
 }

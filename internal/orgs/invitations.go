@@ -17,13 +17,16 @@ import (
 
 // InvitationPolicy reports whether organization invitations are available.
 type InvitationPolicy interface {
+	// Enabled reports whether members can be invited by email.
 	Enabled() bool
 }
 
 type invitationPolicy bool
 
+// Enabled implements [InvitationPolicy].
 func (p invitationPolicy) Enabled() bool { return bool(p) }
 
+// The invitation policies of the built-in profiles.
 var (
 	InvitationsEnabled  InvitationPolicy = invitationPolicy(true)
 	InvitationsDisabled InvitationPolicy = invitationPolicy(false)
@@ -33,6 +36,7 @@ var (
 // issued or resent.
 const InvitationTTL = 7 * 24 * time.Hour
 
+// Audit actions of invitations, and the template of the invitation email.
 const (
 	ActionInvitationCreated  = "invitation.created"
 	ActionInvitationAccepted = "invitation.accepted"
@@ -61,13 +65,28 @@ var (
 
 // InvitationStore is the invitation metadata the service reads and writes.
 type InvitationStore interface {
+	// ListOrganizationInvitationsPage returns a page of the invitations that
+	// are neither accepted nor revoked.
 	ListOrganizationInvitationsPage(ctx context.Context, params database.ListOrganizationInvitationsParams) (pagination.Page[database.OrganizationInvitationListItem], error)
+	// InsertOrganizationInvitation stores an open invitation. Only the hash of
+	// its token is stored.
 	InsertOrganizationInvitation(ctx context.Context, orgID int64, email, tokenHash string, invitedBy int64, expiresAt time.Time) (database.OrganizationInvitation, error)
+	// RotateOrganizationInvitation replaces the token and expiry, or returns
+	// false when the invitation is no longer open.
 	RotateOrganizationInvitation(ctx context.Context, orgID int64, id, tokenHash string, expiresAt time.Time) (database.OrganizationInvitation, bool, error)
+	// RevokeOrganizationInvitation returns false when the invitation is no
+	// longer open.
 	RevokeOrganizationInvitation(ctx context.Context, orgID int64, id string) (bool, error)
+	// UpdateOrganizationInvitationDelivery records the outcome of a delivery
+	// attempt.
 	UpdateOrganizationInvitationDelivery(ctx context.Context, id, status string) error
+	// GetOrganizationInvitationByTokenHash returns the invitation in any state,
+	// or false when no token matches.
 	GetOrganizationInvitationByTokenHash(ctx context.Context, tokenHash string) (database.OrganizationInvitation, bool, error)
+	// GetAccount returns the account, or false when it does not exist.
 	GetAccount(ctx context.Context, id int64) (database.Account, bool, error)
+	// GetAccountByEmail compares emails without regard to case. It returns
+	// false when none matches.
 	GetAccountByEmail(ctx context.Context, email string) (database.Account, bool, error)
 	// AcceptOrganizationInvitation creates newAccount when it is non-nil, adds
 	// the account to the organization, and marks the invitation accepted in
@@ -86,16 +105,20 @@ type InvitedAccount struct {
 // Mailer sends one templated email without retrying. It returns an error
 // matching ErrMailDisabled when delivery is turned off.
 type Mailer interface {
+	// SendOnce renders templates with data and sends the result to recipient.
 	SendOnce(recipient string, data any, templates ...string) error
 }
 
 // BaseURLSource returns the instance's public base URL, used to build links.
 type BaseURLSource interface {
+	// BaseURL returns the base URL in effect now.
 	BaseURL(ctx context.Context) (string, error)
 }
 
+// Invitation is an organization invitation as the service returns it.
 type Invitation = database.OrganizationInvitation
 
+// InvitationListItem is an open invitation with its inviter's name and status.
 type InvitationListItem = database.OrganizationInvitationListItem
 
 // ListInvitationsParams filters and pages an invitation list.
@@ -137,6 +160,7 @@ type AcceptedInvitation struct {
 	AlreadyAccepted bool
 }
 
+// ListInvitationsInput selects a page of an organization's open invitations.
 type ListInvitationsInput struct {
 	OrgID  int64
 	Params ListInvitationsParams
@@ -154,6 +178,7 @@ func (s *Service) ListInvitations(ctx context.Context, p access.Principal, in Li
 	return s.invitations.ListOrganizationInvitationsPage(ctx, params)
 }
 
+// CreateInvitationInput invites an email address to an organization.
 type CreateInvitationInput struct {
 	OrgID int64
 	Email string
@@ -217,6 +242,8 @@ func (s *Service) CreateInvitation(ctx context.Context, p access.Principal, in C
 	return issued, nil
 }
 
+// ResendInvitationInput names an invitation to send again with a new link. The
+// previous link stops working.
 type ResendInvitationInput struct {
 	OrgID        int64
 	InvitationID string
@@ -253,6 +280,7 @@ func (s *Service) ResendInvitation(ctx context.Context, p access.Principal, in R
 	return s.deliverInvitation(ctx, p, invitation, org, inviteURL), nil
 }
 
+// RevokeInvitationInput names an invitation whose link must stop working.
 type RevokeInvitationInput struct {
 	OrgID        int64
 	InvitationID string

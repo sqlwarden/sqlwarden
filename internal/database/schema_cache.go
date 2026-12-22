@@ -8,6 +8,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// SchemaListing is the cached children of one navigator node. ChildrenData is
+// encoded by the schema package.
 type SchemaListing struct {
 	bun.BaseModel `bun:"table:schema_nodes"`
 
@@ -18,6 +20,8 @@ type SchemaListing struct {
 	FetchedAt    time.Time `bun:",notnull"`
 }
 
+// SchemaObject is the cached detail of one schema object. ObjectData is encoded
+// by the schema package.
 type SchemaObject struct {
 	bun.BaseModel `bun:"table:schema_objects"`
 
@@ -29,6 +33,8 @@ type SchemaObject struct {
 	FetchedAt    time.Time `bun:",notnull"`
 }
 
+// SchemaRelationship is the cached relationships of one scope. Data is encoded
+// by the schema package.
 type SchemaRelationship struct {
 	bun.BaseModel `bun:"table:schema_relationships"`
 
@@ -38,6 +44,7 @@ type SchemaRelationship struct {
 	FetchedAt    time.Time `bun:",notnull"`
 }
 
+// SchemaObjectKey identifies a schema object within a connection.
 type SchemaObjectKey struct {
 	Scope, Kind, Name string
 }
@@ -63,6 +70,8 @@ func deleteWithin(q *bun.DeleteQuery, column, root string) *bun.DeleteQuery {
 	return q.Where("(? = ? OR ? LIKE ? ESCAPE '\\')", bun.Ident(column), root, bun.Ident(column), likeSubtreePattern(root))
 }
 
+// SchemaListing returns the cached children of a node, or false when they are
+// not cached.
 func (db *DB) SchemaListing(ctx context.Context, connID int64, parentPath, folder string) (SchemaListing, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -79,6 +88,8 @@ func (db *DB) SchemaListing(ctx context.Context, connID int64, parentPath, folde
 	return rows[0], true, nil
 }
 
+// SchemaListingsWithin returns the cached listings at root and everywhere below
+// it.
 func (db *DB) SchemaListingsWithin(ctx context.Context, connID int64, root string) ([]SchemaListing, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -88,6 +99,8 @@ func (db *DB) SchemaListingsWithin(ctx context.Context, connID int64, root strin
 	return rows, err
 }
 
+// UpsertSchemaListings stores rows, replacing listings of the same nodes. It
+// does nothing for an empty slice.
 func (db *DB) UpsertSchemaListings(ctx context.Context, rows []SchemaListing) error {
 	if len(rows) == 0 {
 		return nil
@@ -102,6 +115,8 @@ func (db *DB) UpsertSchemaListings(ctx context.Context, rows []SchemaListing) er
 	return err
 }
 
+// DeleteSchemaListingsWithin drops the cached listings at root and everywhere
+// below it.
 func (db *DB) DeleteSchemaListingsWithin(ctx context.Context, connID int64, root string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -110,6 +125,8 @@ func (db *DB) DeleteSchemaListingsWithin(ctx context.Context, connID int64, root
 	return err
 }
 
+// SchemaObjects returns the cached objects among keys. Keys that are not cached
+// are left out, and the order is unspecified.
 func (db *DB) SchemaObjects(ctx context.Context, connID int64, keys []SchemaObjectKey) ([]SchemaObject, error) {
 	if len(keys) == 0 {
 		return nil, nil
@@ -129,6 +146,7 @@ func (db *DB) SchemaObjects(ctx context.Context, connID int64, keys []SchemaObje
 	return rows, err
 }
 
+// AllSchemaObjects returns every cached object of the connection.
 func (db *DB) AllSchemaObjects(ctx context.Context, connID int64) ([]SchemaObject, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -137,6 +155,8 @@ func (db *DB) AllSchemaObjects(ctx context.Context, connID int64) ([]SchemaObjec
 	return rows, err
 }
 
+// UpsertSchemaObjects stores rows, replacing objects with the same key. It does
+// nothing for an empty slice.
 func (db *DB) UpsertSchemaObjects(ctx context.Context, rows []SchemaObject) error {
 	if len(rows) == 0 {
 		return nil
@@ -172,6 +192,8 @@ func (db *DB) DeleteSchemaObjects(ctx context.Context, connID int64, within stri
 	return err
 }
 
+// SchemaRelationship returns the cached relationships of a scope, or false when
+// they are not cached.
 func (db *DB) SchemaRelationship(ctx context.Context, connID int64, scope string) (SchemaRelationship, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -187,6 +209,8 @@ func (db *DB) SchemaRelationship(ctx context.Context, connID int64, scope string
 	return rows[0], true, nil
 }
 
+// UpsertSchemaRelationship stores row, replacing the relationships of the same
+// scope.
 func (db *DB) UpsertSchemaRelationship(ctx context.Context, row SchemaRelationship) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -219,6 +243,8 @@ func (db *DB) DeleteSchemaRelationships(ctx context.Context, connID int64, withi
 	return err
 }
 
+// DeleteSchemaCache drops all cached metadata of the connection in one
+// transaction.
 func (db *DB) DeleteSchemaCache(ctx context.Context, connID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

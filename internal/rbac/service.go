@@ -11,6 +11,7 @@ import (
 	"github.com/sqlwarden/internal/revocation"
 )
 
+// Audit actions of role and policy management.
 const (
 	ActionRoleCreated   = "role.created"
 	ActionRoleUpdated   = "role.updated"
@@ -19,6 +20,7 @@ const (
 	ActionPolicyRevoked = "policy.revoked"
 )
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Store    Store
 	Requirer *access.Requirer
@@ -40,6 +42,7 @@ type Service struct {
 	logger   *slog.Logger
 }
 
+// New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
 	if deps.Audit == nil {
 		deps.Audit = audit.Discard

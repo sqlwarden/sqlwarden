@@ -12,6 +12,8 @@ var (
 	date    = ""
 )
 
+// Get returns the release version set at build time, or the module version from
+// the build information.
 func Get() string {
 	// If version was set via ldflags (by goreleaser), use it
 	if version != "" {
@@ -27,6 +29,8 @@ func Get() string {
 	return "unavailable"
 }
 
+// GetRevision returns the commit the binary was built from, or "unavailable"
+// when it is not known.
 func GetRevision() string {
 	// If commit was set via ldflags (by goreleaser), use it
 	if commit != "" {

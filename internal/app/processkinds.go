@@ -31,6 +31,8 @@ type ProcessKind interface {
 // Serving is implemented by kinds that run until they fail or close. A value
 // on Done is a reason to stop the whole process.
 type Serving interface {
+	// Done returns a channel that delivers the kind's terminal error, or nil
+	// after a clean stop.
 	Done() <-chan error
 }
 
@@ -75,8 +77,11 @@ func newHTTPKind(server *http.Server, tls web.TLSFiles, logger *slog.Logger) *ht
 	return &httpKind{server: server, tls: tls, logger: logger, done: make(chan error, 1)}
 }
 
+// Name implements [ProcessKind].
 func (k *httpKind) Name() string { return "http" }
 
+// Start implements [ProcessKind]. It serves in a goroutine and returns before
+// the listener is bound; a bind failure arrives on Done.
 func (k *httpKind) Start(context.Context) error {
 	go func() {
 		scheme := "http"
@@ -98,8 +103,12 @@ func (k *httpKind) Start(context.Context) error {
 	return nil
 }
 
+// Ready implements [ProcessKind]. It never reports an error; a server that
+// failed to start is reported by Done.
 func (k *httpKind) Ready(context.Context) error { return nil }
 
+// Close implements [ProcessKind]. It stops accepting requests and waits for
+// those in flight until ctx ends.
 func (k *httpKind) Close(ctx context.Context) error {
 	startedAt := time.Now()
 	k.logger.Info("server shutdown started", slog.Group("server", "addr", k.server.Addr))
@@ -111,6 +120,7 @@ func (k *httpKind) Close(ctx context.Context) error {
 	return nil
 }
 
+// Done implements [Serving].
 func (k *httpKind) Done() <-chan error { return k.done }
 
 type settingsWatcher interface {
@@ -174,8 +184,11 @@ func newSettingsKind(watcher settingsWatcher, initial settings.Instance) *settin
 	return &settingsKind{watcher: watcher, initial: initial}
 }
 
+// Name implements [ProcessKind].
 func (k *settingsKind) Name() string { return "settings" }
 
+// Start implements [ProcessKind]. The watcher outlives ctx and runs until
+// Close.
 func (k *settingsKind) Start(ctx context.Context) error {
 	k.watcher.Seed(k.initial)
 	k.watcher.Start(context.WithoutCancel(ctx))
@@ -183,6 +196,7 @@ func (k *settingsKind) Start(ctx context.Context) error {
 	return nil
 }
 
+// Ready implements [ProcessKind].
 func (k *settingsKind) Ready(context.Context) error {
 	if !k.started.Load() {
 		return errors.New("settings watcher has not started")
@@ -190,6 +204,7 @@ func (k *settingsKind) Ready(context.Context) error {
 	return nil
 }
 
+// Close implements [ProcessKind].
 func (k *settingsKind) Close(ctx context.Context) error {
 	return stopWithin(ctx, k.watcher.Stop)
 }
@@ -208,8 +223,11 @@ func newJobsKind(supervisor jobSupervisor, scheduler jobScheduler, workerID stri
 	return &jobsKind{supervisor: supervisor, scheduler: scheduler, workerID: workerID, initial: initial}
 }
 
+// Name implements [ProcessKind].
 func (k *jobsKind) Name() string { return "jobs" }
 
+// Start implements [ProcessKind]. The runner and scheduler outlive ctx and run
+// until Close.
 func (k *jobsKind) Start(ctx context.Context) error {
 	runCtx := context.WithoutCancel(ctx)
 	k.supervisor.Apply(runCtx, jobs.WorkerConfigFromSettings(k.initial, k.workerID))
@@ -218,6 +236,7 @@ func (k *jobsKind) Start(ctx context.Context) error {
 	return nil
 }
 
+// Ready implements [ProcessKind].
 func (k *jobsKind) Ready(context.Context) error {
 	if !k.started.Load() {
 		return errors.New("job runner has not started")

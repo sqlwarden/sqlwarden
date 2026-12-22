@@ -35,6 +35,8 @@ type ResourceRejectedError struct {
 func (e *ResourceRejectedError) Error() string { return ErrNotFound.Error() }
 func (e *ResourceRejectedError) Unwrap() error { return ErrNotFound }
 
+// EffectivePermissionsInput asks for the caller's own permissions on a
+// resource.
 type EffectivePermissionsInput struct {
 	OrgID int64
 	Ref   ResourceRef

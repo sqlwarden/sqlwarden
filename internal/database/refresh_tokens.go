@@ -9,6 +9,9 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// RefreshToken is one refresh token of an auth session. Only its hash is
+// stored. Tokens created by rotating one another share a Family, so reuse of an
+// old token can revoke them all.
 type RefreshToken struct {
 	ID            string     `bun:",pk"             json:"-"`
 	AccountID     int64      `bun:",notnull"        json:"-"`
@@ -22,6 +25,7 @@ type RefreshToken struct {
 	IPAddress     string     `bun:",nullzero"       json:"-"`
 }
 
+// InsertRefreshToken stores a token hash for an existing auth session.
 func (db *DB) InsertRefreshToken(ctx context.Context, accountID int64, authSessionID, tokenHash, family string, expiresAt time.Time, ua, ip string) (RefreshToken, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -53,6 +57,8 @@ func (db *DB) InsertRefreshTokenWithExecutor(ctx context.Context, exec bun.IDB, 
 	return token, nil
 }
 
+// GetRefreshTokenByHash returns the token, including a revoked or expired one,
+// so that callers can detect reuse.
 func (db *DB) GetRefreshTokenByHash(ctx context.Context, hash string) (RefreshToken, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -73,6 +79,7 @@ func (db *DB) GetRefreshTokenByHash(ctx context.Context, hash string) (RefreshTo
 	return token, true, nil
 }
 
+// RevokeRefreshToken revokes one token.
 func (db *DB) RevokeRefreshToken(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -135,6 +142,7 @@ func (db *DB) RotateRefreshToken(ctx context.Context, oldTokenID string, account
 	return refreshToken, nil
 }
 
+// RevokeFamilyTokens revokes every active token of a family.
 func (db *DB) RevokeFamilyTokens(ctx context.Context, family string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -148,6 +156,8 @@ func (db *DB) RevokeFamilyTokens(ctx context.Context, family string) error {
 	return err
 }
 
+// DeleteExpiredRefreshTokens deletes the tokens that have expired, revoked or
+// not.
 func (db *DB) DeleteExpiredRefreshTokens(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

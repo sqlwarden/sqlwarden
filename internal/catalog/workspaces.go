@@ -18,6 +18,7 @@ import (
 // Workspace is an organization workspace as the service returns it.
 type Workspace = database.Workspace
 
+// Audit actions of workspace, membership and environment management.
 const (
 	ActionWorkspaceCreated       = "workspace.created"
 	ActionWorkspaceUpdated       = "workspace.updated"
@@ -34,38 +35,71 @@ const (
 // WorkspaceStore is the workspace, environment, and workspace membership
 // metadata the service reads and writes.
 type WorkspaceStore interface {
+	// ListAccessibleWorkspaces returns the workspaces the account can discover
+	// within scope, including those it sees only through a descendant.
 	ListAccessibleWorkspaces(ctx context.Context, accountID, orgID int64, scope access.DiscoveryScope) ([]database.Workspace, error)
+	// HasAccessibleWorkspace reports whether ListAccessibleWorkspaces would
+	// include the workspace.
 	HasAccessibleWorkspace(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) (bool, error)
+	// PopulateWorkspaceCounts fills in the environment and connection counts of
+	// workspaces in place.
 	PopulateWorkspaceCounts(ctx context.Context, workspaces []database.Workspace) error
 	// CreateOwnedWorkspace inserts the workspace with its hierarchy rows and
 	// default environment, and seeds its builtin roles with the creator bound
 	// as administrator, in one transaction.
 	CreateOwnedWorkspace(ctx context.Context, orgID, creatorAccountID int64, name, description string) (database.Workspace, error)
+	// UpdateWorkspace replaces the name and description.
 	UpdateWorkspace(ctx context.Context, id int64, name, description string) error
+	// DeleteWorkspace deletes the workspace and everything in it.
 	DeleteWorkspace(ctx context.Context, id int64) error
 
+	// ListAccessibleEnvironments returns the workspace's environments the
+	// account can discover within scope, including those it sees only through a
+	// connection.
 	ListAccessibleEnvironments(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]database.Environment, error)
+	// HasAccessibleEnvironment reports whether ListAccessibleEnvironments would
+	// include the environment.
 	HasAccessibleEnvironment(ctx context.Context, accountID, orgID, workspaceID, environmentID int64, scope access.DiscoveryScope) (bool, error)
 	// InsertEnvironment inserts the environment with its hierarchy rows.
 	InsertEnvironment(ctx context.Context, workspaceID int64, name, description string) (database.Environment, error)
+	// UpdateEnvironment replaces the name and description.
 	UpdateEnvironment(ctx context.Context, id int64, name, description string) error
+	// ListConnectionIDsByEnvironment returns the connections of the
+	// environment, whose cached ancestry depends on it.
 	ListConnectionIDsByEnvironment(ctx context.Context, environmentID int64) ([]int64, error)
 	// ListConnectionIDsInWorkspace narrows to one environment when
 	// environmentID is set.
 	ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int64, environmentID *int64) ([]int64, error)
+	// ListAccessibleConnections returns the workspace's connections the account
+	// can discover within scope.
 	ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]database.Connection, error)
 	// DeleteEnvironment refuses an environment that still holds connections
 	// with database.ErrEnvironmentHasConnections.
 	DeleteEnvironment(ctx context.Context, id int64) error
 
+	// ListWorkspaceMembersPage returns a page of direct members.
 	ListWorkspaceMembersPage(ctx context.Context, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceMemberListItem], error)
+	// ListWorkspaceEffectiveMembersPage returns a page of direct and team
+	// members, one item per account.
 	ListWorkspaceEffectiveMembersPage(ctx context.Context, orgID int64, params database.ListWorkspaceMembersParams) (pagination.Page[database.WorkspaceEffectiveMemberListItem], error)
+	// AddOrgWorkspaceMember adds a direct member and reports whether it is new.
+	// It returns database.ErrNotOrgMember when the account does not belong to
+	// the organization.
 	AddOrgWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64, createdBy *int64) (bool, error)
+	// RemoveWorkspaceMember removes a direct member and reports whether one
+	// existed.
 	RemoveWorkspaceMember(ctx context.Context, workspaceID, accountID int64) (bool, error)
+	// ListWorkspaceTeamsPage returns a page of the workspace's teams.
 	ListWorkspaceTeamsPage(ctx context.Context, params database.ListWorkspaceTeamsParams) (pagination.Page[database.WorkspaceTeamListItem], error)
+	// GetTeamByID returns a team of any organization, or false when it does not
+	// exist.
 	GetTeamByID(ctx context.Context, id int64) (database.Team, bool, error)
+	// AddWorkspaceTeam adds the team and reports whether it is new.
 	AddWorkspaceTeam(ctx context.Context, workspaceID, teamID int64, createdBy *int64) (bool, error)
+	// RemoveWorkspaceTeam removes the team and reports whether it was attached.
 	RemoveWorkspaceTeam(ctx context.Context, workspaceID, teamID int64) (bool, error)
+	// ListWorkspaceTeamMemberAccountIDs returns the accounts in the team, whose
+	// access changes with the workspace grant.
 	ListWorkspaceTeamMemberAccountIDs(ctx context.Context, workspaceID, teamID int64) ([]int64, error)
 }
 
@@ -80,6 +114,8 @@ type ListQuery struct {
 	PageSize int
 }
 
+// ListWorkspacesInput selects a page of the workspaces the caller can discover
+// in an organization.
 type ListWorkspacesInput struct {
 	OrgID int64
 	Query ListQuery
@@ -106,6 +142,7 @@ func (s *Service) ListWorkspaces(ctx context.Context, p access.Principal, in Lis
 	return page, nil
 }
 
+// CreateWorkspaceInput describes a new workspace of an organization.
 type CreateWorkspaceInput struct {
 	OrgID       int64
 	Name        string
@@ -143,6 +180,7 @@ func (s *Service) CreateWorkspace(ctx context.Context, p access.Principal, in Cr
 	return workspaces[0], nil
 }
 
+// GetWorkspaceInput names a workspace of an organization.
 type GetWorkspaceInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -221,6 +259,7 @@ func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in Up
 	return nil
 }
 
+// DeleteWorkspaceInput names a workspace to delete with everything in it.
 type DeleteWorkspaceInput struct {
 	OrgID       int64
 	WorkspaceID int64

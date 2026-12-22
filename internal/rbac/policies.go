@@ -42,6 +42,7 @@ func ValidSubjectType(subjectType string) bool {
 	}
 }
 
+// ListPoliciesInput selects a page of an organization's own role bindings.
 type ListPoliciesInput struct {
 	OrgID  int64
 	Params ListPoliciesParams
@@ -60,6 +61,7 @@ func (s *Service) ListPolicies(ctx context.Context, p access.Principal, in ListP
 	return s.store.ListOrgPoliciesPage(ctx, params)
 }
 
+// GetPolicyInput names a role binding on an organization.
 type GetPolicyInput struct {
 	OrgID     int64
 	BindingID int64
@@ -81,6 +83,7 @@ func (s *Service) GetPolicy(ctx context.Context, p access.Principal, in GetPolic
 	return s.store.GetPolicyBindingItem(ctx, orgID, binding)
 }
 
+// GrantPolicyInput binds an organization role to a subject.
 type GrantPolicyInput struct {
 	OrgID       int64
 	RoleID      int64
@@ -154,6 +157,7 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantP
 	return nil
 }
 
+// RevokePolicyInput names a role binding on an organization to remove.
 type RevokePolicyInput struct {
 	OrgID     int64
 	BindingID int64

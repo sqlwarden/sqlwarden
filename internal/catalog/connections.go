@@ -1,3 +1,5 @@
+// Package catalog manages connections, workspaces, environments and workspace
+// membership. Every service method authorizes the principal itself.
 package catalog
 
 import (
@@ -46,6 +48,8 @@ type ConnRef = access.ConnRef
 // metadata tree, such as its default scope.
 type ScopePath = metadata.ScopePath
 
+// TLSConfig is a connection's TLS configuration without its private key, which
+// is a secret.
 type TLSConfig struct {
 	Mode          string `json:"mode"`
 	ServerName    string `json:"server_name,omitempty"`
@@ -57,6 +61,9 @@ func (c TLSConfig) empty() bool {
 	return strings.TrimSpace(c.Mode) == "" && c.ServerName == "" && c.CAPEM == "" && c.ClientCertPEM == ""
 }
 
+// SSHConfig is a connection's SSH tunnel configuration without its password,
+// private key and passphrase, which are secrets. InsecureSkipHostKey accepts
+// any host key.
 type SSHConfig struct {
 	Enabled             bool   `json:"enabled"`
 	Host                string `json:"host,omitempty"`
@@ -73,12 +80,16 @@ func (c SSHConfig) empty() bool {
 		c.KnownHostsEntry == "" && c.Fingerprint == "" && !c.InsecureSkipHostKey
 }
 
+// SecretView describes a connection secret without its value. Revealable
+// reports whether the caller may read the value with RevealSecret.
 type SecretView struct {
 	Set        bool   `json:"set"`
 	Source     string `json:"source,omitempty"`
 	Revealable bool   `json:"revealable"`
 }
 
+// ConnectionView is a connection as the caller sees it. It never contains
+// secret values.
 type ConnectionView struct {
 	ID                   int64                                 `json:"id"`
 	WorkspaceID          int64                                 `json:"workspace_id"`
@@ -99,6 +110,10 @@ type ConnectionView struct {
 	UpdatedAt            time.Time                             `json:"updated_at"`
 }
 
+// CreateInput describes a new connection. EnvironmentID places the connection,
+// and nil selects the default environment. AuthorizationEnvironmentID is the
+// environment on which the caller must hold the create permission, and nil
+// checks the workspace.
 type CreateInput struct {
 	OrgID                      int64
 	WorkspaceID                int64
@@ -116,6 +131,8 @@ type CreateInput struct {
 	ShowAllDatabases           bool
 }
 
+// UpdateInput changes the fields that are not nil. Force applies a change of
+// the target although live sessions use it, and closes them.
 type UpdateInput struct {
 	Ref                  ConnRef
 	Name                 *string
@@ -131,6 +148,9 @@ type UpdateInput struct {
 	Force                bool
 }
 
+// TestInput describes a connection to probe without saving it. ConnectionID
+// names a saved connection whose stored secrets the probe may reuse.
+// AuthorizationEnvironmentID has the meaning it has in CreateInput.
 type TestInput struct {
 	OrgID                      int64
 	WorkspaceID                int64
@@ -145,6 +165,8 @@ type TestInput struct {
 	ParentScope                metadata.ScopePath
 }
 
+// TestResult is the outcome of a probe. OK is false when the target could not
+// be reached; Error then holds a message without secret values.
 type TestResult struct {
 	OK                  bool                     `json:"ok"`
 	LatencyMS           int64                    `json:"latency_ms"`
@@ -158,6 +180,7 @@ type TestResult struct {
 	ErrorCategory string `json:"-"`
 }
 
+// Stages at which a connection probe can fail.
 const (
 	TestStageDriverInit = "driver_init"
 	TestStageSSHTunnel  = "ssh_tunnel"
@@ -242,12 +265,16 @@ func RedactConnectionError(text string, creds credentials.Credentials) string {
 // connection; otherwise the redactor would let any caller test guessed
 // secrets against a connection it cannot reach.
 type ConnectErrorRedactor interface {
+	// RedactConnectError returns message without the secret values of the
+	// connection. On an error the caller must not show message.
 	RedactConnectError(ctx context.Context, p access.Principal, ref ConnRef, message string) (string, error)
 }
 
 // ConnectionAuthorizer resolves a routed connection and authorizes the
 // principal against it. *access.Requirer implements it.
 type ConnectionAuthorizer interface {
+	// Connection returns the connection and its workspace when p holds at least
+	// one of anyOf on it.
 	Connection(ctx context.Context, p access.Principal, ref access.ConnRef, anyOf ...string) (access.Connection, access.Workspace, error)
 }
 
@@ -266,6 +293,7 @@ type connectErrorRedactor struct {
 	authorizer ConnectionAuthorizer
 }
 
+// RedactConnectError implements [ConnectErrorRedactor].
 func (r connectErrorRedactor) RedactConnectError(ctx context.Context, p access.Principal, ref ConnRef, message string) (string, error) {
 	conn, _, err := r.authorizer.Connection(ctx, p, ref, connectErrorPermissions...)
 	if err != nil {
@@ -290,19 +318,30 @@ func mapValues(m map[string]string) []string {
 	return out
 }
 
+// Audit actions of connection management.
 const (
 	ActionConnectionCreated = "connection.created"
 	ActionConnectionUpdated = "connection.updated"
 	ActionConnectionDeleted = "connection.deleted"
 )
 
+// Store is the connection metadata the service reads and writes.
 type Store interface {
+	// GetOrg returns the organization, or false when it does not exist.
 	GetOrg(ctx context.Context, id int64) (database.Organization, bool, error)
+	// IsOrgMember reports whether the account belongs to the organization.
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)
+	// IsEffectiveWorkspaceMember reports whether the account belongs to the
+	// workspace directly or through a team.
 	IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error)
+	// GetWorkspace returns the workspace, or false when it does not exist.
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
+	// GetEnvironment returns the environment, or false when it does not exist.
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
+	// GetConnection returns the connection, or false when it does not exist.
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
+	// ListConnectionSecretValues returns the source and ciphertext of every
+	// secret, keyed by secret name.
 	ListConnectionSecretValues(ctx context.Context, connectionID int64) (sources, ciphertexts map[string]string, err error)
 	// CreateConnection inserts the connection and runs fn in the same
 	// transaction; nothing is stored when fn fails.
@@ -310,11 +349,17 @@ type Store interface {
 	// UpdateConnectionLocked runs fn in one transaction holding the
 	// connection's row lock, with the row read under that lock.
 	UpdateConnectionLocked(ctx context.Context, id int64, fn func(ctx context.Context, tx database.ConnectionTx, current database.Connection, found bool) error) error
+	// DeleteConnection deletes the connection. A missing connection is not an
+	// error.
 	DeleteConnection(ctx context.Context, id int64) error
+	// DeleteSchemaCache drops the stored schema snapshots of the connection.
 	DeleteSchemaCache(ctx context.Context, connectionID int64) error
 }
 
+// TargetPolicy decides which targets connections may point to.
 type TargetPolicy interface {
+	// Check returns an error when the instance does not allow connecting to
+	// dsn. The dsn may contain secrets and must not be logged.
 	Check(ctx context.Context, driver, dsn string) error
 }
 
@@ -322,26 +367,37 @@ type TargetPolicy interface {
 // Implementations queue a retry when revocation fails.
 type SessionRevoker interface {
 	revocation.Revoker
+	// CountForConnection returns the number of live sessions on the connection.
 	CountForConnection(ctx context.Context, connectionID string) (int, error)
 }
 
 // SchemaCache drops a connection's in-memory schema state in this process and
 // announces the drop to the others.
 type SchemaCache interface {
+	// PurgeConnection drops all cached schema state of the connection.
 	PurgeConnection(connectionID int64)
 }
 
+// AncestryInvalidator drops cached resource ancestry, which would otherwise
+// keep authorizing a deleted resource.
 type AncestryInvalidator interface {
+	// InvalidateAncestry drops the cached ancestry of one resource. Descendants
+	// need their own call.
 	InvalidateAncestry(resourceType string, resourceID int64)
 }
 
 // PolicyCache drops cached policy after workspace bindings or memberships
 // change.
 type PolicyCache interface {
+	// InvalidateOrgPolicy drops the cached roles and bindings of the
+	// organization.
 	InvalidateOrgPolicy(orgID int64)
+	// InvalidatePrincipals drops the cached memberships of the account in the
+	// organization.
 	InvalidatePrincipals(orgID, accountID int64)
 }
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Store Store
 	// Workspaces stores workspaces, environments, and workspace membership.
@@ -368,13 +424,17 @@ type Deps struct {
 
 // ProbeLimits resolves the result limits that apply in a workspace.
 type ProbeLimits interface {
+	// ForWorkspace returns the limits in effect for the organization of ws.
 	ForWorkspace(ctx context.Context, ws access.Workspace) (execution.Limits, error)
 }
 
+// Service implements the catalog use cases. It is safe for concurrent use.
 type Service struct {
 	deps Deps
 }
 
+// New returns a Service. A nil Logger discards logs and a nil SpecLookup uses
+// the registered engines.
 func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(discardWriter{}, nil))
@@ -389,6 +449,8 @@ type discardWriter struct{}
 
 func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 
+// Create stores a connection with its secrets in one transaction after checking
+// the target policy. It does not connect to the target.
 func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput) (ConnectionView, error) {
 	ws, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
 	if err != nil {
@@ -474,6 +536,8 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	return view, nil
 }
 
+// Get returns the connection when p may read it. Secrets are described, never
+// returned.
 func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (ConnectionView, error) {
 	conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnRead)
 	if err != nil {

@@ -33,6 +33,7 @@ func NewReferenceProvider(records map[credentials.ConnectionRef]MemoryRecord) *R
 	return &ReferenceProvider{records: copied}
 }
 
+// Resolve implements [credentials.Provider].
 func (p *ReferenceProvider) Resolve(_ context.Context, ref credentials.ConnectionRef) (credentials.Credentials, error) {
 	record, ok := p.records[ref]
 	if !ok {
@@ -44,6 +45,8 @@ func (p *ReferenceProvider) Resolve(_ context.Context, ref credentials.Connectio
 	return record.Credentials, nil
 }
 
+// Describe implements [credentials.Provider]. It returns a copy of the
+// configured states.
 func (p *ReferenceProvider) Describe(_ context.Context, ref credentials.ConnectionRef) (map[credentials.SecretName]credentials.SecretState, error) {
 	record, ok := p.records[ref]
 	if !ok {
@@ -52,6 +55,7 @@ func (p *ReferenceProvider) Describe(_ context.Context, ref credentials.Connecti
 	return copyStates(record.States), nil
 }
 
+// Reveal implements [credentials.Provider].
 func (p *ReferenceProvider) Reveal(_ context.Context, ref credentials.ConnectionRef, name credentials.SecretName) (string, error) {
 	record, ok := p.records[ref]
 	if !ok {

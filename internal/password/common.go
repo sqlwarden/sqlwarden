@@ -1,5 +1,7 @@
 package password
 
+// CommonPasswords lists widely used passwords that a password policy can
+// reject.
 var CommonPasswords = []string{
 	"password",
 	"123456",

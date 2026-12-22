@@ -31,6 +31,8 @@ const defaultTimeout = 3 * time.Second
 // Independently-versioned edition streams declare compatibility with it.
 const CoreMigrationVersion uint = 47
 
+// DB is the metadata database. It embeds bun.DB for queries and is safe for
+// concurrent use.
 type DB struct {
 	logger       *slog.Logger
 	driver       string
@@ -39,6 +41,10 @@ type DB struct {
 	*bun.DB
 }
 
+// New opens and pings a metadata database. The driver is "postgres" or
+// "sqlite", and a PostgreSQL dsn may omit its URL scheme. SQLite is limited to
+// one open connection, so its transactions run one at a time. New does not
+// migrate.
 func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
@@ -102,10 +108,14 @@ func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 	return result, nil
 }
 
+// SetQueryTracing turns logging of every query on or off while the database is
+// in use.
 func (db *DB) SetQueryTracing(enabled bool) {
 	db.queryTracing.Store(enabled)
 }
 
+// MigrateUp applies the pending core migrations. Hold the migration lock when
+// other processes can migrate the same database.
 func (db *DB) MigrateUp() error {
 	return db.MigrateStream(assets.EmbeddedFiles, "migrations_postgres", "migrations_sqlite", "schema_migrations")
 }
@@ -135,6 +145,9 @@ func sqliteMigrationDSN(dsn string) string {
 	return path + "?" + query.Encode()
 }
 
+// MigrateStream applies the pending migrations in the directory of files that
+// matches the driver and records them in historyTable, so streams with separate
+// tables are versioned independently.
 func (db *DB) MigrateStream(files fs.FS, postgresPath, sqlitePath, historyTable string) error {
 	if !validMigrationTable(historyTable) {
 		return fmt.Errorf("invalid migration history table %q", historyTable)

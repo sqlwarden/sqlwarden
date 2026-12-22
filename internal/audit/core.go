@@ -10,6 +10,8 @@ import (
 // through it; edition decorators own their own tables and never write through
 // this store.
 type Store interface {
+	// InsertEvent persists one event. It returns nil only after the event is
+	// durable.
 	InsertEvent(ctx context.Context, event Event) error
 }
 
@@ -21,7 +23,11 @@ type Store interface {
 // known position, so a decorator that fell behind can resume from durable
 // records rather than from state it kept in memory.
 type Reader interface {
+	// Events returns up to limit events from the start of the trail. A limit of
+	// zero returns every event.
 	Events(ctx context.Context, limit int) ([]Event, error)
+	// EventsAfter returns up to limit events that follow afterID. An empty
+	// afterID starts from the beginning.
 	EventsAfter(ctx context.Context, afterID string, limit int) ([]Event, error)
 }
 

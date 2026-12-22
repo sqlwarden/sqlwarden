@@ -68,6 +68,7 @@ type WriteLock interface {
 // lock sees what the previous holder committed.
 type postgresWriteLock struct{}
 
+// OrgOwners implements [WriteLock].
 func (postgresWriteLock) OrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error {
 	if _, err := tx.ExecContext(ctx, "SELECT id FROM organizations WHERE id = ? FOR UPDATE", orgID); err != nil {
 		return fmt.Errorf("lock organization owners: %w", err)
@@ -75,6 +76,7 @@ func (postgresWriteLock) OrgOwners(ctx context.Context, tx bun.Tx, orgID int64) 
 	return nil
 }
 
+// InstanceAdmins implements [WriteLock].
 func (postgresWriteLock) InstanceAdmins(ctx context.Context, tx bun.Tx) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(?)", instanceAdminsLockID); err != nil {
 		return fmt.Errorf("lock instance admins: %w", err)
@@ -82,10 +84,12 @@ func (postgresWriteLock) InstanceAdmins(ctx context.Context, tx bun.Tx) error {
 	return nil
 }
 
+// OrgMember implements [WriteLock].
 func (postgresWriteLock) OrgMember(ctx context.Context, tx bun.Tx, orgID, accountID int64) (bool, error) {
 	return orgMemberExists(ctx, tx, orgID, accountID, " FOR SHARE")
 }
 
+// InstanceSettings implements [WriteLock].
 func (postgresWriteLock) InstanceSettings(ctx context.Context, tx bun.Tx) error {
 	if _, err := tx.ExecContext(ctx, "SELECT id FROM instance_settings WHERE id = 1 FOR UPDATE"); err != nil {
 		return fmt.Errorf("lock instance settings: %w", err)
@@ -109,26 +113,32 @@ func (postgresWriteLock) OrgReference(ctx context.Context, tx bun.Tx, orgID int6
 	return orgExists(ctx, tx, orgID, " FOR KEY SHARE")
 }
 
+// Team implements [WriteLock].
 func (postgresWriteLock) Team(ctx context.Context, tx bun.Tx, orgID, teamID int64) (bool, error) {
 	return teamExists(ctx, tx, orgID, teamID, " FOR SHARE")
 }
 
+// Workspace implements [WriteLock].
 func (postgresWriteLock) Workspace(ctx context.Context, tx bun.Tx, orgID, workspaceID int64) (bool, error) {
 	return orgWorkspaceExists(ctx, tx, orgID, workspaceID, " FOR SHARE")
 }
 
+// Environment implements [WriteLock].
 func (postgresWriteLock) Environment(ctx context.Context, tx bun.Tx, workspaceID, environmentID int64) (bool, error) {
 	return workspaceChildExists(ctx, tx, "environments", workspaceID, environmentID, " FOR SHARE")
 }
 
+// Connection implements [WriteLock].
 func (postgresWriteLock) Connection(ctx context.Context, tx bun.Tx, workspaceID, connectionID int64) (bool, error) {
 	return workspaceChildExists(ctx, tx, "connections", workspaceID, connectionID, " FOR SHARE")
 }
 
+// Role implements [WriteLock].
 func (postgresWriteLock) Role(ctx context.Context, tx bun.Tx, orgID, roleID int64) (Role, bool, error) {
 	return lockedRole(ctx, tx, orgID, roleID, " FOR SHARE")
 }
 
+// ConnectionRow implements [WriteLock].
 func (postgresWriteLock) ConnectionRow(ctx context.Context, tx bun.Tx, connectionID int64) error {
 	if _, err := tx.ExecContext(ctx, "SELECT id FROM connections WHERE id = ? FOR UPDATE", connectionID); err != nil {
 		return fmt.Errorf("lock connection: %w", err)
@@ -186,33 +196,56 @@ func rowExists(ctx context.Context, tx bun.Tx, query string, args ...any) (bool,
 // instead of interleaving with another writer.
 type sqliteWriteLock struct{}
 
+// OrgOwners implements [WriteLock].
 func (sqliteWriteLock) OrgOwners(context.Context, bun.Tx, int64) error { return nil }
-func (sqliteWriteLock) InstanceAdmins(context.Context, bun.Tx) error   { return nil }
+
+// InstanceAdmins implements [WriteLock].
+func (sqliteWriteLock) InstanceAdmins(context.Context, bun.Tx) error { return nil }
+
+// InstanceSettings implements [WriteLock].
 func (sqliteWriteLock) InstanceSettings(context.Context, bun.Tx) error { return nil }
+
+// ConnectionRow implements [WriteLock].
 func (sqliteWriteLock) ConnectionRow(context.Context, bun.Tx, int64) error {
 	return nil
 }
+
+// OrgSettings implements [WriteLock].
 func (sqliteWriteLock) OrgSettings(context.Context, bun.Tx, int64) error {
 	return nil
 }
+
+// OrgMember implements [WriteLock].
 func (sqliteWriteLock) OrgMember(ctx context.Context, tx bun.Tx, orgID, accountID int64) (bool, error) {
 	return orgMemberExists(ctx, tx, orgID, accountID, "")
 }
+
+// OrgReference implements [WriteLock].
 func (sqliteWriteLock) OrgReference(ctx context.Context, tx bun.Tx, orgID int64) (bool, error) {
 	return orgExists(ctx, tx, orgID, "")
 }
+
+// Team implements [WriteLock].
 func (sqliteWriteLock) Team(ctx context.Context, tx bun.Tx, orgID, teamID int64) (bool, error) {
 	return teamExists(ctx, tx, orgID, teamID, "")
 }
+
+// Workspace implements [WriteLock].
 func (sqliteWriteLock) Workspace(ctx context.Context, tx bun.Tx, orgID, workspaceID int64) (bool, error) {
 	return orgWorkspaceExists(ctx, tx, orgID, workspaceID, "")
 }
+
+// Environment implements [WriteLock].
 func (sqliteWriteLock) Environment(ctx context.Context, tx bun.Tx, workspaceID, environmentID int64) (bool, error) {
 	return workspaceChildExists(ctx, tx, "environments", workspaceID, environmentID, "")
 }
+
+// Connection implements [WriteLock].
 func (sqliteWriteLock) Connection(ctx context.Context, tx bun.Tx, workspaceID, connectionID int64) (bool, error) {
 	return workspaceChildExists(ctx, tx, "connections", workspaceID, connectionID, "")
 }
+
+// Role implements [WriteLock].
 func (sqliteWriteLock) Role(ctx context.Context, tx bun.Tx, orgID, roleID int64) (Role, bool, error) {
 	return lockedRole(ctx, tx, orgID, roleID, "")
 }

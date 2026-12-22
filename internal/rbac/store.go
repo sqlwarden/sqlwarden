@@ -11,8 +11,13 @@ import (
 // and binding writes go through the enforcer, which drops cached policy for
 // the organization after each change.
 type Store interface {
+	// ListRolesPage returns a page of the roles that match params.
 	ListRolesPage(ctx context.Context, params database.ListRolesParams) (pagination.Page[database.Role], error)
+	// ListWorkspaceRolesPage returns a page of the workspace roles that match
+	// params.
 	ListWorkspaceRolesPage(ctx context.Context, params database.ListRolesParams) (pagination.Page[database.Role], error)
+	// GetRole returns the role with its permissions, or false when the
+	// organization has no such role.
 	GetRole(ctx context.Context, id, orgID int64) (database.Role, bool, error)
 	// CreateRole inserts a custom role with its permissions. A nil workspaceID
 	// creates an organization role.
@@ -25,11 +30,16 @@ type Store interface {
 	// access.RoleInUseError.
 	DeleteRole(ctx context.Context, roleID, orgID int64) error
 
+	// ListOrgPoliciesPage returns a page of the organization level bindings.
 	ListOrgPoliciesPage(ctx context.Context, params database.ListOrgPoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
 	// ListWorkspacePoliciesPage lists bindings on the workspace and on the
 	// environments and connections inside it.
 	ListWorkspacePoliciesPage(ctx context.Context, params database.ListWorkspacePoliciesParams) (pagination.Page[database.WorkspacePolicyListItem], error)
+	// GetRoleBinding returns the binding, or false when the organization has no
+	// such binding.
 	GetRoleBinding(ctx context.Context, id, orgID int64) (database.RoleBinding, bool, error)
+	// GetPolicyBindingItem adds the names of the subject, resource and role to
+	// a binding.
 	GetPolicyBindingItem(ctx context.Context, orgID int64, binding database.RoleBinding) (database.WorkspacePolicyListItem, error)
 	// GrantRole binds the role to the subject on the resource after checking,
 	// in the same locked transaction, that the subject, resource, and role
@@ -37,18 +47,30 @@ type Store interface {
 	// database.ErrGrantTargetNotFound and access.ErrRoleChanged. Binding the
 	// same role, subject, and resource again succeeds without a second row.
 	GrantRole(ctx context.Context, g database.RoleGrant) (created bool, err error)
+	// UnbindRole removes a binding.
 	UnbindRole(ctx context.Context, bindingID, orgID int64) error
+	// ListRoleBindingsForRole returns every binding of the role.
 	ListRoleBindingsForRole(ctx context.Context, orgID, roleID int64) ([]database.RoleBinding, error)
 
+	// GetAccount returns the account, or false when it does not exist.
 	GetAccount(ctx context.Context, id int64) (database.Account, bool, error)
+	// IsOrgMember reports whether the account belongs to the organization.
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)
+	// GetTeamByID returns a team of any organization, or false when it does not
+	// exist.
 	GetTeamByID(ctx context.Context, id int64) (database.Team, bool, error)
 
+	// GetWorkspace returns the workspace, or false when it does not exist.
 	GetWorkspace(ctx context.Context, id int64) (database.Workspace, bool, error)
+	// GetEnvironment returns the environment, or false when it does not exist.
 	GetEnvironment(ctx context.Context, id int64) (database.Environment, bool, error)
+	// GetConnection returns the connection, or false when it does not exist.
 	GetConnection(ctx context.Context, id int64) (database.Connection, bool, error)
 
+	// ListTeamMemberAccountIDs returns the accounts in the team.
 	ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error)
+	// ListOrgConnections returns the connections in every workspace of the
+	// organization.
 	ListOrgConnections(ctx context.Context, orgID int64) ([]database.Connection, error)
 	// ListConnectionIDsInWorkspace narrows to one environment when
 	// environmentID is set.

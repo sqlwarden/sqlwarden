@@ -12,6 +12,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Team is a group of organization members that can receive roles and workspace
+// membership together.
 type Team struct {
 	ID        int64     `bun:",pk,autoincrement" json:"id"`
 	OrgID     int64     `bun:",notnull"          json:"org_id"`
@@ -21,12 +23,14 @@ type Team struct {
 	UpdatedAt time.Time `bun:",notnull"          json:"updated_at"`
 }
 
+// TeamMember is an account's membership in a team.
 type TeamMember struct {
 	TeamID    int64     `bun:",pk"      json:"team_id"`
 	AccountID int64     `bun:",pk"      json:"account_id"`
 	CreatedAt time.Time `bun:",notnull" json:"created_at"`
 }
 
+// TeamMemberListItem is a team member with account details.
 type TeamMemberListItem struct {
 	TeamID    int64     `json:"team_id"`
 	AccountID int64     `json:"account_id"`
@@ -35,6 +39,8 @@ type TeamMemberListItem struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// ListTeamMembersParams sorts and pages the members of a team. Unknown Sort or
+// Order values fall back to the order in which members joined.
 type ListTeamMembersParams struct {
 	TeamID   int64
 	Sort     string
@@ -43,6 +49,9 @@ type ListTeamMembersParams struct {
 	PageSize int
 }
 
+// ListTeamsParams filters, sorts and pages the teams of an organization. Search
+// matches part of the name or slug and Slug all of it. Unknown Sort or Order
+// values fall back to name order.
 type ListTeamsParams struct {
 	OrgID    int64
 	Search   string
@@ -53,6 +62,7 @@ type ListTeamsParams struct {
 	PageSize int
 }
 
+// InsertTeam creates a team without members.
 func (db *DB) InsertTeam(ctx context.Context, orgID int64, slug, name string) (Team, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -65,6 +75,8 @@ func (db *DB) InsertTeam(ctx context.Context, orgID int64, slug, name string) (T
 	return team, nil
 }
 
+// GetTeam returns the organization's team with the given slug, or false when it
+// does not exist.
 func (db *DB) GetTeam(ctx context.Context, orgID int64, slug string) (Team, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -80,6 +92,8 @@ func (db *DB) GetTeam(ctx context.Context, orgID int64, slug string) (Team, bool
 	return team, true, nil
 }
 
+// GetTeamByID returns the team in any organization, or false when it does not
+// exist. Callers must check that OrgID is the expected one.
 func (db *DB) GetTeamByID(ctx context.Context, id int64) (Team, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -95,6 +109,7 @@ func (db *DB) GetTeamByID(ctx context.Context, id int64) (Team, bool, error) {
 	return team, true, nil
 }
 
+// ListTeamsPage returns one page of the teams that match params.
 func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (pagination.Page[Team], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -119,6 +134,8 @@ func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (pagina
 	return pagination.PaginateItems(teams, params.Page, params.PageSize), nil
 }
 
+// DeleteTeam deletes the team and its role bindings in one transaction. Nothing
+// happens unless the team belongs to the organization.
 func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -138,6 +155,8 @@ func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
 	})
 }
 
+// UpdateTeam renames the team. A team missing from the organization is not an
+// error.
 func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -150,6 +169,8 @@ func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) erro
 	return err
 }
 
+// AddTeamMember adds an account to the team. It fails when the account is
+// already a member and does not check organization membership.
 func (db *DB) AddTeamMember(ctx context.Context, teamID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -189,6 +210,8 @@ func (db *DB) ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int
 	return ids, err
 }
 
+// ListTeamMembersPage returns one page of the team's members with account
+// details.
 func (db *DB) ListTeamMembersPage(ctx context.Context, params ListTeamMembersParams) (pagination.Page[TeamMemberListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -209,6 +232,8 @@ ORDER BY ` + teamMemberOrderExpr(params)
 	return pagination.PaginateItems(members, params.Page, params.PageSize), nil
 }
 
+// ListAccountTeamsPage returns one page of the teams of params.OrgID the
+// account belongs to and that match params.
 func (db *DB) ListAccountTeamsPage(ctx context.Context, params ListTeamsParams, accountID int64) (pagination.Page[Team], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -235,6 +260,8 @@ func (db *DB) ListAccountTeamsPage(ctx context.Context, params ListTeamsParams, 
 	return pagination.PaginateItems(teams, params.Page, params.PageSize), nil
 }
 
+// GetAccountTeams returns every team of the organization the account belongs to
+// in no particular order.
 func (db *DB) GetAccountTeams(ctx context.Context, orgID, accountID int64) ([]Team, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

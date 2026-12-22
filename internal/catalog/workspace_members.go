@@ -12,9 +12,14 @@ import (
 )
 
 type (
-	WorkspaceMember          = database.WorkspaceMemberListItem
+	// WorkspaceMember is a direct member of a workspace as the service returns
+	// it.
+	WorkspaceMember = database.WorkspaceMemberListItem
+	// WorkspaceEffectiveMember is a direct or team member of a workspace with
+	// the sources of the membership.
 	WorkspaceEffectiveMember = database.WorkspaceEffectiveMemberListItem
-	WorkspaceTeam            = database.WorkspaceTeamListItem
+	// WorkspaceTeam is a team of a workspace as the service returns it.
+	WorkspaceTeam = database.WorkspaceTeamListItem
 
 	// ListWorkspaceMembersParams filters and pages a workspace member list.
 	ListWorkspaceMembersParams = database.ListWorkspaceMembersParams
@@ -22,6 +27,8 @@ type (
 	ListWorkspaceTeamsParams = database.ListWorkspaceTeamsParams
 )
 
+// ListWorkspaceMembersInput selects a page of the direct members of a
+// workspace.
 type ListWorkspaceMembersInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -42,6 +49,8 @@ func (s *Service) ListWorkspaceMembers(ctx context.Context, p access.Principal, 
 	return s.deps.Workspaces.ListWorkspaceMembersPage(ctx, params)
 }
 
+// ListWorkspaceEffectiveMembersInput selects a page of the direct and team
+// members of a workspace.
 type ListWorkspaceEffectiveMembersInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -63,6 +72,7 @@ func (s *Service) ListWorkspaceEffectiveMembers(ctx context.Context, p access.Pr
 	return s.deps.Workspaces.ListWorkspaceEffectiveMembersPage(ctx, orgID, params)
 }
 
+// AddWorkspaceMemberInput names an organization member to add to a workspace.
 type AddWorkspaceMemberInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -98,6 +108,8 @@ func (s *Service) AddWorkspaceMember(ctx context.Context, p access.Principal, in
 	return nil
 }
 
+// RemoveWorkspaceMemberInput names a direct member to remove from a workspace.
+// Membership through a team is not affected.
 type RemoveWorkspaceMemberInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -129,6 +141,7 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	return status, nil
 }
 
+// ListWorkspaceTeamsInput selects a page of the teams of a workspace.
 type ListWorkspaceTeamsInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -149,6 +162,7 @@ func (s *Service) ListWorkspaceTeams(ctx context.Context, p access.Principal, in
 	return s.deps.Workspaces.ListWorkspaceTeamsPage(ctx, params)
 }
 
+// AddWorkspaceTeamInput names a team whose members all join a workspace.
 type AddWorkspaceTeamInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -197,6 +211,7 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in A
 	return len(accountIDs), nil
 }
 
+// RemoveWorkspaceTeamInput names a team to remove from a workspace.
 type RemoveWorkspaceTeamInput struct {
 	OrgID       int64
 	WorkspaceID int64

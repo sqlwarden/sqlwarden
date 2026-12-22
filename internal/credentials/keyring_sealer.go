@@ -2,6 +2,8 @@ package credentials
 
 // Decrypter opens values sealed by the application keyring.
 type Decrypter interface {
+	// Decrypt opens ciphertext with whichever current or previous key sealed
+	// it.
 	Decrypt(ciphertext string) (string, error)
 }
 
@@ -9,6 +11,7 @@ type Decrypter interface {
 type SealKeyring interface {
 	Encrypter
 	Decrypter
+	// PrimaryKeyID identifies the key that Encrypt uses.
 	PrimaryKeyID() string
 }
 
@@ -23,6 +26,7 @@ func NewKeyringSealer(keyring SealKeyring) KeyringSealer {
 	return KeyringSealer{keyring: keyring}
 }
 
+// Seal implements [Sealer].
 func (s KeyringSealer) Seal(plaintext string) (string, string, error) {
 	ciphertext, err := s.keyring.Encrypt(plaintext)
 	if err != nil {
@@ -31,6 +35,7 @@ func (s KeyringSealer) Seal(plaintext string) (string, string, error) {
 	return ciphertext, s.keyring.PrimaryKeyID(), nil
 }
 
+// Open implements [Sealer].
 func (s KeyringSealer) Open(ciphertext string) (string, error) {
 	return s.keyring.Decrypt(ciphertext)
 }

@@ -16,6 +16,7 @@ import (
 
 const defaultTimeout = 10 * time.Second
 
+// ErrDisabled reports a mailer that was built with delivery turned off.
 var ErrDisabled = errors.New("smtp is disabled")
 
 // templateFuncs are the helpers available to the embedded email templates.
@@ -24,6 +25,8 @@ var templateFuncs = map[string]any{
 	"uppercase": strings.ToUpper,
 }
 
+// Mailer sends templated email through one SMTP server. SentMessages collects
+// the messages of a mock mailer, which is not safe for concurrent use.
 type Mailer struct {
 	client *mail.Client
 	from   string
@@ -33,6 +36,8 @@ type Mailer struct {
 	SentMessages []string
 }
 
+// NewMailer returns a mailer for the server. It does not connect until a
+// message is sent.
 func NewMailer(host string, port int, username, password, from string) (*Mailer, error) {
 	client, err := mail.NewClient(host, mail.WithTimeout(defaultTimeout), mail.WithSMTPAuth(mail.SMTPAuthLogin), mail.WithPort(port), mail.WithUsername(username), mail.WithPassword(password))
 	if err != nil {
@@ -47,6 +52,8 @@ func NewMailer(host string, port int, username, password, from string) (*Mailer,
 	return mailer, nil
 }
 
+// NewMockMailer returns a mailer that renders messages into SentMessages
+// instead of sending them.
 func NewMockMailer(from string) *Mailer {
 	mailer := &Mailer{
 		from:     from,
@@ -56,10 +63,14 @@ func NewMockMailer(from string) *Mailer {
 	return mailer
 }
 
+// NewDisabledMailer returns a mailer that refuses every message with
+// ErrDisabled.
 func NewDisabledMailer(from string) *Mailer {
 	return &Mailer{from: from, disabled: true}
 }
 
+// Send renders the embedded email templates named by patterns with data and
+// sends the result. It blocks while it makes up to three attempts.
 func (m *Mailer) Send(recipient string, data any, patterns ...string) error {
 	return m.send(3, recipient, data, patterns...)
 }

@@ -60,10 +60,14 @@ func hasAttr(record slog.Record, key string) bool {
 	return found
 }
 
+// WithAttrs implements [slog.Handler]. The derived handler follows the same run
+// time level.
 func (h *runtimeLevelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &runtimeLevelHandler{Handler: h.Handler.WithAttrs(attrs), level: h.level}
 }
 
+// WithGroup implements [slog.Handler]. The derived handler follows the same run
+// time level.
 func (h *runtimeLevelHandler) WithGroup(name string) slog.Handler {
 	return &runtimeLevelHandler{Handler: h.Handler.WithGroup(name), level: h.level}
 }

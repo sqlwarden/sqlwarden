@@ -32,6 +32,7 @@ type CursorPage struct {
 	PageSize int
 }
 
+// StartCursorInput opens a cursor on a connection.
 type StartCursorInput struct {
 	Ref access.ConnRef
 	CursorInput
@@ -100,6 +101,7 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartC
 	return CursorPage{Result: out, PageSize: pageSize}, nil
 }
 
+// FetchCursorInput asks for the next page of a cursor.
 type FetchCursorInput struct {
 	Ref access.ConnRef
 	FetchInput
@@ -140,6 +142,7 @@ func (s *Service) FetchCursor(ctx context.Context, p access.Principal, in FetchC
 	return CursorPage{Result: out, PageSize: pageSize}, nil
 }
 
+// CloseCursorInput names a cursor to release early.
 type CloseCursorInput struct {
 	Ref       access.ConnRef
 	SessionID execution.SessionID

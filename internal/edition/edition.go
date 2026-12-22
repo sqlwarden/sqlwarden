@@ -22,13 +22,17 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Edition names as reported to clients.
 const (
 	CommunityName  = "community"
 	EnterpriseName = "enterprise"
 )
 
+// State is whether a catalog feature can be used in the running instance.
 type State string
 
+// StateUpgrade means that the running edition has no module for the feature,
+// StateUnlicensed that it has one the license does not enable.
 const (
 	StateAvailable  State = "available"
 	StateUpgrade    State = "upgrade"
@@ -45,26 +49,34 @@ type Feature struct {
 	Navigation  *string `json:"navigation"`
 }
 
+// Catalog lists every feature an edition can license, including those the
+// running edition lacks, so clients can present them. Treat it as read-only.
 var Catalog = []Feature{{
 	Key:         "audit.tamper_evidence",
 	Label:       "Tamper-evident audit",
 	Description: "Hash-chained audit evidence with retention, optional signing, and a SIEM export hook.",
 }}
 
+// Capability is a catalog feature with its state in the running instance.
 type Capability struct {
 	Feature
 	State State `json:"state"`
 }
 
+// Capabilities is what the running edition offers, as served to clients. It
+// covers every catalog feature.
 type Capabilities struct {
 	Edition  string       `json:"edition"`
 	Features []Capability `json:"features"`
 }
 
+// Clone returns a copy whose Features slice is not shared.
 func (c Capabilities) Clone() Capabilities {
 	return Capabilities{Edition: c.Edition, Features: append([]Capability(nil), c.Features...)}
 }
 
+// Available reports whether the feature with the given key can be used. An
+// unknown key is not available.
 func (c Capabilities) Available(key string) bool {
 	for _, feature := range c.Features {
 		if feature.Key == key {
@@ -74,22 +86,30 @@ func (c Capabilities) Available(key string) bool {
 	return false
 }
 
+// License is the result of a license check. A nil ExpiresAt means that the
+// license does not expire.
 type License struct {
 	Features  map[string]bool
 	ExpiresAt *time.Time
 }
 
+// Licenser determines which features an instance may use.
 type Licenser interface {
+	// Check returns the current license. An error stops startup; an expired
+	// license is returned as is, and Compose disables its features.
 	Check(context.Context) (License, error)
 }
 
+// LicenserFunc adapts a function to [Licenser].
 type LicenserFunc func(context.Context) (License, error)
 
+// Check implements [Licenser].
 func (f LicenserFunc) Check(ctx context.Context) (License, error) { return f(ctx) }
 
 // NoopLicenser licenses every feature in the core catalog.
 type NoopLicenser struct{}
 
+// Check implements [Licenser]. The license never expires.
 func (NoopLicenser) Check(context.Context) (License, error) {
 	features := make(map[string]bool, len(Catalog))
 	for _, feature := range Catalog {
@@ -98,15 +118,26 @@ func (NoopLicenser) Check(context.Context) (License, error) {
 	return License{Features: features}, nil
 }
 
+// Edition is a named set of modules together with the license that enables
+// them.
 type Edition interface {
+	// Name returns the non-empty edition name reported to clients.
 	Name() string
+	// Licenser returns the license source. It must not be nil.
 	Licenser() Licenser
+	// Modules returns the modules in registration order, licensed or not.
 	Modules() []Module
 }
 
+// Module is one licensed unit of edition behavior.
 type Module interface {
+	// Name returns the non-empty name that also prefixes the module's routes.
 	Name() string
+	// Feature returns the Catalog key that must be licensed for the module to
+	// be registered.
 	Feature() string
+	// Register adds the module's contributions. It is called at most once,
+	// before the application serves, and an error stops startup.
 	Register(*Registrar) error
 }
 
@@ -121,9 +152,17 @@ func (c CoreCompatibility) supports(version uint) bool {
 	return version >= c.Minimum && (c.Maximum == 0 || version <= c.Maximum)
 }
 
+// MigrationStream is a migration history that an edition versions independently
+// of the core migrations.
 type MigrationStream interface {
+	// Name returns the name that identifies the stream in errors and must be
+	// unique among modules.
 	Name() string
+	// CoreCompatibility returns the core migration versions the stream can run
+	// against.
 	CoreCompatibility() CoreCompatibility
+	// Migrate applies the pending migrations of the stream. It runs after the
+	// core migrations.
 	Migrate(context.Context, *database.DB) error
 }
 
@@ -137,8 +176,14 @@ type EmbeddedMigration struct {
 	Compatibility CoreCompatibility
 }
 
-func (m EmbeddedMigration) Name() string                         { return m.StreamName }
+// Name implements [MigrationStream].
+func (m EmbeddedMigration) Name() string { return m.StreamName }
+
+// CoreCompatibility implements [MigrationStream].
 func (m EmbeddedMigration) CoreCompatibility() CoreCompatibility { return m.Compatibility }
+
+// Migrate implements [MigrationStream]. It uses the migration directory of db's
+// driver.
 func (m EmbeddedMigration) Migrate(_ context.Context, db *database.DB) error {
 	return db.MigrateStream(m.Files, m.PostgresPath, m.SQLitePath, m.HistoryTable)
 }
@@ -152,16 +197,29 @@ type Dependencies struct {
 	Now         func() time.Time
 }
 
+// AuditDecorator wraps the audit writer. The wrapper must keep the durability
+// guarantee of the writer it is given.
 type AuditDecorator func(audit.Writer) audit.Writer
+
+// PolicyDecorator wraps the policy evaluator. A wrapper can deny but never
+// grant: Composition.Policy intersects its answers with the core evaluator.
 type PolicyDecorator func(access.PolicyEvaluator) access.PolicyEvaluator
+
+// AuthenticatorDecorator wraps the request authenticator.
 type AuthenticatorDecorator func(identity.Authenticator) identity.Authenticator
+
+// CredentialDecorator wraps the connection credential provider.
 type CredentialDecorator func(credentials.Provider) credentials.Provider
 
+// Route is an HTTP handler contributed by a module. It is served under a prefix
+// that is the module's name.
 type Route struct {
 	Module  string
 	Handler http.Handler
 }
 
+// Setting declares a setting key that a module owns. The core does not consume
+// settings yet; see Composition.Unwired.
 type Setting struct{ Key string }
 
 // Registrar collects typed contributions in module order. Register may only
@@ -207,6 +265,8 @@ func (r *Registrar) unique(kind, name string) error {
 	return nil
 }
 
+// DecorateAudit adds a decorator around the audit writer. Later decorators wrap
+// earlier ones. A nil decorator is an error.
 func (r *Registrar) DecorateAudit(d AuditDecorator) error {
 	if d == nil {
 		return errors.New("edition: nil audit decorator")
@@ -214,6 +274,9 @@ func (r *Registrar) DecorateAudit(d AuditDecorator) error {
 	r.auditDecorators = append(r.auditDecorators, d)
 	return nil
 }
+
+// DecoratePolicy adds a decorator around the policy evaluator. Later decorators
+// wrap earlier ones. A nil decorator is an error.
 func (r *Registrar) DecoratePolicy(d PolicyDecorator) error {
 	if d == nil {
 		return errors.New("edition: nil policy decorator")
@@ -221,6 +284,9 @@ func (r *Registrar) DecoratePolicy(d PolicyDecorator) error {
 	r.policyDecorators = append(r.policyDecorators, d)
 	return nil
 }
+
+// DecorateIdentity adds a decorator around the request authenticator. A nil
+// decorator is an error.
 func (r *Registrar) DecorateIdentity(d AuthenticatorDecorator) error {
 	if d == nil {
 		return errors.New("edition: nil identity decorator")
@@ -228,6 +294,9 @@ func (r *Registrar) DecorateIdentity(d AuthenticatorDecorator) error {
 	r.authenticatorDecorators = append(r.authenticatorDecorators, d)
 	return nil
 }
+
+// DecorateCredential adds a decorator around the credential provider. A nil
+// decorator is an error.
 func (r *Registrar) DecorateCredential(d CredentialDecorator) error {
 	if d == nil {
 		return errors.New("edition: nil credential decorator")
@@ -235,6 +304,9 @@ func (r *Registrar) DecorateCredential(d CredentialDecorator) error {
 	r.credentialDecorators = append(r.credentialDecorators, d)
 	return nil
 }
+
+// Route adds the module's HTTP handler. A module has one handler, so a second
+// call is an error.
 func (r *Registrar) Route(handler http.Handler) error {
 	if handler == nil {
 		return errors.New("edition: nil route handler")
@@ -245,6 +317,8 @@ func (r *Registrar) Route(handler http.Handler) error {
 	r.routes = append(r.routes, Route{Module: r.module, Handler: handler})
 	return nil
 }
+
+// Job adds a background job. Its type must be unique among modules.
 func (r *Registrar) Job(def jobs.Definition) error {
 	if err := r.unique("job", def.Type); err != nil {
 		return err
@@ -252,6 +326,8 @@ func (r *Registrar) Job(def jobs.Definition) error {
 	r.jobs = append(r.jobs, def)
 	return nil
 }
+
+// Setting claims a setting key. The key must be unique among modules.
 func (r *Registrar) Setting(setting Setting) error {
 	if err := r.unique("setting", setting.Key); err != nil {
 		return err
@@ -259,6 +335,8 @@ func (r *Registrar) Setting(setting Setting) error {
 	r.settings = append(r.settings, setting)
 	return nil
 }
+
+// Migration adds a migration stream. Its name must be unique among modules.
 func (r *Registrar) Migration(stream MigrationStream) error {
 	if stream == nil {
 		return errors.New("edition: nil migration stream")
@@ -269,25 +347,48 @@ func (r *Registrar) Migration(stream MigrationStream) error {
 	r.migrations = append(r.migrations, stream)
 	return nil
 }
+
+// Authenticator adds a way to authenticate requests.
 func (r *Registrar) Authenticator(value identity.Authenticator) {
 	r.authenticators = append(r.authenticators, value)
 }
+
+// Method adds a sign-in method.
+// The core does not consume it yet; see Composition.Unwired.
 func (r *Registrar) Method(value identity.Method) { r.methods = append(r.methods, value) }
+
+// Factor adds an additional authentication factor.
+// The core does not consume it yet; see Composition.Unwired.
 func (r *Registrar) Factor(value identity.Factor) { r.factors = append(r.factors, value) }
+
+// FactorPolicy adds a policy that decides which factors a sign-in needs.
+// The core does not consume it yet; see Composition.Unwired.
 func (r *Registrar) FactorPolicy(value identity.FactorPolicy) {
 	r.factorPolicies = append(r.factorPolicies, value)
 }
+
+// SignInPolicy adds a policy that can refuse a sign-in.
+// The core does not consume it yet; see Composition.Unwired.
 func (r *Registrar) SignInPolicy(value identity.SignInPolicy) {
 	r.signInPolicies = append(r.signInPolicies, value)
 }
+
+// RequestPolicy adds a policy that can refuse an authenticated request.
 func (r *Registrar) RequestPolicy(value identity.RequestPolicy) {
 	r.requestPolicies = append(r.requestPolicies, value)
 }
+
+// Condition adds a condition that access rules can refer to.
+// The core does not consume it yet; see Composition.Unwired.
 func (r *Registrar) Condition(value access.Condition) { r.conditions = append(r.conditions, value) }
+
+// PostureProvider adds a source of device posture.
 func (r *Registrar) PostureProvider(value identity.PostureProvider) {
 	r.posture = append(r.posture, value)
 }
 
+// Composition holds the contributions of an edition's licensed modules. It is
+// immutable after Compose, and its accessors return copies.
 type Composition struct {
 	name         string
 	capabilities Capabilities
@@ -371,30 +472,49 @@ func Compose(ctx context.Context, candidate Edition, deps Dependencies) (*Compos
 	return &Composition{name: candidate.Name(), capabilities: capabilities, registrar: registrar}, nil
 }
 
-func (c *Composition) Name() string               { return c.name }
+// Name returns the name of the composed edition.
+func (c *Composition) Name() string { return c.name }
+
+// Capabilities returns the state of every catalog feature.
 func (c *Composition) Capabilities() Capabilities { return c.capabilities.Clone() }
+
+// Migrations returns the contributed migration streams in module order.
 func (c *Composition) Migrations() []MigrationStream {
 	return append([]MigrationStream(nil), c.registrar.migrations...)
 }
+
+// Jobs returns the contributed background jobs in module order.
 func (c *Composition) Jobs() []jobs.Definition {
 	return append([]jobs.Definition(nil), c.registrar.jobs...)
 }
+
+// Authenticators returns the contributed authenticators in module order.
 func (c *Composition) Authenticators() []identity.Authenticator {
 	return append([]identity.Authenticator(nil), c.registrar.authenticators...)
 }
+
+// RequestPolicies returns the contributed request policies in module order.
 func (c *Composition) RequestPolicies() []identity.RequestPolicy {
 	return append([]identity.RequestPolicy(nil), c.registrar.requestPolicies...)
 }
+
+// PostureProviders returns the contributed posture providers in module order.
 func (c *Composition) PostureProviders() []identity.PostureProvider {
 	return append([]identity.PostureProvider(nil), c.registrar.posture...)
 }
 
+// Audit wraps core in the contributed audit decorators. The last one registered
+// is outermost.
 func (c *Composition) Audit(core audit.Writer) audit.Writer {
 	for _, decorator := range c.registrar.auditDecorators {
 		core = decorator(core)
 	}
 	return core
 }
+
+// Policy wraps core in the contributed policy decorators. A decorated evaluator
+// allows only what core allows too, and it implements [access.Restricting].
+// Without decorators it returns core.
 func (c *Composition) Policy(core access.PolicyEvaluator) access.PolicyEvaluator {
 	baseline := core
 	for _, decorator := range c.registrar.policyDecorators {
@@ -466,13 +586,18 @@ type restrictivePolicy struct {
 
 var _ access.Restricting = restrictivePolicy{}
 
+// RestrictsRoleBindings implements [access.Restricting].
 func (restrictivePolicy) RestrictsRoleBindings() {}
 
+// Can implements [access.PolicyEvaluator]. Both the core evaluator and the
+// decorators must allow.
 func (p restrictivePolicy) Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
 	return p.baseline.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission) &&
 		p.extension.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission)
 }
 
+// EffectivePermissions implements [access.PolicyEvaluator]. It returns the
+// permissions that both the core evaluator and the decorators report.
 func (p restrictivePolicy) EffectivePermissions(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64) ([]string, error) {
 	baseline, err := p.baseline.EffectivePermissions(ctx, accountID, orgID, ownerType, resourceType, resourceID)
 	if err != nil {
@@ -500,6 +625,9 @@ func (p restrictivePolicy) EffectivePermissions(ctx context.Context, accountID, 
 // behind one mount, so a route inventory must read them here.
 func (c *Composition) Routes() []Route { return slices.Clone(c.registrar.routes) }
 
+// Handler returns a handler that serves each module's route under "/" and the
+// module's name, with that prefix stripped. It is nil when no module
+// contributes a route.
 func (c *Composition) Handler() http.Handler {
 	if len(c.registrar.routes) == 0 {
 		return nil
@@ -513,6 +641,8 @@ func (c *Composition) Handler() http.Handler {
 	return mux
 }
 
+// Migrate applies streams in order. It first checks that every stream supports
+// the running core version and applies none if one does not.
 func Migrate(ctx context.Context, db *database.DB, streams []MigrationStream) error {
 	for _, stream := range streams {
 		compatibility := stream.CoreCompatibility()

@@ -66,6 +66,7 @@ type postgresMigrationLock struct {
 	db *sql.DB
 }
 
+// Acquire implements [MigrationLock]. It polls for the lock until ctx ends.
 func (l *postgresMigrationLock) Acquire(ctx context.Context) (func(context.Context) error, error) {
 	conn, err := l.db.Conn(ctx)
 	if err != nil {
@@ -106,6 +107,7 @@ func (l *postgresMigrationLock) Acquire(ctx context.Context) (func(context.Conte
 // the same pending migration.
 type sqliteMigrationLock struct{}
 
+// Acquire implements [MigrationLock].
 func (sqliteMigrationLock) Acquire(context.Context) (func(context.Context) error, error) {
 	return func(context.Context) error { return nil }, nil
 }

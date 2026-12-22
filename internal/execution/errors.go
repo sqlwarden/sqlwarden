@@ -5,6 +5,7 @@ import "errors"
 // FailureCode is stable across local errors and future remote status mapping.
 type FailureCode string
 
+// The failure codes a runtime reports.
 const (
 	FailureSessionNotFound         FailureCode = "session_not_found"
 	FailureCursorLost              FailureCode = "cursor_lost"
@@ -54,6 +55,8 @@ func (e *ConnectError) Error() string { return e.Err.Error() }
 
 func (e *ConnectError) Unwrap() error { return e.Err }
 
+// Errors a runtime returns for callers to match with errors.Is. A session
+// outside the caller's scope is reported as ErrSessionNotFound.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")

@@ -11,6 +11,8 @@ const DefaultHashCost = 12
 
 var hashCost = DefaultHashCost
 
+// Hash returns the bcrypt hash of a password. It is deliberately slow, and it
+// fails for passwords longer than 72 bytes.
 func Hash(plaintextPassword string) (string, error) {
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(plaintextPassword), hashCost)
 	if err != nil {
@@ -31,6 +33,8 @@ func SetHashCostForTesting(cost int) func() {
 	}
 }
 
+// Matches reports whether a password matches a bcrypt hash. A mismatch is false
+// with a nil error; an error means the hash itself is unusable.
 func Matches(plaintextPassword, hashedPassword string) (bool, error) {
 	err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(plaintextPassword))
 	if err != nil {

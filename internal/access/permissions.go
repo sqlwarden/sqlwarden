@@ -43,6 +43,9 @@ const (
 	PermPolicyModify = "policy:modify"
 )
 
+// Names of the builtin roles seeded for every organization and workspace. The
+// names are stored with the roles and identify them, so they cannot change
+// without a migration.
 const (
 	BuiltinOrgOwnerRole        = "Owner"
 	BuiltinOrgAdminRole        = "Administrator"
@@ -51,6 +54,8 @@ const (
 	BuiltinWorkspaceMemberRole = "Workspace Member"
 )
 
+// PermissionDefinition is the catalog entry of one permission, as served to
+// role authoring clients.
 type PermissionDefinition struct {
 	Key         string `json:"key"`
 	Label       string `json:"label"`
@@ -81,6 +86,8 @@ var RuntimeConnectionPermissions = []string{
 	PermConnDDL,
 }
 
+// PermissionCatalog is the single source of permission labels and descriptions,
+// in display order. Treat it as read-only.
 var PermissionCatalog = []PermissionDefinition{
 	{Key: PermOrgRead, Label: "View organization", Description: "View organization details, members, teams, and other non-sensitive organization metadata.", Group: "Organization"},
 	{Key: PermOrgWrite, Label: "Manage organization", Description: "Update organization settings and manage organization-level membership structures.", Group: "Organization"},
@@ -196,6 +203,8 @@ var OrgBuiltinRoles = map[string][]string{
 	},
 }
 
+// OrgBuiltinRoleDescriptions maps each builtin organization role name to its
+// description. Treat it as read-only.
 var OrgBuiltinRoleDescriptions = map[string]string{
 	BuiltinOrgOwnerRole:  "Full organization owner access, including all organization, workspace, environment, connection, and policy permissions.",
 	BuiltinOrgAdminRole:  "Administrative organization access for day-to-day management without ownership transfer or organization deletion.",
@@ -218,13 +227,17 @@ var WorkspaceBuiltinRoles = map[string][]string{
 	},
 }
 
+// WorkspaceBuiltinRoleDescriptions maps each builtin workspace role name to its
+// description. Treat it as read-only.
 var WorkspaceBuiltinRoleDescriptions = map[string]string{
 	BuiltinWorkspaceAdminRole:  "Full workspace administration access, including shared files, workspace updates, environments, connections, queries, and workspace policies.",
 	BuiltinWorkspaceMemberRole: "Baseline workspace member access with workspace visibility.",
 }
 
 var (
-	allPermissionSet      map[string]bool
+	allPermissionSet map[string]bool
+	// PermissionDefinitions indexes PermissionCatalog by permission key. Treat
+	// it as read-only.
 	PermissionDefinitions map[string]PermissionDefinition
 )
 
@@ -270,12 +283,16 @@ func AllPermissions() []string {
 	return all
 }
 
+// AllPermissionDefinitions returns a copy of PermissionCatalog in display
+// order.
 func AllPermissionDefinitions() []PermissionDefinition {
 	definitions := make([]PermissionDefinition, len(PermissionCatalog))
 	copy(definitions, PermissionCatalog)
 	return definitions
 }
 
+// ScopePermissionDefinitions returns the definitions of the permissions a role
+// with the given scope may hold. An unknown scope returns an empty slice.
 func ScopePermissionDefinitions(scopeType string) []PermissionDefinition {
 	permissions := ScopePermissions[scopeType]
 	definitions := make([]PermissionDefinition, 0, len(permissions))
@@ -287,6 +304,8 @@ func ScopePermissionDefinitions(scopeType string) []PermissionDefinition {
 	return definitions
 }
 
+// ScopePermissionDefinitionMap returns ScopePermissionDefinitions for every
+// role scope.
 func ScopePermissionDefinitionMap() map[string][]PermissionDefinition {
 	result := make(map[string][]PermissionDefinition, len(ScopePermissions))
 	for scopeType := range ScopePermissions {
@@ -295,6 +314,8 @@ func ScopePermissionDefinitionMap() map[string][]PermissionDefinition {
 	return result
 }
 
+// ResourcePermissionDefinitions returns the definitions of the permissions that
+// apply to a resource type. An unknown type returns an empty slice.
 func ResourcePermissionDefinitions(resourceType string) []PermissionDefinition {
 	permissions := ResourcePermissions[resourceType]
 	definitions := make([]PermissionDefinition, 0, len(permissions))
@@ -306,6 +327,8 @@ func ResourcePermissionDefinitions(resourceType string) []PermissionDefinition {
 	return definitions
 }
 
+// ResourcePermissionDefinitionMap returns ResourcePermissionDefinitions for
+// every resource type.
 func ResourcePermissionDefinitionMap() map[string][]PermissionDefinition {
 	result := make(map[string][]PermissionDefinition, len(ResourcePermissions))
 	for resourceType := range ResourcePermissions {

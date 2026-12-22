@@ -28,8 +28,11 @@ func (s Status) Merge(other Status) Status {
 // Revoker closes live sessions. An error means the sessions are still open and
 // no retry could be arranged.
 type Revoker interface {
+	// RevokeConnection closes every session on the connection.
 	RevokeConnection(ctx context.Context, connectionID string) (Status, error)
+	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (Status, error)
+	// RevokeOrgAccount closes the account's sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (Status, error)
 }
 

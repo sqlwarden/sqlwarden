@@ -8,6 +8,8 @@ import (
 	"github.com/sqlwarden/internal/pagination"
 )
 
+// HistoryInput is the outcome of a statement the client ran. Status is "ok",
+// "error" or "cancelled".
 type HistoryInput struct {
 	SQL          string
 	Status       string
@@ -25,6 +27,7 @@ func supportedHistoryStatus(status string) bool {
 	}
 }
 
+// RecordHistoryInput adds an entry to the caller's history of a connection.
 type RecordHistoryInput struct {
 	Ref access.ConnRef
 	HistoryInput
@@ -70,11 +73,14 @@ func (s *Service) RecordHistory(ctx context.Context, p access.Principal, in Reco
 	}, policy.HistoryRetention)
 }
 
+// ListHistoryInput selects a page of the caller's history of a connection.
 type ListHistoryInput struct {
 	Ref   access.ConnRef
 	Query ListQuery
 }
 
+// ListHistory returns a page of the caller's own history on the connection,
+// newest first.
 func (s *Service) ListHistory(ctx context.Context, p access.Principal, in ListHistoryInput) (pagination.Page[database.QueryHistoryEntry], error) {
 	ref := in.Ref
 	q := in.Query
@@ -86,6 +92,8 @@ func (s *Service) ListHistory(ctx context.Context, p access.Principal, in ListHi
 	return s.deps.Store.ListQueryHistory(ctx, conn.ID, s.accountID(p), q.Search, q.Page, q.PageSize)
 }
 
+// ListWorkspaceHistoryInput selects a page of the caller's history in a
+// workspace. A nil ConnectionID covers every connection.
 type ListWorkspaceHistoryInput struct {
 	OrgID        int64
 	WorkspaceID  int64
@@ -93,6 +101,8 @@ type ListWorkspaceHistoryInput struct {
 	Query        ListQuery
 }
 
+// ListWorkspaceHistory returns a page of the caller's own history across the
+// connections of a workspace.
 func (s *Service) ListWorkspaceHistory(ctx context.Context, p access.Principal, in ListWorkspaceHistoryInput) (pagination.Page[database.QueryHistoryEntry], error) {
 	orgID := in.OrgID
 	wsID := in.WorkspaceID
@@ -106,6 +116,7 @@ func (s *Service) ListWorkspaceHistory(ctx context.Context, p access.Principal, 
 	return s.deps.Store.ListQueryHistoryForWorkspace(ctx, ws.ID, s.accountID(p), connectionID, q.Search, q.Page, q.PageSize)
 }
 
+// DeleteHistoryEntryInput names an entry of the caller's history.
 type DeleteHistoryEntryInput struct {
 	Ref access.ConnRef
 	ID  int64
@@ -131,6 +142,7 @@ func (s *Service) DeleteHistoryEntry(ctx context.Context, p access.Principal, in
 	return nil
 }
 
+// ClearHistory deletes the caller's own history on the connection.
 func (s *Service) ClearHistory(ctx context.Context, p access.Principal, ref access.ConnRef) error {
 	conn, _, err := s.deps.Requirer.ConnectionMember(ctx, p, ref)
 	if err != nil {

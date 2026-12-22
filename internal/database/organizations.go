@@ -13,6 +13,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Organization is a tenant. It owns workspaces, teams, roles and members.
 type Organization struct {
 	bun.BaseModel `bun:"table:organizations"`
 
@@ -25,6 +26,7 @@ type Organization struct {
 	UpdatedAt                   time.Time `bun:",notnull"          json:"updated_at"`
 }
 
+// OrganizationListItem is an organization with its member and team counts.
 type OrganizationListItem struct {
 	ID          int64     `json:"id"`
 	Slug        string    `json:"slug"`
@@ -35,6 +37,8 @@ type OrganizationListItem struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// AccountOrganizationListItem is an organization as one of its members sees it.
+// Role is the member's highest builtin organization role.
 type AccountOrganizationListItem struct {
 	ID          int64     `json:"id"`
 	Slug        string    `json:"slug"`
@@ -46,6 +50,8 @@ type AccountOrganizationListItem struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// OrgIDPConfig is an organization's identity provider configuration. Config is
+// encrypted by the caller.
 type OrgIDPConfig struct {
 	bun.BaseModel `bun:"table:org_idp_configs"`
 
@@ -60,6 +66,7 @@ type OrgIDPConfig struct {
 	UpdatedAt   time.Time `bun:",notnull"        json:"updated_at"`
 }
 
+// OrgMember is an account's membership in an organization.
 type OrgMember struct {
 	bun.BaseModel `bun:"table:org_members"`
 
@@ -68,6 +75,9 @@ type OrgMember struct {
 	JoinedAt  time.Time `bun:",notnull" json:"joined_at"`
 }
 
+// OrgMemberListItem is a member with account details. Role is the highest
+// builtin organization role bound directly to the account, or empty when it has
+// none.
 type OrgMemberListItem struct {
 	OrgID     int64     `json:"org_id"`
 	AccountID int64     `json:"account_id"`
@@ -77,6 +87,8 @@ type OrgMemberListItem struct {
 	JoinedAt  time.Time `json:"joined_at"`
 }
 
+// ListOrgMembersParams filters, sorts and pages the members of an organization.
+// Unknown Sort or Order values fall back to name order.
 type ListOrgMembersParams struct {
 	OrgID    int64
 	Search   string
@@ -87,6 +99,8 @@ type ListOrgMembersParams struct {
 	PageSize int
 }
 
+// ListAccountOrgsParams filters, sorts and pages the organizations of an
+// account. Unknown Sort or Order values fall back to name order.
 type ListAccountOrgsParams struct {
 	AccountID int64
 	Search    string
@@ -96,6 +110,9 @@ type ListAccountOrgsParams struct {
 	PageSize  int
 }
 
+// ListOrganizationsParams filters, sorts and pages all organizations. Search
+// matches part of the name or slug and Slug all of it. Unknown Sort or Order
+// values fall back to name order.
 type ListOrganizationsParams struct {
 	Search   string
 	Slug     string
@@ -105,6 +122,7 @@ type ListOrganizationsParams struct {
 	PageSize int
 }
 
+// InsertOrg creates an organization without members, roles or workspaces.
 func (db *DB) InsertOrg(ctx context.Context, slug, name string) (Organization, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -129,6 +147,8 @@ func (db *DB) InsertOrgWithExecutor(ctx context.Context, exec bun.IDB, slug, nam
 	return org, nil
 }
 
+// GetOrg returns the organization with the given id, or false when it does not
+// exist.
 func (db *DB) GetOrg(ctx context.Context, id int64) (Organization, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -154,6 +174,8 @@ func (db *DB) OrgAllowsConnectionSecretReveal(ctx context.Context, id int64) (al
 	return org.AllowConnectionSecretReveal, true, nil
 }
 
+// GetOrgBySlug returns the organization with the given slug, or false when it
+// does not exist.
 func (db *DB) GetOrgBySlug(ctx context.Context, slug string) (Organization, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -169,6 +191,7 @@ func (db *DB) GetOrgBySlug(ctx context.Context, slug string) (Organization, bool
 	return org, true, nil
 }
 
+// UpdateOrg renames the organization. A missing organization is not an error.
 func (db *DB) UpdateOrg(ctx context.Context, id int64, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -182,6 +205,8 @@ func (db *DB) UpdateOrg(ctx context.Context, id int64, name string) error {
 	return err
 }
 
+// UpdateOrgSettings changes the settings that are not nil. A missing
+// organization is not an error.
 func (db *DB) UpdateOrgSettings(ctx context.Context, id int64, name *string, snapshotsEnabled *bool, allowConnectionSecretReveal *bool) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -200,6 +225,9 @@ func (db *DB) UpdateOrgSettings(ctx context.Context, id int64, name *string, sna
 	return err
 }
 
+// DeleteOrg deletes the organization and everything it owns in one transaction.
+// Live target sessions and authorization caches are the caller's
+// responsibility.
 func (db *DB) DeleteOrg(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -272,6 +300,7 @@ func (db *DB) DeleteOrg(ctx context.Context, id int64) error {
 	})
 }
 
+// AddOrgMember adds the account to the organization without giving it a role.
 func (db *DB) AddOrgMember(ctx context.Context, orgID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -286,6 +315,8 @@ func (db *DB) AddOrgMemberWithExecutor(ctx context.Context, exec bun.IDB, orgID,
 	return err
 }
 
+// RemoveOrgMember removes the member and its access without recording who did
+// it or why. See RemoveOrgMemberAccess.
 func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -342,6 +373,8 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 	})
 }
 
+// GetOrgMembers returns every membership of the organization in no particular
+// order.
 func (db *DB) GetOrgMembers(ctx context.Context, orgID int64) ([]OrgMember, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -397,6 +430,7 @@ ORDER BY %s %s, om.account_id %s`, orgMemberSortColumn(params.Sort), direction, 
 	return items, err
 }
 
+// ListOrgMembersPage returns one page of the members that match params.
 func (db *DB) ListOrgMembersPage(ctx context.Context, params ListOrgMembersParams) (pagination.Page[OrgMemberListItem], error) {
 	items, err := db.listOrgMembers(ctx, params)
 	if err != nil {
@@ -405,6 +439,8 @@ func (db *DB) ListOrgMembersPage(ctx context.Context, params ListOrgMembersParam
 	return pagination.PaginateItems(items, params.Page, params.PageSize), nil
 }
 
+// GetOrgMember returns the member with account details, or false when the
+// account does not belong to the organization.
 func (db *DB) GetOrgMember(ctx context.Context, orgID, accountID int64) (OrgMemberListItem, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -440,6 +476,7 @@ GROUP BY om.org_id, om.account_id, a.email, a.name, om.joined_at`
 	return item, true, nil
 }
 
+// IsOrgMember reports whether the account belongs to the organization.
 func (db *DB) IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -448,6 +485,8 @@ func (db *DB) IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, er
 		Where("org_id = ? AND account_id = ?", orgID, accountID).Exists(ctx)
 }
 
+// GetAccountOrgs returns every organization the account belongs to in no
+// particular order.
 func (db *DB) GetAccountOrgs(ctx context.Context, accountID int64) ([]Organization, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -460,6 +499,8 @@ func (db *DB) GetAccountOrgs(ctx context.Context, accountID int64) ([]Organizati
 	return orgs, err
 }
 
+// ListOrganizationsPage returns one page of the organizations that match
+// params, whoever their members are.
 func (db *DB) ListOrganizationsPage(ctx context.Context, params ListOrganizationsParams) (pagination.Page[OrganizationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -500,6 +541,8 @@ ORDER BY %s %s, o.id %s`, organizationSortColumn(params.Sort), direction, direct
 	return pagination.PaginateItems(orgs, params.Page, params.PageSize), nil
 }
 
+// ListAccountOrgsPage returns one page of the organizations the account belongs
+// to and that match params.
 func (db *DB) ListAccountOrgsPage(ctx context.Context, params ListAccountOrgsParams) (pagination.Page[AccountOrganizationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -672,6 +715,9 @@ func (db *DB) DeleteAccountRoleBindings(ctx context.Context, orgID, accountID in
 	return err
 }
 
+// UpsertOrgIDPConfig stores the organization's identity provider configuration,
+// replacing an existing one. The caller encrypts the configuration. An update
+// keeps the id, creation time and active flag.
 func (db *DB) UpsertOrgIDPConfig(ctx context.Context, orgID int64, provider, displayName, encryptedConfig string, ssoRequired bool) (OrgIDPConfig, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -702,6 +748,8 @@ func (db *DB) UpsertOrgIDPConfig(ctx context.Context, orgID int64, provider, dis
 	return config, nil
 }
 
+// GetOrgIDPConfig returns the identity provider configuration, or false when
+// the organization has none.
 func (db *DB) GetOrgIDPConfig(ctx context.Context, orgID int64) (OrgIDPConfig, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

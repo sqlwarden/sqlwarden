@@ -13,11 +13,16 @@ import (
 
 const actionConnectionSecretRevealed = "connection.secret_revealed"
 
+// RevealSecretInput names one secret of a connection.
 type RevealSecretInput struct {
 	Ref  ConnRef
 	Name credentials.SecretName
 }
 
+// RevealSecret returns the plaintext of a stored secret. Besides connection
+// access it needs the reveal policy and the reveal permission, whose denials
+// are an ErrReveal and ErrForbidden. The value is returned only after its audit
+// event is written. Callers must not log it.
 func (s *Service) RevealSecret(ctx context.Context, p access.Principal, in RevealSecretInput) (string, error) {
 	ref := in.Ref
 	name := in.Name
@@ -83,6 +88,7 @@ func (s *Service) emitSecretRevealedAudit(ctx context.Context, p access.Principa
 	})
 }
 
+// RevealableInput names one secret of a connection.
 type RevealableInput struct {
 	Ref  ConnRef
 	Name credentials.SecretName

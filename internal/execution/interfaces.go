@@ -12,57 +12,110 @@ import (
 
 // TargetPolicy vets a target before any connection to it is attempted.
 type TargetPolicy interface {
+	// Check returns an error when connecting to dsn is not allowed. The dsn may
+	// contain secrets and must not be logged.
 	Check(ctx context.Context, driver, dsn string) error
 }
 
 // Prober connects to and pings a target, then runs fn against the short-lived
 // inspector, which is closed afterwards.
 type Prober interface {
+	// Probe returns the error of the connection attempt or of fn. The inspector
+	// must not be used after fn returns.
 	Probe(ctx context.Context, scope Scope, creds credentials.Credentials, limits Limits, fn func(metadata.SchemaInspector) error) error
 }
 
+// Sessions manages the lifetime of target database sessions.
 type Sessions interface {
+	// Open returns a session for the scope, reusing the account's live one
+	// unless the request is ephemeral. It resolves credentials and checks the
+	// target policy every time.
 	Open(ctx context.Context, req OpenRequest) (SessionInfo, error)
+	// Get describes a session, or returns ErrSessionNotFound.
 	Get(ctx context.Context, scope Scope, id SessionID) (SessionInfo, error)
+	// List describes the sessions that match filter.
 	List(ctx context.Context, filter SessionFilter) ([]SessionInfo, error)
+	// Close ends a session and rolls back its open transaction. Closing an
+	// unknown session is not an error.
 	Close(ctx context.Context, scope Scope, id SessionID) error
 }
 
+// Queries runs statements on a session. A session runs one statement at a time,
+// so concurrent calls wait for each other. Callers authorize and classify the
+// SQL.
 type Queries interface {
+	// Query runs a read statement and returns its first page.
 	Query(ctx context.Context, scope Scope, req QueryRequest) (QueryResult, error)
+	// Fetch returns the next page of a cursor. The cursor closes itself when it
+	// is exhausted.
 	Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error)
+	// CloseCursor releases a cursor early. Closing an unknown cursor is not an
+	// error.
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
+	// Execute runs a statement that may change data. When ctx ends before the
+	// statement does, the error matches ErrOutcomeUnknown because the target may
+	// have applied it.
 	Execute(ctx context.Context, scope Scope, req ExecuteRequest) (ExecuteResult, error)
+	// Cancel stops the running statement. The session survives when the driver
+	// can cancel a single statement, and is discarded otherwise.
 	Cancel(ctx context.Context, scope Scope, id SessionID) error
+	// Stream writes the whole result of a read statement to w and holds the
+	// session until it is done.
 	Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (resultstream.StreamResult, error)
 }
 
+// Transactions controls the transaction mode and open transaction of a session.
 type Transactions interface {
+	// Status returns the transaction state.
 	Status(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
+	// SetMode switches between automatic and manual commit. It returns
+	// ErrTransactionOpen when auto is requested while a transaction is open.
 	SetMode(ctx context.Context, scope Scope, id SessionID, mode TxMode) (TxStatus, error)
+	// Commit commits the open transaction, or returns ErrNoOpenTransaction. It
+	// returns ErrTransactionLost when the session is gone and ErrOutcomeUnknown
+	// when ctx ends first.
 	Commit(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
+	// Rollback discards the open transaction, or returns ErrNoOpenTransaction. It
+	// returns ErrTransactionLost when the session is gone.
 	Rollback(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
 }
 
+// Metadata inspects the target's schema through a session. An operation the
+// driver lacks returns an error that matches one of the unsupported errors.
 type Metadata interface {
+	// LoadChildren lists one navigator folder of every requested parent.
 	LoadChildren(ctx context.Context, scope Scope, id SessionID, req ChildrenRequest) (map[metadata.ScopePath][]metadata.Child, error)
+	// InspectObjects returns the details of the objects named by refs.
 	InspectObjects(ctx context.Context, scope Scope, id SessionID, refs []metadata.ObjectRef) ([]metadata.Object, error)
+	// InspectRelationships returns the relationships of the objects in a scope.
 	InspectRelationships(ctx context.Context, scope Scope, id SessionID, path metadata.ScopePath) (*metadata.RelationshipGraph, error)
+	// InspectDefinition returns the definition of one object.
 	InspectDefinition(ctx context.Context, scope Scope, id SessionID, ref metadata.ObjectRef) (*metadata.Descriptor, error)
+	// CurrentScope returns where unqualified names resolve, or an empty path
+	// when the driver cannot tell.
 	CurrentScope(ctx context.Context, scope Scope, id SessionID) (metadata.ScopePath, error)
 }
 
+// Capabilities reports what a session's driver supports and applies structured
+// DDL.
 type Capabilities interface {
+	// Capabilities returns the capabilities of the session's driver.
 	Capabilities(ctx context.Context, scope Scope, id SessionID) (SessionCapabilities, error)
+	// ApplyDDL validates req against the driver's DDL support and runs it. An
+	// invalid request matches ErrInvalidDDL.
 	ApplyDDL(ctx context.Context, scope Scope, id SessionID, req ddl.Request) (TxStatus, error)
 }
 
 // Revoker closes sessions when access to them is withdrawn and reports how
 // many were affected.
 type Revoker interface {
+	// CountForConnection returns the number of live sessions on the connection.
 	CountForConnection(ctx context.Context, connID string) (int, error)
+	// RevokeConnection closes every session on the connection.
 	RevokeConnection(ctx context.Context, connID string) (int, error)
+	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
 	RevokeWorkspaceAccount(ctx context.Context, wsID, accountID string) (int, error)
+	// RevokeOrgAccount closes the account's sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
 }
 

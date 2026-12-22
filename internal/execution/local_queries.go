@@ -79,6 +79,8 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 	return mapError(err, op)
 }
 
+// Query implements [Queries]. When the driver has no cursors it reads the whole
+// result within the limits, unless the request requires a cursor.
 func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest) (QueryResult, error) {
 	sess, err := r.session(scope, req.SessionID)
 	if err != nil {
@@ -194,6 +196,8 @@ func (r *LocalRuntime) cursorFor(scope Scope, id SessionID, cursorID CursorID) (
 	return record, nil
 }
 
+// Fetch implements [Queries]. A failed fetch closes the cursor unless the
+// caller's context ended.
 func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error) {
 	record, err := r.cursorFor(scope, req.SessionID, req.CursorID)
 	if err != nil {
@@ -249,6 +253,8 @@ func (r *LocalRuntime) CloseCursor(ctx context.Context, scope Scope, id SessionI
 	return nil
 }
 
+// Execute implements [Queries]. It refuses structured DDL with
+// ErrDDLRequiresApply.
 func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequest) (ExecuteResult, error) {
 	if req.DDL != nil {
 		return ExecuteResult{}, ErrDDLRequiresApply

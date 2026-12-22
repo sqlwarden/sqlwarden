@@ -19,14 +19,19 @@ const (
 	maxEventDetailsBytes  = 16 * 1024
 )
 
+// DatabaseStore keeps the job queue in the metadata database. Several processes
+// can share one queue.
 type DatabaseStore struct {
 	db *database.DB
 }
 
+// NewStore returns a store on db.
 func NewStore(db *database.DB) *DatabaseStore {
 	return &DatabaseStore{db: db}
 }
 
+// Enqueue queues a job. It refuses a singleton key with
+// ErrSingletonKeyNotAllowed; use EnqueueSingleton for those jobs.
 func (s *DatabaseStore) Enqueue(ctx context.Context, input EnqueueInput) (Record, error) {
 	if strings.TrimSpace(input.SingletonKey) != "" {
 		return Record{}, ErrSingletonKeyNotAllowed
@@ -118,6 +123,8 @@ func (s *DatabaseStore) HasActiveJobType(ctx context.Context, visibility, jobTyp
 	return exists, err
 }
 
+// ActiveBySingletonKey returns the queued or running job with the key, or false
+// when there is none.
 func (s *DatabaseStore) ActiveBySingletonKey(ctx context.Context, singletonKey string) (Record, bool, error) {
 	var job Record
 	err := s.db.NewSelect().Model(&job).
@@ -147,6 +154,7 @@ func (s *DatabaseStore) RequestCancelSingleton(ctx context.Context, singletonKey
 	return err
 }
 
+// ListUserWorkspaceJobs implements [Store]. A page holds at most 100 jobs.
 func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, workspaceID, accountID int64, page, pageSize int) (pagination.Page[Record], error) {
 	if page < 1 {
 		page = 1
@@ -191,6 +199,7 @@ func (s *DatabaseStore) ListUserWorkspaceJobs(ctx context.Context, orgID, worksp
 	}, nil
 }
 
+// GetUserWorkspaceJob implements [Store].
 func (s *DatabaseStore) GetUserWorkspaceJob(ctx context.Context, orgID, workspaceID, accountID int64, jobID string) (Record, bool, error) {
 	var job Record
 	err := s.db.NewSelect().Model(&job).
@@ -267,6 +276,7 @@ func (s *DatabaseStore) ListUserWorkspaceJobEvents(ctx context.Context, orgID, w
 	return page, nil
 }
 
+// RequestCancelUserWorkspaceJob implements [Store].
 func (s *DatabaseStore) RequestCancelUserWorkspaceJob(ctx context.Context, orgID, workspaceID, accountID int64, jobID string) (Record, bool, error) {
 	now := time.Now()
 	var job Record
@@ -315,6 +325,9 @@ func (s *DatabaseStore) RequestCancelUserWorkspaceJob(ctx context.Context, orgID
 	return job, err == nil, err
 }
 
+// ClaimDue takes the most urgent due job for workerID and marks it running
+// until the lease ends. Of several workers only one gets a job. It returns
+// false when no job is due.
 func (s *DatabaseStore) ClaimDue(ctx context.Context, workerID string, now time.Time, lease time.Duration) (Record, bool, error) {
 	var claimed Record
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -418,6 +431,7 @@ func populateEventDetails(event *Event) {
 	}
 }
 
+// Complete marks the job succeeded and stores output as JSON.
 func (s *DatabaseStore) Complete(ctx context.Context, jobID string, output any) error {
 	payload, err := marshalPayload(output)
 	if err != nil {
@@ -436,6 +450,8 @@ func (s *DatabaseStore) Complete(ctx context.Context, jobID string, output any) 
 	return err
 }
 
+// FailOrRetry queues the job again after delay when it is retryable and has
+// attempts left, and marks it failed otherwise. It returns the new status.
 func (s *DatabaseStore) FailOrRetry(ctx context.Context, job Record, code, message string, retryable bool, delay time.Duration) (string, error) {
 	now := time.Now()
 	nextStatus := StatusFailed
@@ -464,6 +480,7 @@ func (s *DatabaseStore) FailOrRetry(ctx context.Context, job Record, code, messa
 	return nextStatus, err
 }
 
+// MarkCancelled marks the job cancelled and releases its claim.
 func (s *DatabaseStore) MarkCancelled(ctx context.Context, jobID string) error {
 	now := time.Now()
 	_, err := s.db.NewUpdate().Model((*Record)(nil)).
@@ -477,6 +494,9 @@ func (s *DatabaseStore) MarkCancelled(ctx context.Context, jobID string) error {
 	return err
 }
 
+// Heartbeat extends the worker's lease on a job. The first result is false when
+// the worker no longer holds the claim. The second reports that cancellation
+// was requested, in which case the lease is left as it is.
 func (s *DatabaseStore) Heartbeat(ctx context.Context, jobID, workerID string, lease time.Duration) (bool, bool, error) {
 	var job Record
 	err := s.db.NewSelect().Model(&job).Where("id = ? AND claimed_by = ?", jobID, workerID).Scan(ctx)
@@ -498,6 +518,9 @@ func (s *DatabaseStore) Heartbeat(ctx context.Context, jobID, workerID string, l
 	return true, false, err
 }
 
+// RecoverExpiredRunning releases running jobs whose lease ended, such as those
+// of a crashed process. It returns how many were queued again and how many
+// failed because they had no attempts left.
 func (s *DatabaseStore) RecoverExpiredRunning(ctx context.Context, now time.Time) (int, int, error) {
 	var expired []Record
 	if err := s.db.NewSelect().Model(&expired).
@@ -552,6 +575,8 @@ func (s *DatabaseStore) RecoverExpiredRunning(ctx context.Context, now time.Time
 	return requeued, failed, nil
 }
 
+// PruneCompleted deletes up to limit finished jobs that ended before olderThan,
+// oldest first, and returns how many it deleted. A limit below 1 uses 100.
 func (s *DatabaseStore) PruneCompleted(ctx context.Context, olderThan time.Time, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 100

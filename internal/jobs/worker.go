@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+// WorkerConfig sets how a Runner works. ClaimLease bounds how long a job of a
+// crashed worker stays claimed. NewRunner fills in the zero fields it needs.
 type WorkerConfig struct {
 	WorkerID           string
 	WorkerCount        int
@@ -17,6 +19,7 @@ type WorkerConfig struct {
 	CompletedRetention time.Duration
 }
 
+// Runner claims due jobs and runs their handlers in a pool of goroutines.
 type Runner struct {
 	store    *DatabaseStore
 	registry *Registry
@@ -24,6 +27,8 @@ type Runner struct {
 	cfg      WorkerConfig
 }
 
+// NewRunner returns a runner that does nothing until it is started. Zero fields
+// of cfg and a nil logger get defaults.
 func NewRunner(store *DatabaseStore, registry *Registry, logger *slog.Logger, cfg WorkerConfig) *Runner {
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = "sqlwarden"
@@ -298,7 +303,10 @@ func jobAttrs(job Record, worker int, err error) []any {
 
 type noopEventWriter struct{}
 
-func (noopEventWriter) Info(context.Context, string, string, any)  {}
+// Info implements [EventWriter].
+func (noopEventWriter) Info(context.Context, string, string, any) {}
+
+// Warn implements [EventWriter].
 func (noopEventWriter) Warn(context.Context, string, string, any)  {}
 func (noopEventWriter) Error(context.Context, string, string, any) {}
 
@@ -318,10 +326,12 @@ func newStoreEventWriter(store *DatabaseStore, logger *slog.Logger, job Record) 
 	return storeEventWriter{store: store, logger: logger, job: job}
 }
 
+// Info implements [EventWriter].
 func (w storeEventWriter) Info(ctx context.Context, code, message string, details any) {
 	w.write(ctx, EventLevelInfo, code, message, details)
 }
 
+// Warn implements [EventWriter].
 func (w storeEventWriter) Warn(ctx context.Context, code, message string, details any) {
 	w.write(ctx, EventLevelWarn, code, message, details)
 }

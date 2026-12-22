@@ -12,7 +12,11 @@ import (
 // types so the metadata database can satisfy it without importing this
 // package.
 type RotationStore interface {
+	// ListLegacyConnectionIDs returns the connections that still carry legacy
+	// encrypted columns.
 	ListLegacyConnectionIDs(ctx context.Context) ([]int64, error)
+	// GetLegacyConnection returns the legacy ciphertexts of a connection. The
+	// has results tell an absent column from an empty one.
 	GetLegacyConnection(ctx context.Context, connectionID int64) (
 		driver, dsnEncrypted, tlsEncrypted, sshEncrypted string,
 		hasDSN, hasTLS, hasSSH bool,
@@ -28,7 +32,11 @@ type RotationStore interface {
 		params, tlsConfig, sshConfig json.RawMessage,
 		secretNames, secretCiphertexts, secretKeyIDs []string,
 	) (split bool, err error)
+	// ListConnectionIDsWithSecrets returns the connections that hold at least
+	// one secret.
 	ListConnectionIDsWithSecrets(ctx context.Context) ([]int64, error)
+	// ListConnectionSecretValues returns the source and ciphertext of every
+	// secret, keyed by secret name.
 	ListConnectionSecretValues(ctx context.Context, connectionID int64) (
 		sources, ciphertexts map[string]string,
 		err error,
@@ -44,7 +52,10 @@ type RotationStore interface {
 type RotationKeyring interface {
 	Decrypter
 	Encrypter
+	// NeedsRotation reports whether ciphertext was sealed by a key other than
+	// the primary one.
 	NeedsRotation(ciphertext string) bool
+	// PrimaryKeyID identifies the key that new ciphertexts use.
 	PrimaryKeyID() string
 }
 
@@ -75,6 +86,8 @@ type Rotator struct {
 	specs   SpecLookup
 }
 
+// NewRotator returns a Rotator. The specs split a legacy DSN into the
+// parameters of its driver.
 func NewRotator(store RotationStore, keyring RotationKeyring, specs SpecLookup) *Rotator {
 	return &Rotator{store: store, keyring: keyring, specs: specs}
 }

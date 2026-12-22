@@ -7,7 +7,9 @@ import (
 
 // Writer changes one stored connection secret at a time.
 type Writer interface {
+	// Set stores value, replacing the secret with the same name.
 	Set(ctx context.Context, ref ConnectionRef, name SecretName, value string) error
+	// Clear removes the secret. Clearing an unset secret is not an error.
 	Clear(ctx context.Context, ref ConnectionRef, name SecretName) error
 }
 

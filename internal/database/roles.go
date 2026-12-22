@@ -11,6 +11,9 @@ import (
 	"github.com/sqlwarden/internal/pagination"
 )
 
+// Role is a named set of permissions. A nil WorkspaceID means that the role
+// belongs to the whole organization. Builtin roles are immutable. Permissions
+// is stored separately and only filled by reads that load it.
 type Role struct {
 	ID          int64     `bun:",pk,autoincrement" json:"id"`
 	OrgID       int64     `bun:",notnull"          json:"org_id"`
@@ -25,6 +28,7 @@ type Role struct {
 	Permissions []string `bun:"-" json:"permissions,omitempty"`
 }
 
+// ListRolesParams filters, sorts and pages the roles of an organization.
 type ListRolesParams struct {
 	OrgID       int64
 	WorkspaceID *int64
@@ -38,6 +42,8 @@ type ListRolesParams struct {
 	PageSize    int
 }
 
+// GetRole returns the role with its permissions if it belongs to the
+// organization, or false.
 func (db *DB) GetRole(ctx context.Context, id, orgID int64) (Role, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -100,6 +106,7 @@ func (db *DB) listRoles(ctx context.Context, params ListRolesParams) ([]Role, er
 	return roles, err
 }
 
+// ListRolesPage returns one page of the roles that match params.
 func (db *DB) ListRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	roles, err := db.listRoles(ctx, params)
 	if err != nil {
@@ -116,6 +123,8 @@ func (db *DB) ListRoles(ctx context.Context, orgID int64) ([]Role, error) {
 	})
 }
 
+// ListOrgRolesPage is ListRolesPage for organization roles. It overrides the
+// scope and workspace in params.
 func (db *DB) ListOrgRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	params.Scope = "org"
 	params.WorkspaceID = nil
@@ -130,6 +139,8 @@ func (db *DB) ListOrgRoles(ctx context.Context, orgID int64) ([]Role, error) {
 	})
 }
 
+// ListWorkspaceRolesPage is ListRolesPage for workspace roles. It overrides the
+// scope in params.
 func (db *DB) ListWorkspaceRolesPage(ctx context.Context, params ListRolesParams) (pagination.Page[Role], error) {
 	params.Scope = "workspace"
 	return db.ListRolesPage(ctx, params)
