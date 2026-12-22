@@ -88,7 +88,7 @@ func TestListOrgMembers_SupportsPaginationSearchFilterAndSort(t *testing.T) {
 
 	addRes := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+strconv.FormatInt(alice.ID, 10),
 		map[string]any{"role": access.BuiltinOrgAdminRole}, ownerTok), app.routes())
-	assert.Equal(t, addRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, addRes.StatusCode, http.StatusOK)
 
 	res := send(t, newOrgRequest(t, http.MethodGet, "/api/v1/orgs/"+slug+"/members?q=ali&role=Administrator&sort=name&order=asc&page=1&page_size=1", ownerTok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
@@ -179,7 +179,7 @@ func TestUpdateOrgMemberRole(t *testing.T) {
 	})
 	req.Header.Set("Authorization", "Bearer "+ownerTok)
 	res := send(t, req, app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNoContent)
+	assert.Equal(t, res.StatusCode, http.StatusOK)
 
 	// Demote admin back to baseline member access.
 	demoteReq := newTestRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+memberID, map[string]any{
@@ -187,7 +187,7 @@ func TestUpdateOrgMemberRole(t *testing.T) {
 	})
 	demoteReq.Header.Set("Authorization", "Bearer "+ownerTok)
 	demoteRes := send(t, demoteReq, app.routes())
-	assert.Equal(t, demoteRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, demoteRes.StatusCode, http.StatusOK)
 
 	getReq := newTestRequest(t, http.MethodGet, "/api/v1/orgs/"+slug+"/members/"+memberID, nil)
 	getReq.Header.Set("Authorization", "Bearer "+ownerTok)
@@ -217,11 +217,11 @@ func TestUpdateOrgMemberRoleReplacesPreviousBuiltinBinding(t *testing.T) {
 
 	promoteRes := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+memberID,
 		map[string]any{"role": access.BuiltinOrgAdminRole}, ownerTok), app.routes())
-	assert.Equal(t, promoteRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, promoteRes.StatusCode, http.StatusOK)
 
 	promoteAgainRes := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+memberID,
 		map[string]any{"role": access.BuiltinOrgOwnerRole}, ownerTok), app.routes())
-	assert.Equal(t, promoteAgainRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, promoteAgainRes.StatusCode, http.StatusOK)
 
 	org, found, err := testDB(app).GetOrgBySlug(context.Background(), slug)
 	if err != nil {

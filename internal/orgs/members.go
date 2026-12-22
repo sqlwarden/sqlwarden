@@ -138,68 +138,83 @@ type UpdateMemberRoleInput struct {
 	Role      string
 }
 
+// MemberRoleUpdate is the outcome of UpdateMemberRole. Member is the member as
+// saved, or nil when the principal may not read members. Revocation reports the
+// sessions of a member who lost permissions.
+type MemberRoleUpdate struct {
+	Member     *Member
+	Revocation revocation.Status
+}
+
 // UpdateMemberRole replaces the member's builtin organization role with role.
 // The caller must be able to transfer ownership, and granting a role with
 // owner-level permissions requires the caller to hold each of them. The last
 // owner cannot be demoted.
 //
-// Sessions of a member who loses permissions are closed; the returned status
-// reports that revocation.
-func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (revocation.Status, error) {
+// Sessions of a member who loses permissions are closed.
+func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (MemberRoleUpdate, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
 	role := in.Role
 
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgTransferOwnership); err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 	if err := validateMemberRole(role); err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 
 	roles, err := s.store.ListOrgRoles(ctx, orgID)
 	if err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 	targetID, replaced := builtinRoleIDs(roles, role)
 	if targetID == 0 {
-		return revocation.Status{}, ErrNotFound
+		return MemberRoleUpdate{}, ErrNotFound
 	}
 	target, found, err := s.store.GetRole(ctx, targetID, orgID)
 	if err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 	if !found {
-		return revocation.Status{}, ErrNotFound
+		return MemberRoleUpdate{}, ErrNotFound
 	}
 	for _, permission := range rbac.PrivilegedPermissions(target) {
 		if err := s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission); err != nil {
-			return revocation.Status{}, err
+			return MemberRoleUpdate{}, err
 		}
 	}
 	member, found, err := s.store.GetOrgMember(ctx, orgID, accountID)
 	if err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 	if !found {
-		return revocation.Status{}, ErrNotFound
+		return MemberRoleUpdate{}, ErrNotFound
 	}
 	losesAccess, err := s.losesPermissions(ctx, orgID, roles, member.Role, target)
 	if err != nil {
-		return revocation.Status{}, err
+		return MemberRoleUpdate{}, err
 	}
 
-	if err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID); err != nil {
-		return revocation.Status{}, lastOwnerError(err)
+	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID)
+	if errors.Is(err, database.ErrNotOrgMember) {
+		return MemberRoleUpdate{}, ErrNotFound
+	}
+	if err != nil {
+		return MemberRoleUpdate{}, lastOwnerError(err)
 	}
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
-	var status revocation.Status
+	var update MemberRoleUpdate
 	if losesAccess {
-		status = revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
+		update.Revocation = revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
 	}
 	s.emit(ctx, p, orgID, ActionMemberRoleChanged, "account", accountID, map[string]string{"role_id": strconv.FormatInt(target.ID, 10)})
-	return status, nil
+	// Checked after the change, which may be to the caller's own role.
+	if s.requirer.Can(ctx, p, orgID, "org", "org", orgID, access.PermOrgRead) {
+		update.Member = &saved
+	}
+	return update, nil
 }
 
 func validateMemberRole(role string) error {

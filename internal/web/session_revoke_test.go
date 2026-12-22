@@ -151,7 +151,9 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) { //nolint:fun
 
 	tests := []struct {
 		name string
-		run  func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput)
+		// returnsRecord marks an update, whose 202 keeps the record as its body.
+		returnsRecord bool
+		run           func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput)
 	}{
 		{
 			name: "workspace member removal",
@@ -180,7 +182,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) { //nolint:fun
 			},
 		},
 		{
-			name: "connection update with forced dsn rotation",
+			name: "connection update with forced dsn rotation", returnsRecord: true,
 			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				envID := defaultEnvironmentID(t, app, ws.ID)
 				createRes := send(t, newAuthRequest(t, http.MethodPost, orgEnvConnectionsURL(org.Slug, ws.ID, envID),
@@ -220,7 +222,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) { //nolint:fun
 			},
 		},
 		{
-			name: "connection restricted",
+			name: "connection restricted", returnsRecord: true,
 			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				envID := defaultEnvironmentID(t, app, ws.ID)
 				connID := createSQLiteConnection(t, app, org, ws, envID, tok)
@@ -267,7 +269,13 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) { //nolint:fun
 			t.Parallel()
 			app, org, ws, tok, member, _ := setup(t)
 			res, want := tc.run(t, app, org, ws, tok, member)
-			assertRevocationPending(t, res)
+			if tc.returnsRecord {
+				if res.StatusCode != http.StatusAccepted || fmt.Sprintf("%v", res.BodyFields["id"]) != want[0].ConnectionID {
+					t.Fatalf("status = %d body = %s, want 202 with the connection", res.StatusCode, res.BodyBytes)
+				}
+			} else {
+				assertRevocationPending(t, res)
+			}
 			records := sessionRevokeJobs(t, app)
 			if len(records) != len(want) {
 				t.Fatalf("session_revoke jobs = %d, want %d", len(records), len(want))
@@ -337,22 +345,22 @@ func TestSessionRevokeOrgMemberDemotionClosesSessions(t *testing.T) {
 	path := "/api/v1/orgs/" + slug + "/members/" + memberID
 
 	baseline := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, ownerTok), app.routes())
-	if baseline.StatusCode != http.StatusNoContent {
-		t.Fatalf("baseline status = %d, want 204", baseline.StatusCode)
+	if baseline.StatusCode != http.StatusOK {
+		t.Fatalf("baseline status = %d, want 200", baseline.StatusCode)
 	}
 	fake.calls = nil
 
 	promote := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgAdminRole}, ownerTok), app.routes())
-	if promote.StatusCode != http.StatusNoContent {
-		t.Fatalf("promote status = %d, want 204", promote.StatusCode)
+	if promote.StatusCode != http.StatusOK {
+		t.Fatalf("promote status = %d, want 200", promote.StatusCode)
 	}
 	if len(fake.calls) != 0 {
 		t.Fatalf("promotion revoked sessions: %v", fake.calls)
 	}
 
 	demote := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, ownerTok), app.routes())
-	if demote.StatusCode != http.StatusNoContent {
-		t.Fatalf("demote status = %d, want 204", demote.StatusCode)
+	if demote.StatusCode != http.StatusOK {
+		t.Fatalf("demote status = %d, want 200", demote.StatusCode)
 	}
 	if len(fake.calls) != 1 || !strings.HasPrefix(fake.calls[0], "org_account:") || !strings.HasSuffix(fake.calls[0], ":"+memberID) {
 		t.Fatalf("demotion revoker calls = %v, want one org_account revocation for the member", fake.calls)

@@ -29,6 +29,17 @@ func (app *application) writeChangedWithRevocation(w http.ResponseWriter, r *htt
 	}
 }
 
+// writeUpdated answers a committed record update with the record as saved. A nil
+// record means the caller may update the record but not read it; the answer is
+// then empty, like that of a removal, and tells the caller nothing about it.
+func writeUpdated[T any](app *application, w http.ResponseWriter, r *http.Request, record *T, revocationPending bool) {
+	if record == nil {
+		app.writeAccessRemoved(w, r, revocationPending)
+		return
+	}
+	app.writeChangedWithRevocation(w, r, record, revocationPending)
+}
+
 // writeAccessRemoved answers a committed change that revoked live sessions.
 // A complete revocation keeps the empty 204 response, so existing clients see
 // no change; a pending one answers 202 with

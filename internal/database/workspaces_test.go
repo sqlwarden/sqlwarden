@@ -58,7 +58,7 @@ func TestWorkspaceCRUD(t *testing.T) {
 		t.Fatalf("expected connection count 1, got %d", wss[0].ConnectionCount)
 	}
 
-	err = db.UpdateWorkspace(context.Background(), ws.ID, "Production Updated", "updated description")
+	_, _, err = db.UpdateWorkspace(context.Background(), ws.ID, "Production Updated", "updated description")
 	if err != nil {
 		t.Fatal(err)
 	}

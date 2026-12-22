@@ -208,19 +208,25 @@ SELECT EXISTS (
 	return ok, err
 }
 
-// UpdateEnvironment replaces the name and description. A missing environment is
-// not an error.
-func (db *DB) UpdateEnvironment(ctx context.Context, id int64, name, description string) error {
+// UpdateEnvironment replaces the name and description and returns the saved row.
+// It returns false when the environment does not exist.
+func (db *DB) UpdateEnvironment(ctx context.Context, id int64, name, description string) (Environment, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Environment)(nil)).
+	var updated Environment
+	res, err := db.NewUpdate().Model(&updated).
 		Set("name = ?", name).
 		Set("description = ?", description).
 		Set("updated_at = ?", time.Now()).
 		Where("id = ?", id).
+		Returning("*").
 		Exec(ctx)
-	return err
+	found, err := updatedOne(res, err)
+	if err != nil || !found {
+		return Environment{}, false, err
+	}
+	return updated, true, nil
 }
 
 // DeleteEnvironment deletes the environment and its resource hierarchy row in

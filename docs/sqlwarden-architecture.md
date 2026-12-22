@@ -297,11 +297,13 @@ Small non-paginated list endpoints must still avoid top-level arrays and use the
 
 ### Single Resources And Actions
 
-A successful update returns 200 with the resource, or an empty 204. Both are accepted, and a client must follow the route's entry in [api-support.md](api-support.md):
+Every `PATCH` that updates a record returns 200 with the record as this update saved it, in the shape a read of that record returns. `TestEveryRecordUpdateReturnsTheRecord` lists every `PATCH` route and fails when one returns an empty success or is not listed.
 
-- `PATCH` on a team, workspace, environment, connection, or organization member role returns 204. Clients refetch.
-- `PATCH` on an account, organization, role, file, query favorite, or settings returns 200 with the updated resource. Changing the account password returns 204.
-- When access removal leaves session revocation pending, the response is 202 with `session_revocation` instead of an empty 204. A role update keeps the role in its body and answers 202 instead of 200.
+- A connection in a response never contains secret values. It includes the new `version`, which the next update can send as `expected_version`.
+- When an update leaves session revocation pending, the response is 202 instead of 200, with the same record as its body. This applies to connections, organization member roles, and roles. The web app then says that some database sessions are still open.
+- A caller who may update a record but not read it gets an empty 204, or 202 with only `session_revocation`. This occurs for a team or member role without `org:read`, and for a connection without `conn:read`. Permission to update a workspace or environment also makes it visible, so those updates return the record.
+- Changing the account password is an action without a record and returns an empty 204.
+- A removal returns an empty 204, or 202 with `session_revocation` when session revocation is pending.
 
 Job events page by cursor (`after_id`, `next_after_id`) because clients follow them as they are appended. `POST .../schema/objects` returns `objects`, an editor-specific body for a requested set of refs, not a list.
 
@@ -851,7 +853,7 @@ attempts. The service returns a `revocation.Status`; when any revocation is
 pending (queued for retry, or failed with no retry queued, which is logged at
 Error), the route answers `202 Accepted` with
 `{"session_revocation":{"status":"pending"}}` instead of the usual empty `204`.
-A role update keeps its role body and answers `202` instead of `200`.
+An update keeps the record in its body and answers `202` instead of `200`.
 Retries only help when the jobs worker shares the API process, because sessions
 are process-local; a split API/jobs deployment needs a cross-process runtime
 (SQLW-164). See Process Kinds And Runtime.

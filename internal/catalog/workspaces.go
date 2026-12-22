@@ -48,8 +48,9 @@ type WorkspaceStore interface {
 	// default environment, and seeds its builtin roles with the creator bound
 	// as administrator, in one transaction.
 	CreateOwnedWorkspace(ctx context.Context, orgID, creatorAccountID int64, name, description string) (database.Workspace, error)
-	// UpdateWorkspace replaces the name and description.
-	UpdateWorkspace(ctx context.Context, id int64, name, description string) error
+	// UpdateWorkspace replaces the name and description and returns the workspace
+	// as saved, without counts, or false when it does not exist.
+	UpdateWorkspace(ctx context.Context, id int64, name, description string) (database.Workspace, bool, error)
 	// DeleteWorkspace deletes the workspace and everything in it.
 	DeleteWorkspace(ctx context.Context, id int64) error
 
@@ -62,8 +63,9 @@ type WorkspaceStore interface {
 	HasAccessibleEnvironment(ctx context.Context, accountID, orgID, workspaceID, environmentID int64, scope access.DiscoveryScope) (bool, error)
 	// InsertEnvironment inserts the environment with its hierarchy rows.
 	InsertEnvironment(ctx context.Context, workspaceID int64, name, description string) (database.Environment, error)
-	// UpdateEnvironment replaces the name and description.
-	UpdateEnvironment(ctx context.Context, id int64, name, description string) error
+	// UpdateEnvironment replaces the name and description and returns the
+	// environment as saved, or false when it does not exist.
+	UpdateEnvironment(ctx context.Context, id int64, name, description string) (database.Environment, bool, error)
 	// ListConnectionIDsByEnvironment returns the connections of the
 	// environment, whose cached ancestry depends on it.
 	ListConnectionIDsByEnvironment(ctx context.Context, environmentID int64) ([]int64, error)
@@ -195,7 +197,7 @@ func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, in GetWo
 	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, ""); err != nil {
 		return Workspace{}, err
 	}
-	ok, err := s.deps.Workspaces.HasAccessibleWorkspace(ctx, p.Subject.ID, orgID, workspaceID, s.deps.Requirer.DiscoveryScope(p))
+	ok, err := s.workspaceReadable(ctx, p, orgID, workspaceID)
 	if err != nil {
 		return Workspace{}, err
 	}
@@ -216,6 +218,12 @@ func (s *Service) GetWorkspace(ctx context.Context, p access.Principal, in GetWo
 	return workspaces[0], nil
 }
 
+// workspaceReadable reports whether GetWorkspace shows the workspace to a
+// principal that already entered the organization.
+func (s *Service) workspaceReadable(ctx context.Context, p access.Principal, orgID, workspaceID int64) (bool, error) {
+	return s.deps.Workspaces.HasAccessibleWorkspace(ctx, p.Subject.ID, orgID, workspaceID, s.deps.Requirer.DiscoveryScope(p))
+}
+
 // UpdateWorkspaceInput mirrors the update request. The organization and
 // owner are immutable; supplying any of them is a validation failure.
 type UpdateWorkspaceInput struct {
@@ -228,13 +236,15 @@ type UpdateWorkspaceInput struct {
 	OwnerID     *int64
 }
 
-// UpdateWorkspace renames the workspace and replaces its description.
-func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in UpdateWorkspaceInput) error {
+// UpdateWorkspace renames the workspace, replaces its description, and returns
+// it as saved. The workspace is nil when the principal may update it but not
+// read it.
+func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in UpdateWorkspaceInput) (*Workspace, error) {
 	orgID := in.ScopeOrgID
 	workspaceID := in.WorkspaceID
 
 	if _, err := s.deps.Requirer.Workspace(ctx, p, orgID, workspaceID, access.PermWsWrite); err != nil {
-		return err
+		return nil, err
 	}
 	fields := map[string]string{}
 	if in.Name == "" {
@@ -250,13 +260,28 @@ func (s *Service) UpdateWorkspace(ctx context.Context, p access.Principal, in Up
 		fields["owner_id"] = "Owner is immutable."
 	}
 	if len(fields) != 0 {
-		return &ValidationError{Fields: fields}
+		return nil, &ValidationError{Fields: fields}
 	}
-	if err := s.deps.Workspaces.UpdateWorkspace(ctx, workspaceID, in.Name, in.Description); err != nil {
-		return err
+	readable, err := s.workspaceReadable(ctx, p, orgID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	updated, found, err := s.deps.Workspaces.UpdateWorkspace(ctx, workspaceID, in.Name, in.Description)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrNotFound
 	}
 	s.emitWorkspaceEvent(ctx, p, orgID, ActionWorkspaceUpdated, workspaceID)
-	return nil
+	if !readable {
+		return nil, nil
+	}
+	workspaces := []Workspace{updated}
+	if err := s.deps.Workspaces.PopulateWorkspaceCounts(ctx, workspaces); err != nil {
+		return nil, err
+	}
+	return &workspaces[0], nil
 }
 
 // DeleteWorkspaceInput names a workspace to delete with everything in it.

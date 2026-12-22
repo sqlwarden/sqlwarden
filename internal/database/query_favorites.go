@@ -70,15 +70,9 @@ func (db *DB) UpdateQueryFavorite(ctx context.Context, id, workspaceID, accountI
 		Where("id = ? AND workspace_id = ? AND account_id = ?", id, workspaceID, accountID).
 		Returning("*").
 		Exec(ctx)
-	if err != nil {
+	found, err := updatedOne(res, err)
+	if err != nil || !found {
 		return QueryFavorite{}, false, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return QueryFavorite{}, false, err
-	}
-	if affected == 0 {
-		return QueryFavorite{}, false, nil
 	}
 	return updated, true, nil
 }

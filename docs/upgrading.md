@@ -66,6 +66,13 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - Connection details include a `version`. Send it back as `expected_version` in an update to be refused when someone else changed the connection or one of its secrets in the meantime. `force` does not bypass this. Without `expected_version`, an update overwrites newer changes, as before.
 - **Breaking:** a connection update refused with `409` no longer uses the error code `conflict`. It uses `connection_active_sessions` (retry with `force: true` to end the sessions) or `connection_changed` (load the connection again first). Update clients that compare the code with `conflict`.
 
+### Update Responses
+
+- **Breaking:** `PATCH` on a team, workspace, environment, connection, or organization member role returns `200` with the updated record. It returned an empty `204`. Update clients that accept only `204`.
+- **Breaking:** when database sessions are still being ended after a connection or member role update, the `202` response contains the updated record instead of `session_revocation`. Use the status `202`, not the body, to detect this.
+- A caller who may update a record but not read it still gets an empty `204`, or `202` with `session_revocation`.
+- The connection in the response includes its new `version`, so a client can make a second edit without loading the connection again.
+
 ### Workspace Files
 
 - The shared, private, and recent file list responses return the list under `items` instead of `files`.
@@ -97,7 +104,7 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 ### Authorization Responses
 
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
-- Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when live database sessions are still being revoked.
+- Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when live database sessions are still being revoked. Updates keep the record in the body; see [Update Responses](#update-responses).
 
 ## Go Packages
 

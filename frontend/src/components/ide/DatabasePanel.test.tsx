@@ -354,7 +354,14 @@ describe('DatabasePanel', () => {
     server.use(
       http.patch('/api/v1/orgs/acme/workspaces/3/environments/2', async ({ request }) => {
         requestBody = await request.json()
-        return new HttpResponse(null, { status: 204 })
+        return HttpResponse.json({
+          id: 2,
+          workspace_id: 3,
+          name: 'Primary',
+          description: 'Customer traffic',
+          created_at: '',
+          updated_at: '',
+        })
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/environments', () =>
         HttpResponse.json({

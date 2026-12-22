@@ -42,7 +42,7 @@ type Store interface {
 	ListWorkspaceFileSubtreeContents(ctx context.Context, fileID int64) ([]database.WorkspaceFileContent, error)
 	// UpdateWorkspaceFileLocation saves a rename or move with the new storage
 	// keys, keyed by content id, in one transaction.
-	UpdateWorkspaceFileLocation(ctx context.Context, file database.WorkspaceFile, actorID int64, storageKeys map[int64]string) error
+	UpdateWorkspaceFileLocation(ctx context.Context, file database.WorkspaceFile, actorID int64, storageKeys map[int64]string) (database.WorkspaceFile, error)
 	// DeleteWorkspaceFileTree marks a file or folder and its descendants as
 	// deleted.
 	DeleteWorkspaceFileTree(ctx context.Context, fileID, actorID int64) error

@@ -307,7 +307,7 @@ func TestOrgRoutesCharacterization(t *testing.T) { //nolint:funlen // one declar
 					return f.orgPath() + "/members/" + strconv.FormatInt(f.nonMember.ID, 10)
 				}, want: expectNotFound},
 			},
-			allow: expectStatus(http.StatusNoContent),
+			allow: expectStatus(http.StatusOK),
 		},
 		{
 			name: "remove member", method: http.MethodDelete,

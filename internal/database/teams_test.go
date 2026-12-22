@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -51,6 +52,60 @@ func TestTeamCRUD(t *testing.T) {
 	}
 	if len(teams.Items) != 1 {
 		t.Fatalf("expected 1 team, got %d", len(teams.Items))
+	}
+}
+
+func TestUpdatesReturnTheSavedRow(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			ctx := context.Background()
+			db := newTestDB(t, driver)
+			org, err := db.InsertOrg(ctx, "saved-row", "Saved Row")
+			if err != nil {
+				t.Fatal(err)
+			}
+			team, err := db.InsertTeam(ctx, org.ID, "eng", "Engineering")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Main", "old")
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, err := db.InsertEnvironment(ctx, ws.ID, "staging", "old")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const missing = 1 << 30
+			for name, update := range map[string]func(offset int64) (updated, saved any, found bool, err error){
+				"team": func(offset int64) (any, any, bool, error) {
+					updated, found, err := db.UpdateTeam(ctx, team.ID+offset, org.ID, "Platform")
+					saved, _, _ := db.GetTeamByID(ctx, team.ID+offset)
+					return updated, saved, found, err
+				},
+				"workspace": func(offset int64) (any, any, bool, error) {
+					updated, found, err := db.UpdateWorkspace(ctx, ws.ID+offset, "Renamed", "")
+					saved, _, _ := db.GetWorkspace(ctx, ws.ID+offset)
+					return updated, saved, found, err
+				},
+				"environment": func(offset int64) (any, any, bool, error) {
+					updated, found, err := db.UpdateEnvironment(ctx, env.ID+offset, "production", "new")
+					saved, _, _ := db.GetEnvironment(ctx, env.ID+offset)
+					return updated, saved, found, err
+				},
+			} {
+				updated, saved, found, err := update(0)
+				if err != nil || !found || !reflect.DeepEqual(updated, saved) {
+					t.Errorf("%s: updated = %+v, %t, %v; want the saved row %+v", name, updated, found, err, saved)
+				}
+				if updated, _, found, err := update(missing); err != nil || found {
+					t.Errorf("missing %s: updated = %+v, %t, %v; want no row", name, updated, found, err)
+				}
+			}
+			if _, found, err := db.UpdateTeam(ctx, team.ID, org.ID+missing, "Stolen"); err != nil || found {
+				t.Errorf("team of another organization: found = %t, %v", found, err)
+			}
+		})
 	}
 }
 

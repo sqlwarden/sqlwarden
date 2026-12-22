@@ -275,7 +275,7 @@ func TestWorkspaceFileMoveRejectsCyclesAndDeleteTombstonesSubtree(t *testing.T) 
 			}
 
 			root.ParentID = &child.ID
-			if err := db.UpdateWorkspaceFileLocation(ctx, root, ownerID, nil); !errors.Is(err, ErrWorkspaceFileMoveCycle) {
+			if _, err := db.UpdateWorkspaceFileLocation(ctx, root, ownerID, nil); !errors.Is(err, ErrWorkspaceFileMoveCycle) {
 				t.Fatalf("move folder into descendant error = %v, want cycle error", err)
 			}
 			if err := db.DeleteWorkspaceFileTree(ctx, root.ID, ownerID); err != nil {

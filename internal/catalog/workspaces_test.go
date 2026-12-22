@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
@@ -80,9 +81,11 @@ func (f *fakeWorkspaceStore) CreateOwnedWorkspace(_ context.Context, orgID, _ in
 	f.store.workspaces[ws.ID] = ws
 	return ws, nil
 }
-func (f *fakeWorkspaceStore) UpdateWorkspace(_ context.Context, id int64, name, _ string) error {
+func (f *fakeWorkspaceStore) UpdateWorkspace(_ context.Context, id int64, name, description string) (database.Workspace, bool, error) {
 	f.updated[id] = name
-	return nil
+	ws, found := f.store.workspaces[id]
+	ws.Name, ws.Description = name, description
+	return ws, found, nil
 }
 func (f *fakeWorkspaceStore) DeleteWorkspace(_ context.Context, id int64) error {
 	f.deleted = append(f.deleted, id)
@@ -112,11 +115,11 @@ func (f *fakeWorkspaceStore) InsertEnvironment(_ context.Context, workspaceID in
 	f.store.environments[env.ID] = env
 	return env, nil
 }
-func (f *fakeWorkspaceStore) UpdateEnvironment(_ context.Context, id int64, name, _ string) error {
-	env := f.store.environments[id]
-	env.Name = name
+func (f *fakeWorkspaceStore) UpdateEnvironment(_ context.Context, id int64, name, description string) (database.Environment, bool, error) {
+	env, found := f.store.environments[id]
+	env.Name, env.Description = name, description
 	f.store.environments[id] = env
-	return nil
+	return env, found, nil
 }
 func (f *fakeWorkspaceStore) ListConnectionIDsInWorkspace(_ context.Context, workspaceID int64, _ *int64) ([]int64, error) {
 	var ids []int64
@@ -254,7 +257,7 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return err
 		},
 		"update workspace": func(s *Service, p access.Principal) error {
-			return s.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(orgID, workspaceID, UpdateWorkspaceInput{Name: "x"}))
+			return accesstest.Err(s.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(orgID, workspaceID, UpdateWorkspaceInput{Name: "x"})))
 		},
 		"delete workspace": func(s *Service, p access.Principal) error {
 			_, err := s.DeleteWorkspace(ctx, p, DeleteWorkspaceInput{OrgID: orgID, WorkspaceID: workspaceID})
@@ -273,7 +276,7 @@ func workspaceCalls(orgID, workspaceID, environmentID int64) map[string]func(*Se
 			return err
 		},
 		"update environment": func(s *Service, p access.Principal) error {
-			return s.UpdateEnvironment(ctx, p, updateEnvironmentInputFor(orgID, workspaceID, environmentID, UpdateEnvironmentInput{Name: "x"}))
+			return accesstest.Err(s.UpdateEnvironment(ctx, p, updateEnvironmentInputFor(orgID, workspaceID, environmentID, UpdateEnvironmentInput{Name: "x"})))
 		},
 		"delete environment": func(s *Service, p access.Principal) error {
 			_, err := s.DeleteEnvironment(ctx, p, DeleteEnvironmentInput{OrgID: orgID, WorkspaceID: workspaceID, EnvironmentID: environmentID})
@@ -522,7 +525,7 @@ func TestWorkspaceAuditFailureDoesNotFailChange(t *testing.T) {
 func TestUpdateWorkspaceRejectsImmutableFields(t *testing.T) {
 	f := workspaceFixture()
 	orgID, ownerType, ownerID := int64(2), "account", int64(3)
-	err := f.service.UpdateWorkspace(context.Background(), f.principal, updateWorkspaceInputFor(1, 10, UpdateWorkspaceInput{OrgID: &orgID, OwnerType: &ownerType, OwnerID: &ownerID}))
+	_, err := f.service.UpdateWorkspace(context.Background(), f.principal, updateWorkspaceInputFor(1, 10, UpdateWorkspaceInput{OrgID: &orgID, OwnerType: &ownerType, OwnerID: &ownerID}))
 	var validation *ValidationError
 	if !errors.As(err, &validation) || len(validation.Fields) != 4 {
 		t.Fatalf("error = %v, want four field errors", err)

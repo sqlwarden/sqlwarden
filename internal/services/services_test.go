@@ -309,7 +309,7 @@ func TestBuildPassesPolicyToRequirer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = svc.Catalog.UpdateWorkspace(ctx, accountPrincipal(account.ID), catalog.UpdateWorkspaceInput{ScopeOrgID: org.ID, WorkspaceID: ws.ID, Name: "Renamed"})
+	_, err = svc.Catalog.UpdateWorkspace(ctx, accountPrincipal(account.ID), catalog.UpdateWorkspaceInput{ScopeOrgID: org.ID, WorkspaceID: ws.ID, Name: "Renamed"})
 	assert.ErrorIs(t, err, access.ErrForbidden)
 	assert.Equal(t, len(policy.calls), 1)
 	assert.Equal(t, policy.calls[0], access.PermWsWrite)

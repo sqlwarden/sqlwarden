@@ -120,6 +120,7 @@ CI runs the Go checks in the Go test job and the frontend check in the frontend 
 - **SPA client function** is in `frontend/src/lib/api`. *No caller* means the function exists but no production code calls it. *None* means the repository has no consumer at all.
 - **External consumers are unknown for every route.** The repository has no usage data or published client.
 - **202 R** is `{"session_revocation":{"status":"pending"}}`.
+- **unreadable** is the answer to a caller who may update the record but not read it. See [Single Resources And Actions](sqlwarden-architecture.md#single-resources-and-actions).
 - **Recorded** lists the statuses that the `internal/web` tests produced in the handler or its path middleware. A success status listed under Success but not under Recorded comes from the handler code and has no HTTP test.
 - **Test** names one test that reaches a success response, plus a characterization file when there is one. `handlers_orgs_characterization_test.go` and `handlers_auth_characterization_test.go` hold the shared runners, so they also stand for the characterization tables in other files.
 - Paths omit the trailing slash. The golden file shows one on some routes; both forms match.
@@ -231,7 +232,7 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | DELETE | `/{org_slug}/query-favorites` | `clearOrgQueryFavorites` | internal | 204 | 204, 403 | `handlers_runtime_settings_test.go` `TestPurgeOrganizationQueryFavorites`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members` | `orgMembersQueryOptions` | internal | 200 Page of OrgMember | 200 | `handlers_orgs_test.go` `TestListOrgMembers`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}` | `orgMemberQueryOptions` | internal | 200 OrgMember | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
-| PATCH | `/{org_slug}/members/{account_id}` | `updateOrgMemberRole` | internal | 204 or 202 R | 204, 403, 404, 422 | `handlers_orgs_test.go` `TestListOrgMembers_SupportsPaginationSearchFilterAndSort`; `handlers_orgs_characterization_test.go` |
+| PATCH | `/{org_slug}/members/{account_id}` | `updateOrgMemberRole` | internal | 200 or 202 OrgMember; unreadable: 204 or 202 R | 200, 202, 204, 403, 404, 422 | `handlers_orgs_test.go` `TestListOrgMembers_SupportsPaginationSearchFilterAndSort`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/members/{account_id}` | none | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/teams` | `orgMemberTeamsQueryOptions` | internal | 200 Page of Team | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/sessions` | none | internal | 200 Page of org access sessions | 200, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
@@ -250,7 +251,7 @@ Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authenticatio
 | GET | `(base)` | `orgTeamsQueryOptions` | internal | 200 Page of Team | 200, 403 | `handlers_teams_test.go` `TestCreateAndListTeams`; `handlers_orgs_characterization_test.go` |
 | POST | `(base)` | `createOrgTeam` | internal | 201 Team | 201, 400, 403, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}` | `orgTeamQueryOptions` | internal | 200 Team | 200, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
-| PATCH | `/{team_slug}` | `updateOrgTeam` | internal | 204 | 204, 403, 404, 422 | `handlers_orgs_characterization_test.go` |
+| PATCH | `/{team_slug}` | `updateOrgTeam` | internal | 200 Team; unreadable: 204 | 200, 204, 403, 404, 422 | `handlers_updates_test.go` `TestEveryRecordUpdateReturnsTheRecord`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{team_slug}` | none | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}/members` | `orgTeamMembersQueryOptions` | internal | 200 Page of TeamMember | 200, 403, 404 | `handlers_teams_test.go` `TestAddTeamMemberRejectsNonOrgMember`; `handlers_orgs_characterization_test.go` |
 | POST | `/{team_slug}/members` | `addOrgTeamMember` | internal | 204 | 204, 403, 404, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
@@ -283,12 +284,12 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces`. Owner: `catalog.Service`. Authe
 | GET | `(base)` | `orgWorkspacesQueryOptions` | candidate | 200 Page of Workspace | 200 | `handlers_access_test.go` `TestListWorkspacesIncludesWorkspaceFromConnectionAccess`; `handlers_orgs_characterization_test.go` |
 | POST | `(base)` | `createOrgWorkspace` | internal | 201 Workspace | 201, 400, 403, 422 | `handlers_access_test.go` `TestGrantConnectionPolicyWrongWorkspace`; `handlers_gap_characterization_test.go` |
 | GET | `/{ws_id}` | `orgWorkspaceQueryOptions` | candidate | 200 Workspace | 200, 404 | `handlers_access_test.go` `TestGetWorkspaceAccessibleViaConnectionPermission`; `handlers_orgs_characterization_test.go` |
-| PATCH | `/{ws_id}` | `updateOrgWorkspace` | internal | 204 | 204, 400, 403, 404, 422 | `handlers_access_test.go` `TestGrantMultiPermissionRole`; `handlers_gap_characterization_test.go` |
+| PATCH | `/{ws_id}` | `updateOrgWorkspace` | internal | 200 Workspace | 200, 400, 403, 404, 422 | `handlers_access_test.go` `TestGrantMultiPermissionRole`; `handlers_gap_characterization_test.go` |
 | DELETE | `/{ws_id}` | `deleteOrgWorkspace` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_workspaces_test.go` `TestGetAndDeleteWorkspace`; `handlers_orgs_characterization_test.go` |
 | GET | `/{ws_id}/environments` | `orgEnvironmentsQueryOptions` | candidate | 200 Page of Environment | 200, 404 | `handlers_access_test.go` `TestEnvScopedRoleFiltersEnvironmentList`; `handlers_orgs_characterization_test.go` |
 | POST | `/{ws_id}/environments` | `createWorkspaceEnvironment` | internal | 201 Environment | 201, 403, 404, 422 | `handlers_access_test.go` `TestEnvScopedRoleFiltersEnvironmentList`; `handlers_orgs_characterization_test.go` |
 | GET | `/{ws_id}/environments/{env_id}` | none | candidate | 200 Environment | 200, 404 | `handlers_access_test.go` `TestEnvironmentVisibilityFromConnectionPermissionDoesNotGrantWrite`; `handlers_orgs_characterization_test.go` |
-| PATCH | `/{ws_id}/environments/{env_id}` | `updateWorkspaceEnvironment` | internal | 204 | 204, 403, 404, 422 | `handlers_environments_test.go` `TestEnvironmentLifecycle`; `handlers_orgs_characterization_test.go` |
+| PATCH | `/{ws_id}/environments/{env_id}` | `updateWorkspaceEnvironment` | internal | 200 Environment | 200, 403, 404, 422 | `handlers_environments_test.go` `TestEnvironmentLifecycle`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{ws_id}/environments/{env_id}` | `deleteWorkspaceEnvironment` | internal | 204 | 204, 403, 404 | `handlers_environments_test.go` `TestEnvironmentLifecycle`; `handlers_orgs_characterization_test.go` |
 
 ### Workspace membership and RBAC
@@ -371,7 +372,7 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections`. Owner: CRUD
 | POST | `(base)` | `createConnection` | internal | 201 ConnectionDetail | 201, 403, 404 | `handlers_access_test.go` `TestEnvironmentVisibilityFromConnectionPermissionDoesNotGrantWrite`; `handlers_connections_characterization_test.go` |
 | POST | `/test` | `testConnection` | internal | 200 `{ok, latency_ms, error?, scope_discovery?, scope_discovery_error?}` | 200, 403, 404 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
 | GET | `/{conn_id}` | `connectionDetailQueryOptions` | internal | 200 ConnectionDetail | 200, 404 | `handlers_connection_secrets_test.go` `TestConnectionResponsesReportSecretStateWithoutValues`; `handlers_connections_characterization_test.go` |
-| PATCH | `/{conn_id}` | `updateConnection` | internal | 204 or 202 R; 409 `connection_active_sessions` or `connection_changed` | 202, 204, 403, 404, 409, 422 | `handlers_connection_conflicts_test.go` `TestUpdateConnectionRefusesStaleVersion`; `handlers_connections_characterization_test.go` |
+| PATCH | `/{conn_id}` | `updateConnection` | internal | 200 or 202 ConnectionDetail; unreadable: 204 or 202 R; 409 `connection_active_sessions` or `connection_changed` | 200, 202, 204, 403, 404, 409, 422 | `handlers_connection_conflicts_test.go` `TestUpdateConnectionRefusesStaleVersion`; `handlers_connections_characterization_test.go` |
 | DELETE | `/{conn_id}` | `deleteWorkspaceConnection` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
 | POST | `/{conn_id}/secrets/{name}/reveal` | `revealConnectionSecret` | internal | 200 `{value}` | 200, 403, 404, 409, 422 | `handlers_connection_secrets_test.go` `TestConnectionSecretsNeverLeak` |
 | POST | `/{conn_id}/connect` | `connectToConnection` | ide | 200 `{session_id, reused}` | 200, 403, 404, 409, 422, 500 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization`; `handlers_exports_characterization_test.go` |
@@ -443,9 +444,8 @@ Accepted exceptions. The [API contract](sqlwarden-architecture.md#api-contract) 
 
 1. `POST .../schema/objects` returns `objects`, not `items`. It is an editor-specific body that answers a requested set of refs.
 2. Job events page by cursor with `after_id` and `next_after_id`, not by `page`.
-3. Success for updates varies: `PATCH` returns 204 for team, workspace, environment, connection, and member role, but the resource for account, organization, role, file, and favorite.
 
-SQLW-263 removed the other differences as internal cleanup. It adds no support promise.
+SQLW-263 and SQLW-291 removed the other differences. This adds no support promise.
 
 ## Contract Pilot
 
@@ -485,12 +485,12 @@ These are examples for tracing and tooling. Neither is publicly supported.
   - `POST …/connections/{conn_id}/query-cursors`
 - **Client function without a caller:** 5 routes, marked *no caller* in the tables.
 - **`POST /auth/refresh` has no caller in the web app.** It is part of the sign-in protocol, so do not treat it as unused. Whether the web app should renew tokens is a separate question.
-- **Success statuses without an HTTP test:** 202 for organization member role update, organization role update, and workspace role update; 204 for `DELETE /instance/accounts/{account_id}/sessions/{session_id}`.
+- **Success statuses without an HTTP test:** 202 for organization role update and workspace role update; 204 for `DELETE /instance/accounts/{account_id}/sessions/{session_id}`.
 - `GET /*` has no test in `internal/web`.
 
 ## How This Was Checked
 
-Revision `55c6969b`. SQLW-265 updated the route list and repeated step 4 for the connection routes after the alias removal.
+Revision `55c6969b`. SQLW-265 updated the route list and repeated step 4 for the connection routes after the alias removal. SQLW-291 updated the rows of the five changed `PATCH` routes from their tests.
 
 1. `TestRouteClassificationMatchesServer` compares the methods, paths, and classes with the routes that each build registers, on every Go test run. The rest of this list was a manual check.
 2. Middleware and handlers come from `internal/web/testdata/route_inventory.golden`, which `TestArchitectureRouteInventory` compares with the router.

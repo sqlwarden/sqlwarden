@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { toastUpdated } from '#/lib/toast-updated'
 import {
   errorMessage,
   isApiError,
@@ -340,10 +341,10 @@ export function useEditConnectionForm({
         show_all_databases: effectiveShowAllDatabases,
         force,
       }),
-    onSuccess: async () => {
+    onSuccess: async (update) => {
       onOpenChange(false)
       reset()
-      toast.success('Connection updated')
+      toastUpdated('Connection updated', update)
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspaceConnectionsScope(orgSlug, workspaceId),
       })

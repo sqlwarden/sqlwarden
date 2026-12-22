@@ -139,7 +139,7 @@ func TestGrantWorkspacePermissionBinding(t *testing.T) {
 	patchRes2 := send(t, newAuthRequest(t, http.MethodPatch,
 		"/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID,
 		map[string]any{"name": "Updated"}, memberTok), app.routes())
-	assert.Equal(t, patchRes2.StatusCode, http.StatusNoContent)
+	assert.Equal(t, patchRes2.StatusCode, http.StatusOK)
 }
 
 func TestGetWorkspaceRequiresAccessibleBinding(t *testing.T) {
@@ -1251,7 +1251,7 @@ func TestGrantMultiPermissionRole(t *testing.T) {
 	patchRes2 := send(t, newAuthRequest(t, http.MethodPatch,
 		"/api/v1/orgs/"+orgSlug+"/workspaces/"+wsID,
 		map[string]any{"name": "Updated"}, memberTok), app.routes())
-	assert.Equal(t, patchRes2.StatusCode, http.StatusNoContent)
+	assert.Equal(t, patchRes2.StatusCode, http.StatusOK)
 
 	// One role binding should appear in the list.
 	listRes := send(t, newAuthRequest(t, http.MethodGet,

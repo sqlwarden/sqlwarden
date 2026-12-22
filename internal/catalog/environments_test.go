@@ -33,7 +33,7 @@ func TestCreateEnvironmentValidatesAndMapsDuplicate(t *testing.T) {
 func TestUpdateEnvironmentRejectsWorkspaceChange(t *testing.T) {
 	f := workspaceFixture()
 	other := int64(11)
-	err := f.service.UpdateEnvironment(context.Background(), f.principal, updateEnvironmentInputFor(1, 10, 20, UpdateEnvironmentInput{Name: "x", WorkspaceID: &other}))
+	_, err := f.service.UpdateEnvironment(context.Background(), f.principal, updateEnvironmentInputFor(1, 10, 20, UpdateEnvironmentInput{Name: "x", WorkspaceID: &other}))
 	var validation *ValidationError
 	if !errors.As(err, &validation) || validation.Fields["workspace_id"] != "Workspace is immutable." {
 		t.Fatalf("error = %v, want workspace validation", err)

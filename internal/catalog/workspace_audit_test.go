@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/database"
 )
 
@@ -22,14 +23,14 @@ func TestWorkspaceChangesAreAudited(t *testing.T) {
 		run                                      func() error
 	}{
 		{ActionWorkspaceUpdated, "workspace", "10", "", "", func() error {
-			return f.service.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(1, 10, UpdateWorkspaceInput{Name: "Renamed"}))
+			return accesstest.Err(f.service.UpdateWorkspace(ctx, p, updateWorkspaceInputFor(1, 10, UpdateWorkspaceInput{Name: "Renamed"})))
 		}},
 		{ActionEnvironmentCreated, "environment", "", "workspace_id", "10", func() error {
 			_, err := f.service.CreateEnvironment(ctx, p, CreateEnvironmentInput{OrgID: 1, WorkspaceID: 10, EnvironmentInput: EnvironmentInput{Name: "Staging"}})
 			return err
 		}},
 		{ActionEnvironmentUpdated, "environment", "20", "workspace_id", "10", func() error {
-			return f.service.UpdateEnvironment(ctx, p, updateEnvironmentInputFor(1, 10, 20, UpdateEnvironmentInput{Name: "Prod"}))
+			return accesstest.Err(f.service.UpdateEnvironment(ctx, p, updateEnvironmentInputFor(1, 10, 20, UpdateEnvironmentInput{Name: "Prod"})))
 		}},
 		{ActionEnvironmentDeleted, "environment", "20", "workspace_id", "10", func() error {
 			_, err := f.service.DeleteEnvironment(ctx, p, DeleteEnvironmentInput{OrgID: 1, WorkspaceID: 10, EnvironmentID: 20})

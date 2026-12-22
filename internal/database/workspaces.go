@@ -268,19 +268,25 @@ SELECT EXISTS (
 	return ok, err
 }
 
-// UpdateWorkspace replaces the name and description. A missing workspace is not
-// an error.
-func (db *DB) UpdateWorkspace(ctx context.Context, id int64, name, description string) error {
+// UpdateWorkspace replaces the name and description and returns the saved row,
+// whose counts are zero. It returns false when the workspace does not exist.
+func (db *DB) UpdateWorkspace(ctx context.Context, id int64, name, description string) (Workspace, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err := db.NewUpdate().Model((*Workspace)(nil)).
+	var updated Workspace
+	res, err := db.NewUpdate().Model(&updated).
 		Set("name = ?", name).
 		Set("description = ?", description).
 		Set("updated_at = ?", time.Now()).
 		Where("id = ?", id).
+		Returning("*").
 		Exec(ctx)
-	return err
+	found, err := updatedOne(res, err)
+	if err != nil || !found {
+		return Workspace{}, false, err
+	}
+	return updated, true, nil
 }
 
 // DeleteWorkspace deletes the workspace with everything in it, including the

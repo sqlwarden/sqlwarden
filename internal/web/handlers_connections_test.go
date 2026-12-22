@@ -457,7 +457,7 @@ func TestUpdateConnection(t *testing.T) {
 			"params":      map[string]any{"path": ":memory:"},
 			"access_mode": "restricted",
 		}, tok), app.routes())
-	assert.Equal(t, updateRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, updateRes.StatusCode, http.StatusOK)
 
 	getRes := send(t, newAuthRequest(t, http.MethodGet,
 		orgConnectionURL(slug, wsIDInt, connID),
@@ -656,7 +656,7 @@ func TestUpdateConnectionForceDropsActiveSessionsOnDSNChange(t *testing.T) {
 			"access_mode": "open",
 			"force":       true,
 		}, tok), app.routes())
-	assert.Equal(t, updateRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, updateRes.StatusCode, http.StatusOK)
 
 	queryReq := newAuthRequest(t, http.MethodPost,
 		orgConnectionURL(slug, wsIDInt, connID)+"/query",
@@ -697,7 +697,7 @@ func TestUpdateConnectionAllowsNonDSNChangesWithActiveSession(t *testing.T) {
 			"params":      map[string]any{"path": ":memory:"},
 			"access_mode": "restricted",
 		}, tok), app.routes())
-	assert.Equal(t, updateRes.StatusCode, http.StatusNoContent)
+	assert.Equal(t, updateRes.StatusCode, http.StatusOK)
 }
 
 func TestCreateConnectionRejectsEnvironmentFromOtherWorkspace(t *testing.T) {

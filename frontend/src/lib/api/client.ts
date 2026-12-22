@@ -7,6 +7,8 @@ export interface ApiClientOptions extends Omit<RequestInit, 'body'> {
   query?: ListQuery
   body?: unknown
   skipAuth?: boolean
+  /** Receives the status of a successful response, for a route where it carries meaning. */
+  onStatus?: (status: number) => void
 }
 
 function buildHeaders(options: ApiClientOptions) {
@@ -120,6 +122,7 @@ export async function apiRequest<T>(path: string, options: ApiClientOptions = {}
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   })
 
+  if (response.ok) options.onStatus?.(response.status)
   if (response.status === 204) {
     return undefined as T
   }

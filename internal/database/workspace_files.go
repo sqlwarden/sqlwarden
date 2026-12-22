@@ -293,12 +293,13 @@ JOIN subtree file ON file.id = content.file_id`, fileID).Scan(ctx, &contents)
 	return contents, err
 }
 
-// UpdateWorkspaceFileLocation renames/moves a file and updates planned storage keys atomically.
-func (db *DB) UpdateWorkspaceFileLocation(ctx context.Context, file WorkspaceFile, actorID int64, storageKeys map[int64]string) error {
+// UpdateWorkspaceFileLocation renames/moves a file and updates planned storage
+// keys atomically. It returns the saved row.
+func (db *DB) UpdateWorkspaceFileLocation(ctx context.Context, file WorkspaceFile, actorID int64, storageKeys map[int64]string) (WorkspaceFile, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := validateWorkspaceFileLocation(ctx, tx, file); err != nil {
 			return err
 		}
@@ -306,15 +307,13 @@ func (db *DB) UpdateWorkspaceFileLocation(ctx context.Context, file WorkspaceFil
 			Column("name", "parent_id").
 			Set("updated_by = ?, updated_at = ?", actorID, time.Now()).
 			Where("id = ? AND deleted_at IS NULL", file.ID).
+			Returning("*").
 			Exec(ctx)
+		found, err := updatedOne(result, err)
 		if err != nil {
 			return err
 		}
-		rows, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
+		if !found {
 			return sql.ErrNoRows
 		}
 		for contentID, key := range storageKeys {
@@ -327,6 +326,10 @@ func (db *DB) UpdateWorkspaceFileLocation(ctx context.Context, file WorkspaceFil
 		}
 		return nil
 	})
+	if err != nil {
+		return WorkspaceFile{}, err
+	}
+	return file, nil
 }
 
 // DeleteWorkspaceFileTree soft-deletes a file/folder and all non-deleted descendants.

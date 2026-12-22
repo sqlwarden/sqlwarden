@@ -491,15 +491,16 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	for _, relocation := range relocations {
 		storageKeys[relocation.contentID] = relocation.newKey
 	}
-	if err := s.db.UpdateWorkspaceFileLocation(ctx, updated, scope.AccountID, storageKeys); err != nil {
+	saved, err := s.db.UpdateWorkspaceFileLocation(ctx, updated, scope.AccountID, storageKeys)
+	if err != nil {
 		s.rollbackRelocations(ctx, relocations)
 		return database.WorkspaceFile{}, locationError(err)
 	}
 	s.finishRelocations(ctx, planner, scope, file, relocations)
-	if err := s.enrichFileWithCurrentContent(ctx, &updated); err != nil {
+	if err := s.enrichFileWithCurrentContent(ctx, &saved); err != nil {
 		return database.WorkspaceFile{}, err
 	}
-	return updated, nil
+	return saved, nil
 }
 
 // planLocation applies the requested name and parent to file and checks the

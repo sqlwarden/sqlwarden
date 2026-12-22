@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastUpdated } from '#/lib/toast-updated'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import {
@@ -195,9 +196,12 @@ function OrganizationUserContextPage() {
 
   const updateRole = useMutation({
     mutationFn: async (role: string) => updateOrgMemberRole(orgSlug, accountId, role),
-    onSuccess: async () => {
-      toast.success('Role updated')
-      await queryClient.invalidateQueries({ queryKey: queryKeys.orgMember(orgSlug, accountId) })
+    onSuccess: async (update) => {
+      toastUpdated('Role updated', update)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.orgMember(orgSlug, accountId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.orgMembersScope(orgSlug) }),
+      ])
     },
     onError: (error) => {
       toast.error(errorMessage(error, 'Failed to update role'))

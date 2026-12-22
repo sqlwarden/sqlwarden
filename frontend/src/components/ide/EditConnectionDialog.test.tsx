@@ -105,7 +105,7 @@ it('warns that saving ends active database sessions before forcing the change', 
 
 it('offers a reload and no forced save when someone else changed the connection', async () => {
   const { onOpenChange, patches, saved, user } = renderDialog(({ expected_version }) =>
-    expected_version === 'version-2' ? new HttpResponse(null, { status: 204 }) : changed(),
+    expected_version === 'version-2' ? HttpResponse.json(saved.detail) : changed(),
   )
 
   const name = await screen.findByDisplayValue('Analytics')
@@ -133,6 +133,30 @@ it('offers a reload and no forced save when someone else changed the connection'
   await user.click(save())
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   expect(patches.map((body) => body.expected_version)).toEqual(['version-1', 'version-2'])
+})
+
+it.each([
+  { status: 200, pending: false },
+  { status: 202, pending: true },
+])('says whether database sessions are still open after a $status save', async (answer) => {
+  vi.mocked(toast.success).mockClear()
+  const { onOpenChange, user } = renderDialog(() =>
+    HttpResponse.json(connectionDetailFixture({ version: 'version-2' }), {
+      status: answer.status,
+    }),
+  )
+  await screen.findByDisplayValue('db.example.test')
+  await user.click(save())
+
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  expect(vi.mocked(toast.success).mock.calls).toEqual([
+    answer.pending
+      ? [
+          'Connection updated',
+          { description: 'Some database sessions are still open. SQLWarden is ending them.' },
+        ]
+      : ['Connection updated'],
+  ])
 })
 
 it('drops the forced save when the connection changes before it is confirmed', async () => {

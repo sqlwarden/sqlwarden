@@ -62,7 +62,7 @@ func TestTeamRoutesCharacterization(t *testing.T) { //nolint:funlen // one decla
 			body:   nameBody,
 			member: &notPermitted,
 			extra:  []accessCase{foreignTeam("")},
-			allow:  expectStatus(http.StatusNoContent),
+			allow:  expectStatus(http.StatusOK),
 		},
 		{
 			name: "delete team", method: http.MethodDelete,

@@ -120,21 +120,21 @@ func TestUpdateMemberRoleRequiresPrivilegedPermissionsToGrantOwner(t *testing.T)
 func TestUpdateMemberRoleRevokesSessionsOnlyOnDemotion(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	status, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole})
+	update, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.revoker.calls) != 0 || status.Revoked != 0 {
-		t.Fatalf("promotion revoked sessions: calls=%v status=%+v", h.revoker.calls, status)
+	if len(h.revoker.calls) != 0 || update.Revocation.Revoked != 0 {
+		t.Fatalf("promotion revoked sessions: calls=%v status=%+v", h.revoker.calls, update.Revocation)
 	}
 
 	h.revoker.pending = true
-	status, err = h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole})
+	update, err = h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !status.Pending {
-		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, status)
+	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !update.Revocation.Pending {
+		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, update.Revocation)
 	}
 }
 
@@ -223,12 +223,12 @@ func TestUpdateMemberRoleRevokesWhenDemotingAdministratorToBaseline(t *testing.T
 	}
 
 	h.revoker.pending = true
-	status, err := h.svc.UpdateMemberRole(ctx, account(ownerID), in(access.BuiltinOrgMemberRole))
+	update, err := h.svc.UpdateMemberRole(ctx, account(ownerID), in(access.BuiltinOrgMemberRole))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !status.Pending {
-		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, status)
+	if len(h.revoker.calls) != 1 || h.revoker.calls[0] != [2]string{"1", "8"} || !update.Revocation.Pending {
+		t.Fatalf("demotion revoke calls = %v status=%+v", h.revoker.calls, update.Revocation)
 	}
 
 	h.revoker.calls = nil

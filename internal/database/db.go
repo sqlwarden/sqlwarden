@@ -207,3 +207,16 @@ func sqlSortDirection(order string) string {
 	}
 	return "DESC"
 }
+
+// updatedOne reports whether an UPDATE ... RETURNING of one row by key found
+// that row.
+func updatedOne(res sql.Result, err error) (bool, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	return affected != 0, err
+}

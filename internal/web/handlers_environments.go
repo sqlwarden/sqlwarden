@@ -101,7 +101,7 @@ func (app *application) updateEnvironment(w http.ResponseWriter, r *http.Request
 	}
 
 	ids := contextGetPathIDs(r)
-	err := app.services.Catalog.UpdateEnvironment(r.Context(), principal, catalog.UpdateEnvironmentInput{
+	env, err := app.services.Catalog.UpdateEnvironment(r.Context(), principal, catalog.UpdateEnvironmentInput{
 		OrgID:            ids.OrgID,
 		ScopeWorkspaceID: ids.WorkspaceID,
 		EnvironmentID:    ids.EnvironmentID,
@@ -115,7 +115,7 @@ func (app *application) updateEnvironment(w http.ResponseWriter, r *http.Request
 	}
 
 	app.logInfo(r, "environment updated", slog.Int64("environment_id", ids.EnvironmentID), slog.Int64("workspace_id", ids.WorkspaceID))
-	w.WriteHeader(http.StatusNoContent)
+	writeUpdated(app, w, r, env, false)
 }
 
 func (app *application) deleteEnvironment(w http.ResponseWriter, r *http.Request) {

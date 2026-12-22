@@ -64,7 +64,7 @@ func TestWorkspaceRoutesCharacterization(t *testing.T) {
 					return map[string]any{"name": "Renamed", "org_id": 1}
 				}, want: expectValidation},
 			},
-			allow: expectStatus(http.StatusNoContent),
+			allow: expectStatus(http.StatusOK),
 		},
 		{
 			name: "delete workspace", method: http.MethodDelete,
@@ -147,7 +147,7 @@ func TestEnvironmentRoutesCharacterization(t *testing.T) {
 				{name: "workspace member", who: "wsMember", want: expectNotPermitted},
 				foreignWorkspace, foreignEnvironment, unknownEnvironment,
 			},
-			allow: expectStatus(http.StatusNoContent),
+			allow: expectStatus(http.StatusOK),
 		},
 		{
 			name: "delete environment", method: http.MethodDelete,

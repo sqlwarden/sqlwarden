@@ -56,7 +56,7 @@ func TestUpdateConnectionRefusesStaleVersion(t *testing.T) {
 	moved := map[string]any{"host": "new.example.test", "port": "5432", "database": "test", "username": "test"}
 	assert.Equal(t, f.patch(t, map[string]any{
 		"params": moved, "secrets": map[string]any{"password": "sam-secret"}, "expected_version": loaded,
-	}).StatusCode, http.StatusNoContent)
+	}).StatusCode, http.StatusOK)
 
 	for _, force := range []bool{false, true} {
 		res := f.patch(t, map[string]any{
@@ -70,7 +70,11 @@ func TestUpdateConnectionRefusesStaleVersion(t *testing.T) {
 	assert.Equal(t, after.BodyFields["params"].(map[string]any)["host"], "new.example.test")
 	assert.Equal(t, after.BodyFields["name"], "Orders")
 
-	assert.Equal(t, f.patch(t, map[string]any{"name": "Orders (prod)", "expected_version": f.version(t)}).StatusCode, http.StatusNoContent)
+	// A save returns the version for the next one.
+	first := f.patch(t, map[string]any{"name": "Orders (prod)", "expected_version": f.version(t)})
+	assert.Equal(t, first.StatusCode, http.StatusOK)
+	assert.Equal(t, first.BodyFields["version"], any(f.version(t)))
+	assert.Equal(t, f.patch(t, map[string]any{"name": "Orders", "expected_version": first.BodyFields["version"]}).StatusCode, http.StatusOK)
 }
 
 func TestUpdateConnectionVersionTracksSecrets(t *testing.T) {
@@ -80,7 +84,7 @@ func TestUpdateConnectionVersionTracksSecrets(t *testing.T) {
 
 	// Storing the same value again gives a new version, so a version never
 	// confirms a guessed secret.
-	assert.Equal(t, f.patch(t, map[string]any{"secrets": map[string]any{"password": "version-secret-canary"}}).StatusCode, http.StatusNoContent)
+	assert.Equal(t, f.patch(t, map[string]any{"secrets": map[string]any{"password": "version-secret-canary"}}).StatusCode, http.StatusOK)
 	if f.version(t) == loaded {
 		t.Fatal("version did not change after the password was written")
 	}
@@ -92,6 +96,6 @@ func TestUpdateConnectionVersionTracksSecrets(t *testing.T) {
 func TestUpdateConnectionWithoutVersionStaysUnconditional(t *testing.T) {
 	t.Parallel()
 	f, _ := newConnectionConflictFixture(t, "script@example.com")
-	assert.Equal(t, f.patch(t, map[string]any{"name": "First"}).StatusCode, http.StatusNoContent)
-	assert.Equal(t, f.patch(t, map[string]any{"name": "Second"}).StatusCode, http.StatusNoContent)
+	assert.Equal(t, f.patch(t, map[string]any{"name": "First"}).StatusCode, http.StatusOK)
+	assert.Equal(t, f.patch(t, map[string]any{"name": "Second"}).StatusCode, http.StatusOK)
 }

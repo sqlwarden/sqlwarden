@@ -171,8 +171,12 @@ func (db *DB) GetConnection(ctx context.Context, id int64) (Connection, bool, er
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return getConnection(ctx, db.DB, id)
+}
+
+func getConnection(ctx context.Context, idb bun.IDB, id int64) (Connection, bool, error) {
 	var conn Connection
-	err := db.NewSelect().Model(&conn).Where("id = ?", id).Scan(ctx)
+	err := idb.NewSelect().Model(&conn).Where("id = ?", id).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connection{}, false, nil
 	}

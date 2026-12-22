@@ -445,6 +445,10 @@ func (db *DB) GetOrgMember(ctx context.Context, orgID, accountID int64) (OrgMemb
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
+	return getOrgMember(ctx, db.DB, orgID, accountID)
+}
+
+func getOrgMember(ctx context.Context, idb bun.IDB, orgID, accountID int64) (OrgMemberListItem, bool, error) {
 	query := `
 SELECT
 	om.org_id,
@@ -466,7 +470,7 @@ WHERE om.org_id = ? AND om.account_id = ?
 GROUP BY om.org_id, om.account_id, a.email, a.name, om.joined_at`
 
 	var item OrgMemberListItem
-	err := db.NewRaw(query, access.BuiltinOrgOwnerRole, access.BuiltinOrgAdminRole, access.BuiltinOrgMemberRole, orgID, accountID).Scan(ctx, &item)
+	err := idb.NewRaw(query, access.BuiltinOrgOwnerRole, access.BuiltinOrgAdminRole, access.BuiltinOrgMemberRole, orgID, accountID).Scan(ctx, &item)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OrgMemberListItem{}, false, nil
 	}
