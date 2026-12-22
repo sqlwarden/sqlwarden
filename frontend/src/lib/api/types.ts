@@ -230,6 +230,8 @@ export interface ConnectionSshConfig {
 
 /** A single connection as returned by the detail endpoint. */
 export interface ConnectionDetail extends Connection {
+  /** Opaque state of the settings and secrets; send it back as `expected_version` when saving. */
+  version: string
   params: ConnectionParams
   tls_config?: ConnectionTlsConfig
   ssh_config?: ConnectionSshConfig

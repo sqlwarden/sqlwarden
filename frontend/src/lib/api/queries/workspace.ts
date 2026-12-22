@@ -219,11 +219,13 @@ export function createConnection(
   return api.post(connectionsBase(slug, workspaceId), body)
 }
 
+/** Saves a connection. `expected_version` is the version of the detail the edit
+ *  started from; the backend refuses the save when the connection changed since. */
 export function updateConnection(
   slug: string,
   workspaceId: string | number,
   connectionId: string | number,
-  body: Record<string, unknown>,
+  body: Record<string, unknown> & { expected_version: string },
 ) {
   return api.patch(`${connectionsBase(slug, workspaceId)}/${connectionId}`, body)
 }

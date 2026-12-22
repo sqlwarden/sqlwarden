@@ -39,3 +39,13 @@ export function isSessionRequired(error: unknown) {
 export function isConnectionNeedsReentry(error: unknown) {
   return isApiError(error) && error.status === 409 && error.code === 'connection_needs_reentry'
 }
+
+/** True when a connection change needs `force` because it ends live database sessions. */
+export function isConnectionActiveSessions(error: unknown) {
+  return isApiError(error) && error.status === 409 && error.code === 'connection_active_sessions'
+}
+
+/** True when the connection changed after the caller loaded it; forcing does not help. */
+export function isConnectionChanged(error: unknown) {
+  return isApiError(error) && error.status === 409 && error.code === 'connection_changed'
+}

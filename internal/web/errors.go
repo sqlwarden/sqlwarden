@@ -30,6 +30,8 @@ const (
 	apiErrorSettingsUnavailable        = "settings_unavailable"
 	apiErrorConnectionTestFailed       = "connection_test_failed"
 	apiErrorConnectionNeedsReentry     = "connection_needs_reentry"
+	apiErrorConnectionActiveSessions   = "connection_active_sessions"
+	apiErrorConnectionChanged          = "connection_changed"
 	apiErrorDatabaseSessionUnavailable = "database_session_unavailable"
 	apiErrorTransactionUnavailable     = "transaction_unavailable"
 	apiErrorInvitationExpired          = "invitation_expired"

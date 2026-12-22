@@ -51,7 +51,7 @@ export function EditConnectionDialog({
     e.preventDefault()
     form.submit()
   }
-  const isPending = form.updateConnection.isPending
+  const isPending = form.updateConnection.isPending || form.reload.isPending
   const fieldsDisabled = isPending || form.loading
 
   return (
@@ -178,7 +178,7 @@ export function EditConnectionDialog({
               <p className="text-xs text-destructive">{form.errors._form}</p>
             ) : null}
 
-            {form.conflict ? (
+            {form.conflict === 'active-sessions' ? (
               <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
                 <p className="text-xs text-destructive">
                   This connection has active database sessions. Saving these changes will end them.
@@ -194,6 +194,26 @@ export function EditConnectionDialog({
                   Save anyway
                 </Button>
               </div>
+            ) : null}
+
+            {form.conflict === 'changed' ? (
+              <Alert variant="destructive">
+                <AlertTitle>This connection was changed by someone else</AlertTitle>
+                <AlertDescription>
+                  Your changes were not saved. Reload to see the current settings. This discards the
+                  changes you made here.
+                </AlertDescription>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-1.5 justify-self-start"
+                  disabled={isPending}
+                  onClick={() => form.reload.mutate()}
+                >
+                  {form.reload.isPending ? 'Reloading…' : 'Reload settings'}
+                </Button>
+              </Alert>
             ) : null}
           </div>
 
@@ -215,7 +235,7 @@ export function EditConnectionDialog({
                 Cancel
               </DialogClose>
               <Button type="submit" disabled={isPending || !form.canSubmit}>
-                {isPending ? 'Saving…' : 'Save'}
+                {form.updateConnection.isPending ? 'Saving…' : 'Save'}
               </Button>
             </div>
           </DialogFooter>

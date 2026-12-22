@@ -107,9 +107,9 @@ func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, catalog.ErrEnvironmentHasConnections):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Environment has connections.", nil)
 	case errors.Is(err, catalog.ErrActiveSessions):
-		app.errorMessage(w, r, http.StatusConflict, "This connection has active database sessions. Retry with force=true to apply this change and end them.", nil)
+		app.apiError(w, r, http.StatusConflict, apiErrorConnectionActiveSessions, "This connection has active database sessions. Retry with force=true to apply this change and end them.", response.APIError{}, nil)
 	case errors.Is(err, catalog.ErrConnectionChanged):
-		app.errorMessage(w, r, http.StatusConflict, "The connection was changed by someone else. Reload it and try again.", nil)
+		app.apiError(w, r, http.StatusConflict, apiErrorConnectionChanged, "The connection was changed by someone else. Reload it and try again.", response.APIError{}, nil)
 	case errors.As(err, &reveal):
 		app.revealError(w, r, reveal)
 	case isTargetPolicyDenial(err):
@@ -224,6 +224,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		ShowSystemSchemas    *bool                              `json:"show_system_schemas"`
 		ShowAllDatabases     *bool                              `json:"show_all_databases"`
 		Force                bool                               `json:"force"`
+		ExpectedVersion      *string                            `json:"expected_version"`
 	}
 	if err := request.DecodeJSON(w, r, &input); err != nil {
 		app.badRequest(w, r, err)
@@ -247,6 +248,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		ShowSystemSchemas:    input.ShowSystemSchemas,
 		ShowAllDatabases:     input.ShowAllDatabases,
 		Force:                input.Force,
+		ExpectedVersion:      input.ExpectedVersion,
 	})
 	if err != nil {
 		app.catalogError(w, r, err)

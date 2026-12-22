@@ -173,6 +173,7 @@ Configuration uses spf13/viper through `internal/config`.
 - The last org owner and last instance admin are guarded inside the write transaction under a per-driver `WriteLock` (`internal/database/driver_locks.go`); role updates compare the expected permission set under the role row lock and report `access.ErrRoleChanged` (409) on a concurrent change.
 - Legacy single-DSN connection rows are converted at every `serve` start and never block it. A row that cannot be converted keeps its legacy columns, is exposed as `needs_reentry`, and fails resolve with `credentials.ErrNeedsReentry` (409 `connection_needs_reentry`) until an update supplies `params`.
 - A connection update that changes the target (params, TLS/SSH configuration, or any connection secret) while sessions are live is refused with `ErrActiveSessions` unless `force` is set; reuse this Force gate for any other edit that invalidates sessions.
+- A connection update with `expected_version` is refused with `ErrConnectionChanged` when the connection or its secrets changed since that version was read; `force` never bypasses it. Every web app save of a connection sends the version its form was filled from.
 - Connection create and update write the row, structured settings, and secrets in one metadata transaction (update under the connection row lock, applied only if the row and secrets still match what the update was planned on). Secret writes join it through `credentials.TransactionalWriter`; do not add connection writes outside these transactions.
 
 ## Auth And Session Notes

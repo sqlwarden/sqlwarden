@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { errorMessage, isApiError } from '#/lib/api/errors'
+import {
+  errorMessage,
+  isApiError,
+  isConnectionActiveSessions,
+  isConnectionChanged,
+} from '#/lib/api/errors'
 import { queryKeys } from '#/lib/api/query-keys'
 import {
   connectionDetailQueryOptions,
@@ -10,7 +15,7 @@ import {
   testConnection as testConnectionRequest,
   updateConnection as updateConnectionRequest,
 } from '#/lib/api/queries/workspace'
-import type { Connection, ConnectionSecretName, ScopePath } from '#/lib/api/types'
+import type { Connection, ConnectionDetail, ConnectionSecretName, ScopePath } from '#/lib/api/types'
 import { driverMap, drivers } from './connection-drivers'
 import {
   fieldDefaults,
@@ -39,6 +44,10 @@ export type EditConnectionFormErrors = {
   _form?: string
 }
 
+/** Why the last save was refused. `active-sessions` can be forced; `changed`
+ *  means the form shows outdated settings and must be reloaded first. */
+export type EditConnectionConflict = 'active-sessions' | 'changed'
+
 export function useEditConnectionForm({
   open,
   onOpenChange,
@@ -58,7 +67,10 @@ export function useEditConnectionForm({
   const [edited, setFields] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<EditConnectionFormErrors>({ fields: {} })
   const [testState, setTestState] = useState<ConnectionTestState>({ status: 'idle' })
-  const [conflict, setConflict] = useState(false)
+  const [conflict, setConflict] = useState<EditConnectionConflict>()
+  // The detail the form was filled from. `detail.data` can be refetched while the
+  // form is open, so a save must carry this version and not the newest one.
+  const [loaded, setLoaded] = useState<ConnectionDetail>()
   const [scopeDiscovery, setScopeDiscovery] = useState<ScopeDiscovery>()
   const [defaultScope, setDefaultScope] = useState<ScopePath>([])
   const [tls, setTls] = useState<TlsFormState>(emptyTlsState)
@@ -105,16 +117,30 @@ export function useEditConnectionForm({
   )
   const secrets = useSecretFields({ reveal: connection ? revealSecret : undefined })
   const { load: loadSecrets } = secrets
-  const hydrated = useRef(false)
+
+  const fillFrom = useCallback(
+    (source: ConnectionDetail) => {
+      setLoaded(source)
+      setName(source.name)
+      setDefaultScope(source.default_scope ?? [])
+      setShowSystemSchemas(source.show_system_schemas)
+      setShowAllDatabases(source.show_all_databases)
+      setFields(source.params)
+      setTls(tlsConfigToState(source.tls_config))
+      setSsh(sshConfigToState(source.ssh_config))
+      loadSecrets(source.secrets)
+    },
+    [loadSecrets],
+  )
 
   useEffect(() => {
     if (!open || !connection) return
-    hydrated.current = false
+    setLoaded(undefined)
     setName(connection.name)
     setFields({})
     setErrors({ fields: {} })
     setTestState({ status: 'idle' })
-    setConflict(false)
+    setConflict(undefined)
     setScopeDiscovery(undefined)
     setDefaultScope(connection.default_scope ?? [])
     setTls(emptyTlsState)
@@ -126,17 +152,13 @@ export function useEditConnectionForm({
   }, [open, connection?.id])
 
   useEffect(() => {
-    if (!open || !detail.data || hydrated.current) return
-    hydrated.current = true
-    setName(detail.data.name)
-    setDefaultScope(detail.data.default_scope ?? [])
-    setShowSystemSchemas(detail.data.show_system_schemas)
-    setShowAllDatabases(detail.data.show_all_databases)
-    setFields(detail.data.params)
-    setTls(tlsConfigToState(detail.data.tls_config))
-    setSsh(sshConfigToState(detail.data.ssh_config))
-    loadSecrets(detail.data.secrets)
-  }, [open, detail.data, loadSecrets])
+    if (open && detail.data && !loaded) fillFrom(detail.data)
+  }, [open, detail.data, loaded, fillFrom])
+
+  /** Editing can remove the need to end sessions, but not an outdated form. */
+  function clearSessionConflict() {
+    setConflict((current) => (current === 'active-sessions' ? undefined : current))
+  }
 
   function changeField(key: string, value: string) {
     setFields((current) => ({ ...current, [key]: value }))
@@ -145,7 +167,7 @@ export function useEditConnectionForm({
       return { ...current, fields: remaining }
     })
     setTestState({ status: 'idle' })
-    setConflict(false)
+    clearSessionConflict()
     setScopeDiscovery(undefined)
     if (key === 'database') {
       setDefaultScope(value ? [{ kind: 'database', name: value }] : [])
@@ -164,13 +186,13 @@ export function useEditConnectionForm({
   function changeTls(next: TlsFormState) {
     setTls(next)
     setTestState({ status: 'idle' })
-    setConflict(false)
+    clearSessionConflict()
   }
 
   function changeSsh(next: SshFormState) {
     setSsh(next)
     setTestState({ status: 'idle' })
-    setConflict(false)
+    clearSessionConflict()
   }
 
   function changeShowSystemSchemas(value: boolean) {
@@ -178,12 +200,12 @@ export function useEditConnectionForm({
   }
 
   function reset() {
-    hydrated.current = false
+    setLoaded(undefined)
     setName('')
     setFields({})
     setErrors({ fields: {} })
     setTestState({ status: 'idle' })
-    setConflict(false)
+    setConflict(undefined)
     setScopeDiscovery(undefined)
     setDefaultScope([])
     setTls(emptyTlsState)
@@ -208,11 +230,11 @@ export function useEditConnectionForm({
       params: paramsFromValues(resolvedFields, fields),
       ...tlsRequestConfig(tls, {
         supported: Boolean(tlsSpec),
-        stored: detail.data?.tls_config !== undefined,
+        stored: loaded?.tls_config !== undefined,
       }),
       ...sshRequestConfig(ssh, {
         supported: sshSupported,
-        stored: detail.data?.ssh_config !== undefined,
+        stored: loaded?.ssh_config !== undefined,
       }),
       secrets: applicableSecrets(secrets.payload, {
         tlsSupported: Boolean(tlsSpec),
@@ -308,9 +330,10 @@ export function useEditConnectionForm({
   }
 
   const updateConnection = useMutation({
-    mutationFn: (force: boolean) =>
+    mutationFn: ({ force, version }: { force: boolean; version: string }) =>
       updateConnectionRequest(orgSlug, workspaceId, connection?.id ?? '', {
         ...connectionPayload(),
+        expected_version: version,
         name: name.trim(),
         default_scope: defaultScope,
         show_system_schemas: showSystemSchemas,
@@ -326,8 +349,12 @@ export function useEditConnectionForm({
       })
     },
     onError: (error) => {
-      if (isApiError(error) && error.status === 409) {
-        setConflict(true)
+      if (isConnectionActiveSessions(error)) {
+        setConflict('active-sessions')
+        return
+      }
+      if (isConnectionChanged(error)) {
+        setConflict('changed')
         return
       }
       if (isApiError(error) && error.fieldErrors) {
@@ -342,9 +369,26 @@ export function useEditConnectionForm({
   const canSubmit = active && detail.isSuccess && fieldSpec.isSuccess
 
   function submit(force = false) {
-    if (!canSubmit || !hydrated.current || !validate()) return
-    void updateConnection.mutateAsync(force).catch(() => {})
+    if (!canSubmit || !loaded || !validate()) return
+    void updateConnection.mutateAsync({ force, version: loaded.version }).catch(() => {})
   }
+
+  /** Replaces the form with the connection as it is saved now. */
+  const reload = useMutation({
+    mutationFn: async () => {
+      const result = await detail.refetch({ throwOnError: true })
+      if (!result.data) throw new Error('Connection details could not be loaded.')
+      return result.data
+    },
+    onSuccess: (current) => {
+      setErrors({ fields: {} })
+      setTestState({ status: 'idle' })
+      setScopeDiscovery(undefined)
+      setConflict(undefined)
+      fillFrom(current)
+    },
+    onError: (error) => toast.error(errorMessage(error, 'Failed to reload the connection')),
+  })
 
   const requiredFieldsFilled =
     fieldSpec.isSuccess &&
@@ -368,6 +412,7 @@ export function useEditConnectionForm({
     fields,
     handleOpenChange,
     name,
+    reload,
     requiredFieldsFilled,
     scopeDiscovery,
     selectDatabase,

@@ -199,13 +199,18 @@ func TestForbiddenServiceErrorLogsAccessDenied(t *testing.T) {
 	}
 }
 
-func TestCatalogConnectionChangedIsConflict(t *testing.T) {
+func TestCatalogConnectionConflictsHaveDistinctCodes(t *testing.T) {
 	t.Parallel()
 	app := newTestApplication(t)
-	status, _ := recordError(t, func(w http.ResponseWriter, r *http.Request) {
-		app.catalogError(w, r, fmt.Errorf("update: %w", catalog.ErrConnectionChanged))
-	})
-	if status != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", status)
+	for err, code := range map[error]string{
+		catalog.ErrConnectionChanged: "connection_changed",
+		catalog.ErrActiveSessions:    "connection_active_sessions",
+	} {
+		status, body := recordError(t, func(w http.ResponseWriter, r *http.Request) {
+			app.catalogError(w, r, fmt.Errorf("update: %w", err))
+		})
+		if status != http.StatusConflict || body.Error.Code != code || body.Error.Message == "" {
+			t.Fatalf("%v: status = %d, error = %+v, want 409 %s", err, status, body.Error, code)
+		}
 	}
 }

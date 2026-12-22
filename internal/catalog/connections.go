@@ -90,8 +90,12 @@ type SecretView struct {
 
 // ConnectionView is a connection as the caller sees it. It never contains
 // secret values.
+//
+// Version names the state of the settings and secrets the view was read from.
+// Pass it as UpdateInput.ExpectedVersion to refuse saving over a newer state.
 type ConnectionView struct {
 	ID                   int64                                 `json:"id"`
+	Version              string                                `json:"version"`
 	WorkspaceID          int64                                 `json:"workspace_id"`
 	EnvironmentID        int64                                 `json:"environment_id"`
 	Name                 string                                `json:"name"`
@@ -133,8 +137,13 @@ type CreateInput struct {
 
 // UpdateInput changes the fields that are not nil. Force applies a change of
 // the target although live sessions use it, and closes them.
+//
+// ExpectedVersion is the ConnectionView.Version the caller edited. When it is
+// set and the connection has changed since, the update is refused with
+// ErrConnectionChanged; Force does not bypass that.
 type UpdateInput struct {
 	Ref                  ConnRef
+	ExpectedVersion      *string
 	Name                 *string
 	Params               engine.Params
 	TLSConfig            *TLSConfig
@@ -570,7 +579,8 @@ var errConnectionMoved = errors.New("catalog: connection changed while the updat
 // runtime, which cannot run inside the metadata transaction. The writes then
 // run in one transaction under the connection row lock, and only when the row
 // and secrets read under that lock still equal the snapshot; otherwise the
-// update is planned again from the newer state.
+// update is planned again from the newer state. in.ExpectedVersion is compared
+// with each snapshot, so it holds for the state the update commits on.
 func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (revocation.Status, error) {
 	ref := in.Ref
 
@@ -591,6 +601,11 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	for attempt := 1; ; attempt++ {
 		sources, ciphertexts, err := s.deps.Store.ListConnectionSecretValues(ctx, conn.ID)
 		if err != nil {
+			return none, err
+		}
+		// Checked before planning: settings the caller took from an older state
+		// would otherwise be refused for a misleading reason.
+		if err := checkExpectedVersion(in.ExpectedVersion, conn, sources, ciphertexts); err != nil {
 			return none, err
 		}
 		plan, err = s.planUpdate(ctx, p, ref, ws, conn, in)
@@ -1493,6 +1508,16 @@ func (s *Service) connectionView(ctx context.Context, p access.Principal, ref Co
 	if err != nil {
 		return ConnectionView{}, err
 	}
+	// Read before the secret states below: a secret written in between makes the
+	// version outdated, never newer than what the view shows.
+	sources, ciphertexts, err := s.deps.Store.ListConnectionSecretValues(ctx, conn.ID)
+	if err != nil {
+		return ConnectionView{}, err
+	}
+	version, err := connectionVersion(conn, sources, ciphertexts)
+	if err != nil {
+		return ConnectionView{}, err
+	}
 	states, err := s.describeSecrets(ctx, ref)
 	if err != nil {
 		return ConnectionView{}, err
@@ -1508,7 +1533,7 @@ func (s *Service) connectionView(ctx context.Context, p access.Principal, ref Co
 		secretViews[name] = SecretView{Set: state.Set, Source: string(state.Source), Revealable: revealable}
 	}
 	return ConnectionView{
-		ID: conn.ID, WorkspaceID: conn.WorkspaceID, EnvironmentID: conn.EnvironmentID,
+		ID: conn.ID, Version: version, WorkspaceID: conn.WorkspaceID, EnvironmentID: conn.EnvironmentID,
 		Name: conn.Name, Driver: conn.Driver, Params: params, TLSConfig: tlsConfig, SSHConfig: sshConfig,
 		Secrets: secretViews, AccessMode: conn.AccessMode, SchemaSnapshotPolicy: conn.SchemaSnapshotPolicy,
 		DefaultScope: conn.DefaultScope, ShowSystemSchemas: conn.ShowSystemSchemas, ShowAllDatabases: conn.ShowAllDatabases,
