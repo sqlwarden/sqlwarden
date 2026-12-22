@@ -65,9 +65,11 @@ var filesCharacterizationRoutes = []filesCharacterizationRoute{
 }
 
 func TestWorkspaceFileRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	for _, route := range filesCharacterizationRoutes {
 		route := route
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newFilesCharacterizationFixture(t)
 			fileID := fixture.privateFileID
 			if route.visibility == database.FileVisibilityShared {

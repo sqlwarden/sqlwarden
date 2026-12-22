@@ -108,6 +108,7 @@ func staticBody(body map[string]any) func(*accessCharacterizationFixture) map[st
 }
 
 func TestOrgRoleRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	custom := func(ids policyCharacterizationIDs) int64 { return ids.customRole }
 	inUse := func(ids policyCharacterizationIDs) int64 { return ids.inUseRole }
@@ -192,6 +193,7 @@ func TestOrgRoleRoutesCharacterization(t *testing.T) {
 }
 
 func TestOrgPolicyRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	policies := func(f *accessCharacterizationFixture) string { return f.orgPath() + "/policies" }
 	targetBinding := func(ids policyCharacterizationIDs) int64 { return ids.targetBinding }
@@ -261,6 +263,7 @@ func TestOrgPolicyRoutesCharacterization(t *testing.T) {
 }
 
 func TestOrgProtectedPolicyRevokeCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newPolicyCharacterizationFixture(t)
 	ids := policyIDs(f)
 	if res := grantOrgPolicyRole(t, f.app, f.tokens["owner"], f.org.Slug, ids.ownerRole, access.SubjectTypeAccount, f.target.ID); res.StatusCode != http.StatusNoContent {
@@ -284,6 +287,7 @@ func TestOrgProtectedPolicyRevokeCharacterization(t *testing.T) {
 }
 
 func TestPermissionCatalogRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	effective := func(query string) func(*accessCharacterizationFixture) string {
 		return func(f *accessCharacterizationFixture) string { return f.orgPath() + "/permissions/effective" + query }
 	}
@@ -333,6 +337,7 @@ func TestPermissionCatalogRoutesCharacterization(t *testing.T) {
 }
 
 func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	roles := func(f *accessCharacterizationFixture) string { return f.wsPath() + "/roles" }
 	custom := func(ids policyCharacterizationIDs) int64 { return ids.wsCustomRole }
 	inUse := func(ids policyCharacterizationIDs) int64 { return ids.wsInUseRole }
@@ -418,6 +423,7 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 }
 
 func TestWorkspacePolicyRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	policies := func(f *accessCharacterizationFixture) string { return f.wsPath() + "/policies" }
 	binding := func(ids policyCharacterizationIDs) int64 { return ids.wsTargetBinding }
 	orgBinding := func(ids policyCharacterizationIDs) int64 { return ids.targetBinding }

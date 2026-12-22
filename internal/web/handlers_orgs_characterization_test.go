@@ -165,10 +165,14 @@ func (f *accessCharacterizationFixture) foreignWSPath() string {
 	return f.orgPath() + "/workspaces/" + strconv.FormatInt(f.foreignWS.ID, 10)
 }
 
+// runAccessCharacterization sends every case to its own application and database,
+// so cases that write can run in parallel. setup must not share state between
+// calls.
 func runAccessCharacterization(t *testing.T, setup func(*testing.T) *accessCharacterizationFixture, routes []accessRoute) {
 	t.Helper()
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			cases := []accessCase{}
 			if !route.skipStandard {
 				cases = append(cases,
@@ -190,6 +194,7 @@ func runAccessCharacterization(t *testing.T, setup func(*testing.T) *accessChara
 
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					f := setup(t)
 					path := route.path(f)
 					if tc.path != nil {
@@ -229,6 +234,7 @@ func memberPath(suffix string) func(*accessCharacterizationFixture) string {
 }
 
 func TestOrgRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	routes := []accessRoute{
 		{
@@ -319,6 +325,7 @@ func TestOrgRoutesCharacterization(t *testing.T) {
 }
 
 func TestCreateOrgRouteCharacterization(t *testing.T) {
+	t.Parallel()
 	routes := []accessRoute{{
 		name: "create org", method: http.MethodPost, skipStandard: true,
 		path: func(*accessCharacterizationFixture) string { return "/api/v1/orgs" },

@@ -84,9 +84,11 @@ var queryCharacterizationRoutes = []queryCharacterizationRoute{
 }
 
 func TestQueryRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	for _, route := range queryCharacterizationRoutes {
 		route := route
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newQueryCharacterizationFixture(t)
 			path := route.path(fixture)
 			noWSStatus, noWSCode := route.wantNoWSStatus, route.wantNoWSCode
@@ -144,6 +146,7 @@ func TestQueryRoutesCharacterization(t *testing.T) {
 }
 
 func TestQueryWorkspaceRoutesRejectForeignWorkspace(t *testing.T) {
+	t.Parallel()
 	fixture := newQueryCharacterizationFixture(t)
 	_, _, foreignOrg := seedOrgOwner(t, fixture.app, uniqueEmail(t, "query-char-foreign-owner"), "Query Foreign Owner", "Query Foreign Org")
 	foreignOwner, _ := seedAccountWithToken(t, fixture.app, uniqueEmail(t, "query-char-foreign-account"), "Query Foreign Account")
@@ -181,6 +184,7 @@ func TestQueryWorkspaceRoutesRejectForeignWorkspace(t *testing.T) {
 // session or cursor must not be able to use it or tell it apart from an
 // unknown one, and must leave it intact.
 func TestQueryRuntimeRoutesHideForeignSessions(t *testing.T) {
+	t.Parallel()
 	fixture := newQueryCharacterizationFixture(t)
 	app := fixture.app
 	targetID, err := strconv.ParseInt(fixture.targetURL[strings.LastIndex(fixture.targetURL, "/")+1:], 10, 64)

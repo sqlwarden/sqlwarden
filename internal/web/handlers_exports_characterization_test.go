@@ -22,6 +22,7 @@ type exportsCharacterizationFixture struct {
 }
 
 func TestExportRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	routes := []struct {
 		name              string
 		suffix            string
@@ -34,6 +35,7 @@ func TestExportRoutesCharacterization(t *testing.T) {
 	for _, route := range routes {
 		route := route
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newExportsCharacterizationFixture(t)
 			cases := []struct {
 				name       string

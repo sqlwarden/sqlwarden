@@ -7,6 +7,7 @@ import (
 )
 
 func TestWorkspaceRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	foreignWorkspace := accessCase{name: "workspace of another org", who: "owner",
 		path: func(f *accessCharacterizationFixture) string { return f.foreignWSPath() }, want: expectNotFound}
@@ -80,6 +81,7 @@ func TestWorkspaceRoutesCharacterization(t *testing.T) {
 }
 
 func TestEnvironmentRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	envBase := func(f *accessCharacterizationFixture) string { return f.wsPath() + "/environments" }
 	spareEnv := func(f *accessCharacterizationFixture) string {

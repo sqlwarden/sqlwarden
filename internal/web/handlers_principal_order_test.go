@@ -8,6 +8,7 @@ import (
 // Org outsiders must learn nothing about a route's request shape: a malformed
 // body from them is a 404 like any other request, never a 400.
 func TestMalformedBodiesFromOrgOutsidersAreNotFound(t *testing.T) {
+	t.Parallel()
 	malformedName := func(*accessCharacterizationFixture) map[string]any { return map[string]any{"name": 123} }
 	expectBadRequest := accessExpect{http.StatusBadRequest, apiErrorBadRequest}
 	outsiders := []accessCase{
