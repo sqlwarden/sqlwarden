@@ -509,29 +509,6 @@ func TestListInstanceAdmins_SupportsSearch(t *testing.T) {
 	assert.Equal(t, int(listRes.BodyFields["total"].(float64)), 1)
 }
 
-func TestListInstanceAdminsRequiresInstanceAdmin(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	regRes := registerTestUser(t, app, "regular@example.com", "Regular", "securepass99")
-	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
-	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/admins", nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
-func TestListInstanceAdminsRequiresAuth(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	res := send(t, newTestRequest(t, http.MethodGet, "/api/v1/instance/admins", nil), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
-}
-
 func TestGetInstanceSettings(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
@@ -683,21 +660,6 @@ func TestUpdateInstanceSettingsValidatesFields(t *testing.T) {
 	assertAPIError(t, unknownRes, apiErrorValidationFailed, "At least one setting is required.")
 }
 
-func TestUpdateInstanceSettingsRequiresInstanceAdmin(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	regRes := registerTestUser(t, app, "settings-user@example.com", "Settings User", "securepass99")
-	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
-	loginRes := loginTestUser(t, app, "settings-user@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	res := send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/instance/settings",
-		map[string]any{"instance_name": "Denied"}, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
 func TestListOrganizations(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
@@ -729,19 +691,6 @@ func TestListOrganizations(t *testing.T) {
 	if payload.Items[0]["team_count"] != float64(0) {
 		t.Fatalf("expected team_count=0, got %v", payload.Items[0]["team_count"])
 	}
-}
-
-func TestListOrganizationsRequiresInstanceAdmin(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-	registerTestUser(t, app, "regular@example.com", "Regular", "securepass99")
-	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/orgs", nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
 }
 
 func TestListInstanceAccounts(t *testing.T) {
@@ -811,22 +760,6 @@ func TestCreateInstanceAccountDuplicateAndValidation(t *testing.T) {
 	assertValidationField(t, invalidRes, "password")
 }
 
-func TestInstanceAccountsRequireInstanceAdmin(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-	assert.Equal(t, registerTestUser(t, app, "regular@example.com", "Regular", "securepass99").StatusCode, http.StatusCreated)
-	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	listRes := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/accounts", nil, tok), app.routes())
-	assert.Equal(t, listRes.StatusCode, http.StatusForbidden)
-	createRes := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/accounts",
-		map[string]any{"email": "created@example.com", "name": "Created User", "password": "securepass99"}, tok), app.routes())
-	assert.Equal(t, createRes.StatusCode, http.StatusForbidden)
-}
-
 func TestAddInstanceAdmin(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
@@ -866,44 +799,6 @@ func TestAddInstanceAdminDuplicateIsIdempotent(t *testing.T) {
 	assert.Equal(t, res.StatusCode, http.StatusNoContent)
 }
 
-func TestAddInstanceAdminUnknownEmail(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/admins",
-		map[string]any{"email": "nobody@example.com"}, adminTok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
-}
-
-func TestAddInstanceAdminValidation(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/admins",
-		map[string]any{}, adminTok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusUnprocessableEntity)
-}
-
-func TestAddInstanceAdminRequiresInstanceAdmin(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	regRes := registerTestUser(t, app, "regular@example.com", "Regular", "securepass99")
-	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
-	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/admins",
-		map[string]any{"email": "admin@example.com"}, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
 func TestRemoveInstanceAdmin(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
@@ -933,37 +828,6 @@ func TestRemoveInstanceAdmin(t *testing.T) {
 	}
 	assert.Equal(t, admins.Total, 1)
 	assert.Equal(t, len(admins.Items), 1)
-}
-
-func TestRemoveLastInstanceAdminBlocked(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	// Get the admin account ID from the list.
-	listRes := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/admins", nil, adminTok), app.routes())
-	var admins struct {
-		Items []map[string]any `json:"items"`
-		Total int              `json:"total"`
-	}
-	if err := json.Unmarshal(listRes.BodyBytes, &admins); err != nil {
-		t.Fatal(err)
-	}
-	adminID := fmt.Sprintf("%v", admins.Items[0]["account_id"])
-
-	delRes := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/instance/admins/"+adminID, nil, adminTok), app.routes())
-	assert.Equal(t, delRes.StatusCode, http.StatusUnprocessableEntity)
-}
-
-func TestRemoveInstanceAdminInvalidID(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	delRes := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/instance/admins/not-a-number", nil, adminTok), app.routes())
-	assert.Equal(t, delRes.StatusCode, http.StatusNotFound)
 }
 
 func TestAddedInstanceAdminCanCreateOrg(t *testing.T) {

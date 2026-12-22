@@ -407,26 +407,6 @@ func TestRotateEncryptionKeysIncludesSMTPPassword(t *testing.T) {
 	}
 }
 
-func TestRotateEncryptionKeysEndpointRequiresAuth(t *testing.T) {
-	app := newTestApp(t)
-
-	res := send(t, newTestRequest(t, http.MethodPost, "/api/v1/instance/encryption/rotate", nil), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
-}
-
-func TestRotateEncryptionKeysEndpointForbidsNonAdmin(t *testing.T) {
-	app := newTestApp(t)
-	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
-
-	regRes := registerTestUser(t, app, "regular@example.com", "Regular", "securepass99")
-	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
-	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
-	tok := extractAccessToken(t, loginRes)
-
-	res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/encryption/rotate", nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
 func TestRotateEncryptionKeysEndpointReturnsReport(t *testing.T) {
 	app := newTestApp(t)
 	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")

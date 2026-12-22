@@ -19,6 +19,7 @@ type policyCharacterizationIDs struct {
 	wsInUseRole      int64
 	wsBuiltinRole    int64
 	foreignWSRole    int64
+	siblingWSRole    int64
 	envRole          int64
 	ownerBinding     int64
 	targetBinding    int64
@@ -73,6 +74,11 @@ func newPolicyCharacterizationFixture(t *testing.T) *accessCharacterizationFixtu
 	ids.envRole = createRoleForTest(t, app, f.org.ID, &wsID, "environment", access.PermEnvRead)
 	foreignWSID := f.foreignWS.ID
 	ids.foreignWSRole = createRoleForTest(t, app, f.otherOrg.ID, &foreignWSID, "workspace", access.PermWsRead)
+	siblingWS, err := testDB(app).InsertWorkspace(context.Background(), &f.org.ID, "org", f.org.ID, "Sibling Characterization Workspace", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids.siblingWSRole = createRoleForTest(t, app, f.org.ID, &siblingWS.ID, "workspace", access.PermWsRead)
 	ids.wsBuiltinRole = queryInt64(t, f, "SELECT id FROM roles WHERE org_id = ? AND name = ? AND workspace_id = ?", f.org.ID, access.BuiltinWorkspaceAdminRole, wsID)
 	if res := grantWorkspacePolicyRole(t, app, f.tokens["owner"], f.org.Slug, wsIDStr, ids.wsInUseRole, access.SubjectTypeAccount, f.target.ID, "workspace", wsID); res.StatusCode != http.StatusNoContent {
 		t.Fatalf("grant workspace policy status = %d", res.StatusCode)
@@ -343,6 +349,7 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 	inUse := func(ids policyCharacterizationIDs) int64 { return ids.wsInUseRole }
 	builtin := func(ids policyCharacterizationIDs) int64 { return ids.wsBuiltinRole }
 	foreignWS := func(ids policyCharacterizationIDs) int64 { return ids.foreignWSRole }
+	siblingWS := func(ids policyCharacterizationIDs) int64 { return ids.siblingWSRole }
 	orgRole := func(ids policyCharacterizationIDs) int64 { return ids.customRole }
 	validRole := map[string]any{"name": "Characterized Workspace Role", "scope_type": "workspace", "permissions": []string{access.PermWsRead}}
 	withBody := func(overrides map[string]any) func(*accessCharacterizationFixture) map[string]any {
@@ -376,7 +383,8 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 				{name: "workspace member", who: "wsMember", want: expectNotPermitted},
 				{name: "unknown role", who: "owner", path: missing, want: expectNotFound},
 				{name: "org role", who: "owner", path: wsPolicyPath("/roles", orgRole), want: expectNotFound},
-				{name: "role of another workspace", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a workspace in another org", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a sibling workspace", who: "owner", path: wsPolicyPath("/roles", siblingWS), want: expectNotFound},
 			},
 			allow: expectStatus(http.StatusOK),
 		},
@@ -401,7 +409,8 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 				{name: "workspace member", who: "wsMember", want: expectNotPermitted},
 				{name: "builtin role", who: "owner", path: wsPolicyPath("/roles", builtin), want: expectNotPermitted},
 				{name: "unknown role", who: "owner", path: missing, want: expectNotFound},
-				{name: "role of another workspace", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a workspace in another org", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a sibling workspace", who: "owner", path: wsPolicyPath("/roles", siblingWS), want: expectNotFound},
 				{name: "missing name", who: "owner", body: staticBody(map[string]any{"name": ""}), want: expectValidation},
 			},
 			allow: expectStatus(http.StatusOK),
@@ -413,7 +422,8 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 				{name: "workspace member", who: "wsMember", want: expectNotPermitted},
 				{name: "builtin role", who: "owner", path: wsPolicyPath("/roles", builtin), want: expectNotPermitted},
 				{name: "unknown role", who: "owner", path: missing, want: expectNotFound},
-				{name: "role of another workspace", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a workspace in another org", who: "owner", path: wsPolicyPath("/roles", foreignWS), want: expectNotFound},
+				{name: "role of a sibling workspace", who: "owner", path: wsPolicyPath("/roles", siblingWS), want: expectNotFound},
 				{name: "role in use", who: "owner", path: wsPolicyPath("/roles", inUse), want: accessExpect{http.StatusConflict, apiErrorResourceInUse}},
 			},
 			allow: expectStatus(http.StatusNoContent),
