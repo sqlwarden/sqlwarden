@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { partialMatchKey, useQueries, useQueryClient } from '@tanstack/react-query'
 import { isSessionRequired } from '#/lib/api/errors'
-import { schemaNodesQueryOptions } from '#/lib/api/query'
+import { isListingErrorOutdated, schemaNodesQueryOptions } from '#/lib/api/query'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { NavigatorListing, NavigatorTree, ScopePath } from '#/lib/api/types'
 import { useEvictGoneSession } from '../sessionErrors'
@@ -35,14 +35,6 @@ export function useNavigatorRows({
   const setNodeExpanded = useIde((s) => s.setNodeExpanded)
   const prefix = `nav:${connectionId}:`
   useNodeCacheSubscription(orgSlug, workspaceId, connectionId)
-
-  useEffect(() => {
-    if (!sessionId) return
-    void queryClient.resetQueries({
-      queryKey: queryKeys.connectionSchemaNodesScope(orgSlug, workspaceId, connectionId),
-      predicate: (query) => query.state.status === 'error',
-    })
-  }, [queryClient, orgSlug, workspaceId, connectionId, sessionId])
 
   const listing = (parent: ScopePath, folder: string): ListingState | undefined => {
     const state = queryClient.getQueryState<NavigatorListing>(
@@ -81,6 +73,16 @@ export function useNavigatorRows({
     connectionId,
     results.map((result) => result.error),
   )
+  // Must stay below useQueries: its effect hands the new session to the
+  // observers, and a refetch before that would repeat the old request.
+  useEffect(() => {
+    if (!sessionId) return
+    for (const result of results) {
+      if (result.isLoadingError && isListingErrorOutdated(result.error, sessionId)) {
+        void result.refetch({ cancelRefetch: false })
+      }
+    }
+  }, [results, sessionId])
 
   return {
     rows,

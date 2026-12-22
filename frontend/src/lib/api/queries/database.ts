@@ -172,11 +172,26 @@ export function schemaTreeQueryOptions(
   })
 }
 
+const listingErrorSessions = new WeakMap<object, string | undefined>()
+
+/**
+ * True when a listing failed in a request that did not carry `sessionId`, so
+ * the failure says nothing about what that session can load. Errors that did not
+ * come from a listing request are never outdated.
+ */
+export function isListingErrorOutdated(error: unknown, sessionId: string) {
+  return (
+    error instanceof Error &&
+    listingErrorSessions.has(error) &&
+    listingErrorSessions.get(error) !== sessionId
+  )
+}
+
 /**
  * One folder listing under `path`. Listings are addressed by absolute path, so
  * the key omits the session: the same listing is valid before and after
- * connecting. A session_required error is terminal until the user connects;
- * invalidateConnectionSchemaQueries resets it on connect.
+ * connecting. A session_required error is terminal for the session that got it;
+ * useNavigatorRows reloads it when another session opens.
  */
 export function schemaNodesQueryOptions(
   slug: string,
@@ -190,11 +205,17 @@ export function schemaNodesQueryOptions(
   if (path.length > 0) params.set('path', JSON.stringify(path))
   return queryOptions({
     queryKey: queryKeys.connectionSchemaNodes(slug, workspaceId, connectionId, path, folder),
-    queryFn: () =>
-      api.get<NavigatorListing>(
-        `${schemaBase(slug, workspaceId, connectionId)}/nodes?${params.toString()}`,
-        schemaRequestOptions(sessionId),
-      ),
+    queryFn: async () => {
+      try {
+        return await api.get<NavigatorListing>(
+          `${schemaBase(slug, workspaceId, connectionId)}/nodes?${params.toString()}`,
+          schemaRequestOptions(sessionId),
+        )
+      } catch (error) {
+        if (error instanceof Error) listingErrorSessions.set(error, sessionId)
+        throw error
+      }
+    },
     staleTime: Infinity,
     retry: (failureCount, error) => !isSessionRequired(error) && failureCount < 2,
   })
@@ -720,8 +741,13 @@ export async function invalidateConnectionSchemaQueries(
 ) {
   const objectsPrefix = connectionObjectsQueryKeyPrefix(slug, workspaceId, connectionId)
   await Promise.all([
+    // Collapsed listings only: resetQueries applies the predicate again to pick
+    // what to refetch, and a query it has just reset is no longer in error, so an
+    // expanded listing would stay pending with no request. useNavigatorRows
+    // reloads the expanded ones.
     queryClient.resetQueries({
       queryKey: queryKeys.connectionSchemaNodesScope(slug, workspaceId, connectionId),
+      type: 'inactive',
       predicate: (query) => query.state.status === 'error',
     }),
     queryClient.invalidateQueries({ queryKey: objectsPrefix, refetchType: 'none' }),
