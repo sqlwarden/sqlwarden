@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"strconv"
 	"testing"
@@ -112,6 +113,18 @@ func staticBody(body map[string]any) func(*accessCharacterizationFixture) map[st
 	return func(*accessCharacterizationFixture) map[string]any { return body }
 }
 
+// bodyWithOverrides returns a builder for request bodies that differ from base
+// only in the given fields.
+func bodyWithOverrides(base map[string]any) func(overrides map[string]any) func(*accessCharacterizationFixture) map[string]any {
+	return func(overrides map[string]any) func(*accessCharacterizationFixture) map[string]any {
+		return func(*accessCharacterizationFixture) map[string]any {
+			body := maps.Clone(base)
+			maps.Copy(body, overrides)
+			return body
+		}
+	}
+}
+
 func TestOrgRoleRoutesCharacterization(t *testing.T) {
 	t.Parallel()
 	notPermitted := expectNotPermitted
@@ -121,18 +134,7 @@ func TestOrgRoleRoutesCharacterization(t *testing.T) {
 	owner := func(ids policyCharacterizationIDs) int64 { return ids.ownerRole }
 	roles := func(f *accessCharacterizationFixture) string { return f.orgPath() + "/roles" }
 	validRole := map[string]any{"name": "Characterized Role", "scope_type": "org", "permissions": []string{access.PermOrgRead}}
-	withBody := func(overrides map[string]any) func(*accessCharacterizationFixture) map[string]any {
-		return func(*accessCharacterizationFixture) map[string]any {
-			body := map[string]any{}
-			for k, v := range validRole {
-				body[k] = v
-			}
-			for k, v := range overrides {
-				body[k] = v
-			}
-			return body
-		}
-	}
+	withBody := bodyWithOverrides(validRole)
 	renameBody := staticBody(map[string]any{"name": "Renamed Role", "permissions": []string{access.PermOrgRead}})
 
 	routes := []accessRoute{
@@ -351,18 +353,7 @@ func TestWorkspaceRoleRoutesCharacterization(t *testing.T) {
 	siblingWS := func(ids policyCharacterizationIDs) int64 { return ids.siblingWSRole }
 	orgRole := func(ids policyCharacterizationIDs) int64 { return ids.customRole }
 	validRole := map[string]any{"name": "Characterized Workspace Role", "scope_type": "workspace", "permissions": []string{access.PermWsRead}}
-	withBody := func(overrides map[string]any) func(*accessCharacterizationFixture) map[string]any {
-		return func(*accessCharacterizationFixture) map[string]any {
-			body := map[string]any{}
-			for k, v := range validRole {
-				body[k] = v
-			}
-			for k, v := range overrides {
-				body[k] = v
-			}
-			return body
-		}
-	}
+	withBody := bodyWithOverrides(validRole)
 	missing := func(f *accessCharacterizationFixture) string { return roles(f) + "/999999" }
 	foreignWorkspace := func(suffix string) accessCase {
 		return accessCase{name: "workspace of another org", who: "owner", path: func(f *accessCharacterizationFixture) string { return f.foreignWSPath() + suffix }, want: expectNotFound}

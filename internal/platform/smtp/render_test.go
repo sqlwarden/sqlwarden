@@ -25,7 +25,7 @@ type renderedEmail struct {
 // the plus signs in the zone offset and monotonic reading.
 var renderedNow = regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? (\+|-|&#43;)\d{4} \S+ m=(\+|-|&#43;)\d+\.\d+`)
 
-func TestEmbeddedTemplatesRender(t *testing.T) {
+func TestEmbeddedTemplatesRender(t *testing.T) { //nolint:funlen // declarative table that holds the full expected text of every email
 	invitation := map[string]any{
 		"OrganizationName": "R&D <Team>",
 		"InviterName":      "Ada O'Neil",

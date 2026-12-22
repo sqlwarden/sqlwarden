@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestWorkspaceMembershipRoutesCharacterization(t *testing.T) {
+func TestWorkspaceMembershipRoutesCharacterization(t *testing.T) { //nolint:funlen // one declarative row per route
 	t.Parallel()
 	notPermitted := expectNotPermitted
 	users := func(suffix string) func(*accessCharacterizationFixture) string {

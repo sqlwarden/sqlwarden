@@ -1677,24 +1677,28 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 	connIDInt, _ := strconv.ParseInt(connID, 10, 64)
 
-	ownerConnectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
-	assert.Equal(t, ownerConnectRes.StatusCode, http.StatusOK)
-	ownerSessionID := ownerConnectRes.BodyFields["session_id"].(string)
+	connect := func(tok string) testResponse {
+		return send(t, newAuthRequest(t, http.MethodPost,
+			orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
+	}
+	openSession := func(tok string) string {
+		res := connect(tok)
+		assert.Equal(t, res.StatusCode, http.StatusOK)
+		return res.BodyFields["session_id"].(string)
+	}
+	query := func(tok, sessionID, sql string) int {
+		req := newAuthRequest(t, http.MethodPost,
+			orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
+			map[string]any{"sql": sql}, tok)
+		req.Header.Set("X-Warden-Session", sessionID)
+		return send(t, req, app.routes()).StatusCode
+	}
 
-	createTableReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}, ownerTok)
-	createTableReq.Header.Set("X-Warden-Session", ownerSessionID)
-	assert.Equal(t, send(t, createTableReq, app.routes()).StatusCode, http.StatusOK)
+	ownerSession := openSession(ownerTok)
+	assert.Equal(t, query(ownerTok, ownerSession, "CREATE TABLE t (id INTEGER)"), http.StatusOK)
+	assert.Equal(t, query(ownerTok, ownerSession, "INSERT INTO t (id) VALUES (1)"), http.StatusOK)
 
-	insertReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "INSERT INTO t (id) VALUES (1)"}, ownerTok)
-	insertReq.Header.Set("X-Warden-Session", ownerSessionID)
-	assert.Equal(t, send(t, insertReq, app.routes()).StatusCode, http.StatusOK)
-
-	mkMember := func(email, name string, permissions ...string) (string, string) {
+	mkMember := func(email, name string, permissions ...string) string {
 		member, tok := seedAccountWithToken(t, app, email, name)
 		if err := testDB(app).AddOrgMember(context.Background(), org.ID, member.ID); err != nil {
 			t.Fatal(err)
@@ -1702,92 +1706,43 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 		roleID := createRoleForTest(t, app, org.ID, nil, "connection", permissions...)
 		res := grantWorkspacePolicyRole(t, app, ownerTok, org.Slug, wsID, roleID, "account", member.ID, "connection", connIDInt)
 		assert.Equal(t, res.StatusCode, http.StatusNoContent)
-		return strconv.FormatInt(member.ID, 10), tok
+		return tok
 	}
 
-	_, readTok := mkMember("conn-perm-read@example.com", "Conn Perm Read", "conn:read")
-	_, dqlTok := mkMember("conn-perm-dql@example.com", "Conn Perm DQL", "conn:dql")
-	_, dmlTok := mkMember("conn-perm-dml@example.com", "Conn Perm DML", "conn:dml")
-	_, ddlTok := mkMember("conn-perm-ddl@example.com", "Conn Perm DDL", "conn:ddl")
-	_, execTok := mkMember("conn-perm-exec@example.com", "Conn Perm Exec", "conn:execute")
+	readTok := mkMember("conn-perm-read@example.com", "Conn Perm Read", "conn:read")
+	dqlTok := mkMember("conn-perm-dql@example.com", "Conn Perm DQL", "conn:dql")
+	dmlTok := mkMember("conn-perm-dml@example.com", "Conn Perm DML", "conn:dml")
+	ddlTok := mkMember("conn-perm-ddl@example.com", "Conn Perm DDL", "conn:ddl")
+	execTok := mkMember("conn-perm-exec@example.com", "Conn Perm Exec", "conn:execute")
 
-	readConnectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, readTok), app.routes())
-	assert.Equal(t, readConnectRes.StatusCode, http.StatusForbidden)
+	assert.Equal(t, connect(readTok).StatusCode, http.StatusForbidden)
 
-	connectAndSession := func(tok string) string {
-		res := send(t, newAuthRequest(t, http.MethodPost,
-			orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
-		assert.Equal(t, res.StatusCode, http.StatusOK)
-		return res.BodyFields["session_id"].(string)
+	dqlSession := openSession(dqlTok)
+	dmlSession := openSession(dmlTok)
+	ddlSession := openSession(ddlTok)
+	execSession := openSession(execTok)
+
+	for _, tc := range []struct {
+		member, token, session, sql string
+		want                        int
+	}{
+		{"dql", dqlTok, dqlSession, "SELECT 1", http.StatusOK},
+		{"dql", dqlTok, dqlSession, "UPDATE t SET id = 2", http.StatusForbidden},
+		{"dml", dmlTok, dmlSession, "UPDATE t SET id = 3 WHERE id = 1", http.StatusOK},
+		{"dml", dmlTok, dmlSession, "SELECT 1", http.StatusForbidden},
+		{"ddl", ddlTok, ddlSession, "CREATE TABLE ddl_only (id INTEGER)", http.StatusOK},
+		{"ddl", ddlTok, ddlSession, "SELECT 1", http.StatusForbidden},
+		{"execute", execTok, execSession, "SELECT 1", http.StatusOK},
+		// PRAGMA classifies as unknown, so it needs conn:execute and is denied
+		// to the DQL-only member.
+		{"dql", dqlTok, dqlSession, "PRAGMA foreign_keys", http.StatusForbidden},
+		{"execute", execTok, execSession, "PRAGMA foreign_keys", http.StatusOK},
+		{"execute", execTok, execSession, "CREATE TABLE exec_only (id INTEGER)", http.StatusOK},
+	} {
+		if got := query(tc.token, tc.session, tc.sql); got != tc.want {
+			t.Errorf("%s member: %s = %d, want %d", tc.member, tc.sql, got, tc.want)
+		}
 	}
-
-	dqlSession := connectAndSession(dqlTok)
-	dmlSession := connectAndSession(dmlTok)
-	ddlSession := connectAndSession(ddlTok)
-	execSession := connectAndSession(execTok)
-
-	dqlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "SELECT 1"}, dqlTok)
-	dqlSelectReq.Header.Set("X-Warden-Session", dqlSession)
-	assert.Equal(t, send(t, dqlSelectReq, app.routes()).StatusCode, http.StatusOK)
-
-	dqlUpdateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "UPDATE t SET id = 2"}, dqlTok)
-	dqlUpdateReq.Header.Set("X-Warden-Session", dqlSession)
-	assert.Equal(t, send(t, dqlUpdateReq, app.routes()).StatusCode, http.StatusForbidden)
-
-	dmlUpdateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "UPDATE t SET id = 3 WHERE id = 1"}, dmlTok)
-	dmlUpdateReq.Header.Set("X-Warden-Session", dmlSession)
-	assert.Equal(t, send(t, dmlUpdateReq, app.routes()).StatusCode, http.StatusOK)
-
-	dmlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "SELECT 1"}, dmlTok)
-	dmlSelectReq.Header.Set("X-Warden-Session", dmlSession)
-	assert.Equal(t, send(t, dmlSelectReq, app.routes()).StatusCode, http.StatusForbidden)
-
-	ddlCreateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "CREATE TABLE ddl_only (id INTEGER)"}, ddlTok)
-	ddlCreateReq.Header.Set("X-Warden-Session", ddlSession)
-	assert.Equal(t, send(t, ddlCreateReq, app.routes()).StatusCode, http.StatusOK)
-
-	ddlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "SELECT 1"}, ddlTok)
-	ddlSelectReq.Header.Set("X-Warden-Session", ddlSession)
-	assert.Equal(t, send(t, ddlSelectReq, app.routes()).StatusCode, http.StatusForbidden)
-
-	execSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "SELECT 1"}, execTok)
-	execSelectReq.Header.Set("X-Warden-Session", execSession)
-	assert.Equal(t, send(t, execSelectReq, app.routes()).StatusCode, http.StatusOK)
-
-	// PRAGMA classifies as unknown, so it needs conn:execute and is denied to
-	// the DQL-only member.
-	dqlPragmaReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "PRAGMA foreign_keys"}, dqlTok)
-	dqlPragmaReq.Header.Set("X-Warden-Session", dqlSession)
-	assert.Equal(t, send(t, dqlPragmaReq, app.routes()).StatusCode, http.StatusForbidden)
-
-	execPragmaReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "PRAGMA foreign_keys"}, execTok)
-	execPragmaReq.Header.Set("X-Warden-Session", execSession)
-	assert.Equal(t, send(t, execPragmaReq, app.routes()).StatusCode, http.StatusOK)
-
-	execDDLReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
-		map[string]any{"sql": "CREATE TABLE exec_only (id INTEGER)"}, execTok)
-	execDDLReq.Header.Set("X-Warden-Session", execSession)
-	assert.Equal(t, send(t, execDDLReq, app.routes()).StatusCode, http.StatusOK)
 }
 
 // ── list active sessions tests ──────────────────────────────────────────────

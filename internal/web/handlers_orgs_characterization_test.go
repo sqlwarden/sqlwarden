@@ -233,7 +233,7 @@ func memberPath(suffix string) func(*accessCharacterizationFixture) string {
 	}
 }
 
-func TestOrgRoutesCharacterization(t *testing.T) {
+func TestOrgRoutesCharacterization(t *testing.T) { //nolint:funlen // one declarative row per route
 	t.Parallel()
 	notPermitted := expectNotPermitted
 	routes := []accessRoute{

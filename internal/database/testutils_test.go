@@ -31,37 +31,18 @@ func newTestDB(t *testing.T, drivers ...string) *DB {
 	t.Helper()
 
 	driver := "postgres"
-
-	var dsn string
-
 	if len(drivers) > 0 {
 		driver = drivers[0]
 	}
 
+	var dsn string
 	if driver == "sqlite" {
 		dsn = filepath.Join(os.TempDir(), fmt.Sprintf("sqlwarden-internal-database-test-%d.db", atomic.AddUint64(&pgTestDBCounter, 1)))
-	} else {
-		dsn = pgTestDSN
-	}
-
-	clonedDB := false
-	if driver == "postgres" && dsn == pgTestDSN {
-		dbName := fmt.Sprintf("internal_database_test_%d", atomic.AddUint64(&pgTestDBCounter, 1))
-		pgTemplateCloneMu.Lock()
-		_, err := pgAdminDB.ExecContext(context.Background(),
-			fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", dbName, pgTemplateDBName))
-		pgTemplateCloneMu.Unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
-		dsn = trimPostgresScheme(dsnWithDatabase("postgres://"+pgAdminDSN, dbName))
-		clonedDB = true
-	}
-
-	if driver == "sqlite" {
 		if err := copyFile(sqliteTemplateDB, dsn); err != nil {
 			t.Fatal(err)
 		}
+	} else {
+		dsn = clonePostgresTemplate(t)
 	}
 
 	db, err := New(driver, dsn, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -79,39 +60,41 @@ func newTestDB(t *testing.T, drivers ...string) *DB {
 
 		switch driver {
 		case "postgres":
-			if clonedDB {
-				dbName := databaseNameFromDSN("postgres://" + dsn)
-				pgTemplateCloneMu.Lock()
-				defer pgTemplateCloneMu.Unlock()
-				_, _ = pgAdminDB.ExecContext(context.Background(),
-					"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
-					dbName)
-				_, err = pgAdminDB.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s", dbName))
-				if err != nil {
-					t.Error(err)
-				}
-			}
+			dropPostgresClone(t, dsn)
 		case "sqlite":
 			assert.Nil(t, os.Remove(dsn))
 		}
 	})
 
-	if driver == "postgres" && !clonedDB {
-		err = db.MigrateUp()
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, user := range testUsers {
-			account, err := db.InsertAccount(context.Background(), user.email, user.email, &user.hashedPassword)
-			if err != nil {
-				t.Fatal(err)
-			}
-			user.id = account.ID
-		}
-	}
-
 	return db
+}
+
+// clonePostgresTemplate copies the template database and returns the DSN of the
+// copy.
+func clonePostgresTemplate(t *testing.T) string {
+	t.Helper()
+	dbName := fmt.Sprintf("internal_database_test_%d", atomic.AddUint64(&pgTestDBCounter, 1))
+	pgTemplateCloneMu.Lock()
+	_, err := pgAdminDB.ExecContext(context.Background(),
+		fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", dbName, pgTemplateDBName))
+	pgTemplateCloneMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return trimPostgresScheme(dsnWithDatabase("postgres://"+pgAdminDSN, dbName))
+}
+
+func dropPostgresClone(t *testing.T, dsn string) {
+	t.Helper()
+	dbName := databaseNameFromDSN("postgres://" + dsn)
+	pgTemplateCloneMu.Lock()
+	defer pgTemplateCloneMu.Unlock()
+	_, _ = pgAdminDB.ExecContext(context.Background(),
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+		dbName)
+	if _, err := pgAdminDB.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s", dbName)); err != nil {
+		t.Error(err)
+	}
 }
 
 func databaseNameFromDSN(connStr string) string {

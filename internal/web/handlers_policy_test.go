@@ -198,18 +198,11 @@ func TestListPermissions(t *testing.T) {
 		"/api/v1/orgs/"+slug+"/permissions", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	_, hasPerms := res.BodyFields["permissions"]
-	_, hasScopeMap := res.BodyFields["scope_map"]
-	_, hasPermissionDetails := res.BodyFields["permission_details"]
-	_, hasScopeDetails := res.BodyFields["scope_details"]
-	_, hasResourceMap := res.BodyFields["resource_map"]
-	_, hasResourceDetails := res.BodyFields["resource_details"]
-	assert.True(t, hasPerms)
-	assert.True(t, hasScopeMap)
-	assert.True(t, hasPermissionDetails)
-	assert.True(t, hasScopeDetails)
-	assert.True(t, hasResourceMap)
-	assert.True(t, hasResourceDetails)
+	for _, field := range []string{"permissions", "scope_map", "permission_details", "scope_details", "resource_map", "resource_details"} {
+		if _, ok := res.BodyFields[field]; !ok {
+			t.Fatalf("response has no %s field", field)
+		}
+	}
 
 	perms := res.BodyFields["permissions"].([]any)
 	details := res.BodyFields["permission_details"].([]any)
@@ -217,10 +210,7 @@ func TestListPermissions(t *testing.T) {
 	scopeDetails := res.BodyFields["scope_details"].(map[string]any)
 	resourceMap := res.BodyFields["resource_map"].(map[string]any)
 	resourceDetails := res.BodyFields["resource_details"].(map[string]any)
-	permSet := map[string]bool{}
-	for _, perm := range perms {
-		permSet[perm.(string)] = true
-	}
+	permSet := stringSet(perms)
 	assert.Equal(t, len(details), len(perms))
 	firstDetail := details[0].(map[string]any)
 	assert.True(t, firstDetail["key"] != "")
@@ -238,10 +228,7 @@ func TestListPermissions(t *testing.T) {
 	connScope := scopeMap["connection"].([]any)
 	connScopeDetails := scopeDetails["connection"].([]any)
 	assert.Equal(t, len(connScopeDetails), len(connScope))
-	connPerms := map[string]bool{}
-	for _, perm := range connScope {
-		connPerms[perm.(string)] = true
-	}
+	connPerms := stringSet(connScope)
 	assert.Equal(t, connPerms["conn:dql"], true)
 	assert.Equal(t, connPerms["conn:dml"], true)
 	assert.Equal(t, connPerms["conn:ddl"], true)
@@ -251,17 +238,19 @@ func TestListPermissions(t *testing.T) {
 	workspaceResource := resourceMap["workspace"].([]any)
 	workspaceResourceDetails := resourceDetails["workspace"].([]any)
 	assert.Equal(t, len(workspaceResourceDetails), len(workspaceResource))
-	workspaceScopePerms := map[string]bool{}
-	for _, perm := range workspaceScope {
-		workspaceScopePerms[perm.(string)] = true
-	}
-	workspaceResourcePerms := map[string]bool{}
-	for _, perm := range workspaceResource {
-		workspaceResourcePerms[perm.(string)] = true
-	}
+	workspaceScopePerms := stringSet(workspaceScope)
+	workspaceResourcePerms := stringSet(workspaceResource)
 	assert.Equal(t, workspaceScopePerms["ws:delete"], false)
 	assert.Equal(t, workspaceResourcePerms["ws:delete"], true)
 	assert.Equal(t, workspaceResourcePerms["ws:create"], false)
+}
+
+func stringSet(values []any) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, value := range values {
+		set[value.(string)] = true
+	}
+	return set
 }
 
 func TestDeleteRoleWithBindingsReturnsConflict(t *testing.T) {

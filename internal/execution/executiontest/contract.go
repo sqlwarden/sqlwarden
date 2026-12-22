@@ -363,42 +363,13 @@ func testScopeOpacity(t *testing.T, rt execution.Runtime, fx Fixture, owner, int
 	}
 	const unknown = execution.SessionID("no-such-session")
 
-	_, err = rt.Get(ctx, intruder, id)
-	_, errUnknown := rt.Get(ctx, intruder, unknown)
-	requireSameFailure(t, "Get", err, errUnknown, execution.FailureSessionNotFound)
-
-	_, err = rt.Status(ctx, intruder, id)
-	_, errUnknown = rt.Status(ctx, intruder, unknown)
-	requireSameFailure(t, "Status", err, errUnknown, execution.FailureSessionNotFound)
-
-	_, err = rt.SetMode(ctx, intruder, id, execution.TxModeManual)
-	_, errUnknown = rt.SetMode(ctx, intruder, unknown, execution.TxModeManual)
-	requireSameFailure(t, "SetMode", err, errUnknown, execution.FailureSessionNotFound)
-
-	_, err = rt.Query(ctx, intruder, execution.QueryRequest{SessionID: id, SQL: "SELECT 1"})
-	_, errUnknown = rt.Query(ctx, intruder, execution.QueryRequest{SessionID: unknown, SQL: "SELECT 1"})
-	requireSameFailure(t, "Query", err, errUnknown, execution.FailureSessionNotFound)
-
-	_, err = rt.Execute(ctx, intruder, execution.ExecuteRequest{SessionID: id, SQL: "DELETE FROM widgets"})
-	_, errUnknown = rt.Execute(ctx, intruder, execution.ExecuteRequest{SessionID: unknown, SQL: "DELETE FROM widgets"})
-	requireSameFailure(t, "Execute", err, errUnknown, execution.FailureSessionNotFound)
-
-	_, err = rt.Commit(ctx, intruder, id)
-	_, errUnknown = rt.Commit(ctx, intruder, unknown)
-	requireSameFailure(t, "Commit", err, errUnknown, execution.FailureTransactionLost)
-	if !errors.Is(err, execution.ErrTransactionLost) {
-		t.Fatalf("foreign Commit() = %v, want ErrTransactionLost", err)
-	}
-
-	_, err = rt.Rollback(ctx, intruder, id)
-	_, errUnknown = rt.Rollback(ctx, intruder, unknown)
-	requireSameFailure(t, "Rollback", err, errUnknown, execution.FailureTransactionLost)
+	testForeignSessionLooksUnknown(t, rt, intruder, id, unknown)
 
 	fetchReq := func(session execution.SessionID, cursor execution.CursorID) execution.FetchRequest {
 		return execution.FetchRequest{SessionID: session, CursorID: cursor, PageSize: 1, Limits: page}
 	}
 	_, err = rt.Fetch(ctx, intruder, fetchReq(id, query.CursorID))
-	_, errUnknown = rt.Fetch(ctx, intruder, fetchReq(unknown, "no-such-cursor"))
+	_, errUnknown := rt.Fetch(ctx, intruder, fetchReq(unknown, "no-such-cursor"))
 	requireSameFailure(t, "Fetch with foreign session and cursor", err, errUnknown, execution.FailureSessionNotFound)
 
 	intruderID := open(t, rt, intruder).ID
@@ -419,6 +390,54 @@ func testScopeOpacity(t *testing.T, rt execution.Runtime, fx Fixture, owner, int
 	}
 	if n := rowCount(t, rt, owner, id); n != 2 {
 		t.Fatalf("owner rows = %d, want 2", n)
+	}
+}
+
+// testForeignSessionLooksUnknown checks that each call fails the same way for
+// another scope's session and for a session that does not exist.
+func testForeignSessionLooksUnknown(t *testing.T, rt execution.Runtime, intruder execution.Scope, foreign, unknown execution.SessionID) {
+	t.Helper()
+	ctx := context.Background()
+	probes := []struct {
+		name string
+		call func(execution.SessionID) error
+		want execution.FailureCode
+	}{
+		{"Get", func(id execution.SessionID) error {
+			_, err := rt.Get(ctx, intruder, id)
+			return err
+		}, execution.FailureSessionNotFound},
+		{"Status", func(id execution.SessionID) error {
+			_, err := rt.Status(ctx, intruder, id)
+			return err
+		}, execution.FailureSessionNotFound},
+		{"SetMode", func(id execution.SessionID) error {
+			_, err := rt.SetMode(ctx, intruder, id, execution.TxModeManual)
+			return err
+		}, execution.FailureSessionNotFound},
+		{"Query", func(id execution.SessionID) error {
+			_, err := rt.Query(ctx, intruder, execution.QueryRequest{SessionID: id, SQL: "SELECT 1"})
+			return err
+		}, execution.FailureSessionNotFound},
+		{"Execute", func(id execution.SessionID) error {
+			_, err := rt.Execute(ctx, intruder, execution.ExecuteRequest{SessionID: id, SQL: "DELETE FROM widgets"})
+			return err
+		}, execution.FailureSessionNotFound},
+		{"Commit", func(id execution.SessionID) error {
+			_, err := rt.Commit(ctx, intruder, id)
+			return err
+		}, execution.FailureTransactionLost},
+		{"Rollback", func(id execution.SessionID) error {
+			_, err := rt.Rollback(ctx, intruder, id)
+			return err
+		}, execution.FailureTransactionLost},
+	}
+	for _, probe := range probes {
+		err := probe.call(foreign)
+		requireSameFailure(t, probe.name, err, probe.call(unknown), probe.want)
+		if probe.name == "Commit" && !errors.Is(err, execution.ErrTransactionLost) {
+			t.Fatalf("foreign Commit() = %v, want ErrTransactionLost", err)
+		}
 	}
 }
 

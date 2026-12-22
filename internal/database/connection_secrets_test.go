@@ -238,7 +238,18 @@ func TestSplitLegacyConnectionIsAtomic(t *testing.T) {
 			if err != nil || len(secrets) != 1 {
 				t.Fatalf("already-split call wrote secrets: %+v, err=%v", secrets, err)
 			}
+		})
+	}
+}
 
+func TestSplitLegacyConnectionKeepsUnconsumedColumns(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			oldParams := json.RawMessage(`{"host":"old.example.com"}`)
+			oldTLS := json.RawMessage(`{"mode":"verify-ca"}`)
+			oldSSH := json.RawMessage(`{"enabled":true,"host":"existing-bastion"}`)
 			partial := insertConnectionSecretTestConnection(t, db, driver+"-split-partial")
 			if err := db.UpdateConnectionStructured(ctx, partial.ID, oldParams, oldTLS, oldSSH); err != nil {
 				t.Fatal(err)
@@ -251,13 +262,13 @@ func TestSplitLegacyConnectionIsAtomic(t *testing.T) {
 				t.Fatal(err)
 			}
 			newTLS := json.RawMessage(`{"mode":"require","server_name":"new.example.com"}`)
-			split, err = db.SplitLegacyConnection(ctx, partial.ID, false, true, false,
+			split, err := db.SplitLegacyConnection(ctx, partial.ID, false, true, false,
 				json.RawMessage(`{"host":"must-not-overwrite.example.com"}`), newTLS,
 				json.RawMessage(`{"enabled":false}`), nil, nil, nil)
 			if err != nil || !split {
 				t.Fatalf("partial split: split=%v err=%v", split, err)
 			}
-			stored, found, err = db.GetConnection(ctx, partial.ID)
+			stored, found, err := db.GetConnection(ctx, partial.ID)
 			if err != nil || !found {
 				t.Fatalf("GetConnection: found=%v err=%v", found, err)
 			}

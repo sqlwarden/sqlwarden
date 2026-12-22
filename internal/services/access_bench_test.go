@@ -144,71 +144,24 @@ func newAccessFixture(tb testing.TB, driver, dsn string, grant benchGrant, conne
 	if grant == grantRestricted {
 		deps.Policy = denyingPolicy{PolicyEvaluator: deps.Enforcer, denied: denied}
 	}
-	must := func(err error) {
-		tb.Helper()
-		if err != nil {
-			tb.Fatal(err)
-		}
-	}
+	must := mustFor(tb)
 	must(settings.InitializeInstanceBaseURL(ctx, deps.DB, "https://sqlwarden.example.com"))
 	svc, _, err := Build(deps)
 	must(err)
 	org, owner := seedOwnedOrg(tb, svc, deps, "bench")
 	f := &accessFixture{svc: svc, deps: deps, orgID: org.ID}
 
-	member := func(name string) access.Principal {
-		account, err := deps.DB.InsertAccount(ctx, name+"@example.com", name, nil)
-		must(err)
-		must(deps.DB.AddOrgMember(ctx, org.ID, account.ID))
-		expires := time.Now().Add(24 * time.Hour)
-		session, err := deps.DB.InsertAuthSession(ctx, account.ID, expires, "bench", "127.0.0.1", database.SessionAuth{Method: "password"})
-		must(err)
-		must(deps.DB.EnsureOrgAccessSession(ctx, session.ID, org.ID, account.ID, expires))
-		p := accountPrincipal(account.ID)
-		p.Credential = access.CredentialInfo{Kind: access.CredentialSession, ID: session.ID}
-		return p
-	}
-	f.reader, f.operator, f.guest = member("reader"), member("operator"), member("guest")
+	f.reader, f.operator, f.guest = seedBenchMember(tb, deps, org.ID, "reader"), seedBenchMember(tb, deps, org.ID, "operator"), seedBenchMember(tb, deps, org.ID, "guest")
 
 	perWorkspace := connections
 	if grant == grantSpread {
 		perWorkspace = benchWorkspaceConnections
 	}
-	var connIDs []int64
-	for len(connIDs) < connections {
-		in := catalog.CreateWorkspaceInput{Name: fmt.Sprintf("Workspace %d", len(connIDs)/perWorkspace)}
-		in.OrgID = org.ID
-		ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(owner.ID), in)
-		must(err)
-		if f.workspaceID == 0 {
-			f.workspaceID = ws.ID
-		}
-		must(deps.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-			for range min(perWorkspace, connections-len(connIDs)) {
-				conn, err := deps.DB.InsertConnectionWithExecutor(ctx, tx, ws.ID, nil, fmt.Sprintf("connection-%04d", len(connIDs)), "postgres", "restricted")
-				if err != nil {
-					return err
-				}
-				connIDs = append(connIDs, conn.ID)
-			}
-			return nil
-		}))
-	}
+	workspaceID, connIDs := seedBenchConnections(tb, svc, deps, org.ID, owner.ID, connections, perWorkspace)
+	f.workspaceID = workspaceID
 
-	role := func(name, scope string, permissions ...string) int64 {
-		id, err := deps.Enforcer.CreateRole(ctx, org.ID, nil, name, "", scope, permissions)
-		must(err)
-		return id
-	}
-	bind := func(bindings ...database.RoleBinding) {
-		for i := range bindings {
-			bindings[i].OrgID, bindings[i].CreatedAt = org.ID, time.Now()
-		}
-		_, err := deps.DB.NewInsert().Model(&bindings).Exec(ctx)
-		must(err)
-	}
-	bind(database.RoleBinding{
-		RoleID:      role("operator", "workspace", access.PermConnExecute),
+	bindBenchRole(tb, deps, org.ID, database.RoleBinding{
+		RoleID:      createBenchRole(tb, deps, org.ID, "operator", "workspace", access.PermConnExecute),
 		SubjectType: access.SubjectTypeAccount, SubjectID: f.operator.Subject.ID,
 		ResourceType: "workspace", ResourceID: f.workspaceID,
 	})
@@ -218,8 +171,8 @@ func newAccessFixture(tb testing.TB, driver, dsn string, grant benchGrant, conne
 	subjectType, subjectID := access.SubjectTypeAccount, f.reader.Subject.ID
 	switch grant {
 	case grantInherited, grantRestricted:
-		bind(database.RoleBinding{
-			RoleID:      role("reader", "workspace", access.PermConnRead, access.PermConnDQL),
+		bindBenchRole(tb, deps, org.ID, database.RoleBinding{
+			RoleID:      createBenchRole(tb, deps, org.ID, "reader", "workspace", access.PermConnRead, access.PermConnDQL),
 			SubjectType: subjectType, SubjectID: subjectID,
 			ResourceType: "workspace", ResourceID: f.workspaceID,
 		})
@@ -236,7 +189,7 @@ func newAccessFixture(tb testing.TB, driver, dsn string, grant benchGrant, conne
 		fallthrough
 	default:
 		expired := time.Now().Add(-time.Hour)
-		roleID := role("reader", "connection", access.PermConnRead, access.PermConnDQL)
+		roleID := createBenchRole(tb, deps, org.ID, "reader", "connection", access.PermConnRead, access.PermConnDQL)
 		bindings := make([]database.RoleBinding, len(connIDs))
 		for i, id := range connIDs {
 			bindings[i] = database.RoleBinding{RoleID: roleID, SubjectType: subjectType, SubjectID: subjectID, ResourceType: "connection", ResourceID: id}
@@ -244,13 +197,84 @@ func newAccessFixture(tb testing.TB, driver, dsn string, grant benchGrant, conne
 				bindings[i].ExpiresAt = &expired
 			}
 		}
-		bind(bindings...)
+		bindBenchRole(tb, deps, org.ID, bindings...)
 	}
 	if grant == grantExpired || grant == grantRestricted {
 		f.refused = connIDs[1]
 		f.visible = (connections + 1) / 2
 	}
 	return f
+}
+
+func createBenchRole(tb testing.TB, deps Deps, orgID int64, name, scope string, permissions ...string) int64 {
+	tb.Helper()
+	id, err := deps.Enforcer.CreateRole(context.Background(), orgID, nil, name, "", scope, permissions)
+	mustFor(tb)(err)
+	return id
+}
+
+func bindBenchRole(tb testing.TB, deps Deps, orgID int64, bindings ...database.RoleBinding) {
+	tb.Helper()
+	for i := range bindings {
+		bindings[i].OrgID, bindings[i].CreatedAt = orgID, time.Now()
+	}
+	_, err := deps.DB.NewInsert().Model(&bindings).Exec(context.Background())
+	mustFor(tb)(err)
+}
+
+func mustFor(tb testing.TB) func(error) {
+	return func(err error) {
+		tb.Helper()
+		if err != nil {
+			tb.Fatal(err)
+		}
+	}
+}
+
+// seedBenchMember adds an organization member with a session, so requests pass
+// the same checks as a signed-in account.
+func seedBenchMember(tb testing.TB, deps Deps, orgID int64, name string) access.Principal {
+	tb.Helper()
+	ctx, must := context.Background(), mustFor(tb)
+	account, err := deps.DB.InsertAccount(ctx, name+"@example.com", name, nil)
+	must(err)
+	must(deps.DB.AddOrgMember(ctx, orgID, account.ID))
+	expires := time.Now().Add(24 * time.Hour)
+	session, err := deps.DB.InsertAuthSession(ctx, account.ID, expires, "bench", "127.0.0.1", database.SessionAuth{Method: "password"})
+	must(err)
+	must(deps.DB.EnsureOrgAccessSession(ctx, session.ID, orgID, account.ID, expires))
+	p := accountPrincipal(account.ID)
+	p.Credential = access.CredentialInfo{Kind: access.CredentialSession, ID: session.ID}
+	return p
+}
+
+// seedBenchConnections creates connections in workspaces of perWorkspace each
+// and returns the first workspace and all connection IDs.
+func seedBenchConnections(tb testing.TB, svc *Services, deps Deps, orgID, ownerID int64, connections, perWorkspace int) (int64, []int64) {
+	tb.Helper()
+	ctx, must := context.Background(), mustFor(tb)
+	var workspaceID int64
+	var connIDs []int64
+	for len(connIDs) < connections {
+		in := catalog.CreateWorkspaceInput{Name: fmt.Sprintf("Workspace %d", len(connIDs)/perWorkspace)}
+		in.OrgID = orgID
+		ws, err := svc.Catalog.CreateWorkspace(ctx, accountPrincipal(ownerID), in)
+		must(err)
+		if workspaceID == 0 {
+			workspaceID = ws.ID
+		}
+		must(deps.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			for range min(perWorkspace, connections-len(connIDs)) {
+				conn, err := deps.DB.InsertConnectionWithExecutor(ctx, tx, ws.ID, nil, fmt.Sprintf("connection-%04d", len(connIDs)), "postgres", "restricted")
+				if err != nil {
+					return err
+				}
+				connIDs = append(connIDs, conn.ID)
+			}
+			return nil
+		}))
+	}
+	return workspaceID, connIDs
 }
 
 func (f *accessFixture) ref(connectionID int64) access.ConnRef {

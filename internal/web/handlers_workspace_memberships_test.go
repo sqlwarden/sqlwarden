@@ -284,42 +284,27 @@ func TestWorkspaceEffectiveMembersAPI_ReturnsDirectAndTeamInheritedSources(t *te
 	res := send(t, newAuthRequest(t, http.MethodGet, workspaceEffectiveMembersURL(org.Slug, ws.ID)+"?sort=name&order=asc&page=1&page_size=10", nil, ownerTok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	var payload struct {
-		Total int `json:"total"`
-		Items []struct {
-			AccountID      int64  `json:"account_id"`
-			Name           string `json:"name"`
-			IsDirectMember bool   `json:"is_direct_member"`
-			Sources        []struct {
-				Type     string `json:"type"`
-				TeamID   int64  `json:"team_id,omitempty"`
-				TeamSlug string `json:"team_slug,omitempty"`
-				TeamName string `json:"team_name,omitempty"`
-			} `json:"membership_sources"`
-		} `json:"items"`
-	}
-	decodeJSONResponse(t, res.BodyBytes, &payload)
-	assert.Equal(t, payload.Total, 4) // workspace creator plus the three test users
-
-	byAccountID := map[int64]struct {
-		IsDirectMember bool
+	type effectiveMember struct {
+		AccountID      int64  `json:"account_id"`
+		Name           string `json:"name"`
+		IsDirectMember bool   `json:"is_direct_member"`
 		Sources        []struct {
 			Type     string `json:"type"`
 			TeamID   int64  `json:"team_id,omitempty"`
 			TeamSlug string `json:"team_slug,omitempty"`
 			TeamName string `json:"team_name,omitempty"`
-		}
-	}{}
+		} `json:"membership_sources"`
+	}
+	var payload struct {
+		Total int               `json:"total"`
+		Items []effectiveMember `json:"items"`
+	}
+	decodeJSONResponse(t, res.BodyBytes, &payload)
+	assert.Equal(t, payload.Total, 4) // workspace creator plus the three test users
+
+	byAccountID := map[int64]effectiveMember{}
 	for _, item := range payload.Items {
-		byAccountID[item.AccountID] = struct {
-			IsDirectMember bool
-			Sources        []struct {
-				Type     string `json:"type"`
-				TeamID   int64  `json:"team_id,omitempty"`
-				TeamSlug string `json:"team_slug,omitempty"`
-				TeamName string `json:"team_name,omitempty"`
-			}
-		}{item.IsDirectMember, item.Sources}
+		byAccountID[item.AccountID] = item
 	}
 
 	assert.Equal(t, byAccountID[direct.ID].IsDirectMember, true)

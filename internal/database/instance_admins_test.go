@@ -12,21 +12,7 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 			db := newTestDB(t, driver)
 			ctx := context.Background()
 
-			any, err := db.HasAnyInstanceAdmin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if any {
-				t.Fatal("expected no instance admins initially")
-			}
-
-			count, err := db.CountInstanceAdmins(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if count != 0 {
-				t.Fatalf("expected 0 instance admins, got %d", count)
-			}
+			assertInstanceAdminCount(t, db, 0)
 
 			first := testUsers["alice"]
 			second := testUsers["bob"]
@@ -49,21 +35,7 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal("expected seeded account to be an instance admin")
 			}
 
-			count, err = db.CountInstanceAdmins(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if count != 2 {
-				t.Fatalf("expected 2 instance admins, got %d", count)
-			}
-
-			any, err = db.HasAnyInstanceAdmin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !any {
-				t.Fatal("expected instance admins to exist")
-			}
+			assertInstanceAdminCount(t, db, 2)
 
 			admins, err := db.ListInstanceAdminsPage(ctx, ListInstanceAdminsParams{
 				Sort:     "created_at",
@@ -101,6 +73,24 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal("expected account to be removed from instance admins")
 			}
 		})
+	}
+}
+
+func assertInstanceAdminCount(t *testing.T, db *DB, want int) {
+	t.Helper()
+	count, err := db.CountInstanceAdmins(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != want {
+		t.Fatalf("expected %d instance admins, got %d", want, count)
+	}
+	exists, err := db.HasAnyInstanceAdmin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists != (want > 0) {
+		t.Fatalf("instance admins exist = %v with %d admins", exists, want)
 	}
 }
 

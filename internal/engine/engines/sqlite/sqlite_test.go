@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -222,85 +223,23 @@ func TestToValue(t *testing.T) {
 	tests := []struct {
 		name  string
 		input any
-		check func(t *testing.T, got result.Value)
+		want  result.Value
 	}{
-		{
-			name:  "nil",
-			input: nil,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeNull {
-					t.Fatalf("expected null type, got %v", got.Type)
-				}
-			},
-		},
-		{
-			name:  "int64",
-			input: int64(42),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeInteger || got.Integer != 42 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "float64",
-			input: 3.14,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeFloat || got.Float != 3.14 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bool",
-			input: true,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBool || !got.Bool {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "time",
-			input: now,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeTime || got.Time == nil || !got.Time.Equal(now) {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes text",
-			input: []byte("hello"),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text != "hello" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes binary",
-			input: []byte{0xff, 0xfe},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBytes || len(got.Bytes) != 2 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "fallback string",
-			input: struct{ N int }{N: 7},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text == "" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
+		{"nil", nil, result.Value{Type: result.ValueTypeNull}},
+		{"int64", int64(42), result.Value{Type: result.ValueTypeInteger, Integer: 42}},
+		{"float64", 3.14, result.Value{Type: result.ValueTypeFloat, Float: 3.14}},
+		{"bool", true, result.Value{Type: result.ValueTypeBool, Bool: true}},
+		{"time", now, result.Value{Type: result.ValueTypeTime, Time: &now}},
+		{"bytes text", []byte("hello"), result.Value{Type: result.ValueTypeText, Text: "hello"}},
+		{"bytes binary", []byte{0xff, 0xfe}, result.Value{Type: result.ValueTypeBytes, Bytes: []byte{0xff, 0xfe}}},
+		{"fallback string", struct{ N int }{N: 7}, result.Value{Type: result.ValueTypeText, Text: "{7}"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.check(t, cursor.NormalizeValue(tc.input))
+			if got := cursor.NormalizeValue(tc.input); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("NormalizeValue = %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }

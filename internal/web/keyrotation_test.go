@@ -161,16 +161,33 @@ func TestRotateEncryptionKeys(t *testing.T) {
 		t.Errorf("expected 1 file content rotated, got %d", report.FileContentsRotated)
 	}
 
+	assertLegacyConnectionsSplit(t, app, staleConn.ID, freshConn.ID)
+	assertFileContentRekeyed(t, app, fileContent, storageKey, "select 1;")
+
+	// Running rotation again is a no-op now that everything is current.
+	report, err = app.RotateEncryptionKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ConnectionsSplit != 0 || report.ConnectionSecretsRotated != 0 || report.FileContentsRotated != 0 {
+		t.Errorf("second rotation unexpectedly changed data: %+v", report)
+	}
+}
+
+func assertLegacyConnectionsSplit(t *testing.T, app *application, staleID, freshID int64) {
+	t.Helper()
+	ctx := context.Background()
+
 	// Legacy connections are now structured and their extracted secrets use the
 	// active key.
-	got, found, err := testDB(app).GetConnection(ctx, staleConn.ID)
+	got, found, err := testDB(app).GetConnection(ctx, staleID)
 	if err != nil || !found {
 		t.Fatalf("reload stale connection: found=%v err=%v", found, err)
 	}
 	if got.DSNEncrypted != "" {
 		t.Error("stale connection DSN was not cleared")
 	}
-	secrets, err := testDB(app).ListConnectionSecrets(ctx, staleConn.ID)
+	secrets, err := testDB(app).ListConnectionSecrets(ctx, staleID)
 	if err != nil || len(secrets) != 1 || secrets[0].Name != "password" {
 		t.Fatalf("split secrets = %+v, err=%v", secrets, err)
 	}
@@ -182,17 +199,22 @@ func TestRotateEncryptionKeys(t *testing.T) {
 	}
 
 	// Rows already encrypted with the active key are split too.
-	got, _, err = testDB(app).GetConnection(ctx, freshConn.ID)
+	got, _, err = testDB(app).GetConnection(ctx, freshID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.DSNEncrypted != "" || len(got.Params) == 0 {
 		t.Error("fresh legacy connection was not split")
 	}
+}
+
+func assertFileContentRekeyed(t *testing.T, app *application, before database.WorkspaceFileContent, storageKey, want string) {
+	t.Helper()
+	ctx := context.Background()
 
 	// File content re-keyed: bytes decrypt with the primary key and the row's
 	// key id reflects the new primary.
-	store, err := testStores(app).Store(ctx, fileContent.StorageBackendID)
+	store, err := testStores(app).Store(ctx, before.StorageBackendID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,27 +230,18 @@ func TestRotateEncryptionKeys(t *testing.T) {
 	if testKeyring(app).NeedsRotation(string(raw)) {
 		t.Error("file content bytes still need rotation after rotate")
 	}
-	if plain, err := testKeyring(app).Decrypt(string(raw)); err != nil || plain != "select 1;" {
-		t.Errorf("file content decrypt = %q, %v; want %q", plain, err, "select 1;")
+	if plain, err := testKeyring(app).Decrypt(string(raw)); err != nil || plain != want {
+		t.Errorf("file content decrypt = %q, %v; want %q", plain, err, want)
 	}
-	reloaded, found, err := testDB(app).GetWorkspaceFileContent(ctx, fileContent.ID)
+	reloaded, found, err := testDB(app).GetWorkspaceFileContent(ctx, before.ID)
 	if err != nil || !found {
 		t.Fatalf("reload file content: found=%v err=%v", found, err)
 	}
 	if reloaded.EncryptionKeyID != testKeyring(app).PrimaryKeyID() {
 		t.Errorf("file content key id = %q; want primary %q", reloaded.EncryptionKeyID, testKeyring(app).PrimaryKeyID())
 	}
-	if reloaded.ContentHash == fileContent.ContentHash {
+	if reloaded.ContentHash == before.ContentHash {
 		t.Error("file content hash was not updated after re-encryption")
-	}
-
-	// Running rotation again is a no-op now that everything is current.
-	report, err = app.RotateEncryptionKeys(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if report.ConnectionsSplit != 0 || report.ConnectionSecretsRotated != 0 || report.FileContentsRotated != 0 {
-		t.Errorf("second rotation unexpectedly changed data: %+v", report)
 	}
 }
 

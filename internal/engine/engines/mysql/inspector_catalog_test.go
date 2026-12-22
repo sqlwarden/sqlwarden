@@ -66,38 +66,24 @@ func TestEventObjectsFetchesEventDetails(t *testing.T) {
 		t.Fatalf("expected at least 2 fields (Type, Status), got %d: %+v", len(desc.Fields), desc.Fields)
 	}
 
-	hasType := false
-	hasStatus := false
-	hasInterval := false
-	for _, field := range desc.Fields {
-		if field.Name == "Type" {
-			hasType = true
-			if field.Value != "RECURRING" {
-				t.Fatalf("expected Type=RECURRING, got %q", field.Value)
-			}
-		}
-		if field.Name == "Status" {
-			hasStatus = true
-			// Status should be ENABLED or DISABLED
-			if field.Value != "ENABLED" && field.Value != "DISABLED" {
-				t.Fatalf("unexpected Status value: %q", field.Value)
-			}
-		}
-		if field.Name == "Interval" {
-			hasInterval = true
-			// Should contain interval info for recurring event
-		}
+	if value, _ := descriptorField(desc.Fields, "Type"); value != "RECURRING" {
+		t.Fatalf("Type = %q, want RECURRING: %+v", value, desc.Fields)
 	}
-
-	if !hasType {
-		t.Fatalf("missing Type field: %+v", desc.Fields)
+	if value, _ := descriptorField(desc.Fields, "Status"); value != "ENABLED" && value != "DISABLED" {
+		t.Fatalf("unexpected Status %q: %+v", value, desc.Fields)
 	}
-	if !hasStatus {
-		t.Fatalf("missing Status field: %+v", desc.Fields)
-	}
-	if !hasInterval {
+	if _, ok := descriptorField(desc.Fields, "Interval"); !ok {
 		t.Fatalf("expected Interval field for recurring event, got %+v", desc.Fields)
 	}
+}
+
+func descriptorField(fields []metadata.Field, name string) (string, bool) {
+	for _, field := range fields {
+		if field.Name == name {
+			return field.Value, true
+		}
+	}
+	return "", false
 }
 
 func TestEventObjectsHandlesNullIntervalField(t *testing.T) {
@@ -365,24 +351,15 @@ func TestConstraintObjectsSurfacesForeignKeyTarget(t *testing.T) {
 		t.Fatalf("expected 2 objects, got %d: %+v", len(objects), objects)
 	}
 
-	fieldsByName := func(fields []metadata.Field, name string) (string, bool) {
-		for _, f := range fields {
-			if f.Name == name {
-				return f.Value, true
-			}
-		}
-		return "", false
-	}
-
 	fkObj := objects[0]
 	if len(fkObj.Descriptors) != 1 {
 		t.Fatalf("expected 1 descriptor for FK constraint, got %d: %+v", len(fkObj.Descriptors), fkObj.Descriptors)
 	}
 	fkFields := fkObj.Descriptors[0].Fields
-	if table, ok := fieldsByName(fkFields, "Referenced table"); !ok || table != "con_fk_parent" {
+	if table, ok := descriptorField(fkFields, "Referenced table"); !ok || table != "con_fk_parent" {
 		t.Fatalf("expected Referenced table = con_fk_parent, got %q (present=%v): %+v", table, ok, fkFields)
 	}
-	if col, ok := fieldsByName(fkFields, "Referenced column"); !ok || col != "code" {
+	if col, ok := descriptorField(fkFields, "Referenced column"); !ok || col != "code" {
 		t.Fatalf("expected Referenced column = code, got %q (present=%v): %+v", col, ok, fkFields)
 	}
 
@@ -390,7 +367,7 @@ func TestConstraintObjectsSurfacesForeignKeyTarget(t *testing.T) {
 	var childPKDescriptor *metadata.Descriptor
 	for i := range pkObj.Descriptors {
 		desc := &pkObj.Descriptors[i]
-		if table, ok := fieldsByName(desc.Fields, "Table"); ok && table == "con_fk_child" {
+		if table, ok := descriptorField(desc.Fields, "Table"); ok && table == "con_fk_child" {
 			childPKDescriptor = desc
 			break
 		}
@@ -398,10 +375,10 @@ func TestConstraintObjectsSurfacesForeignKeyTarget(t *testing.T) {
 	if childPKDescriptor == nil {
 		t.Fatalf("expected a PRIMARY descriptor for con_fk_child, got %+v", pkObj.Descriptors)
 	}
-	if _, ok := fieldsByName(childPKDescriptor.Fields, "Referenced table"); ok {
+	if _, ok := descriptorField(childPKDescriptor.Fields, "Referenced table"); ok {
 		t.Fatalf("expected no Referenced table field on PRIMARY KEY constraint, got %+v", childPKDescriptor.Fields)
 	}
-	if _, ok := fieldsByName(childPKDescriptor.Fields, "Referenced column"); ok {
+	if _, ok := descriptorField(childPKDescriptor.Fields, "Referenced column"); ok {
 		t.Fatalf("expected no Referenced column field on PRIMARY KEY constraint, got %+v", childPKDescriptor.Fields)
 	}
 }
@@ -514,34 +491,9 @@ func TestAttachMySQLPartitionsListsPartitionsFromLiveDB(t *testing.T) {
 		}
 	}
 
-	var partitionsDesc *metadata.Descriptor
-	for i := range parent.Descriptors {
-		if parent.Descriptors[i].Kind == "rows" && parent.Descriptors[i].Title == "Partitions" {
-			partitionsDesc = &parent.Descriptors[i]
-		}
-	}
-	if partitionsDesc == nil {
-		t.Fatalf("expected a Partitions rows descriptor on part_parent, got %+v", parent.Descriptors)
-	}
-	want := []string{"Partition", "Method", "Expression", "Rows"}
-	if got := partitionsDesc.Rows.Columns; len(got) != len(want) {
-		t.Fatalf("columns = %+v, want %+v", got, want)
-	} else {
-		for i := range want {
-			if got[i] != want[i] {
-				t.Fatalf("columns = %+v, want %+v", got, want)
-			}
-		}
-	}
-	if len(partitionsDesc.Rows.Rows) != 2 {
-		t.Fatalf("expected 2 partition rows, got %+v", partitionsDesc.Rows.Rows)
-	}
-	byName := map[string][]string{}
-	for _, row := range partitionsDesc.Rows.Rows {
-		if len(row) != 4 {
-			t.Fatalf("expected 4 columns per row, got %+v", row)
-		}
-		byName[row[0]] = row
+	byName := partitionRows(t, parent)
+	if len(byName) != 2 {
+		t.Fatalf("expected 2 partitions, got %+v", byName)
 	}
 	p0, ok := byName["p0"]
 	if !ok {
@@ -571,6 +523,42 @@ func TestAttachMySQLPartitionsListsPartitionsFromLiveDB(t *testing.T) {
 	if plain.Attributes["partition_method"] != nil {
 		t.Fatalf("expected no partition_method attribute on non-partitioned control table, got %v", plain.Attributes["partition_method"])
 	}
+}
+
+// partitionRows returns the rows of the table's Partitions descriptor by
+// partition name.
+func partitionRows(t *testing.T, table *metadata.Object) map[string][]string {
+	t.Helper()
+	var partitionsDesc *metadata.Descriptor
+	for i := range table.Descriptors {
+		if table.Descriptors[i].Kind == "rows" && table.Descriptors[i].Title == "Partitions" {
+			partitionsDesc = &table.Descriptors[i]
+		}
+	}
+	if partitionsDesc == nil {
+		t.Fatalf("expected a Partitions rows descriptor on %s, got %+v", table.Ref.Name, table.Descriptors)
+	}
+	want := []string{"Partition", "Method", "Expression", "Rows"}
+	if got := partitionsDesc.Rows.Columns; len(got) != len(want) {
+		t.Fatalf("columns = %+v, want %+v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("columns = %+v, want %+v", got, want)
+			}
+		}
+	}
+	if len(partitionsDesc.Rows.Rows) != 2 {
+		t.Fatalf("expected 2 partition rows, got %+v", partitionsDesc.Rows.Rows)
+	}
+	byName := map[string][]string{}
+	for _, row := range partitionsDesc.Rows.Rows {
+		if len(row) != 4 {
+			t.Fatalf("expected 4 columns per row, got %+v", row)
+		}
+		byName[row[0]] = row
+	}
+	return byName
 }
 
 // TestAttachMySQLPartitionsSkipsWhenNoTableRefs proves the early-return path

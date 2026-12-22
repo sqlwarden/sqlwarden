@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestTeamRoutesCharacterization(t *testing.T) {
+func TestTeamRoutesCharacterization(t *testing.T) { //nolint:funlen // one declarative row per route
 	t.Parallel()
 	notPermitted := expectNotPermitted
 	teamPath := func(suffix string) func(*accessCharacterizationFixture) string {

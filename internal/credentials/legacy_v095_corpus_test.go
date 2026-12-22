@@ -40,58 +40,7 @@ func pgCase(name, driver, dsn, host, port, database, user, password string) v095
 }
 
 func v095Corpus() []v095Case {
-	var cases []v095Case
-	for _, d := range []struct {
-		driver, port     string
-		optionalDatabase bool
-	}{
-		{"postgres", "5432", true},
-		{"cockroachdb", "26257", true},
-		{"yugabyte", "5433", true},
-		{"neon", "5432", false},
-		{"supabase", "5432", false},
-	} {
-		p, n := d.port, d.driver+"/"
-		if d.optionalDatabase {
-			cases = append(cases, pgCase(n+"empty database", d.driver, "postgresql://app:fake-pw@db.example.test:"+p+"/", "db.example.test", p, "", "app", "fake-pw"))
-		}
-		cases = append(cases,
-			pgCase(n+"password", d.driver, "postgresql://app:fake-pw@db.example.test:"+p+"/appdb", "db.example.test", p, "appdb", "app", "fake-pw"),
-			pgCase(n+"no password", d.driver, "postgresql://app@db.example.test:"+p+"/appdb", "db.example.test", p, "appdb", "app", ""),
-			pgCase(n+"escaped userinfo", d.driver, "postgresql://ap%40p%3Au%2Fs:p%40ss%3Aw%2Frd%3F%23%25%20%26%3D%2B@db.example.test:"+p+"/appdb",
-				"db.example.test", p, "appdb", "ap@p:u/s", "p@ss:w/rd?#% &=+"),
-			pgCase(n+"unreserved punctuation unescaped", d.driver, "postgresql://app_user.x:p!w'(a)*~-_.@db.example.test:"+p+"/appdb",
-				"db.example.test", p, "appdb", "app_user.x", "p!w'(a)*~-_."),
-			pgCase(n+"ipv4 host", d.driver, "postgresql://app:fake-pw@10.0.0.7:"+p+"/appdb", "10.0.0.7", p, "appdb", "app", "fake-pw"),
-			pgCase(n+"ipv6 host", d.driver, "postgresql://app:fake-pw@[::1]:"+p+"/appdb", "::1", p, "appdb", "app", "fake-pw"),
-			pgCase(n+"custom port", d.driver, "postgresql://app:fake-pw@db.example.test:6543/appdb", "db.example.test", "6543", "appdb", "app", "fake-pw"),
-			pgCase(n+"database with dash and dot", d.driver, "postgresql://app@db.example.test:"+p+"/app-db.v2", "db.example.test", p, "app-db.v2", "app", ""),
-		)
-	}
-
-	for _, driver := range []string{"mysql", "mariadb", "tidb"} {
-		n := driver + "/"
-		my := func(name, dsn, host, port, database, user, password string) v095Case {
-			secrets := engine.Secrets{}
-			if password != "" {
-				secrets["password"] = password
-			}
-			return v095Case{n + name, driver, dsn, engine.Params{
-				"host": host, "port": port, "database": database, "username": user,
-			}, secrets}
-		}
-		cases = append(cases,
-			my("password", "app:fake-pw@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "fake-pw"),
-			my("no password", "app@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", ""),
-			my("empty database", "app:fake-pw@tcp(db.example.test:3306)/", "db.example.test", "3306", "", "app", "fake-pw"),
-			my("empty database no password", "app@tcp(db.example.test:3306)/", "db.example.test", "3306", "", "app", ""),
-			my("raw special password", "app:p@ss:w/rd#%&=+ !'*@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p@ss:w/rd#%&=+ !'*"),
-			my("raw question mark password", "app:p?ss@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p?ss"),
-			my("raw paren password", "app:p)ss(x@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p)ss(x"),
-			my("ipv4 host", "app:fake-pw@tcp(10.0.0.7:4000)/appdb", "10.0.0.7", "4000", "appdb", "app", "fake-pw"),
-			my("database with dash and dot", "app@tcp(db.example.test:3306)/app-db.v2", "db.example.test", "3306", "app-db.v2", "app", ""),
-		)
-	}
+	cases := append(v095PostgresFamilyCases(), v095MySQLFamilyCases()...)
 
 	ss := func(name, dsn, host, port, database, user, password string) v095Case {
 		secrets := engine.Secrets{}
@@ -149,6 +98,66 @@ func v095Corpus() []v095Case {
 		sq("percent escape is decoded as SQLite did", "file:/var/lib/a%20b.db", "/var/lib/a b.db"),
 		sq("non-ascii", "file:/var/lib/données.db", "/var/lib/données.db"),
 	)
+	return cases
+}
+
+func v095PostgresFamilyCases() []v095Case {
+	var cases []v095Case
+	for _, d := range []struct {
+		driver, port     string
+		optionalDatabase bool
+	}{
+		{"postgres", "5432", true},
+		{"cockroachdb", "26257", true},
+		{"yugabyte", "5433", true},
+		{"neon", "5432", false},
+		{"supabase", "5432", false},
+	} {
+		p, n := d.port, d.driver+"/"
+		if d.optionalDatabase {
+			cases = append(cases, pgCase(n+"empty database", d.driver, "postgresql://app:fake-pw@db.example.test:"+p+"/", "db.example.test", p, "", "app", "fake-pw"))
+		}
+		cases = append(cases,
+			pgCase(n+"password", d.driver, "postgresql://app:fake-pw@db.example.test:"+p+"/appdb", "db.example.test", p, "appdb", "app", "fake-pw"),
+			pgCase(n+"no password", d.driver, "postgresql://app@db.example.test:"+p+"/appdb", "db.example.test", p, "appdb", "app", ""),
+			pgCase(n+"escaped userinfo", d.driver, "postgresql://ap%40p%3Au%2Fs:p%40ss%3Aw%2Frd%3F%23%25%20%26%3D%2B@db.example.test:"+p+"/appdb",
+				"db.example.test", p, "appdb", "ap@p:u/s", "p@ss:w/rd?#% &=+"),
+			pgCase(n+"unreserved punctuation unescaped", d.driver, "postgresql://app_user.x:p!w'(a)*~-_.@db.example.test:"+p+"/appdb",
+				"db.example.test", p, "appdb", "app_user.x", "p!w'(a)*~-_."),
+			pgCase(n+"ipv4 host", d.driver, "postgresql://app:fake-pw@10.0.0.7:"+p+"/appdb", "10.0.0.7", p, "appdb", "app", "fake-pw"),
+			pgCase(n+"ipv6 host", d.driver, "postgresql://app:fake-pw@[::1]:"+p+"/appdb", "::1", p, "appdb", "app", "fake-pw"),
+			pgCase(n+"custom port", d.driver, "postgresql://app:fake-pw@db.example.test:6543/appdb", "db.example.test", "6543", "appdb", "app", "fake-pw"),
+			pgCase(n+"database with dash and dot", d.driver, "postgresql://app@db.example.test:"+p+"/app-db.v2", "db.example.test", p, "app-db.v2", "app", ""),
+		)
+	}
+	return cases
+}
+
+func v095MySQLFamilyCases() []v095Case {
+	var cases []v095Case
+	for _, driver := range []string{"mysql", "mariadb", "tidb"} {
+		n := driver + "/"
+		my := func(name, dsn, host, port, database, user, password string) v095Case {
+			secrets := engine.Secrets{}
+			if password != "" {
+				secrets["password"] = password
+			}
+			return v095Case{n + name, driver, dsn, engine.Params{
+				"host": host, "port": port, "database": database, "username": user,
+			}, secrets}
+		}
+		cases = append(cases,
+			my("password", "app:fake-pw@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "fake-pw"),
+			my("no password", "app@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", ""),
+			my("empty database", "app:fake-pw@tcp(db.example.test:3306)/", "db.example.test", "3306", "", "app", "fake-pw"),
+			my("empty database no password", "app@tcp(db.example.test:3306)/", "db.example.test", "3306", "", "app", ""),
+			my("raw special password", "app:p@ss:w/rd#%&=+ !'*@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p@ss:w/rd#%&=+ !'*"),
+			my("raw question mark password", "app:p?ss@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p?ss"),
+			my("raw paren password", "app:p)ss(x@tcp(db.example.test:3306)/appdb", "db.example.test", "3306", "appdb", "app", "p)ss(x"),
+			my("ipv4 host", "app:fake-pw@tcp(10.0.0.7:4000)/appdb", "10.0.0.7", "4000", "appdb", "app", "fake-pw"),
+			my("database with dash and dot", "app@tcp(db.example.test:3306)/app-db.v2", "db.example.test", "3306", "app-db.v2", "app", ""),
+		)
+	}
 	return cases
 }
 

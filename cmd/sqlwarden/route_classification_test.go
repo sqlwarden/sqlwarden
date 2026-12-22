@@ -139,11 +139,53 @@ func classificationProblems(doc string, registered []string, editionName string)
 	var problems []string
 	report := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	type entry struct {
-		line         int
-		route, class string
+	entries, classes := parseRouteTables(doc, report)
+
+	live := map[string]bool{}
+	for _, route := range registered {
+		live[route] = true
 	}
-	var entries []entry
+	first := map[string]int{}
+	for _, e := range entries {
+		if !classes[e.class] {
+			report("line %d: %s has unknown class %q", e.line, e.route, e.class)
+		}
+		if line, ok := first[e.route]; ok {
+			report("line %d: %s is a duplicate of line %d", e.line, e.route, line)
+			continue
+		}
+		first[e.route] = e.line
+		_, path, _ := strings.Cut(e.route, " ")
+		if strings.HasPrefix(path, enterpriseRoot+"/") && editionName != edition.EnterpriseName {
+			// Only the enterprise build can tell whether this entry is stale.
+			continue
+		}
+		if !live[e.route] {
+			report("line %d: %s is stale; the server does not register it", e.line, e.route)
+		}
+	}
+	missing := make([]string, 0)
+	for route := range live {
+		if _, ok := first[route]; !ok {
+			missing = append(missing, route)
+		}
+	}
+	slices.Sort(missing)
+	for _, route := range missing {
+		report("%s is unclassified; add a row with its class", route)
+	}
+	return problems
+}
+
+type routeEntry struct {
+	line         int
+	route, class string
+}
+
+// parseRouteTables returns the rows of every route table in doc and the class
+// names that doc defines. It reports a malformed row and skips it.
+func parseRouteTables(doc string, report func(format string, args ...any)) ([]routeEntry, map[string]bool) {
+	var entries []routeEntry
 	classes := map[string]bool{}
 
 	var header []string
@@ -201,43 +243,9 @@ func classificationProblems(doc string, registered []string, editionName string)
 		if code[1] == "(base)" {
 			full = base
 		}
-		entries = append(entries, entry{line: line, route: cells[method] + " " + normalizePath(full), class: cells[class]})
+		entries = append(entries, routeEntry{line: line, route: cells[method] + " " + normalizePath(full), class: cells[class]})
 	}
-
-	live := map[string]bool{}
-	for _, route := range registered {
-		live[route] = true
-	}
-	first := map[string]int{}
-	for _, e := range entries {
-		if !classes[e.class] {
-			report("line %d: %s has unknown class %q", e.line, e.route, e.class)
-		}
-		if line, ok := first[e.route]; ok {
-			report("line %d: %s is a duplicate of line %d", e.line, e.route, line)
-			continue
-		}
-		first[e.route] = e.line
-		_, path, _ := strings.Cut(e.route, " ")
-		if strings.HasPrefix(path, enterpriseRoot+"/") && editionName != edition.EnterpriseName {
-			// Only the enterprise build can tell whether this entry is stale.
-			continue
-		}
-		if !live[e.route] {
-			report("line %d: %s is stale; the server does not register it", e.line, e.route)
-		}
-	}
-	missing := make([]string, 0)
-	for route := range live {
-		if _, ok := first[route]; !ok {
-			missing = append(missing, route)
-		}
-	}
-	slices.Sort(missing)
-	for _, route := range missing {
-		report("%s is unclassified; add a row with its class", route)
-	}
-	return problems
+	return entries, classes
 }
 
 const classificationSample = `

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -342,94 +343,24 @@ func TestToValue(t *testing.T) {
 	tests := []struct {
 		name  string
 		input any
-		check func(t *testing.T, got result.Value)
+		want  result.Value
 	}{
-		{
-			name:  "nil",
-			input: nil,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeNull {
-					t.Fatalf("expected null type, got %v", got.Type)
-				}
-			},
-		},
-		{
-			name:  "int64",
-			input: int64(42),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeInteger || got.Integer != 42 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "float64",
-			input: 3.14,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeFloat || got.Float != 3.14 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bool",
-			input: true,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBool || !got.Bool {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "time",
-			input: now,
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeTime || got.Time == nil || !got.Time.Equal(now) {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes text",
-			input: []byte("hello"),
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text != "hello" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "bytes binary",
-			input: []byte{0xff, 0xfe},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeBytes || len(got.Bytes) != 2 {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "string",
-			input: "sqlwarden",
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text != "sqlwarden" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
-		{
-			name:  "fallback",
-			input: struct{ N int }{N: 7},
-			check: func(t *testing.T, got result.Value) {
-				if got.Type != result.ValueTypeText || got.Text == "" {
-					t.Fatalf("unexpected value: %+v", got)
-				}
-			},
-		},
+		{"nil", nil, result.Value{Type: result.ValueTypeNull}},
+		{"int64", int64(42), result.Value{Type: result.ValueTypeInteger, Integer: 42}},
+		{"float64", 3.14, result.Value{Type: result.ValueTypeFloat, Float: 3.14}},
+		{"bool", true, result.Value{Type: result.ValueTypeBool, Bool: true}},
+		{"time", now, result.Value{Type: result.ValueTypeTime, Time: &now}},
+		{"bytes text", []byte("hello"), result.Value{Type: result.ValueTypeText, Text: "hello"}},
+		{"bytes binary", []byte{0xff, 0xfe}, result.Value{Type: result.ValueTypeBytes, Bytes: []byte{0xff, 0xfe}}},
+		{"string", "sqlwarden", result.Value{Type: result.ValueTypeText, Text: "sqlwarden"}},
+		{"fallback", struct{ N int }{N: 7}, result.Value{Type: result.ValueTypeText, Text: "{7}"}},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.check(t, cursor.NormalizeValue(tc.input))
+			if got := cursor.NormalizeValue(tc.input); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("NormalizeValue = %+v, want %+v", got, tc.want)
+			}
 		})
 	}
 }
@@ -822,133 +753,37 @@ func TestPostgresInspectObjectsHandlesOverloadedFunctions(t *testing.T) {
 func TestPostgresInspectDefinition(t *testing.T) {
 	d := newConnectedDriver(t)
 	ctx := context.Background()
-	t.Cleanup(func() {
-		_, _ = d.Execute(ctx, "DROP FOREIGN TABLE IF EXISTS idef_ft")
-		_, _ = d.Execute(ctx, "DROP SERVER IF EXISTS idef_srv CASCADE")
-		_, _ = d.Execute(ctx, "DROP MATERIALIZED VIEW IF EXISTS idef_mv")
-		_, _ = d.Execute(ctx, "DROP VIEW IF EXISTS idef_v")
-		_, _ = d.Execute(ctx, "DROP TRIGGER IF EXISTS idef_trg ON idef_t")
-		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS idef_fn(int)")
-		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS idef_trg_fn()")
-		_, _ = d.Execute(ctx, "DROP PROCEDURE IF EXISTS idef_proc(int)")
-		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS idef_t")
-		_, _ = d.Execute(ctx, "DROP SEQUENCE IF EXISTS idef_seq")
-		_, _ = d.Execute(ctx, "DROP DOMAIN IF EXISTS idef_dom")
-		_, _ = d.Execute(ctx, "DROP TYPE IF EXISTS idef_enum")
-		_, _ = d.Execute(ctx, "DROP TYPE IF EXISTS idef_comp")
-	})
-	mustExec(t, d, `CREATE TABLE idef_t (id bigint PRIMARY KEY, label text NOT NULL)`)
-	mustExec(t, d, `CREATE VIEW idef_v AS SELECT id, label FROM idef_t`)
-	mustExec(t, d, `CREATE MATERIALIZED VIEW idef_mv AS SELECT id, label FROM idef_t`)
-	mustExec(t, d, `CREATE FUNCTION idef_fn(a int) RETURNS int LANGUAGE sql AS 'SELECT a + 1'`)
-	mustExec(t, d, `CREATE PROCEDURE idef_proc(a int) LANGUAGE plpgsql AS $$ BEGIN END $$`)
-	mustExec(t, d, `CREATE FUNCTION idef_trg_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
-	mustExec(t, d, `CREATE TRIGGER idef_trg BEFORE INSERT ON idef_t FOR EACH ROW EXECUTE FUNCTION idef_trg_fn()`)
-	mustExec(t, d, `CREATE SEQUENCE idef_seq`)
-	mustExec(t, d, `CREATE DOMAIN idef_dom AS integer DEFAULT 0 NOT NULL CHECK (VALUE > 0)`)
-	mustExec(t, d, `CREATE TYPE idef_enum AS ENUM ('sad', 'ok', 'happy')`)
-	mustExec(t, d, `CREATE TYPE idef_comp AS (x integer, y text)`)
-	mustExec(t, d, `CREATE EXTENSION IF NOT EXISTS postgres_fdw`)
-	mustExec(t, d, `CREATE SERVER idef_srv FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'localhost', port '5432', dbname 'testdb')`)
-	mustExec(t, d, `CREATE FOREIGN TABLE idef_ft (id int NOT NULL, label text) SERVER idef_srv OPTIONS (schema_name 'public', table_name 'idef_remote')`)
+	createDefinitionObjects(t, d)
 
 	scope := pgTestScope("public")
 
-	tbl, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "table", Name: "idef_t"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(table): %v", err)
-	}
-	if tbl == nil || tbl.Title != "DDL" || !strings.Contains(tbl.Source.Body, "CREATE TABLE") {
-		t.Fatalf("table definition = %+v", tbl)
-	}
-
-	view, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "view", Name: "idef_v"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(view): %v", err)
-	}
-	if view == nil || view.Title != "Definition" || !strings.Contains(strings.ToUpper(view.Source.Body), "SELECT") {
-		t.Fatalf("view definition = %+v", view)
-	}
-
-	fn, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "function", Name: "idef_fn"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(function): %v", err)
-	}
-	if fn == nil || fn.Title != "Definition" || !strings.Contains(strings.ToUpper(fn.Source.Body), "CREATE") {
-		t.Fatalf("function definition = %+v", fn)
-	}
-
-	mv, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "materialized_view", Name: "idef_mv"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(materialized_view): %v", err)
-	}
-	if mv == nil || mv.Title != "DDL" || !strings.Contains(strings.ToUpper(mv.Source.Body), "CREATE MATERIALIZED VIEW") {
-		t.Fatalf("materialized view definition = %+v", mv)
-	}
-
-	proc, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "procedure", Name: "idef_proc"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(procedure): %v", err)
-	}
-	if proc == nil || proc.Title != "Definition" || !strings.Contains(strings.ToUpper(proc.Source.Body), "CREATE OR REPLACE PROCEDURE") {
-		t.Fatalf("procedure definition = %+v", proc)
-	}
-
-	trg, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "trigger", Name: "idef_trg"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(trigger): %v", err)
-	}
-	if trg == nil || trg.Title != "Definition" || !strings.Contains(strings.ToUpper(trg.Source.Body), "CREATE TRIGGER") {
-		t.Fatalf("trigger definition = %+v", trg)
-	}
-
-	seq, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "sequence", Name: "idef_seq"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(sequence): %v", err)
-	}
-	if seq == nil || seq.Title != "DDL" || !strings.Contains(strings.ToUpper(seq.Source.Body), "CREATE SEQUENCE") {
-		t.Fatalf("sequence definition = %+v", seq)
-	}
-
-	dom, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "domain", Name: "idef_dom"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(domain): %v", err)
-	}
-	if dom == nil || dom.Title != "DDL" {
-		t.Fatalf("domain definition = %+v", dom)
-	}
-	for _, want := range []string{"CREATE DOMAIN", "AS integer", "DEFAULT 0", "NOT NULL", "CHECK"} {
-		if !strings.Contains(dom.Source.Body, want) {
-			t.Errorf("domain DDL missing %q:\n%s", want, dom.Source.Body)
+	for _, tc := range []struct {
+		kind, name, title string
+		want              []string
+	}{
+		{"table", "idef_t", "DDL", []string{"CREATE TABLE"}},
+		{"view", "idef_v", "Definition", []string{"SELECT"}},
+		{"function", "idef_fn", "Definition", []string{"CREATE"}},
+		{"materialized_view", "idef_mv", "DDL", []string{"CREATE MATERIALIZED VIEW"}},
+		{"procedure", "idef_proc", "Definition", []string{"CREATE OR REPLACE PROCEDURE"}},
+		{"trigger", "idef_trg", "Definition", []string{"CREATE TRIGGER"}},
+		{"sequence", "idef_seq", "DDL", []string{"CREATE SEQUENCE"}},
+		{"domain", "idef_dom", "DDL", []string{"CREATE DOMAIN", "AS integer", "DEFAULT 0", "NOT NULL", "CHECK"}},
+		{"type", "idef_enum", "DDL", []string{"CREATE TYPE", "AS ENUM", "'happy'"}},
+		{"type", "idef_comp", "DDL", []string{"AS (", "y text"}},
+		{"foreign_table", "idef_ft", "DDL", []string{"CREATE FOREIGN TABLE", "SERVER \"idef_srv\"", "OPTIONS (", "schema_name 'public'", "id integer NOT NULL"}},
+	} {
+		desc, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: tc.kind, Name: tc.name})
+		if err != nil {
+			t.Fatalf("InspectDefinition(%s %s): %v", tc.kind, tc.name, err)
 		}
-	}
-
-	enum, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "type", Name: "idef_enum"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(enum type): %v", err)
-	}
-	if enum == nil || !strings.Contains(enum.Source.Body, "CREATE TYPE") || !strings.Contains(enum.Source.Body, "AS ENUM") || !strings.Contains(enum.Source.Body, "'happy'") {
-		t.Fatalf("enum type definition = %+v", enum)
-	}
-
-	comp, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "type", Name: "idef_comp"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(composite type): %v", err)
-	}
-	if comp == nil || !strings.Contains(comp.Source.Body, "AS (") || !strings.Contains(comp.Source.Body, "y text") {
-		t.Fatalf("composite type definition = %+v", comp)
-	}
-
-	ft, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: scope, Kind: "foreign_table", Name: "idef_ft"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(foreign_table): %v", err)
-	}
-	if ft == nil || ft.Title != "DDL" {
-		t.Fatalf("foreign table definition = %+v", ft)
-	}
-	for _, want := range []string{"CREATE FOREIGN TABLE", "SERVER \"idef_srv\"", "OPTIONS (", "schema_name 'public'", "id integer NOT NULL"} {
-		if !strings.Contains(ft.Source.Body, want) {
-			t.Errorf("foreign table DDL missing %q:\n%s", want, ft.Source.Body)
+		if desc == nil || desc.Title != tc.title {
+			t.Fatalf("%s %s definition = %+v, want title %q", tc.kind, tc.name, desc, tc.title)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(desc.Source.Body, want) {
+				t.Errorf("%s %s definition missing %q:\n%s", tc.kind, tc.name, want, desc.Source.Body)
+			}
 		}
 	}
 
@@ -990,6 +825,40 @@ func TestPostgresInspectDefinition(t *testing.T) {
 			}
 		})
 	}
+}
+
+func createDefinitionObjects(t *testing.T, d *Driver) {
+	t.Helper()
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = d.Execute(ctx, "DROP FOREIGN TABLE IF EXISTS idef_ft")
+		_, _ = d.Execute(ctx, "DROP SERVER IF EXISTS idef_srv CASCADE")
+		_, _ = d.Execute(ctx, "DROP MATERIALIZED VIEW IF EXISTS idef_mv")
+		_, _ = d.Execute(ctx, "DROP VIEW IF EXISTS idef_v")
+		_, _ = d.Execute(ctx, "DROP TRIGGER IF EXISTS idef_trg ON idef_t")
+		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS idef_fn(int)")
+		_, _ = d.Execute(ctx, "DROP FUNCTION IF EXISTS idef_trg_fn()")
+		_, _ = d.Execute(ctx, "DROP PROCEDURE IF EXISTS idef_proc(int)")
+		_, _ = d.Execute(ctx, "DROP TABLE IF EXISTS idef_t")
+		_, _ = d.Execute(ctx, "DROP SEQUENCE IF EXISTS idef_seq")
+		_, _ = d.Execute(ctx, "DROP DOMAIN IF EXISTS idef_dom")
+		_, _ = d.Execute(ctx, "DROP TYPE IF EXISTS idef_enum")
+		_, _ = d.Execute(ctx, "DROP TYPE IF EXISTS idef_comp")
+	})
+	mustExec(t, d, `CREATE TABLE idef_t (id bigint PRIMARY KEY, label text NOT NULL)`)
+	mustExec(t, d, `CREATE VIEW idef_v AS SELECT id, label FROM idef_t`)
+	mustExec(t, d, `CREATE MATERIALIZED VIEW idef_mv AS SELECT id, label FROM idef_t`)
+	mustExec(t, d, `CREATE FUNCTION idef_fn(a int) RETURNS int LANGUAGE sql AS 'SELECT a + 1'`)
+	mustExec(t, d, `CREATE PROCEDURE idef_proc(a int) LANGUAGE plpgsql AS $$ BEGIN END $$`)
+	mustExec(t, d, `CREATE FUNCTION idef_trg_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`)
+	mustExec(t, d, `CREATE TRIGGER idef_trg BEFORE INSERT ON idef_t FOR EACH ROW EXECUTE FUNCTION idef_trg_fn()`)
+	mustExec(t, d, `CREATE SEQUENCE idef_seq`)
+	mustExec(t, d, `CREATE DOMAIN idef_dom AS integer DEFAULT 0 NOT NULL CHECK (VALUE > 0)`)
+	mustExec(t, d, `CREATE TYPE idef_enum AS ENUM ('sad', 'ok', 'happy')`)
+	mustExec(t, d, `CREATE TYPE idef_comp AS (x integer, y text)`)
+	mustExec(t, d, `CREATE EXTENSION IF NOT EXISTS postgres_fdw`)
+	mustExec(t, d, `CREATE SERVER idef_srv FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'localhost', port '5432', dbname 'testdb')`)
+	mustExec(t, d, `CREATE FOREIGN TABLE idef_ft (id int NOT NULL, label text) SERVER idef_srv OPTIONS (schema_name 'public', table_name 'idef_remote')`)
 }
 
 func pgTestScope(namespace string) metadata.ScopePath {

@@ -98,40 +98,7 @@ func RunProviderContract(t *testing.T, provider credentials.Resolver, fx Fixture
 	})
 
 	for name, ref := range map[string]credentials.ConnectionRef{"plain": fx.Ref, "ssh": fx.WithSSH} {
-		t.Run("credentials never render secrets/"+name, func(t *testing.T) {
-			got, err := provider.Resolve(context.Background(), ref)
-			if err != nil {
-				t.Fatalf("Resolve: %v", err)
-			}
-			for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
-				assertNoSecrets(t, verb, fmt.Sprintf(verb, got), fx.Secrets)
-				assertNoSecrets(t, verb+" ptr", fmt.Sprintf(verb, &got), fx.Secrets)
-				if got.SSH != nil {
-					assertNoSecrets(t, verb+" ssh", fmt.Sprintf(verb, got.SSH), fx.Secrets)
-					assertNoSecrets(t, verb+" ssh value", fmt.Sprintf(verb, *got.SSH), fx.Secrets)
-				}
-			}
-			for _, h := range []func(*bytes.Buffer) slog.Handler{
-				func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
-				func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
-			} {
-				var buf bytes.Buffer
-				record := slog.NewRecord(time.Time{}, slog.LevelInfo, "resolved", 0)
-				record.AddAttrs(slog.Any("creds", got), slog.Any("ssh", got.SSH))
-				if err := h(&buf).Handle(context.Background(), record); err != nil {
-					t.Fatalf("render log record: %v", err)
-				}
-				assertNoSecrets(t, "slog", buf.String(), fx.Secrets)
-			}
-			if b, err := json.Marshal(got); err == nil {
-				t.Fatalf("json.Marshal(Credentials) succeeded: %d bytes", len(b))
-			}
-			if got.SSH != nil {
-				if b, err := json.Marshal(got.SSH); err == nil {
-					t.Fatalf("json.Marshal(SSH) succeeded: %d bytes", len(b))
-				}
-			}
-		})
+		t.Run("credentials never render secrets/"+name, func(t *testing.T) { testCredentialsNeverRenderSecrets(t, provider, ref, fx.Secrets) })
 	}
 
 	full, ok := provider.(credentials.Provider)
@@ -140,6 +107,41 @@ func RunProviderContract(t *testing.T, provider credentials.Resolver, fx Fixture
 		return
 	}
 	runExtendedProviderContract(t, full, fx)
+}
+
+func testCredentialsNeverRenderSecrets(t *testing.T, provider credentials.Resolver, ref credentials.ConnectionRef, secrets []string) {
+	got, err := provider.Resolve(context.Background(), ref)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		assertNoSecrets(t, verb, fmt.Sprintf(verb, got), secrets)
+		assertNoSecrets(t, verb+" ptr", fmt.Sprintf(verb, &got), secrets)
+		if got.SSH != nil {
+			assertNoSecrets(t, verb+" ssh", fmt.Sprintf(verb, got.SSH), secrets)
+			assertNoSecrets(t, verb+" ssh value", fmt.Sprintf(verb, *got.SSH), secrets)
+		}
+	}
+	for _, h := range []func(*bytes.Buffer) slog.Handler{
+		func(b *bytes.Buffer) slog.Handler { return slog.NewTextHandler(b, nil) },
+		func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
+	} {
+		var buf bytes.Buffer
+		record := slog.NewRecord(time.Time{}, slog.LevelInfo, "resolved", 0)
+		record.AddAttrs(slog.Any("creds", got), slog.Any("ssh", got.SSH))
+		if err := h(&buf).Handle(context.Background(), record); err != nil {
+			t.Fatalf("render log record: %v", err)
+		}
+		assertNoSecrets(t, "slog", buf.String(), secrets)
+	}
+	if b, err := json.Marshal(got); err == nil {
+		t.Fatalf("json.Marshal(Credentials) succeeded: %d bytes", len(b))
+	}
+	if got.SSH != nil {
+		if b, err := json.Marshal(got.SSH); err == nil {
+			t.Fatalf("json.Marshal(SSH) succeeded: %d bytes", len(b))
+		}
+	}
 }
 
 func runExtendedProviderContract(t *testing.T, provider credentials.Provider, fx Fixture) {

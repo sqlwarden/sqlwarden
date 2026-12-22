@@ -233,62 +233,70 @@ func TestRotatorSplitsLegacyRowsPerEngine(t *testing.T) {
 
 	for i, fx := range engineFixtures {
 		id := int64(i + 1)
-		row := store.rows[id]
-		if row.dsn != "" || row.tlsDoc != "" || row.sshDoc != "" || !row.structured {
-			t.Fatalf("%s: legacy columns not cleared: %+v", fx.driver, row)
-		}
-		if strings.Contains(string(row.params), "tls_mode") {
-			t.Errorf("%s: tls_mode left in params: %s", fx.driver, row.params)
-		}
-		if strings.Contains(string(row.params)+string(row.tls)+string(row.ssh), "pw-") {
-			t.Errorf("%s: plaintext password in structured columns", fx.driver)
-		}
-		for _, secret := range []string{"TLSKEY", "sshpw", "SSHKEY", "phrase"} {
-			if strings.Contains(string(row.tls)+string(row.ssh), secret) {
-				t.Errorf("%s: secret %q in structured columns", fx.driver, secret)
-			}
-		}
+		assertSplitRow(t, fx, store.rows[id])
+		assertSplitSecrets(t, fx, store.secrets[id], active)
+	}
+}
 
-		var tls TLSDocument
-		if err := json.Unmarshal(row.tls, &tls); err != nil {
-			t.Fatalf("%s: tls: %v", fx.driver, err)
+func assertSplitRow(t *testing.T, fx engineFixture, row *fakeLegacyRow) {
+	t.Helper()
+	if row.dsn != "" || row.tlsDoc != "" || row.sshDoc != "" || !row.structured {
+		t.Fatalf("%s: legacy columns not cleared: %+v", fx.driver, row)
+	}
+	if strings.Contains(string(row.params), "tls_mode") {
+		t.Errorf("%s: tls_mode left in params: %s", fx.driver, row.params)
+	}
+	if strings.Contains(string(row.params)+string(row.tls)+string(row.ssh), "pw-") {
+		t.Errorf("%s: plaintext password in structured columns", fx.driver)
+	}
+	for _, secret := range []string{"TLSKEY", "sshpw", "SSHKEY", "phrase"} {
+		if strings.Contains(string(row.tls)+string(row.ssh), secret) {
+			t.Errorf("%s: secret %q in structured columns", fx.driver, secret)
 		}
-		if tls.Mode != "verify-ca" || tls.CAPEM != "CA" || tls.ClientCertPEM != "CERT" {
-			t.Errorf("%s: tls document = %+v; stored TLS mode must win over the DSN", fx.driver, tls)
-		}
-		var ssh SSHDocument
-		if err := json.Unmarshal(row.ssh, &ssh); err != nil {
-			t.Fatalf("%s: ssh: %v", fx.driver, err)
-		}
-		if !ssh.Enabled || ssh.Host != "bastion" || ssh.User != "tunnel" {
-			t.Errorf("%s: ssh document = %+v", fx.driver, ssh)
-		}
+	}
 
-		want := map[string]string{
-			string(SecretTLSClientKey):  "TLSKEY",
-			string(SecretSSHPassword):   "sshpw",
-			string(SecretSSHPrivateKey): "SSHKEY",
-			string(SecretSSHPassphrase): "phrase",
+	var tls TLSDocument
+	if err := json.Unmarshal(row.tls, &tls); err != nil {
+		t.Fatalf("%s: tls: %v", fx.driver, err)
+	}
+	if tls.Mode != "verify-ca" || tls.CAPEM != "CA" || tls.ClientCertPEM != "CERT" {
+		t.Errorf("%s: tls document = %+v; stored TLS mode must win over the DSN", fx.driver, tls)
+	}
+	var ssh SSHDocument
+	if err := json.Unmarshal(row.ssh, &ssh); err != nil {
+		t.Fatalf("%s: ssh: %v", fx.driver, err)
+	}
+	if !ssh.Enabled || ssh.Host != "bastion" || ssh.User != "tunnel" {
+		t.Errorf("%s: ssh document = %+v", fx.driver, ssh)
+	}
+}
+
+func assertSplitSecrets(t *testing.T, fx engineFixture, secrets map[string]fakeSecret, active *encrypt.Keyring) {
+	t.Helper()
+	want := map[string]string{
+		string(SecretTLSClientKey):  "TLSKEY",
+		string(SecretSSHPassword):   "sshpw",
+		string(SecretSSHPrivateKey): "SSHKEY",
+		string(SecretSSHPassphrase): "phrase",
+	}
+	if fx.password != "" {
+		want[string(SecretPassword)] = fx.password
+	}
+	if len(secrets) != len(want) {
+		t.Errorf("%s: %d secrets, want %d", fx.driver, len(secrets), len(want))
+	}
+	for name, plain := range want {
+		sec, ok := secrets[name]
+		if !ok {
+			t.Errorf("%s: secret %q missing", fx.driver, name)
+			continue
 		}
-		if fx.password != "" {
-			want[string(SecretPassword)] = fx.password
+		if sec.source != string(SourceStored) || sec.keyID != active.PrimaryKeyID() || active.NeedsRotation(sec.ciphertext) {
+			t.Errorf("%s: secret %q not sealed with the active key: %+v", fx.driver, name, sec)
 		}
-		if len(store.secrets[id]) != len(want) {
-			t.Errorf("%s: %d secrets, want %d", fx.driver, len(store.secrets[id]), len(want))
-		}
-		for name, plain := range want {
-			sec, ok := store.secrets[id][name]
-			if !ok {
-				t.Errorf("%s: secret %q missing", fx.driver, name)
-				continue
-			}
-			if sec.source != string(SourceStored) || sec.keyID != active.PrimaryKeyID() || active.NeedsRotation(sec.ciphertext) {
-				t.Errorf("%s: secret %q not sealed with the active key: %+v", fx.driver, name, sec)
-			}
-			got, err := active.Decrypt(sec.ciphertext)
-			if err != nil || got != plain {
-				t.Errorf("%s: secret %q round trip failed", fx.driver, name)
-			}
+		got, err := active.Decrypt(sec.ciphertext)
+		if err != nil || got != plain {
+			t.Errorf("%s: secret %q round trip failed", fx.driver, name)
 		}
 	}
 }

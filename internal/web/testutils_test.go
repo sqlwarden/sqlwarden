@@ -70,38 +70,30 @@ func newTestApplication(t *testing.T) *application {
 	return newTestApplicationWith(t, testAppOptions{})
 }
 
+func (opts testAppOptions) withDefaults(db *database.DB) testAppOptions {
+	if opts.audit == nil {
+		opts.audit = audit.NewCoreWriter(audit.NewSQLStore(db.DB), time.Now)
+	}
+	if opts.signIn == nil {
+		opts.signIn = identity.PasswordSignIn(db)
+	}
+	if opts.setup == nil {
+		opts.setup = identity.FormSetup
+	}
+	return opts
+}
+
 func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 	app := new(application)
-	app.config = config.Default()
+	app.config = newTestConfig(t)
 	app.invitationPolicy = orgs.InvitationsEnabled
-
-	app.config.JWT.SecretKey = "k7mp29rf4qxhwn8vbtaj6pgucmve53y9"
-	app.config.BootstrapBaseURL = "https://www.example.com"
-	app.config.Files.StorageMode = config.FilesStorageModeObject
-	app.config.Files.ActiveStorageBackend = config.DefaultFilesActiveBackend
-	app.config.Files.StorageBackends = map[string]config.FileStorageBackend{
-		config.DefaultFilesActiveBackend: {
-			Type:    config.FilesStorageBackendFilesystem,
-			RootDir: t.TempDir(),
-		},
-	}
 	app.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	state := &testAppState{db: newTestDB(t)}
 	testApps.Store(app, state)
 	t.Cleanup(func() { testApps.Delete(app) })
-	auditWriter := audit.Writer(audit.NewCoreWriter(audit.NewSQLStore(testDB(app).DB), time.Now))
+	opts = opts.withDefaults(testDB(app))
 	app.clientIPs = clientip.New(nil)
-	instance, found, err := testDB(app).GetInstanceSettings(context.Background())
-	if err != nil || !found {
-		t.Fatalf("get instance settings: found=%v err=%v", found, err)
-	}
-	instance.BaseURL = app.config.BootstrapBaseURL
-	instance.FileRevisionsEnabled = false
-	instance.SQLiteInMemoryTargetsEnabled = true
-	instance, err = testDB(app).UpsertInstanceSettings(context.Background(), instance)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seedTestInstanceSettings(t, testDB(app), app.config.BootstrapBaseURL)
 	keyring, err := encrypt.NewKeyring("test-encryption-key-32bytes!!!!!")
 	if err != nil {
 		t.Fatal(err)
@@ -134,22 +126,11 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 	if opts.revoker != nil {
 		revoker = opts.revoker
 	}
-	if opts.audit != nil {
-		auditWriter = opts.audit
-	}
 	if opts.logger != nil {
 		app.logger = opts.logger
 	}
 	if opts.fileStores != nil {
 		state.fileStores = opts.fileStores(state.fileStores)
-	}
-	signIn := identity.PasswordSignIn(testDB(app))
-	if opts.signIn != nil {
-		signIn = opts.signIn
-	}
-	setup := identity.FormSetup
-	if opts.setup != nil {
-		setup = opts.setup
 	}
 	core := credentials.NewEncryptedColumnProvider(testDB(app), credentials.NewKeyringSealer(testKeyring(app)), engine.ConnectionSpecFor)
 	svc, infra, err := services.Build(services.Deps{
@@ -159,7 +140,7 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 		Policy:           policy,
 		Runtime:          runtime,
 		Revoker:          revoker,
-		Audit:            auditWriter,
+		Audit:            opts.audit,
 		Logger:           app.logger,
 		FileStores:       state.fileStores,
 		Credentials:      core,
@@ -167,8 +148,8 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 		RevealPolicy:     server.New(testDB(app)).RevealPolicy(),
 		Keyring:          testKeyring(app),
 		Invitations:      app.invitationPolicy,
-		SignIn:           signIn,
-		Setup:            setup,
+		SignIn:           opts.signIn,
+		Setup:            opts.setup,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,6 +161,36 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 	infra.Mailer.Set(smtp.NewMockMailer("test@example.com"))
 
 	return app
+}
+
+func newTestConfig(t *testing.T) config.Config {
+	cfg := config.Default()
+	cfg.JWT.SecretKey = "k7mp29rf4qxhwn8vbtaj6pgucmve53y9"
+	cfg.BootstrapBaseURL = "https://www.example.com"
+	cfg.Files.StorageMode = config.FilesStorageModeObject
+	cfg.Files.ActiveStorageBackend = config.DefaultFilesActiveBackend
+	cfg.Files.StorageBackends = map[string]config.FileStorageBackend{
+		config.DefaultFilesActiveBackend: {
+			Type:    config.FilesStorageBackendFilesystem,
+			RootDir: t.TempDir(),
+		},
+	}
+	return cfg
+}
+
+func seedTestInstanceSettings(t *testing.T, db *database.DB, baseURL string) {
+	t.Helper()
+	instance, found, err := db.GetInstanceSettings(context.Background())
+	if err != nil || !found {
+		t.Fatalf("get instance settings: found=%v err=%v", found, err)
+	}
+	instance.BaseURL = baseURL
+	instance.FileRevisionsEnabled = false
+	instance.SQLiteInMemoryTargetsEnabled = true
+	_, err = db.UpsertInstanceSettings(context.Background(), instance)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // insertStructuredConnection stores a connection in structured form, the only
@@ -449,19 +460,9 @@ func newTestDB(t *testing.T) *database.DB {
 	}
 
 	clonedDB := false
-	if driver == "postgres" {
-		if dsn == pgTestDSN {
-			dbName := fmt.Sprintf("cmd_api_test_%d", atomic.AddUint64(&pgTestDBCounter, 1))
-			pgTemplateCloneMu.Lock()
-			_, err := pgAdminDB.ExecContext(context.Background(),
-				fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", dbName, pgTemplateDBName))
-			pgTemplateCloneMu.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
-			dsn = trimPostgresScheme(dsnWithDatabase("postgres://"+pgAdminDSN, dbName))
-			clonedDB = true
-		}
+	if driver == "postgres" && dsn == pgTestDSN {
+		dsn = clonePostgresTemplate(t)
+		clonedDB = true
 	}
 
 	db, err := database.New(driver, dsn, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -480,53 +481,48 @@ func newTestDB(t *testing.T) *database.DB {
 		switch driver {
 		case "postgres":
 			if clonedDB {
-				dbName := databaseNameFromDSN("postgres://" + dsn)
-				pgTemplateCloneMu.Lock()
-				defer pgTemplateCloneMu.Unlock()
-				_, _ = pgAdminDB.ExecContext(context.Background(),
-					"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
-					dbName)
-				_, err = pgAdminDB.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s", dbName))
-				if err != nil {
-					t.Fatal(err)
-				}
+				dropPostgresClone(t, dsn)
 			}
 		case "sqlite":
 			assert.Nil(t, os.Remove(dsn))
 		}
 	})
 
-	if driver == "sqlite" {
-		err = db.MigrateUp()
-		if err != nil {
+	if !clonedDB {
+		if err := migrateAndSeedTestDB(context.Background(), db); err != nil {
 			t.Fatal(err)
-		}
-
-		for _, user := range testUsers {
-			acc, err := db.InsertAccount(context.Background(), user.email, user.email, &user.hashedPassword)
-			if err != nil {
-				t.Fatal(err)
-			}
-			user.id = acc.ID
-		}
-	}
-
-	if driver == "postgres" && !clonedDB {
-		err = db.MigrateUp()
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, user := range testUsers {
-			acc, err := db.InsertAccount(context.Background(), user.email, user.email, &user.hashedPassword)
-			if err != nil {
-				t.Fatal(err)
-			}
-			user.id = acc.ID
 		}
 	}
 
 	return db
+}
+
+// clonePostgresTemplate copies the template database and returns the DSN of the
+// copy.
+func clonePostgresTemplate(t *testing.T) string {
+	t.Helper()
+	dbName := fmt.Sprintf("cmd_api_test_%d", atomic.AddUint64(&pgTestDBCounter, 1))
+	pgTemplateCloneMu.Lock()
+	_, err := pgAdminDB.ExecContext(context.Background(),
+		fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s", dbName, pgTemplateDBName))
+	pgTemplateCloneMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return trimPostgresScheme(dsnWithDatabase("postgres://"+pgAdminDSN, dbName))
+}
+
+func dropPostgresClone(t *testing.T, dsn string) {
+	t.Helper()
+	dbName := databaseNameFromDSN("postgres://" + dsn)
+	pgTemplateCloneMu.Lock()
+	defer pgTemplateCloneMu.Unlock()
+	_, _ = pgAdminDB.ExecContext(context.Background(),
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+		dbName)
+	if _, err := pgAdminDB.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s", dbName)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func databaseNameFromDSN(connStr string) string {

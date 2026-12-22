@@ -127,7 +127,7 @@ func TestSessionRevokeOrgMemberRemovalSuccessEnqueuesNothing(t *testing.T) {
 	}
 }
 
-func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
+func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) { //nolint:funlen // one table row per revoking route, with the request inline
 	t.Parallel()
 
 	setup := func(t *testing.T) (*application, database.Organization, database.Workspace, string, database.Account, string) {

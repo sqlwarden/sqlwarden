@@ -183,18 +183,33 @@ func TestGrantRoleCheckedRefusesResourceOutsideWorkspace(t *testing.T) {
 			if got := countSubjectBindings(t, db, orgID, access.SubjectTypeWorkspaceMembers, ws.ID); got != 1 {
 				t.Fatalf("bindings = %d, want 1", got)
 			}
+		})
+	}
+}
 
-			if err := db.DeleteWorkspace(ctx, sibling.ID); err != nil {
+func TestGrantRoleCheckedRefusesDeletedWorkspace(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			e := newEnforcer(t, db)
+			alice := testUsers["alice"].id
+			orgID := seedOwnedOrg(t, db, "grant-deleted-"+driver, alice)
+			ws, err := db.InsertWorkspace(ctx, &orgID, "org", orgID, "Workspace", "")
+			if err != nil {
 				t.Fatal(err)
 			}
-			siblingRole, err := e.CreateRole(ctx, orgID, nil, "Workspace role", "", "workspace", nil)
+			if err := db.DeleteWorkspace(ctx, ws.ID); err != nil {
+				t.Fatal(err)
+			}
+			roleID, err := e.CreateRole(ctx, orgID, nil, "Workspace role", "", "workspace", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			g := RoleGrant{
-				OrgID: orgID, WorkspaceID: sibling.ID, RoleID: siblingRole,
-				SubjectType: access.SubjectTypeWorkspaceMembers, SubjectID: sibling.ID,
-				ResourceType: "workspace", ResourceID: sibling.ID, GrantedBy: alice,
+				OrgID: orgID, WorkspaceID: ws.ID, RoleID: roleID,
+				SubjectType: access.SubjectTypeWorkspaceMembers, SubjectID: ws.ID,
+				ResourceType: "workspace", ResourceID: ws.ID, GrantedBy: alice,
 			}
 			if created, err := db.GrantRoleChecked(ctx, g); created || !errors.Is(err, ErrGrantTargetNotFound) {
 				t.Fatalf("deleted workspace: grant = %v, %v; want ErrGrantTargetNotFound", created, err)

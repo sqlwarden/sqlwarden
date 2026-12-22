@@ -599,49 +599,35 @@ func TestOracleInspectDefinition(t *testing.T) {
 		code VARCHAR2(20) CONSTRAINT def_child_uq UNIQUE
 	)`)
 
-	tbl, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "table", Name: "DEF_WIDGETS"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(table): %v", err)
-	}
-	if tbl == nil || tbl.Kind != "source" || tbl.Title != "DDL" {
-		t.Fatalf("table definition descriptor = %+v", tbl)
-	}
-	for _, want := range []string{"CREATE TABLE", "DEF_WIDGETS", "LABEL"} {
-		if !strings.Contains(strings.ToUpper(tbl.Source.Body), want) {
-			t.Errorf("table DDL missing %q:\n%s", want, tbl.Source.Body)
-		}
-	}
-
-	view, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "view", Name: "DEF_V"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(view): %v", err)
-	}
-	if view == nil || !strings.Contains(strings.ToUpper(view.Source.Body), "SELECT") {
-		t.Fatalf("view definition descriptor = %+v", view)
-	}
-
-	seq, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "sequence", Name: "DEF_SEQ"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(sequence): %v", err)
-	}
-	if seq == nil || !strings.Contains(strings.ToUpper(seq.Source.Body), "CREATE SEQUENCE") {
-		t.Fatalf("sequence definition descriptor = %+v", seq)
-	}
-
-	mv, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "materialized_view", Name: "DEF_MV"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(materialized_view): %v", err)
-	}
-	if mv == nil || !strings.Contains(strings.ToUpper(mv.Source.Body), "MATERIALIZED VIEW") {
-		t.Fatalf("materialized view definition descriptor = %+v", mv)
-	}
-
-	syn, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "synonym", Name: "DEF_SYN"})
-	if err != nil {
-		t.Fatalf("InspectDefinition(synonym): %v", err)
-	}
-	if syn == nil || !strings.Contains(strings.ToUpper(syn.Source.Body), "SYNONYM") {
-		t.Fatalf("synonym definition descriptor = %+v", syn)
+	for _, tc := range []struct {
+		kind, name string
+		want       []string
+	}{
+		{"table", "DEF_WIDGETS", []string{"CREATE TABLE", "DEF_WIDGETS", "LABEL"}},
+		{"view", "DEF_V", []string{"SELECT"}},
+		{"sequence", "DEF_SEQ", []string{"CREATE SEQUENCE"}},
+		{"materialized_view", "DEF_MV", []string{"MATERIALIZED VIEW"}},
+		{"synonym", "DEF_SYN", []string{"SYNONYM"}},
+		{"constraint", "DEF_CHILD_PK", []string{`ADD CONSTRAINT "DEF_CHILD_PK" PRIMARY KEY`, `"ID"`}},
+		{"constraint", "DEF_CHILD_UQ", []string{`ADD CONSTRAINT "DEF_CHILD_UQ" UNIQUE`, `"CODE"`}},
+		{"constraint", "DEF_CHILD_FK", []string{`FOREIGN KEY ("PARENT_ID") REFERENCES`, "DEF_PARENT", `("ID")`, "ON DELETE CASCADE"}},
+		{"constraint", "DEF_CHILD_CHK", []string{`ADD CONSTRAINT "DEF_CHILD_CHK" CHECK`, "QTY"}},
+	} {
+		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
+			desc, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: tc.kind, Name: tc.name})
+			if err != nil {
+				t.Fatalf("InspectDefinition(%s %s): %v", tc.kind, tc.name, err)
+			}
+			if desc == nil || desc.Kind != "source" || desc.Title != "DDL" {
+				t.Fatalf("%s %s descriptor = %+v", tc.kind, tc.name, desc)
+			}
+			body := strings.ToUpper(desc.Source.Body)
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("%s %s DDL missing %q:\n%s", tc.kind, tc.name, want, desc.Source.Body)
+				}
+			}
+		})
 	}
 
 	missing, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "constraint", Name: "WHATEVER"})
@@ -652,52 +638,29 @@ func TestOracleInspectDefinition(t *testing.T) {
 		t.Errorf("missing constraint should yield nil descriptor, got %+v", missing)
 	}
 
-	for _, tc := range []struct {
-		name string
-		want []string
-	}{
-		{"DEF_CHILD_PK", []string{`ADD CONSTRAINT "DEF_CHILD_PK" PRIMARY KEY`, `"ID"`}},
-		{"DEF_CHILD_UQ", []string{`ADD CONSTRAINT "DEF_CHILD_UQ" UNIQUE`, `"CODE"`}},
-		{"DEF_CHILD_FK", []string{`FOREIGN KEY ("PARENT_ID") REFERENCES`, "DEF_PARENT", `("ID")`, "ON DELETE CASCADE"}},
-		{"DEF_CHILD_CHK", []string{`ADD CONSTRAINT "DEF_CHILD_CHK" CHECK`, "QTY"}},
-	} {
-		t.Run("constraint/"+tc.name, func(t *testing.T) {
-			desc, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "constraint", Name: tc.name})
-			if err != nil {
-				t.Fatalf("InspectDefinition(constraint %s): %v", tc.name, err)
-			}
-			if desc == nil || desc.Kind != "source" || desc.Title != "DDL" {
-				t.Fatalf("constraint %s descriptor = %+v", tc.name, desc)
-			}
-			body := strings.ToUpper(desc.Source.Body)
-			for _, want := range tc.want {
-				if !strings.Contains(body, want) {
-					t.Errorf("constraint %s DDL missing %q:\n%s", tc.name, want, desc.Source.Body)
-				}
-			}
-		})
-	}
-
 	// Round-trip: dropping each constraint and replaying its reconstructed DDL
 	// must yield a constraint whose own reconstruction is byte-identical.
 	for _, name := range []string{"DEF_CHILD_FK", "DEF_CHILD_UQ", "DEF_CHILD_CHK", "DEF_CHILD_PK"} {
-		t.Run("round-trip/"+name, func(t *testing.T) {
-			ref := metadata.ObjectRef{Scope: itScope(), Kind: "constraint", Name: name}
-			first, err := d.InspectDefinition(ctx, ref)
-			if err != nil || first == nil {
-				t.Fatalf("reconstruct %s: %v / %+v", name, err, first)
-			}
-			mustExec(t, d, "ALTER TABLE def_child DROP CONSTRAINT "+name)
-			mustExec(t, d, strings.TrimSuffix(strings.TrimSpace(first.Source.Body), ";"))
-			second, err := d.InspectDefinition(ctx, ref)
-			if err != nil || second == nil {
-				t.Fatalf("re-reconstruct %s: %v / %+v", name, err, second)
-			}
-			if first.Source.Body != second.Source.Body {
-				t.Errorf("%s DDL not stable across round-trip:\nfirst:\n%s\nsecond:\n%s",
-					name, first.Source.Body, second.Source.Body)
-			}
-		})
+		t.Run("round-trip/"+name, func(t *testing.T) { testConstraintRoundTrip(t, d, name) })
+	}
+}
+
+func testConstraintRoundTrip(t *testing.T, d *oracleDriver, name string) {
+	ctx := context.Background()
+	ref := metadata.ObjectRef{Scope: itScope(), Kind: "constraint", Name: name}
+	first, err := d.InspectDefinition(ctx, ref)
+	if err != nil || first == nil {
+		t.Fatalf("reconstruct %s: %v / %+v", name, err, first)
+	}
+	mustExec(t, d, "ALTER TABLE def_child DROP CONSTRAINT "+name)
+	mustExec(t, d, strings.TrimSuffix(strings.TrimSpace(first.Source.Body), ";"))
+	second, err := d.InspectDefinition(ctx, ref)
+	if err != nil || second == nil {
+		t.Fatalf("re-reconstruct %s: %v / %+v", name, err, second)
+	}
+	if first.Source.Body != second.Source.Body {
+		t.Errorf("%s DDL not stable across round-trip:\nfirst:\n%s\nsecond:\n%s",
+			name, first.Source.Body, second.Source.Body)
 	}
 }
 
