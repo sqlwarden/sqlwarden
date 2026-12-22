@@ -3,7 +3,7 @@ package encrypt_test
 import (
 	"testing"
 
-	"github.com/sqlwarden/internal/encrypt"
+	"github.com/sqlwarden/internal/platform/encrypt"
 )
 
 func deriveKey(t *testing.T, secret string) []byte {
