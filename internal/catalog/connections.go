@@ -402,7 +402,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 		return ConnectionView{}, validationError("name", "Name is required.")
 	}
 	if in.Driver == "" {
-		return ConnectionView{}, validationError("driver", "Driver is required.")
+		return ConnectionView{}, validationError("driver", "Database type is required.")
 	}
 	if in.AccessMode == "" {
 		in.AccessMode = "open"
@@ -1202,7 +1202,7 @@ func (s *Service) loadConnection(ctx context.Context, p access.Principal, ref Co
 func (s *Service) validateParams(driver string, params engine.Params) (engine.Params, engine.ConnectionSpec, error) {
 	spec, ok := s.deps.SpecLookup(strings.TrimSpace(driver))
 	if !ok || spec == nil {
-		return nil, nil, validationError("driver", "Driver is not supported.")
+		return nil, nil, validationError("driver", "This database type is not supported.")
 	}
 	normalized := make(engine.Params, len(params))
 	for key, value := range params {
@@ -1472,11 +1472,11 @@ func validateTLS(driver string, config *TLSConfig, secrets map[string]string) er
 	}
 	d, err := engine.New(driver)
 	if err != nil {
-		return validationError("driver", "Driver is not supported.")
+		return validationError("driver", "This database type is not supported.")
 	}
 	capability, ok := d.(engine.TLSCapable)
 	if !ok {
-		return validationError("tls_config", "This driver does not support TLS configuration.")
+		return validationError("tls_config", "This database does not support TLS configuration.")
 	}
 	spec := capability.TLSSpec()
 	mode := engine.TLSMode(config.Mode)
@@ -1495,11 +1495,11 @@ func validateSSH(driver string, config *SSHConfig, secrets map[string]string) er
 	}
 	d, err := engine.New(driver)
 	if err != nil {
-		return validationError("driver", "Driver is not supported.")
+		return validationError("driver", "This database type is not supported.")
 	}
 	capability, ok := d.(engine.SSHTunnelCapable)
 	if !ok || !capability.SupportsSSHTunnel() {
-		return validationError("ssh_config", "This driver does not support SSH tunneling.")
+		return validationError("ssh_config", "This database does not support SSH tunneling.")
 	}
 	if strings.TrimSpace(config.Host) == "" {
 		return validationError("ssh_config.host", "SSH host is required.")

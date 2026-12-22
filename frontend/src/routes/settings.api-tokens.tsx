@@ -9,12 +9,12 @@ export const Route = createFileRoute('/settings/api-tokens')({
 })
 
 function SettingsApiTokensPage() {
-  usePageTitle('API Tokens', 'Settings')
+  usePageTitle('Personal access tokens', 'Settings')
   return (
     <EmptyState
       icon="key-01"
-      message="API Tokens"
-      description="Personal API tokens for programmatic access aren't available yet. Coming soon."
+      message="Personal access tokens"
+      description="Personal access tokens aren't available yet. Coming soon."
     />
   )
 }

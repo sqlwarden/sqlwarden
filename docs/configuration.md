@@ -26,7 +26,7 @@ The following settings are database-backed at runtime:
 
 - Instance name, description, public URL, and support email.
 - SQLite target connection policy (local file and in-memory sources).
-- JWT access-token lifetime and session revocation.
+- JWT access-token lifetime and sign-in session revocation.
 - Interactive query and export limits.
 - File revision policy.
 - Query history and favorites policy.

@@ -12,8 +12,8 @@ import (
 const sessionHeader = "X-Warden-Session"
 
 const (
-	sessionGoneMessage     = "Session has expired or does not exist."
-	transactionGoneMessage = "The transaction is no longer available because its session ended. Reconnect and run it again."
+	sessionGoneMessage     = "The database session has expired or does not exist."
+	transactionGoneMessage = "The transaction is no longer available because its database session ended. Reconnect and run it again."
 )
 
 func requestSessionID(r *http.Request) execution.SessionID {
@@ -64,19 +64,19 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 	case errors.As(err, &target):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, target.Error(), nil)
 	case errors.Is(err, execution.ErrCursorsUnsupported):
-		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Connection driver does not support query cursors.", nil)
+		app.errorMessage(w, r, http.StatusUnprocessableEntity, "This database does not support query cursors.", nil)
 	case errors.Is(err, execution.ErrTransactionOpen):
 		app.errorMessage(w, r, http.StatusConflict, "Commit or roll back the open transaction first.", nil)
 	case errors.Is(err, execution.ErrNoOpenTransaction):
 		app.errorMessage(w, r, http.StatusConflict, "No open transaction.", nil)
 	case errors.Is(err, execution.ErrDDLUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support structured DDL.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support structured DDL.", nil)
 	case errors.Is(err, execution.ErrSchemaUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support schema inspection.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support schema inspection.", nil)
 	case errors.Is(err, execution.ErrRelationshipsUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support schema relationships.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support schema relationships.", nil)
 	case errors.Is(err, execution.ErrDefinitionUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support on-demand object definitions.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support on-demand object definitions.", nil)
 	default:
 		app.serverError(w, r, err)
 	}

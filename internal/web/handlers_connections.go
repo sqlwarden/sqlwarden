@@ -109,7 +109,7 @@ func (app *application) catalogError(w http.ResponseWriter, r *http.Request, err
 	case errors.Is(err, catalog.ErrEnvironmentHasConnections):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "Environment has connections.", nil)
 	case errors.Is(err, catalog.ErrActiveSessions):
-		app.errorMessage(w, r, http.StatusConflict, "Connection has active sessions. Retry with force=true to apply this change and drop them.", nil)
+		app.errorMessage(w, r, http.StatusConflict, "This connection has active database sessions. Retry with force=true to apply this change and end them.", nil)
 	case errors.Is(err, catalog.ErrConnectionChanged):
 		app.errorMessage(w, r, http.StatusConflict, "The connection was changed by someone else. Reload it and try again.", nil)
 	case errors.As(err, &reveal):
@@ -232,7 +232,7 @@ func (app *application) updateConnection(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if input.Driver != nil {
-		app.failedDuplicateField(w, r, "driver", "Driver cannot be changed.")
+		app.failedDuplicateField(w, r, "driver", "Database type cannot be changed.")
 		return
 	}
 	ref := connectionRef(r)

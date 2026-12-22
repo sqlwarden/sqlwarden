@@ -44,7 +44,7 @@ export function useTransactionMode(
 
   const modeMutation = useMutation({
     mutationFn: (mode: 'auto' | 'manual') => {
-      if (!connectionId || !sessionId) throw new Error('No active session')
+      if (!connectionId || !sessionId) throw new Error('No active database session')
       return setConnectionTransactionMode(orgSlug, workspaceId, connectionId, sessionId, mode)
     },
     onSuccess: (data) => {
@@ -61,7 +61,7 @@ export function useTransactionMode(
 
   const commitMutation = useMutation({
     mutationFn: () => {
-      if (!connectionId || !sessionId) throw new Error('No active session')
+      if (!connectionId || !sessionId) throw new Error('No active database session')
       return commitConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId)
     },
     onSuccess: (data) => {
@@ -79,7 +79,7 @@ export function useTransactionMode(
 
   const rollbackMutation = useMutation({
     mutationFn: () => {
-      if (!connectionId || !sessionId) throw new Error('No active session')
+      if (!connectionId || !sessionId) throw new Error('No active database session')
       return rollbackConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId)
     },
     onSuccess: (data) => {

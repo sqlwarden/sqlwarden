@@ -249,7 +249,7 @@ function workspaceAccessControlItems(
     {
       to: '/orgs/$org_slug/workspaces/$workspace_id/users',
       params: { org_slug: orgSlug, workspace_id: workspaceId },
-      label: 'Members',
+      label: 'Workspace members',
       icon: 'user-multiple',
       activePathPrefixes: [
         `/orgs/${orgSlug}/workspaces/${workspaceId}/users`,
@@ -259,7 +259,7 @@ function workspaceAccessControlItems(
     {
       to: '/orgs/$org_slug/workspaces/$workspace_id/policies',
       params: { org_slug: orgSlug, workspace_id: workspaceId },
-      label: 'Policies',
+      label: 'Role assignments',
       icon: 'user-shield-01',
       activePathPrefixes: [
         `/orgs/${orgSlug}/workspaces/${workspaceId}/policies`,
@@ -363,7 +363,7 @@ function accessControlItems(
     items.push({
       to: '/orgs/$org_slug/policies',
       params: { org_slug: orgSlug },
-      label: 'Policies',
+      label: 'Role assignments',
       icon: 'user-shield-01',
       activePathPrefixes: [`/orgs/${orgSlug}/policies`, `/orgs/${orgSlug}/roles`],
     })

@@ -12,11 +12,13 @@ describe('AdministrationIndexPage', () => {
     server.use(setupStatusHandler(), sessionHandler(sessionFixture({ is_instance_admin: true })))
   })
 
-  it('renders overview cards instead of redirecting to Users', async () => {
+  it('renders overview cards instead of redirecting to Accounts', async () => {
     renderRoute('/administration')
 
     expect(await screen.findByText('Every account on this instance.')).toBeInTheDocument()
     expect(screen.getByText('All organizations hosted on this instance.')).toBeInTheDocument()
-    expect(screen.getByText('Instance-wide users, orgs, and settings.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Instance-wide accounts, organizations, and settings.'),
+    ).toBeInTheDocument()
   })
 })

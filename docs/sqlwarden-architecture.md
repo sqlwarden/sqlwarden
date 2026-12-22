@@ -233,7 +233,7 @@ Common HTTP semantics:
 
 Each service has a domain mapper in `internal/web` for its own sentinels. Every mapper falls through to the shared `serviceError`, which alone maps `access.ErrNotFound` to 404 `not_found`, `access.ErrForbidden` to 403 `not_permitted`, and each service's `ValidationError` to 422 `validation_failed` with its field errors; anything else is 500. Mappers for runtime-backed operations (query execution, schema edits, exports) apply the same shared cases and treat the remainder as an execution failure.
 
-Execution failures for a session that is gone return 410 with a message that names the cause: `Session has expired or does not exist.` for an unknown or expired session, and `The transaction is no longer available because its session ended. Reconnect and run it again.` when an open transaction was lost with its session.
+Execution failures for a session that is gone return 410 with a message that names the cause: `The database session has expired or does not exist.` for an unknown or expired session, and `The transaction is no longer available because its database session ended. Reconnect and run it again.` when an open transaction was lost with its session.
 
 ### Lists
 

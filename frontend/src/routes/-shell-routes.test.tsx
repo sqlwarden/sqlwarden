@@ -57,7 +57,9 @@ describe('authenticated shell routes', () => {
     const { router } = renderRoute('/administration')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/administration'))
-    expect(await screen.findByText('Instance-wide users, orgs, and settings.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Instance-wide accounts, organizations, and settings.'),
+    ).toBeInTheDocument()
   })
 
   it('redirects a direct workspace URL when effective permissions deny its section', async () => {

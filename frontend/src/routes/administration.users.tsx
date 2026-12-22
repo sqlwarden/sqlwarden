@@ -54,7 +54,7 @@ type CreateUserValues = {
 }
 
 function SettingsUsersPage() {
-  usePageTitle('Users', 'Administration')
+  usePageTitle('Accounts', 'Administration')
   const queryClient = useQueryClient()
   const [isCreating, setIsCreating] = useState(false)
   const [values, setValues] = useState<CreateUserValues>({
@@ -84,7 +84,7 @@ function SettingsUsersPage() {
 
   useEffect(() => {
     if (!users.error) return
-    toast.error(errorMessage(users.error, 'Failed to load users'))
+    toast.error(errorMessage(users.error, 'Failed to load accounts'))
   }, [users.error])
 
   const createUser = useMutation({
@@ -97,7 +97,7 @@ function SettingsUsersPage() {
     onSuccess: async () => {
       setIsCreating(false)
       resetCreateUser()
-      toast.success('User created')
+      toast.success('Account created')
       await queryClient.invalidateQueries({ queryKey: queryKeys.instanceAccountsScope() })
     },
     onError: (error) => {
@@ -111,7 +111,7 @@ function SettingsUsersPage() {
           return
         }
       }
-      toast.error(errorMessage(error, 'Failed to create user'))
+      toast.error(errorMessage(error, 'Failed to create account'))
     },
   })
 
@@ -159,11 +159,11 @@ function SettingsUsersPage() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col gap-1.5">
-            <h2 className="font-heading text-2xl font-semibold tracking-tight">Users</h2>
+            <h2 className="font-heading text-2xl font-semibold tracking-tight">Accounts</h2>
             <p className="text-sm text-muted-foreground">
               {!users.isLoading && total > 0
-                ? `${total} user${total !== 1 ? 's' : ''} on this instance`
-                : 'All local users on this instance.'}
+                ? `${total} account${total !== 1 ? 's' : ''} on this instance`
+                : 'All local accounts on this instance.'}
             </p>
           </div>
           <Dialog
@@ -179,10 +179,10 @@ function SettingsUsersPage() {
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Create user</DialogTitle>
+                <DialogTitle>Create account</DialogTitle>
                 <DialogDescription>
-                  Create a local account. Organization membership is managed from organization user
-                  pages.
+                  Create a local account. Organization membership is managed on each organization's
+                  Members page.
                 </DialogDescription>
               </DialogHeader>
               <form className="mt-6 flex flex-col gap-4" onSubmit={submitCreateUser}>
@@ -263,7 +263,7 @@ function SettingsUsersPage() {
           value={searchText}
           onValueChange={setSearchText}
           onClear={clearSearch}
-          placeholder="Search users"
+          placeholder="Search accounts"
         />
       </div>
 
@@ -274,7 +274,7 @@ function SettingsUsersPage() {
               <TableRow>
                 <TableHead>
                   <TableColumnHeader
-                    label="User"
+                    label="Account"
                     sort="name"
                     currentSort={query.sort}
                     currentOrder={query.order}
@@ -307,13 +307,13 @@ function SettingsUsersPage() {
             <TableBody>
               {users.isLoading ? <UsersTableSkeleton /> : null}
               {users.isError ? (
-                <TableEmptyState colSpan={4} compact message="Failed to load users." />
+                <TableEmptyState colSpan={4} compact message="Failed to load accounts." />
               ) : null}
               {!users.isLoading && !users.isError && items.length === 0 ? (
                 <TableEmptyState
                   colSpan={4}
                   compact
-                  message={query.q ? 'No users matched your search.' : 'No users exist yet.'}
+                  message={query.q ? 'No accounts matched your search.' : 'No accounts exist yet.'}
                 />
               ) : null}
               {items.map((user) => (
@@ -345,7 +345,7 @@ function SettingsUsersPage() {
 
       {!users.isLoading && !users.isError && items.length > 0 ? (
         <PaginationFooter
-          itemLabel="users"
+          itemLabel="accounts"
           page={page}
           pageCount={pageCount}
           pageSize={pageSize}

@@ -120,7 +120,7 @@ function OrganizationUserContextPage() {
   })
   const teamItems = teams.data?.items ?? []
   const existingTeamSlugs = new Set(teamItems.map((team) => team.slug))
-  const displayName = member.data?.name || member.data?.email || `User #${accountId}`
+  const displayName = member.data?.name || member.data?.email || `Member #${accountId}`
   const { organizationName } = usePageTitleScope()
   usePageTitle(displayName, organizationName)
   const canManageTeams =
@@ -133,21 +133,21 @@ function OrganizationUserContextPage() {
     if (!canReadUser || !member.error) {
       return
     }
-    toast.error(errorMessage(member.error, 'Failed to load user'))
+    toast.error(errorMessage(member.error, 'Failed to load member'))
   }, [canReadUser, member.error])
 
   useEffect(() => {
     if (!canReadUser || !teams.error) {
       return
     }
-    toast.error(errorMessage(teams.error, 'Failed to load user teams'))
+    toast.error(errorMessage(teams.error, 'Failed to load teams for this member'))
   }, [canReadUser, teams.error])
 
   useEffect(() => {
     if (!effectivePermissions.error) {
       return
     }
-    toast.error(errorMessage(effectivePermissions.error, 'Failed to load user permissions'))
+    toast.error(errorMessage(effectivePermissions.error, 'Failed to load permissions'))
   }, [effectivePermissions.error])
 
   useEffect(() => {
@@ -217,7 +217,7 @@ function OrganizationUserContextPage() {
               <BreadcrumbLink
                 render={<Link to="/orgs/$org_slug/users" params={{ org_slug: orgSlug }} />}
               >
-                Users
+                Members
               </BreadcrumbLink>
             </BreadcrumbItem>
             <BreadcrumbSeparator />
@@ -259,7 +259,9 @@ function OrganizationUserContextPage() {
                       <SelectItem value={builtinRole.organizationAdmin}>
                         {builtinRole.organizationAdmin}
                       </SelectItem>
-                      <SelectItem value={builtinRole.organizationMember}>Member</SelectItem>
+                      <SelectItem value={builtinRole.organizationMember}>
+                        {builtinRole.organizationMember}
+                      </SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
@@ -279,14 +281,14 @@ function OrganizationUserContextPage() {
       <Card>
         {member.isError ? (
           <CardContent>
-            <ContextMessage icon="user-multiple" message="Failed to load user." />
+            <ContextMessage icon="user-multiple" message="Failed to load member." />
           </CardContent>
         ) : null}
         {!effectivePermissions.isLoading && !canReadUser ? (
           <CardContent>
             <ContextMessage
               icon="user-multiple"
-              message="You do not have permission to view this user."
+              message="You do not have permission to view this member."
             />
           </CardContent>
         ) : null}
@@ -418,7 +420,7 @@ function OrganizationUserContextPage() {
                 <MessageRow
                   colSpan={canManageTeams ? 3 : 2}
                   icon="user-group"
-                  message="You do not have permission to view this user's teams."
+                  message="You do not have permission to view this member's teams."
                 />
               ) : null}
               {!effectivePermissions.isLoading &&
@@ -429,7 +431,7 @@ function OrganizationUserContextPage() {
                 <MessageRow
                   colSpan={canManageTeams ? 3 : 2}
                   icon="user-group"
-                  message="This user does not belong to any teams."
+                  message="This member does not belong to any teams."
                 />
               ) : null}
               {!effectivePermissions.isLoading && canReadUser && !teams.isLoading && !teams.isError
@@ -561,10 +563,10 @@ function TeamRow({
             </AlertDialogTrigger>
             <AlertDialogContent size="sm">
               <AlertDialogHeader>
-                <AlertDialogTitle>Remove team from user?</AlertDialogTitle>
+                <AlertDialogTitle>Remove member from team?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  This will remove the user from {team.name}. Access granted through this team will
-                  no longer apply.
+                  This will remove the member from {team.name}. Access granted through this team
+                  will no longer apply.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -654,6 +656,5 @@ function roleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' {
 }
 
 function roleLabel(role: string) {
-  if (role === builtinRole.organizationMember) return 'Member'
-  return role || 'Member'
+  return role || builtinRole.organizationMember
 }

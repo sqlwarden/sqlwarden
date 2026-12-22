@@ -238,7 +238,7 @@ function RailPreferencesAndAvatar({
           ? [
               {
                 id: 'manage-members',
-                label: 'Manage members',
+                label: 'Manage workspace members',
                 icon: 'user-multiple',
                 to: '/orgs/$org_slug/workspaces/$workspace_id/users',
                 params: { org_slug: orgSlug, workspace_id: String(activeWorkspace.id) },

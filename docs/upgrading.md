@@ -26,7 +26,7 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | --- | --- |
 | 000043 | Drop the personal spaces instance setting. |
 | 000044 | Create the audit event table. |
-| 000045 | Record the sign-in method on auth sessions. |
+| 000045 | Record the sign-in method on sign-in sessions. |
 | 000046 | Add structured connection parameters, TLS and SSH configuration, and individually encrypted secrets. Legacy DSN columns are kept until each row is converted. |
 | 000047 | Delete personal spaces and all of their data. |
 
@@ -58,7 +58,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - `GET /api/v1/engines/{driver}/connection-fields` describes the parameters and secrets each driver accepts.
 - The `/dsn`, `/tls`, and `/ssh` connection sub-routes are removed.
 - `POST .../secrets/{name}/reveal` returns one stored secret value. Reveal is authorized and audited.
-- An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
+- An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while database sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
 
 ### Workspace Files
 
@@ -66,7 +66,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 
 ### Other Routes
 
-- `POST .../session/cancel` cancels the statement that is running. The session and its open transaction are kept.
+- `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept.
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
 

@@ -100,7 +100,7 @@ export function protectedOrgPolicyMessage(
     return undefined
   }
 
-  return 'Only users who already have organization deletion or ownership transfer permission can manage policies that grant those permissions.'
+  return 'Only members who already have organization deletion or ownership transfer permission can manage role assignments that grant those permissions.'
 }
 
 export function missingRequiredPermissions(
@@ -159,7 +159,7 @@ function permissionGroupFallback(prefix: string) {
     case 'conn':
       return 'Connection'
     case 'policy':
-      return 'Policy'
+      return 'Roles and role assignments'
     default:
       return prefix.toUpperCase()
   }

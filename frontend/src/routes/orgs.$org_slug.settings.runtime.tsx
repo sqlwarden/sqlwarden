@@ -82,13 +82,13 @@ export interface OrganizationSettingsActionState {
 type RuntimeFieldErrors = Partial<Record<keyof OrganizationRuntimeOverrideValues, string>>
 
 const queryHistoryModeOptions: { value: QueryHistoryMode; label: string }[] = [
-  { value: 'backend', label: 'Backend' },
+  { value: 'backend', label: 'Server' },
   { value: 'local', label: 'Local (browser only)' },
   { value: 'off', label: 'Off' },
 ]
 
 const queryFavoritesModeOptions: { value: QueryFavoritesMode; label: string }[] = [
-  { value: 'backend', label: 'Backend' },
+  { value: 'backend', label: 'Server' },
   { value: 'local', label: 'Local (browser only)' },
   { value: 'off', label: 'Off' },
 ]
@@ -520,7 +520,7 @@ export function OrganizationRuntimeSettingsPanel({
           <CardContent className="flex flex-col divide-y divide-border">
             <OverrideField
               label="Query history mode"
-              description="Where executed queries are recorded: backend (persisted), local (browser only), or off."
+              description="Where executed queries are recorded: server (persisted), local (browser only), or off."
               overridden={form.queryHistoryMode.overridden}
               disabled={disabled}
               onReset={() =>
@@ -606,7 +606,7 @@ export function OrganizationRuntimeSettingsPanel({
 
             <OverrideField
               label="Query favorites mode"
-              description="Where saved query favorites are stored: backend (persisted), local (browser only), or off."
+              description="Where saved query favorites are stored: server (persisted), local (browser only), or off."
               overridden={form.queryFavoritesMode.overridden}
               disabled={disabled}
               onReset={() =>
@@ -668,8 +668,8 @@ export function OrganizationRuntimeSettingsPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Query history rows remain</AlertDialogTitle>
             <AlertDialogDescription>
-              This organization stopped using backend query history, but past entries are still
-              stored. You can wipe them now or keep them for later.
+              This organization stopped keeping query history on the server, but past entries are
+              still stored. You can wipe them now or keep them for later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -692,8 +692,8 @@ export function OrganizationRuntimeSettingsPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Query favorites rows remain</AlertDialogTitle>
             <AlertDialogDescription>
-              This organization stopped using backend query favorites, but saved favorites are still
-              stored. You can wipe them now or keep them for later.
+              This organization stopped keeping query favorites on the server, but saved favorites
+              are still stored. You can wipe them now or keep them for later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

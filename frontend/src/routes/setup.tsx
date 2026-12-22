@@ -350,9 +350,9 @@ function StepProgress({ step }: { step: 1 | 2 }) {
 }
 
 function stepTitle(step: 1 | 2) {
-  return step === 1 ? 'Create your administrator account' : 'Create your organization'
+  return step === 1 ? 'Create your instance administrator account' : 'Create your organization'
 }
 
 function stepDescription(step: 1 | 2) {
-  return step === 2 ? 'You will own this organization as its first admin.' : undefined
+  return step === 2 ? "You will be this organization's first owner." : undefined
 }

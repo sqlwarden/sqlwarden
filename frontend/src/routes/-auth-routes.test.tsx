@@ -28,7 +28,7 @@ describe('authentication route behavior', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByRole('textbox')).toHaveAttribute('type', 'email')
     expect(document.querySelector('input[type="password"]')).toBeInTheDocument()
-    expect(document.title).toBe('Login | SQLWarden')
+    expect(document.title).toBe('Sign in | SQLWarden')
   })
 
   it('redirects an unconfigured instance from login to setup', async () => {
@@ -37,7 +37,7 @@ describe('authentication route behavior', () => {
     renderRoute('/login')
 
     expect(
-      await screen.findByRole('heading', { name: 'Create your administrator account' }),
+      await screen.findByRole('heading', { name: 'Create your instance administrator account' }),
     ).toBeInTheDocument()
     expect(document.title).toBe('Setup | SQLWarden')
   })
@@ -78,7 +78,7 @@ describe('authentication route behavior', () => {
     await user.click(screen.getByRole('button', { name: 'Back' }))
 
     expect(
-      await screen.findByRole('heading', { name: 'Create your administrator account' }),
+      await screen.findByRole('heading', { name: 'Create your instance administrator account' }),
     ).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Alex Ward')).toHaveValue('Alex Ward')
   })

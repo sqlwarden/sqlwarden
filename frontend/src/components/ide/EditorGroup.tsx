@@ -318,7 +318,7 @@ function CsvTooLargeState({
           <div className="text-xs text-muted-foreground">
             <span className="font-medium text-foreground">{filename}</span> is{' '}
             {formatBytesValue(sizeBytes)}. Browser previews are limited to{' '}
-            {formatBytesValue(MAX_BROWSER_CSV_BYTES)} to keep the IDE responsive.
+            {formatBytesValue(MAX_BROWSER_CSV_BYTES)} to keep the editor responsive.
           </div>
         </div>
         <Button type="button" size="sm" onClick={onDownload} disabled={downloading}>

@@ -60,7 +60,7 @@ func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request)
 				slog.String("session_id", string(sessionID)),
 				slog.Int("page_size", page.PageSize),
 			)
-			app.errorMessage(w, r, http.StatusUnprocessableEntity, "Connection driver does not support query cursors.", nil)
+			app.errorMessage(w, r, http.StatusUnprocessableEntity, "This database does not support query cursors.", nil)
 			return
 		}
 		var runtimeErr *queryapp.RuntimeError

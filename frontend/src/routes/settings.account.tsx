@@ -154,8 +154,7 @@ function SettingsAccountPage() {
         <CardHeader className="border-b border-border">
           <CardTitle>Profile</CardTitle>
           <CardDescription>
-            Your profile is visible to administrators and organization members where you have
-            access.
+            Your profile is visible to instance administrators and to members of your organizations.
           </CardDescription>
         </CardHeader>
         <CardContent>

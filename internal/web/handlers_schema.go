@@ -87,25 +87,25 @@ func (app *application) schemaDomainError(w http.ResponseWriter, r *http.Request
 		app.apiError(w, r, http.StatusConflict, "session_required", "Connect to this database to load schema objects.", response.APIError{}, nil)
 	case errors.Is(err, queryapp.ErrSchemaNavigatorUnsupported):
 		app.logWarn(r, "schema navigator unsupported", connID)
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support the schema navigator.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support the schema navigator.", nil)
 	case errors.Is(err, queryapp.ErrSchemaFolderRequired):
 		app.errorMessage(w, r, http.StatusBadRequest, "folder query parameter is required.", nil)
 	case errors.Is(err, queryapp.ErrSchemaUnknownFolder):
 		app.errorMessage(w, r, http.StatusBadRequest, "Unknown folder for this node.", nil)
 	case errors.Is(err, execution.ErrSchemaUnsupported):
 		app.logInfo(r, "schema inspection unsupported", connID)
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support schema inspection.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support schema inspection.", nil)
 	case errors.Is(err, execution.ErrRelationshipsUnsupported):
 		app.logInfo(r, "schema relationships unsupported", connID)
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support schema relationships.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support schema relationships.", nil)
 	case errors.Is(err, execution.ErrDefinitionUnsupported):
 		app.logInfo(r, "schema object definitions unsupported", connID)
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support on-demand object definitions.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support on-demand object definitions.", nil)
 	case errors.Is(err, execution.ErrDDLUnsupported):
 		app.logInfo(r, "structured DDL unsupported", connID)
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support structured DDL.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support structured DDL.", nil)
 	case errors.Is(err, queryapp.ErrStatementsUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support statement generation.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support statement generation.", nil)
 	case errors.Is(err, queryapp.ErrStatementUnsupported):
 		app.apiError(w, r, http.StatusUnprocessableEntity, "statement_generation_failed", "The requested statement is not supported for this object.", response.APIError{}, nil)
 	case errors.As(err, &generate):

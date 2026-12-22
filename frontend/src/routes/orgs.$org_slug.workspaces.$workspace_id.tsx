@@ -61,7 +61,7 @@ function WorkspaceOverviewPage({ orgSlug, workspaceId }: { orgSlug: string; work
     {
       section: 'environments',
       label: 'Environments',
-      description: 'Deployment targets for this workspace.',
+      description: 'Groups of connections in this workspace.',
       icon: 'database',
       count: workspace.data?.environment_count,
       required: workspaceEnvironmentPagePermissions,
@@ -78,15 +78,15 @@ function WorkspaceOverviewPage({ orgSlug, workspaceId }: { orgSlug: string; work
   const allNavItems: NavItem[] = [
     {
       section: 'users',
-      label: 'Members',
+      label: 'Workspace members',
       description: 'People and teams with workspace access.',
       icon: 'user-multiple',
       required: workspacePolicyPagePermissions,
     },
     {
       section: 'policies',
-      label: 'Policies',
-      description: 'Roles and access policies in this workspace.',
+      label: 'Role assignments',
+      description: 'Roles in this workspace and who has them.',
       icon: 'user-shield-01',
       required: workspacePolicyPagePermissions,
     },

@@ -21,5 +21,5 @@ func targetConnectionFieldError(err error) string {
 	if errors.Is(err, settings.ErrSQLiteInMemoryTargetDisabled) {
 		return "In-memory SQLite connections are disabled for this instance."
 	}
-	return "Driver must be a supported driver."
+	return "This database type is not supported."
 }

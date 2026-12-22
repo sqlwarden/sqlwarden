@@ -31,7 +31,7 @@ SQLWarden pairs a Go backend and an embedded React SQL editor with custom RBAC, 
 
 - **Self-hosted, single binary** — an embedded web UI ships inside the Go server; no separate frontend deployment.
 - **Organizations, workspaces, environments, connections** — model real team structure instead of one flat list of database credentials.
-- **Custom additive RBAC** — fine-grained roles and policies, with effective-permissions APIs the frontend uses to drive capability checks.
+- **Custom additive RBAC** — fine-grained roles and role assignments, with effective-permissions APIs the frontend uses to drive capability checks.
 - **Broad database support** — PostgreSQL, MySQL, SQL Server, Oracle, SQLite, and popular wire-compatible variants; see [Supported Databases](#supported-databases).
 - **Full SQL editor** — split editor layouts, schema browsing and filtering, object details and diagrams, query results, explain plans, transactions, history, favorites, and same-browser multi-window sync.
 - **Cancellable query execution** — stop long-running queries from the UI without waiting them out.
@@ -202,7 +202,7 @@ pkg/result/                   Normalized target query result types
 
 ## API and Architecture
 
-The committed architecture reference is [docs/sqlwarden-architecture.md](docs/sqlwarden-architecture.md).
+The committed architecture reference is [docs/sqlwarden-architecture.md](docs/sqlwarden-architecture.md). The words used in the UI, error messages, and user documentation are defined in the [glossary](docs/glossary.md).
 
 The API currently uses `/api/v1`, standard JSON error envelopes, and paginated list envelopes for UI-facing list endpoints. SQLWarden is still before v1, so compatibility-breaking cleanup can happen before the first stable release.
 

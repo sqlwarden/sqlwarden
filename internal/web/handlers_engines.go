@@ -17,7 +17,7 @@ func (app *application) engineError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, catalog.ErrUnknownEngine):
 		app.errorMessage(w, r, http.StatusNotFound, "Unknown engine.", nil)
 	case errors.Is(err, queryapp.ErrVocabularyUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This engine does not provide a completion vocabulary.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not provide a completion vocabulary.", nil)
 	default:
 		app.serviceError(w, r, err)
 	}

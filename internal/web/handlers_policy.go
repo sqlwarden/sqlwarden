@@ -20,12 +20,12 @@ func (app *application) rbacError(w http.ResponseWriter, r *http.Request, err er
 	switch {
 	case errors.Is(err, rbac.ErrLastOwner):
 		v := validator.Validator{}
-		v.AddError("Cannot revoke the last owner policy of an organization.")
+		v.AddError("Cannot revoke the last Owner role assignment of an organization.")
 		app.failedValidation(w, r, v)
 	case errors.Is(err, rbac.ErrPrivilegedRole):
-		app.errorMessage(w, r, http.StatusForbidden, "Only users who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.", nil)
+		app.errorMessage(w, r, http.StatusForbidden, "Only members who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.", nil)
 	case errors.Is(err, rbac.ErrPrivilegedPolicy):
-		app.errorMessage(w, r, http.StatusForbidden, "Only users who already have organization deletion or ownership transfer permission can manage policies that grant those permissions.", nil)
+		app.errorMessage(w, r, http.StatusForbidden, "Only members who already have organization deletion or ownership transfer permission can manage role assignments that grant those permissions.", nil)
 	case errors.Is(err, rbac.ErrBuiltinRole):
 		app.notPermitted(w, r)
 	case errors.Is(err, rbac.ErrRoleInUse):
@@ -201,7 +201,7 @@ func (app *application) roleInUse(w http.ResponseWriter, r *http.Request, err er
 	if errors.As(err, &roleInUse) {
 		bindingCount = roleInUse.BindingCount
 	}
-	app.apiError(w, r, http.StatusConflict, apiErrorResourceInUse, "Role is still used by policy bindings. Remove those policy bindings before deleting the role.", response.APIError{
+	app.apiError(w, r, http.StatusConflict, apiErrorResourceInUse, "This role is still assigned. Revoke its role assignments before you delete it.", response.APIError{
 		Details: map[string]any{"binding_count": bindingCount},
 	}, nil)
 }
@@ -224,7 +224,7 @@ func (app *application) listOrgPolicies(w http.ResponseWriter, r *http.Request) 
 	if raw := strings.TrimSpace(r.URL.Query().Get("subject_id")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed < 1 {
-			errs["subject_id"] = "Subject must be a positive integer."
+			errs["subject_id"] = "subject_id must be a positive integer."
 		} else {
 			subjectID = parsed
 		}

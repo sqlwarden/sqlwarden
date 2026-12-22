@@ -238,7 +238,7 @@ function WorkspaceEnvironmentsPage() {
             <p className="text-sm text-muted-foreground">
               {!environments.isLoading && total > 0
                 ? `${total} environment${total !== 1 ? 's' : ''} in this workspace`
-                : 'Group connections by deployment environment.'}
+                : 'Groups of connections in this workspace.'}
             </p>
           </div>
 

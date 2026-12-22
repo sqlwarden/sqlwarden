@@ -40,7 +40,9 @@ describe('instance settings route', () => {
     expect(screen.queryByText('Runtime editable')).not.toBeInTheDocument()
     expect(screen.queryByText('Deployment read-only')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Authentication & Sessions' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Authentication & Sign-in Sessions' }),
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole('tab', { name: 'Data' }))
     expect(screen.getByRole('heading', { name: 'Query & Export Limits' })).toBeInTheDocument()

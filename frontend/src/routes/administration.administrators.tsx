@@ -49,7 +49,7 @@ export const Route = createFileRoute('/administration/administrators')({
 })
 
 function SettingsAdministratorsPage() {
-  usePageTitle('Administrators', 'Administration')
+  usePageTitle('Instance administrators', 'Administration')
   const queryClient = useQueryClient()
   const [isCreating, setIsCreating] = useState(false)
   const [email, setEmail] = useState('')
@@ -77,7 +77,7 @@ function SettingsAdministratorsPage() {
       setIsCreating(false)
       setEmail('')
       setFieldError(null)
-      toast.success('Administrator added')
+      toast.success('Instance administrator added')
       await queryClient.invalidateQueries({ queryKey: queryKeys.instanceAdminsScope() })
     },
     onError: (error) => {
@@ -86,21 +86,21 @@ function SettingsAdministratorsPage() {
         return
       }
 
-      toast.error(errorMessage(error, 'Failed to add administrator'))
+      toast.error(errorMessage(error, 'Failed to add instance administrator'))
     },
   })
 
   const removeAdministrator = useMutation({
     mutationFn: async (accountId: number) => removeInstanceAdmin(accountId),
     onSuccess: async () => {
-      toast.success('Administrator removed')
+      toast.success('Instance administrator removed')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.instanceAdminsScope() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.session() }),
       ])
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to remove administrator'))
+      toast.error(errorMessage(error, 'Failed to remove instance administrator'))
     },
   })
 
@@ -109,7 +109,7 @@ function SettingsAdministratorsPage() {
       return
     }
 
-    toast.error(errorMessage(administrators.error, 'Failed to load administrators'))
+    toast.error(errorMessage(administrators.error, 'Failed to load instance administrators'))
   }, [administrators.error])
 
   function submitCreate(event: React.FormEvent<HTMLFormElement>) {
@@ -130,7 +130,9 @@ function SettingsAdministratorsPage() {
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col gap-1.5">
-            <h2 className="font-heading text-2xl font-semibold tracking-tight">Administrators</h2>
+            <h2 className="font-heading text-2xl font-semibold tracking-tight">
+              Instance administrators
+            </h2>
             <p className="text-sm text-muted-foreground">
               {!administrators.isLoading && total > 0
                 ? `${total} instance administrator${total !== 1 ? 's' : ''}`
@@ -153,7 +155,7 @@ function SettingsAdministratorsPage() {
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Add administrator</DialogTitle>
+                <DialogTitle>Add instance administrator</DialogTitle>
                 <DialogDescription>
                   Grant instance administrator access to an existing account by email.
                 </DialogDescription>
@@ -195,7 +197,7 @@ function SettingsAdministratorsPage() {
           value={searchText}
           onValueChange={setSearchText}
           onClear={clearSearch}
-          placeholder="Search administrators"
+          placeholder="Search instance administrators"
         />
       </div>
 
@@ -233,7 +235,11 @@ function SettingsAdministratorsPage() {
             <TableBody>
               {administrators.isLoading ? <AdministratorsTableSkeleton /> : null}
               {administrators.isError ? (
-                <TableEmptyState colSpan={4} compact message="Failed to load administrators." />
+                <TableEmptyState
+                  colSpan={4}
+                  compact
+                  message="Failed to load instance administrators."
+                />
               ) : null}
               {!administrators.isLoading && !administrators.isError && items.length === 0 ? (
                 <TableEmptyState
@@ -241,8 +247,8 @@ function SettingsAdministratorsPage() {
                   compact
                   message={
                     query.q
-                      ? 'No administrators matched your search.'
-                      : 'No administrators exist yet.'
+                      ? 'No instance administrators matched your search.'
+                      : 'No instance administrators exist yet.'
                   }
                 />
               ) : null}
@@ -299,7 +305,7 @@ function SettingsAdministratorsPage() {
 
       {!administrators.isLoading && !administrators.isError && items.length > 0 ? (
         <PaginationFooter
-          itemLabel="administrators"
+          itemLabel="instance administrators"
           page={page}
           pageCount={pageCount}
           pageSize={pageSize}

@@ -21,7 +21,7 @@ export const Route = createFileRoute('/login')({
 })
 
 function LoginPage() {
-  usePageTitle('Login')
+  usePageTitle('Sign in')
   const navigate = useNavigate()
   const { redirect } = Route.useSearch()
   const queryClient = useQueryClient()

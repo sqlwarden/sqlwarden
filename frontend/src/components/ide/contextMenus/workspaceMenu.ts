@@ -18,7 +18,7 @@ export function buildWorkspaceMenu(ctx: WorkspaceMenuCtx): ContextMenuItem[] {
     {
       kind: 'action',
       id: 'manage-members',
-      label: 'Manage members',
+      label: 'Manage workspace members',
       icon: 'user-multiple',
       onSelect: ctx.onManageMembers,
     },

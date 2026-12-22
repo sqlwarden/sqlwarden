@@ -96,14 +96,14 @@ type WorkspaceSubjectType = 'account' | 'team' | 'org_members' | 'workspace_memb
 type WorkspacePolicyResourceType = Extract<ResourceType, 'workspace' | 'environment' | 'connection'>
 
 const SUBJECT_TYPE_LABELS: Record<WorkspaceSubjectType, string> = {
-  account: 'User',
+  account: 'Member',
   team: 'Team',
-  org_members: 'All organization users',
-  workspace_members: 'All workspace users',
+  org_members: 'All members',
+  workspace_members: 'All workspace members',
 }
 
 function WorkspacePoliciesPage() {
-  useWorkspacePageTitle('Policies')
+  useWorkspacePageTitle('Role assignments')
   const { org_slug: orgSlug, workspace_id: workspaceId } = Route.useParams()
   const queryClient = useQueryClient()
   const [isCreating, setIsCreating] = useState(false)
@@ -184,12 +184,12 @@ function WorkspacePoliciesPage() {
 
   useEffect(() => {
     if (!effectivePermissions.error) return
-    toast.error(errorMessage(effectivePermissions.error, 'Failed to load policy permissions'))
+    toast.error(errorMessage(effectivePermissions.error, 'Failed to load permissions'))
   }, [effectivePermissions.error])
 
   useEffect(() => {
     if (!canReadPolicies || !policies.error) return
-    toast.error(errorMessage(policies.error, 'Failed to load workspace policies'))
+    toast.error(errorMessage(policies.error, 'Failed to load workspace role assignments'))
   }, [canReadPolicies, policies.error])
 
   useEffect(() => {
@@ -213,7 +213,7 @@ function WorkspacePoliciesPage() {
     onSuccess: async () => {
       setIsCreating(false)
       resetForm()
-      toast.success('Policy binding created')
+      toast.success('Role assigned')
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),
       })
@@ -235,20 +235,20 @@ function WorkspacePoliciesPage() {
           return
         }
       }
-      toast.error(errorMessage(error, 'Failed to create policy binding'))
+      toast.error(errorMessage(error, 'Failed to assign role'))
     },
   })
 
   const revokePolicy = useMutation({
     mutationFn: async (bindingId: number) => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
     onSuccess: async () => {
-      toast.success('Policy binding revoked')
+      toast.success('Role assignment revoked')
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),
       })
     },
     onError: (error) => {
-      toast.error(errorMessage(error, 'Failed to revoke policy binding'))
+      toast.error(errorMessage(error, 'Failed to revoke role assignment'))
     },
   })
 
@@ -278,7 +278,7 @@ function WorkspacePoliciesPage() {
   function submitCreatePolicy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const errors: typeof fieldErrors = {}
-    if (subjectType === 'account' && !subjectId) errors.subject = 'Select a user.'
+    if (subjectType === 'account' && !subjectId) errors.subject = 'Select a member.'
     if (subjectType === 'team' && !subjectId) errors.subject = 'Select a team.'
     if (subjectType === 'org_members' && !org.data?.id)
       errors.subject = 'Organization is still loading.'
@@ -342,7 +342,7 @@ function WorkspacePoliciesPage() {
       <SectionTabNav
         tabs={[
           {
-            label: 'Policies',
+            label: 'Role assignments',
             to: '/orgs/$org_slug/workspaces/$workspace_id/policies',
             params: { org_slug: orgSlug, workspace_id: workspaceId },
             isActive: true,
@@ -360,11 +360,13 @@ function WorkspacePoliciesPage() {
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex flex-col gap-1.5">
-              <h1 className="font-heading text-2xl font-semibold tracking-tight">Policies</h1>
+              <h1 className="font-heading text-2xl font-semibold tracking-tight">
+                Role assignments
+              </h1>
               <p className="text-sm text-muted-foreground">
                 {!policies.isLoading && total > 0
-                  ? `${total} policy binding${total !== 1 ? 's' : ''} in this workspace`
-                  : 'Assign workspace roles to users, teams, and membership groups.'}
+                  ? `${total} role assignment${total !== 1 ? 's' : ''} in this workspace`
+                  : 'Assign workspace roles to members, teams, or all workspace members.'}
               </p>
             </div>
 
@@ -384,13 +386,13 @@ function WorkspacePoliciesPage() {
                   <DialogHeader>
                     <DialogTitle>Assign role</DialogTitle>
                     <DialogDescription>
-                      Bind a workspace role to a subject for this workspace or one of its child
-                      resources.
+                      Assign a role for this workspace, or for one of its environments or
+                      connections.
                     </DialogDescription>
                   </DialogHeader>
                   <form className="mt-6 flex flex-col gap-6" onSubmit={submitCreatePolicy}>
                     <div className="flex flex-col gap-2">
-                      <Label htmlFor="subject-type">Subject type</Label>
+                      <Label htmlFor="subject-type">Assign to</Label>
                       <Select
                         value={subjectType}
                         onValueChange={(value) => {
@@ -403,20 +405,20 @@ function WorkspacePoliciesPage() {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="account">User</SelectItem>
+                            <SelectItem value="account">Member</SelectItem>
                             <SelectItem value="team">Team</SelectItem>
-                            <SelectItem value="org_members">All organization users</SelectItem>
-                            <SelectItem value="workspace_members">All workspace users</SelectItem>
+                            <SelectItem value="org_members">All members</SelectItem>
+                            <SelectItem value="workspace_members">All workspace members</SelectItem>
                           </SelectGroup>
                         </SelectContent>
                       </Select>
                     </div>
 
                     {subjectType === 'account' ? (
-                      <FormField label="User" error={fieldErrors.subject}>
+                      <FormField label="Member" error={fieldErrors.subject}>
                         <SearchableCombobox
-                          placeholder="Select a user..."
-                          searchPlaceholder="Search users..."
+                          placeholder="Select a member..."
+                          searchPlaceholder="Search members..."
                           value={subjectId ? { value: subjectId, label: subjectLabel } : null}
                           items={memberItems}
                           isLoading={members.isLoading}
@@ -456,7 +458,7 @@ function WorkspacePoliciesPage() {
                           The selected role will be granted to{' '}
                           <span className="font-medium text-foreground">
                             {subjectType === 'org_members'
-                              ? 'all organization users'
+                              ? 'all current and future members of this organization'
                               : 'all workspace members, including members added through a team'}
                           </span>
                           .
@@ -566,7 +568,7 @@ function WorkspacePoliciesPage() {
             value={searchText}
             onValueChange={setSearchText}
             onClear={clearSearch}
-            placeholder="Search policies"
+            placeholder="Search role assignments"
           />
         </div>
 
@@ -577,7 +579,7 @@ function WorkspacePoliciesPage() {
                 <TableRow>
                   <TableHead>
                     <TableColumnHeader
-                      label="Subject"
+                      label="Assigned to"
                       sort="subject_name"
                       currentSort={query.sort}
                       currentOrder={query.order}
@@ -598,7 +600,7 @@ function WorkspacePoliciesPage() {
                   </TableHead>
                   <TableHead>
                     <TableColumnHeader
-                      label="Assigned"
+                      label="Assigned on"
                       sort="created_at"
                       currentSort={query.sort}
                       currentOrder={query.order}
@@ -620,14 +622,14 @@ function WorkspacePoliciesPage() {
                   <TableEmptyState
                     colSpan={colSpan}
                     icon="user-shield-01"
-                    message="Failed to load policies."
+                    message="Failed to load role assignments."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading && !canReadPolicies ? (
                   <TableEmptyState
                     colSpan={colSpan}
                     icon="user-shield-01"
-                    message="You do not have permission to view workspace policies."
+                    message="You do not have permission to view workspace role assignments."
                   />
                 ) : null}
                 {!effectivePermissions.isLoading &&
@@ -639,7 +641,9 @@ function WorkspacePoliciesPage() {
                     colSpan={colSpan}
                     icon="user-shield-01"
                     message={
-                      query.q ? 'No policies matched your search.' : 'No policy bindings found.'
+                      query.q
+                        ? 'No role assignments matched your search.'
+                        : 'No role assignments found.'
                     }
                   />
                 ) : null}
@@ -666,7 +670,7 @@ function WorkspacePoliciesPage() {
 
         {canReadPolicies && !policies.isLoading && !policies.isError && items.length > 0 ? (
           <PaginationFooter
-            itemLabel="bindings"
+            itemLabel="role assignments"
             page={page}
             pageCount={pageCount}
             pageSize={pageSize}
@@ -725,7 +729,7 @@ function PolicyRow({
       <TableCell>
         <PolicySubjectCell
           binding={binding}
-          labels={{ org_members: 'All org users', workspace_members: 'All workspace users' }}
+          labels={{ org_members: 'All members', workspace_members: 'All workspace members' }}
         />
       </TableCell>
       <TableCell>
@@ -766,11 +770,11 @@ function PolicyRow({
             </AlertDialogTrigger>
             <AlertDialogContent size="sm">
               <AlertDialogHeader>
-                <AlertDialogTitle>Revoke policy binding?</AlertDialogTitle>
+                <AlertDialogTitle>Revoke role assignment?</AlertDialogTitle>
                 <AlertDialogDescription>
                   This removes the{' '}
-                  <span className="font-medium">{binding.role_name || 'role'}</span> binding from{' '}
-                  <span className="font-medium">{subjectDisplayName(binding)}</span>.
+                  <span className="font-medium">{binding.role_name || 'role'}</span> role assignment
+                  from <span className="font-medium">{subjectDisplayName(binding)}</span>.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -795,8 +799,8 @@ function PolicyRow({
 
 export function subjectDisplayName(binding: PolicyBinding): string {
   return policySubjectDisplayName(binding, {
-    org_members: 'All organization users',
-    workspace_members: 'All workspace users',
+    org_members: 'All members',
+    workspace_members: 'All workspace members',
   })
 }
 

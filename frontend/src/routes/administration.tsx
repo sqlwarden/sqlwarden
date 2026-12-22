@@ -21,13 +21,13 @@ export const Route = createFileRoute('/administration')({
 })
 
 const homeItems: AppShellNavItem[] = [
-  { to: '/', label: 'Org Picker', icon: 'arrow-left-01' },
+  { to: '/', label: 'Organization picker', icon: 'arrow-left-01' },
   { to: '/administration', label: 'Overview', icon: 'home-04' },
 ]
 
 const adminItems: AppShellNavItem[] = [
-  { to: '/administration/users', label: 'Users', icon: 'user-multiple-02' },
-  { to: '/administration/administrators', label: 'Administrators', icon: 'shield-user' },
+  { to: '/administration/users', label: 'Accounts', icon: 'user-multiple-02' },
+  { to: '/administration/administrators', label: 'Instance administrators', icon: 'shield-user' },
   { to: '/administration/organizations', label: 'Organizations', icon: 'building-04' },
   { to: '/administration/instance', label: 'Settings', icon: 'settings-02' },
 ]

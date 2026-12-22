@@ -284,7 +284,7 @@ function WorkspaceRoleContextPage() {
                 {role.data ? (
                   <>
                     <Badge variant={role.data.is_builtin ? 'secondary' : 'outline'}>
-                      {role.data.is_builtin ? 'System' : 'Custom'}
+                      {role.data.is_builtin ? 'Built-in' : 'Custom'}
                     </Badge>
                     <Badge variant="outline">{roleScopeLabel(role.data.scope_type)}</Badge>
                   </>
@@ -356,7 +356,7 @@ function WorkspaceRoleContextPage() {
                     </div>
 
                     <PermissionPicker
-                      description="Select the capabilities this role should grant."
+                      description="Select the permissions this role should grant."
                       idPrefix="edit-permission"
                       selectedPermissions={editPermissions}
                       permissionDetails={editScopePermissions}
@@ -392,8 +392,8 @@ function WorkspaceRoleContextPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Delete role?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This permanently deletes {role.data.name}. Any policies using this role will
-                      no longer grant its permissions.
+                      This permanently deletes {role.data.name}. A role that is still assigned
+                      cannot be deleted. Revoke its role assignments first.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>

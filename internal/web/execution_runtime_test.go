@@ -28,7 +28,7 @@ func TestExecutionErrorMapping(t *testing.T) {
 		wantCode   string
 		wantMsg    string
 	}{
-		{name: "session not found", err: failure(execution.FailureSessionNotFound, execution.ErrSessionNotFound), wantStatus: http.StatusGone, wantMsg: "Session has expired or does not exist."},
+		{name: "session not found", err: failure(execution.FailureSessionNotFound, execution.ErrSessionNotFound), wantStatus: http.StatusGone, wantMsg: "The database session has expired or does not exist."},
 		{name: "transaction lost", err: failure(execution.FailureTransactionLost, execution.ErrTransactionLost), wantStatus: http.StatusGone, wantMsg: transactionGoneMessage},
 		{name: "cursor lost", err: failure(execution.FailureCursorLost, execution.ErrCursorLost), wantStatus: http.StatusGone, wantCode: apiErrorQueryCursorUnavailable},
 		{name: "outcome unknown", err: failure(execution.FailureExecutionOutcomeUnknown, execution.ErrOutcomeUnknown), wantStatus: statusClientClosedRequest, wantMsg: "Query was cancelled."},
@@ -37,7 +37,7 @@ func TestExecutionErrorMapping(t *testing.T) {
 		{name: "context cancelled", err: context.Canceled, wantStatus: statusClientClosedRequest, wantMsg: "Query was cancelled."},
 		{name: "request cancelled", err: internal, cancelled: true, wantStatus: statusClientClosedRequest, wantMsg: "Query was cancelled."},
 		{name: "target error", err: &execution.TargetError{Err: errors.New(`relation "missing" does not exist`)}, wantStatus: http.StatusUnprocessableEntity, wantMsg: `relation "missing" does not exist`},
-		{name: "cursors unsupported", err: execution.ErrCursorsUnsupported, wantStatus: http.StatusUnprocessableEntity, wantMsg: "Connection driver does not support query cursors."},
+		{name: "cursors unsupported", err: execution.ErrCursorsUnsupported, wantStatus: http.StatusUnprocessableEntity, wantMsg: "This database does not support query cursors."},
 		{name: "transaction open", err: execution.ErrTransactionOpen, wantStatus: http.StatusConflict},
 		{name: "no open transaction", err: execution.ErrNoOpenTransaction, wantStatus: http.StatusConflict},
 		{name: "ddl unsupported", err: execution.ErrDDLUnsupported, wantStatus: http.StatusNotImplemented},

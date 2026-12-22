@@ -10,10 +10,10 @@ import { cn } from '#/lib/utils'
 type SubjectLabels = Partial<Record<PolicyBinding['subject_type'], string>>
 
 const defaultSubjectLabels: Record<PolicyBinding['subject_type'], string> = {
-  account: 'User',
+  account: 'Member',
   team: 'Team',
-  org_members: 'All users',
-  workspace_members: 'All workspace users',
+  org_members: 'All members',
+  workspace_members: 'All workspace members',
 }
 
 export function policySubjectDisplayName(binding: PolicyBinding, labels?: SubjectLabels): string {

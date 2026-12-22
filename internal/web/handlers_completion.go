@@ -51,7 +51,7 @@ func (app *application) completionError(w http.ResponseWriter, r *http.Request, 
 	case errors.Is(err, queryapp.ErrCompletionTooLarge):
 		app.errorMessage(w, r, http.StatusRequestEntityTooLarge, "SQL exceeds the completion limit.", nil)
 	case errors.Is(err, queryapp.ErrCompletionUnsupported):
-		app.errorMessage(w, r, http.StatusNotImplemented, "This driver does not support SQL completion.", nil)
+		app.errorMessage(w, r, http.StatusNotImplemented, "This database does not support SQL completion.", nil)
 	default:
 		app.schemaError(w, r, err)
 	}

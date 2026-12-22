@@ -209,8 +209,8 @@ function OrganizationRolesPage({ orgSlug }: { orgSlug: string }) {
         const count = (error.details as { binding_count?: number } | undefined)?.binding_count
         toast.error(
           count != null
-            ? `Cannot delete: role has ${count} active policy binding${count !== 1 ? 's' : ''}. Remove them first.`
-            : 'Cannot delete: role has active policy bindings. Remove them first.',
+            ? `Cannot delete: this role has ${count} role assignment${count !== 1 ? 's' : ''}. Revoke them first.`
+            : 'Cannot delete: this role still has role assignments. Revoke them first.',
         )
         return
       }
@@ -262,7 +262,7 @@ function OrganizationRolesPage({ orgSlug }: { orgSlug: string }) {
       <SectionTabNav
         tabs={[
           {
-            label: 'Policies',
+            label: 'Role assignments',
             to: '/orgs/$org_slug/policies',
             params: { org_slug: orgSlug },
             isActive: false,
@@ -284,7 +284,7 @@ function OrganizationRolesPage({ orgSlug }: { orgSlug: string }) {
               <p className="text-sm text-muted-foreground">
                 {!roles.isLoading && total > 0
                   ? `${total} organization role${total !== 1 ? 's' : ''}`
-                  : 'Organization-scoped permission sets available for policies.'}
+                  : 'Organization-scoped sets of permissions that can be assigned.'}
               </p>
             </div>
 
@@ -306,7 +306,7 @@ function OrganizationRolesPage({ orgSlug }: { orgSlug: string }) {
                   <DialogHeader>
                     <DialogTitle>Create role</DialogTitle>
                     <DialogDescription>
-                      Define a permission set that can be assigned via organization policies.
+                      Define a set of permissions to assign to members and teams.
                     </DialogDescription>
                   </DialogHeader>
                   <form className="mt-6 flex flex-col gap-6" onSubmit={submitCreateRole}>
@@ -350,7 +350,7 @@ function OrganizationRolesPage({ orgSlug }: { orgSlug: string }) {
                     </div>
 
                     <PermissionPicker
-                      description="Select the capabilities this role should grant."
+                      description="Select the permissions this role should grant."
                       idPrefix="permission"
                       selectedPermissions={selectedPermissions}
                       permissionDetails={orgScopePermissions}
@@ -554,7 +554,7 @@ function RoleRow({
       </TableCell>
       <TableCell>
         <Badge variant={role.is_builtin ? 'secondary' : 'outline'}>
-          {role.is_builtin ? 'System' : 'Custom'}
+          {role.is_builtin ? 'Built-in' : 'Custom'}
         </Badge>
       </TableCell>
       <TableCell className="text-muted-foreground">{formatDate(role.created_at)}</TableCell>
@@ -575,7 +575,7 @@ function RoleRow({
                     Delete
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>System roles cannot be deleted</TooltipContent>
+                <TooltipContent>Built-in roles cannot be deleted</TooltipContent>
               </Tooltip>
             </TooltipProvider>
           ) : (
@@ -595,8 +595,8 @@ function RoleRow({
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete role?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This permanently deletes <strong>{role.name}</strong>. Deletion will fail if any
-                    policy bindings still reference this role — remove those bindings first.
+                    This permanently deletes <strong>{role.name}</strong>. A role that is still
+                    assigned cannot be deleted. Revoke its role assignments first.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
