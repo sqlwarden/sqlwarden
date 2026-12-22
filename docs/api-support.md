@@ -413,8 +413,7 @@ Inputs for the normalization ticket, SQLW-263:
 5. The error envelope can carry `error.reason` (credential rejections). The contract does not list it, and the web app does not read it.
 6. Statuses without a named code produce `http_<status>`, for example `http_410`, `http_499`, and `http_501`. Decide on names before promising that codes are stable.
 7. `GET /session` returns `feature_flags`, which is always empty and missing from the client type.
-8. The client still accepts error bodies without the envelope (`parseAPIErrorPayload`). No current JSON handler sends them.
-9. The architecture document calls edition capabilities an unauthenticated endpoint. The route requires an account.
+8. The architecture document calls edition capabilities an unauthenticated endpoint. The route requires an account.
 
 ## Contract Pilot
 

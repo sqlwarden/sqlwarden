@@ -52,22 +52,15 @@ describe('parseAPIErrorPayload', () => {
     })
   })
 
-  it('supports legacy field errors and string errors', () => {
-    expect(
-      parseAPIErrorPayload({ field_errors: { name: 'Name is required.' } }, 'Fallback'),
-    ).toMatchObject({
-      fieldErrors: { name: 'Name is required.' },
-      message: 'Name is required.',
-    })
-    expect(parseAPIErrorPayload({ error: 'Access denied.' }, 'Fallback').message).toBe(
-      'Access denied.',
-    )
-  })
-
-  it('uses the fallback for an unknown payload', () => {
-    expect(parseAPIErrorPayload(null, 'Request failed safely.')).toEqual({
+  it.each([
+    ['null', null],
+    ['a string error', { error: 'upstream timed out' }],
+    ['top-level field errors', { field_errors: { name: 'Name is required.' } }],
+    ['another object', { status: 502 }],
+  ])('uses the fallback for an unknown payload: %s', (_name, payload) => {
+    expect(parseAPIErrorPayload(payload, 'Request failed safely.')).toEqual({
       code: undefined,
-      details: null,
+      details: payload,
       fieldErrors: undefined,
       message: 'Request failed safely.',
     })

@@ -296,7 +296,13 @@ describe('FilesPanel', () => {
     server.use(
       http.patch('/api/v1/orgs/acme/workspaces/3/files/private/7', () =>
         HttpResponse.json(
-          { message: 'Invalid request.', field_errors: { name: 'Already exists.' } },
+          {
+            error: {
+              code: 'conflict',
+              message: 'Invalid request.',
+              field_errors: { name: 'Already exists.' },
+            },
+          },
           { status: 409 },
         ),
       ),

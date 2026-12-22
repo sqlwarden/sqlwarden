@@ -54,19 +54,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function fieldErrorsFrom(value: unknown) {
-  if (!isRecord(value) || !isRecord(value.field_errors)) {
+function fieldErrorsFrom(error: Record<string, unknown>) {
+  if (!isRecord(error.field_errors)) {
     return undefined
   }
-  return value.field_errors as Record<string, string>
+  return error.field_errors as Record<string, string>
 }
 
-function firstValidationMessage(payload: unknown) {
-  if (typeof payload !== 'object' || payload === null) {
-    return undefined
-  }
-
-  const fieldErrors = fieldErrorsFrom(payload)
+function firstValidationMessage(error: Record<string, unknown>) {
+  const fieldErrors = fieldErrorsFrom(error)
   if (fieldErrors) {
     const [message] = Object.values(fieldErrors)
     if (typeof message === 'string' && message.trim() !== '') {
@@ -74,8 +70,8 @@ function firstValidationMessage(payload: unknown) {
     }
   }
 
-  if ('errors' in payload && Array.isArray(payload.errors)) {
-    const [message] = payload.errors
+  if (Array.isArray(error.errors)) {
+    const [message] = error.errors
     if (typeof message === 'string' && message.trim() !== '') {
       return message
     }
@@ -85,36 +81,28 @@ function firstValidationMessage(payload: unknown) {
 }
 
 export function parseAPIErrorPayload(payload: unknown, fallback: string) {
-  const legacyFieldErrors = fieldErrorsFrom(payload)
-
-  if (isRecord(payload) && isRecord(payload.error)) {
-    const error = payload.error
-    const fieldErrors = fieldErrorsFrom(error)
-    const message =
-      firstValidationMessage(error) ??
-      (typeof error.message === 'string' && error.message.trim() !== ''
-        ? error.message
-        : undefined) ??
-      fallback
-
+  // A proxy in front of the server can answer with a body that has no envelope.
+  if (!isRecord(payload) || !isRecord(payload.error)) {
     return {
-      code: typeof error.code === 'string' ? error.code : undefined,
-      details: 'details' in error ? error.details : payload,
-      fieldErrors,
-      message,
+      code: undefined,
+      details: payload,
+      fieldErrors: undefined,
+      message: fallback || 'Request failed',
     }
   }
 
+  const error = payload.error
   const message =
-    ((isRecord(payload) && typeof payload.error === 'string' ? payload.error : undefined) ??
-      firstValidationMessage(payload) ??
-      fallback) ||
-    'Request failed'
+    firstValidationMessage(error) ??
+    (typeof error.message === 'string' && error.message.trim() !== ''
+      ? error.message
+      : undefined) ??
+    fallback
 
   return {
-    code: undefined,
-    details: payload,
-    fieldErrors: legacyFieldErrors,
+    code: typeof error.code === 'string' ? error.code : undefined,
+    details: 'details' in error ? error.details : payload,
+    fieldErrors: fieldErrorsFrom(error),
     message,
   }
 }
