@@ -172,7 +172,7 @@ func (d *Driver) ApplyDDLWithDefaults(ctx context.Context, request ddl.Request, 
 		}
 		statement := mysqlAlterColumnSQL(request, current)
 		// codeql[go/sql-injection]
-		if _, err := d.conn().ExecContext(ctx, statement); err != nil {
+		if _, err := d.conn(ctx).ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("mysql: apply DDL: %w", err)
 		}
 		return nil
@@ -184,7 +184,7 @@ func (d *Driver) ApplyDDLWithDefaults(ctx context.Context, request ddl.Request, 
 	// Every dynamic value is escaped by mysqlQuoteIdent or selected from the
 	// closed data-type allowlist above.
 	// codeql[go/sql-injection]
-	if _, err := d.conn().ExecContext(ctx, statement); err != nil {
+	if _, err := d.conn(ctx).ExecContext(ctx, statement); err != nil {
 		return fmt.Errorf("mysql: apply DDL: %w", err)
 	}
 	return nil

@@ -65,7 +65,7 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 		if !isContextError(err) {
 			err = errors.Join(ctx.Err(), err)
 		}
-		if op == opQuery || op == opExecute {
+		if op == opQuery || op == opExecute || op == opFetch {
 			kept := sess.CancelsStatements()
 			if !kept {
 				r.manager.Remove(sess.ID)
@@ -120,37 +120,28 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 func (r *LocalRuntime) queryWithCursor(ctx context.Context, sess *connection.Session, req QueryRequest, start time.Time) (QueryResult, error) {
 	pageSize := pageSizeFor(req.PageSize, req.Limits)
 
-	// database/sql ties Rows to the context that created them. The cursor must
-	// outlive the operation that opened it, so creation is detached from the
-	// caller's cancellation; Fetch, CloseCursor, session removal and the idle
-	// reaper own cleanup afterwards.
-	handle, err := sess.StartQueryCursor(context.WithoutCancel(ctx), req.SQL, req.Args...)
+	// ctx can interrupt the statement only until the first page is read. The
+	// cursor outlives the operation that opened it; Fetch, CloseCursor, session
+	// removal and the idle reaper own cleanup afterwards.
+	handle, page, err := sess.StartQueryCursor(ctx, req.SQL, scanOptions(pageSize, req.Limits), req.Args...)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	record := r.cursors.Create(connection.QueryCursorCreateParams{ParentSession: sess, Cursor: handle})
-
-	rs, state, err := handle.Fetch(ctx, scanOptions(pageSize, req.Limits))
-	if err != nil {
-		r.cursors.Remove(record.ID)
-		return QueryResult{}, err
-	}
+	rs, state := page.Result, page.State
 	rs.DurationMs = time.Since(start).Milliseconds()
 	rs.PageSize = pageSize
 	exhausted := state.Exhausted
 	rs.Exhausted = &exhausted
 
 	out := QueryResult{Result: rs, Exhausted: exhausted, Transaction: txStatusOf(sess)}
-	if exhausted {
-		record.MarkExhausted()
-		r.cursors.Remove(record.ID)
-	} else {
+	if !exhausted {
+		record := r.cursors.Create(connection.QueryCursorCreateParams{ParentSession: sess, Cursor: handle})
 		out.CursorID = CursorID(record.ID)
 		rs.QueryCursorID = record.ID
 	}
 	r.logger.DebugContext(ctx, "query cursor initial page returned",
 		slog.String("session_id", sess.ID),
-		slog.String("query_cursor_id", record.ID),
+		slog.String("query_cursor_id", string(out.CursorID)),
 		slog.Int("page_size", pageSize),
 		slog.Int("rows_returned", state.RowsReturned),
 		slog.Int64("bytes_returned", state.BytesReturned),
@@ -196,8 +187,8 @@ func (r *LocalRuntime) cursorFor(scope Scope, id SessionID, cursorID CursorID) (
 	return record, nil
 }
 
-// Fetch implements [Queries]. A failed fetch closes the cursor unless the
-// caller's context ended.
+// Fetch implements [Queries]. A failed or interrupted fetch closes the cursor.
+// A fetch whose context ended before it could start leaves the cursor open.
 func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error) {
 	record, err := r.cursorFor(scope, req.SessionID, req.CursorID)
 	if err != nil {
@@ -208,10 +199,11 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 
 	rs, state, err := record.Cursor.Fetch(ctx, scanOptions(pageSize, req.Limits))
 	if err != nil {
-		if !isContextError(err) && ctx.Err() == nil {
-			r.cursors.Remove(record.ID)
+		if !record.Cursor.Ended() && (isContextError(err) || ctx.Err() != nil) {
+			return QueryResult{}, mapError(err, opFetch)
 		}
-		return QueryResult{}, mapError(err, opFetch)
+		r.cursors.Remove(record.ID)
+		return QueryResult{}, r.failed(ctx, record.ParentSession, opFetch, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
 	rs.PageSize = pageSize
@@ -279,7 +271,7 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 	return ExecuteResult{Result: rs, Transaction: txStatusOf(sess)}, nil
 }
 
-// Cancel interrupts the statement running on the session. When the driver
+// Cancel interrupts the statement or cursor fetch running on the session. When the driver
 // cancels only the running statement, the session and any open transaction
 // survive, the interrupted call fails as cancelled, and cancelling an idle
 // session is a no-op. A driver without that capability cannot stop a
@@ -339,8 +331,10 @@ func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, re
 		})
 		return streamErr
 	})
-	if err != nil {
-		return res, mapError(err, opStream)
+	if err == nil {
+		// A driver may stop a statement without its context being done, so the
+		// stream can reach the end of the rows that were already sent.
+		err = ctx.Err()
 	}
-	return res, nil
+	return res, mapError(err, opStream)
 }

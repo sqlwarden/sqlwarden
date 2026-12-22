@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -28,12 +29,28 @@ const (
 	cancelRequestCode = 80877102
 )
 
-// StatementContext returns ctx unchanged: every connection this driver opens
-// installs statementCancelHandler, so a done context sends a PostgreSQL
-// cancel request that aborts only the running statement (SQLSTATE 57014) and
-// keeps the backend and its transaction.
-func (d *Driver) StatementContext(ctx context.Context) (context.Context, func()) {
-	return cancel.Passthrough(ctx)
+type cancelOutcomeKey struct{}
+
+// cancelOutcome records whether a cancelled statement lost its connection
+// before the server answered.
+type cancelOutcome struct {
+	unanswered atomic.Bool
+}
+
+// StatementContext relies on statementCancelHandler, which every connection
+// this driver opens installs: a done context sends a PostgreSQL cancel request
+// that aborts only the running statement (SQLSTATE 57014) and keeps the
+// backend and its transaction. The returned context carries the outcome of the
+// cancel back, because database/sql replaces the server's error with the
+// context's.
+func (d *Driver) StatementContext(ctx context.Context) (context.Context, func() bool) {
+	if ctx.Done() == nil {
+		return cancel.Passthrough(ctx)
+	}
+	outcome := &cancelOutcome{}
+	return context.WithValue(ctx, cancelOutcomeKey{}, outcome), func() bool {
+		return !outcome.unanswered.Load()
+	}
 }
 
 // installStatementCancel replaces pgx's default context handling, which
@@ -66,17 +83,21 @@ type statementCancelHandler struct {
 
 	finished chan struct{}
 	unwatch  context.CancelFunc
+	deadline time.Time
+	outcome  *cancelOutcome
 }
 
 // HandleCancel implements [ctxwatch.Handler]. It sends the cancel request in
 // the background and gives the connection a deadline in case the request is
 // lost.
-func (h *statementCancelHandler) HandleCancel(context.Context) {
+func (h *statementCancelHandler) HandleCancel(canceled context.Context) {
+	h.outcome, _ = canceled.Value(cancelOutcomeKey{}).(*cancelOutcome)
 	h.finished = make(chan struct{})
 	unwatched, unwatch := context.WithCancel(context.Background())
 	h.unwatch = unwatch
 
 	deadline := time.Now().Add(cancelDeadlineDelay)
+	h.deadline = deadline
 	_ = h.conn.Conn().SetDeadline(deadline)
 
 	go func() {
@@ -93,7 +114,14 @@ func (h *statementCancelHandler) HandleCancel(context.Context) {
 // HandleUnwatchAfterCancel implements [ctxwatch.Handler]. It waits for the
 // cancel request to finish before it clears the deadline, so the request cannot
 // hit a later statement.
+//
+// pgx unwatches after the server's answer or after a failed read. A failed read
+// closes the connection first, except for a timeout, which here only the
+// deadline causes.
 func (h *statementCancelHandler) HandleUnwatchAfterCancel() {
+	if h.outcome != nil && (h.conn.IsClosed() || !time.Now().Before(h.deadline)) {
+		h.outcome.unanswered.Store(true)
+	}
 	h.unwatch()
 	<-h.finished
 	_ = h.conn.Conn().SetDeadline(time.Time{})

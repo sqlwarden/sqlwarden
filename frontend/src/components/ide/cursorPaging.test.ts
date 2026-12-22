@@ -102,6 +102,12 @@ describe('applyCursorPageError', () => {
     expect(next.data.exhausted).toBe(true)
   })
 
+  it.each(['query_cancelled', 'query_cancel_unconfirmed'])('retires a cursor after %s', (code) => {
+    const next = applyCursorPageError(initial, new ApiError('Stopped.', 499, { code }))
+    expect(next.cursorMessage).toBe('Stopped.')
+    expect(next.data.query_cursor_id).toBeUndefined()
+  })
+
   it('keeps a recoverable cursor after a transient failure', () => {
     const next = applyCursorPageError(initial, new Error('Network unavailable.'))
     expect(next.cursorMessage).toBe('Network unavailable.')

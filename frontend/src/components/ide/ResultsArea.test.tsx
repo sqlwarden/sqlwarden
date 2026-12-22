@@ -113,6 +113,10 @@ describe('ResultsArea', () => {
     [{ status: 'idle' } as const, 'Nothing to show yet'],
     [{ status: 'running', sql: 'select 1' } as const, 'Running query…'],
     [{ status: 'cancelled', sql: 'select 1' } as const, 'Query cancelled'],
+    [
+      { status: 'cancelled', sql: 'select 1', unconfirmed: true } as const,
+      'The database did not confirm that the query stopped. It may still be running.',
+    ],
     [{ status: 'error', sql: 'select 1', message: 'permission denied' } as const, 'Query failed'],
   ])('renders the %s result state', async (result, message) => {
     renderResult(result)

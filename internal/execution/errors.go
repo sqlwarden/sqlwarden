@@ -56,12 +56,15 @@ func (e *ConnectError) Error() string { return e.Err.Error() }
 func (e *ConnectError) Unwrap() error { return e.Err }
 
 // Errors a runtime returns for callers to match with errors.Is. A session
-// outside the caller's scope is reported as ErrSessionNotFound.
+// outside the caller's scope is reported as ErrSessionNotFound. An interrupted
+// statement's error also matches ErrStopUnconfirmed when the target is not
+// known to have stopped it, so it may still be running there.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")
+	ErrStopUnconfirmed          = errors.New("execution stop is not confirmed by the target")
 	ErrLimitExceeded            = errors.New("execution limit exceeded")
 	ErrTransactionOpen          = errors.New("execution transaction is open")
 	ErrNoOpenTransaction        = errors.New("execution has no open transaction")

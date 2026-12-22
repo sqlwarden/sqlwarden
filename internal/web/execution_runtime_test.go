@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,6 +35,7 @@ func TestExecutionErrorMapping(t *testing.T) {
 		{name: "outcome unknown", err: failure(execution.FailureExecutionOutcomeUnknown, execution.ErrOutcomeUnknown), wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Query was cancelled."},
 		{name: "limit exceeded", err: failure(execution.FailureLimitExceeded, execution.ErrLimitExceeded), wantStatus: http.StatusUnprocessableEntity, wantMsg: "The result exceeded the configured size limit."},
 		{name: "unknown failure code", err: failure("future_code", internal), wantStatus: http.StatusInternalServerError},
+		{name: "stop unconfirmed", err: fmt.Errorf("%w: %w", execution.ErrStopUnconfirmed, context.Canceled), wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelUnconfirmed, wantMsg: "Cancel was requested, but the database did not confirm that the query stopped. It may still be running."},
 		{name: "context cancelled", err: context.Canceled, wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Query was cancelled."},
 		{name: "request cancelled", err: internal, cancelled: true, wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Query was cancelled."},
 		{name: "target error", err: &execution.TargetError{Err: errors.New(`relation "missing" does not exist`)}, wantStatus: http.StatusUnprocessableEntity, wantMsg: `relation "missing" does not exist`},

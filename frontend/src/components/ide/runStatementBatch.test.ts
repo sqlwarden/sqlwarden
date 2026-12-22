@@ -179,32 +179,113 @@ describe('runStatementBatch', () => {
     expect(deps.refreshTransactionState).toHaveBeenCalledWith(7)
   })
 
-  it('marks the in-flight statement cancelled and the rest skipped on abort', async () => {
-    const abortError = new Error('cancelled')
-    abortError.name = 'AbortError'
-    const runStatement = vi.fn(async () => {
-      throw abortError
-    })
-    const deps = dependencies({ runStatement })
-    const controller = new AbortController()
+  const unconfirmedHistory = expect.objectContaining({
+    status: 'error',
+    errorMessage: expect.stringContaining('may still be running'),
+  })
+  const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' })
+
+  it.each([
+    {
+      name: 'the server confirms the stop',
+      error: new ApiError('Query was cancelled.', 499, { code: 'query_cancelled' }),
+      result: { status: 'cancelled', sql: 'select 1' },
+      history: expect.objectContaining({ status: 'cancelled' }),
+    },
+    {
+      name: 'the server cannot confirm the stop',
+      error: new ApiError('Not confirmed.', 499, { code: 'query_cancel_unconfirmed' }),
+      result: { status: 'cancelled', sql: 'select 1', unconfirmed: true },
+      history: unconfirmedHistory,
+    },
+    {
+      name: 'the request is aborted before the server answers',
+      error: abortError(),
+      result: { status: 'cancelled', sql: 'select 1', unconfirmed: true },
+      history: unconfirmedHistory,
+    },
+  ])('reports a cancel and skips the rest when $name', async ({ error, result, history }) => {
+    const deps = dependencies({ runStatement: vi.fn().mockRejectedValue(error) })
 
     await runStatementBatch(
-      { tabId: 'tab-1', connectionId: 7, sqls: ['select 1', 'select 2'], controller },
+      {
+        tabId: 'tab-1',
+        connectionId: 7,
+        sqls: ['select 1', 'select 2'],
+        controller: new AbortController(),
+      },
       deps,
     )
 
-    expect(deps.setRunStatementResult).toHaveBeenCalledWith('tab-1', 'run-1', 0, {
+    expect(deps.setRunStatementResult).toHaveBeenLastCalledWith('tab-1', 'run-1', 0, result)
+    expect(deps.recordHistory).toHaveBeenCalledWith(history)
+    expect(deps.markRunRemainingSkipped).toHaveBeenCalledWith('tab-1', 'run-1', 1)
+    expect(deps.refreshTransactionState).toHaveBeenCalledWith(7)
+  })
+
+  it('reports a statement that was never sent as cancelled', async () => {
+    const deps = dependencies({ ensureSession: vi.fn().mockRejectedValue(abortError()) })
+
+    await runStatementBatch(
+      {
+        tabId: 'tab-1',
+        connectionId: 7,
+        sqls: ['select 1'],
+        controller: new AbortController(),
+      },
+      deps,
+    )
+
+    expect(deps.setRunStatementResult).toHaveBeenLastCalledWith('tab-1', 'run-1', 0, {
       status: 'cancelled',
       sql: 'select 1',
     })
+  })
+
+  it('keeps the result of a statement that finished before the cancel, and starts no other', async () => {
+    const deps = dependencies()
+
+    await runStatementBatch(
+      {
+        tabId: 'tab-1',
+        connectionId: 7,
+        sqls: ['select 1', 'select 2'],
+        controller: new AbortController(),
+        isCancelRequested: () => true,
+      },
+      deps,
+    )
+
+    expect(deps.runStatement).toHaveBeenCalledTimes(1)
+    expect(deps.setRunStatementResult).toHaveBeenLastCalledWith(
+      'tab-1',
+      'run-1',
+      0,
+      expect.objectContaining({ status: 'ok' }),
+    )
     expect(deps.markRunRemainingSkipped).toHaveBeenCalledWith('tab-1', 'run-1', 1)
-    expect(deps.recordHistory).toHaveBeenCalledWith({
-      sqlText: 'select 1',
+  })
+
+  it('does not ask to confirm an unsafe statement after a cancel', async () => {
+    const error = new ApiError('Confirm.', 422, { code: 'unsafe_query_confirmation_required' })
+    const deps = dependencies({ runStatement: vi.fn().mockRejectedValue(error) })
+
+    await runStatementBatch(
+      {
+        tabId: 'tab-1',
+        connectionId: 7,
+        sqls: ['DELETE FROM widgets'],
+        controller: new AbortController(),
+        isCancelRequested: () => true,
+      },
+      deps,
+    )
+
+    expect(deps.setPendingConfirmation).not.toHaveBeenCalled()
+    expect(deps.setRunStatementResult).toHaveBeenLastCalledWith('tab-1', 'run-1', 0, {
       status: 'cancelled',
-      durationMs: 0,
-      rowsAffected: 0,
+      sql: 'DELETE FROM widgets',
     })
-    expect(deps.refreshTransactionState).toHaveBeenCalledWith(7)
   })
 
   it('pauses on an unsafe-confirmation error without marking anything skipped', async () => {

@@ -330,7 +330,7 @@ func TestSessionQueryAndExecuteUpdateLastUsed(t *testing.T) {
 
 func TestStartQueryCursorRequiresSupportingDriver(t *testing.T) {
 	sess := &Session{Conn: &mockDriver{}}
-	_, err := sess.StartQueryCursor(context.Background(), "SELECT 1")
+	_, _, err := sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 	if err != ErrQueryCursorsUnsupported {
 		t.Fatalf("StartQueryCursor err = %v, want ErrQueryCursorsUnsupported", err)
 	}
@@ -340,11 +340,11 @@ func TestSessionTracksMultipleQueryCursors(t *testing.T) {
 	md := &mockCursorDriver{}
 	sess := &Session{Conn: md}
 
-	first, err := sess.StartQueryCursor(context.Background(), "SELECT 1")
+	first, _, err := sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := sess.StartQueryCursor(context.Background(), "SELECT 2")
+	second, _, err := sess.StartQueryCursor(context.Background(), "SELECT 2", cursor.ScanOptions{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestCloseCursorRemovesAndClosesCursor(t *testing.T) {
 	md := &mockCursorDriver{}
 	sess := &Session{Conn: md}
 
-	handle, err := sess.StartQueryCursor(context.Background(), "SELECT 1")
+	handle, _, err := sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestRemoveClosesActiveCursorsBeforeDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = sess.StartQueryCursor(context.Background(), "SELECT 1"); err != nil {
+	if _, _, err = sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -503,7 +503,7 @@ func TestSessionRefReportsTunnelHealth(t *testing.T) {
 func TestQueryCursorManagerRemoveClosesSessionCursor(t *testing.T) {
 	md := &mockCursorDriver{}
 	sess := &Session{Conn: md}
-	handle, err := sess.StartQueryCursor(context.Background(), "SELECT 1")
+	handle, _, err := sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestQueryCursorManagerRemoveClosesSessionCursor(t *testing.T) {
 func TestQueryCursorManagerReapIdleClosesExpiredCursor(t *testing.T) {
 	md := &mockCursorDriver{}
 	sess := &Session{Conn: md}
-	handle, err := sess.StartQueryCursor(context.Background(), "SELECT 1")
+	handle, _, err := sess.StartQueryCursor(context.Background(), "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

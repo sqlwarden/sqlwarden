@@ -31,8 +31,11 @@ func TestStatementCancelKeepsTransaction(t *testing.T) {
 	stmtCtx, release := d.StatementContext(ctx)
 	start := time.Now()
 	_, _ = d.Query(stmtCtx, "SELECT SLEEP(60) FROM (SELECT 1 UNION ALL SELECT 2) AS two")
-	release()
+	stopped := release()
 	cancel()
+	if !stopped {
+		t.Fatal("KILL QUERY was accepted, so the stop must be confirmed")
+	}
 	if elapsed := time.Since(start); elapsed > 30*time.Second {
 		t.Fatalf("statement ran for %s after its context ended", elapsed)
 	}
@@ -49,13 +52,69 @@ func TestStatementCancelKeepsTransaction(t *testing.T) {
 	}
 }
 
-func TestStatementContextOutsideTransactionIsPassthrough(t *testing.T) {
+const slowStatement = "SELECT SLEEP(60) FROM (SELECT 1 UNION ALL SELECT 2) AS two"
+
+// runningCount counts the server's active statements that contain marker.
+func runningCount(t *testing.T, d *Driver, marker string) int64 {
+	t.Helper()
+	rs, err := d.Query(context.Background(),
+		"SELECT COUNT(*) FROM information_schema.processlist WHERE COMMAND <> 'Sleep' AND ID <> CONNECTION_ID() AND INFO LIKE ?", "%"+marker+"%")
+	if err != nil {
+		t.Fatalf("processlist: %v", err)
+	}
+	return rs.Rows[0][0].Integer
+}
+
+func TestStatementCancelOutsideTransactionStopsServerStatement(t *testing.T) {
 	d := newConnectedDriver(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	const statement = "SELECT /* autocommit-probe */ SLEEP(60) FROM (SELECT 1 UNION ALL SELECT 2) AS two"
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	stmtCtx, release := d.StatementContext(ctx)
-	defer release()
-	if stmtCtx != ctx {
-		t.Fatal("outside a transaction the driver's own context handling must apply")
+	_, err := d.Query(stmtCtx, statement)
+	if !release() || err == nil {
+		t.Fatalf("cancelled statement: err = %v, want an error and a confirmed stop", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for runningCount(t, d, "autocommit-probe") > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("cancelled statement is still running on the server")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestStatementCancelIsUnconfirmedWhenKillCannotBeSent(t *testing.T) {
+	d := newConnectedDriver(t)
+	d.db.SetMaxOpenConns(1) // leaves no connection for KILL QUERY
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	stmtCtx, release := d.StatementContext(ctx)
+	if _, err := d.Query(stmtCtx, slowStatement); err == nil {
+		t.Fatal("statement returned no error after its connection was dropped")
+	}
+	if release() {
+		t.Fatal("the stop must not be confirmed when KILL QUERY was not sent")
+	}
+}
+
+func TestStatementContextKeepsPreviousStatementState(t *testing.T) {
+	d := newConnectedDriver(t)
+	run := func(sql string) int64 {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stmtCtx, release := d.StatementContext(ctx)
+		defer release()
+		rs, err := d.Query(stmtCtx, sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs.Rows[0][0].Integer
+	}
+	run("SELECT 1")
+	run("SELECT SQL_CALC_FOUND_ROWS n FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) AS t LIMIT 1")
+	if got := run("SELECT FOUND_ROWS()"); got != 3 {
+		t.Fatalf("FOUND_ROWS() = %d, want 3 from the statement before it", got)
 	}
 }

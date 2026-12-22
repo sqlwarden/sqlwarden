@@ -40,11 +40,22 @@ type Fixture struct {
 	// SlowQuery is a read that keeps running for far longer than a test, so
 	// the suite can interrupt it. Defaults to a SQLite recursive CTE.
 	SlowQuery string
+
+	// SlowPages is a read whose first two rows reach the client at once and
+	// whose later rows take far longer than a test. Defaults to a SQLite
+	// recursive CTE.
+	SlowPages string
+
+	// RunningStatements asks the target itself how many statements it is
+	// running for the scope's database. It is nil for an embedded engine,
+	// where a call that has returned is not running anywhere else.
+	RunningStatements func(t testing.TB, scope execution.Scope) int
 }
 
 const (
 	defaultWidgetsDDL = "CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)"
 	defaultSlowQuery  = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT count(*) FROM c"
+	defaultSlowPages  = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT x FROM c WHERE x <= 3 OR x = 5000000000"
 )
 
 func (fx Fixture) widgetsDDL() string {
@@ -59,6 +70,13 @@ func (fx Fixture) slowQuery() string {
 		return fx.SlowQuery
 	}
 	return defaultSlowQuery
+}
+
+func (fx Fixture) slowPages() string {
+	if fx.SlowPages != "" {
+		return fx.SlowPages
+	}
+	return defaultSlowPages
 }
 
 func (fx Fixture) isolated(suffix string) execution.Scope {
@@ -96,6 +114,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 	t.Run("cancel inside a transaction keeps it usable", func(t *testing.T) {
 		testCancelInTransaction(t, rt, fx, fx.isolated("cancel-tx"))
 	})
+	t.Run("cancel stops statements on the target", func(t *testing.T) { testCancelStopsStatements(t, rt, fx) })
 	t.Run("revoker closes the matching sessions", func(t *testing.T) { testRevoker(t, rt, fx.isolated("revoke")) })
 	t.Run("stream writes the full result", func(t *testing.T) { testStream(t, rt, fx, fx.isolated("stream")) })
 	t.Run("stream over the byte limit is limit exceeded", func(t *testing.T) {

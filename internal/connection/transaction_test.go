@@ -395,7 +395,7 @@ func TestManualMode_StartQueryCursorLazilyBeginsTransaction(t *testing.T) {
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
 
-	if _, err := s.StartQueryCursor(ctx, "SELECT 1"); err != nil {
+	if _, _, err := s.StartQueryCursor(ctx, "SELECT 1", cursor.ScanOptions{MaxRows: 1}); err != nil {
 		t.Fatalf("StartQueryCursor: %v", err)
 	}
 	if !driver.inTx {
@@ -419,7 +419,7 @@ func TestManualMode_FailingCursorRollsBackToSavepointOnly(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 	driver.failNextCursor = true
-	if _, err := s.StartQueryCursor(ctx, "SELECT bad"); err == nil {
+	if _, _, err := s.StartQueryCursor(ctx, "SELECT bad", cursor.ScanOptions{MaxRows: 1}); err == nil {
 		t.Fatal("expected cursor open to fail")
 	}
 	if !s.TransactionStatus().Open {
@@ -438,7 +438,7 @@ func TestManualMode_NewStatementClosesOpenCursors(t *testing.T) {
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
 
-	if _, err := s.StartQueryCursor(ctx, "SELECT 1"); err != nil {
+	if _, _, err := s.StartQueryCursor(ctx, "SELECT 1", cursor.ScanOptions{MaxRows: 1}); err != nil {
 		t.Fatalf("StartQueryCursor: %v", err)
 	}
 	if _, err := s.Execute(ctx, "INSERT INTO t VALUES (1)"); err != nil {
@@ -500,7 +500,7 @@ func TestConcurrentCursorAndCommit(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, _ = s.StartQueryCursor(ctx, "SELECT 1")
+			_, _, _ = s.StartQueryCursor(ctx, "SELECT 1", cursor.ScanOptions{MaxRows: 1})
 		}()
 		go func() {
 			defer wg.Done()

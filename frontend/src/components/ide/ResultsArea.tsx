@@ -256,7 +256,7 @@ function resultSummary(result: QueryResult): string {
     case 'running':
       return 'Running…'
     case 'cancelled':
-      return 'Cancelled'
+      return result.unconfirmed ? 'Cancel not confirmed' : 'Cancelled'
     case 'skipped':
       return 'Skipped'
     case 'error':
@@ -546,6 +546,7 @@ function ResultEntry({
       return (
         <CancelledState
           sql={result.sql}
+          unconfirmed={result.unconfirmed}
           orgSlug={orgSlug}
           workspaceId={workspace.id}
           connection={connection}
@@ -587,11 +588,13 @@ function ResultEntry({
 
 function CancelledState({
   sql,
+  unconfirmed,
   orgSlug,
   workspaceId,
   connection,
 }: {
   sql: string
+  unconfirmed?: boolean
   orgSlug: string
   workspaceId: number
   connection: Connection | undefined
@@ -609,10 +612,12 @@ function CancelledState({
           <Icon name="cancel-01" size={14} className="mt-0.5 shrink-0 text-muted-foreground" />
           <div className="flex flex-col gap-0.5">
             <span className="font-heading text-xs font-medium tracking-tight text-foreground">
-              Query cancelled
+              {unconfirmed ? 'Cancel requested' : 'Query cancelled'}
             </span>
             <span className="text-xs text-muted-foreground">
-              The request was stopped before it finished.
+              {unconfirmed
+                ? 'The database did not confirm that the query stopped. It may still be running.'
+                : 'The query was stopped before it finished.'}
             </span>
           </div>
         </div>

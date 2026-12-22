@@ -18,12 +18,26 @@ func (d *sqliteDriver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("sqlite: begin tx: %w", errAlreadyInTransaction)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	conn, err := d.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlite: begin tx: %w", err)
 	}
-	d.currentTx = tx
+	// The transaction holds the connection, so read the handle before it.
+	handle := connHandle(conn)
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("sqlite: begin tx: %w", err)
+	}
+	d.currentTx, d.txConn, d.txHandle = tx, conn, handle
 	return nil
+}
+
+// endTx forgets the finished transaction and returns its connection to the
+// pool.
+func (d *sqliteDriver) endTx() {
+	_ = d.txConn.Close()
+	d.currentTx, d.txConn, d.txHandle = nil, nil, 0
 }
 
 // Commit implements [transaction.Controller].
@@ -32,7 +46,7 @@ func (d *sqliteDriver) Commit(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	err := d.currentTx.Commit()
-	d.currentTx = nil
+	d.endTx()
 	if err != nil {
 		return fmt.Errorf("sqlite: commit: %w", err)
 	}
@@ -45,7 +59,7 @@ func (d *sqliteDriver) Rollback(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	err := d.currentTx.Rollback()
-	d.currentTx = nil
+	d.endTx()
 	if err != nil {
 		return fmt.Errorf("sqlite: rollback: %w", err)
 	}

@@ -33,8 +33,23 @@ type mysqlProvider struct {
 	created map[string]bool
 }
 
+func mysqlDatabase(connectionID string) string {
+	return "contract_" + strings.NewReplacer("-", "_").Replace(strings.ToLower(connectionID))
+}
+
+func (p *mysqlProvider) runningStatements(t testing.TB, scope execution.Scope) int {
+	t.Helper()
+	var n int
+	err := p.admin.QueryRow("SELECT COUNT(*) FROM information_schema.processlist WHERE DB = ? AND COMMAND <> 'Sleep'",
+		mysqlDatabase(scope.ConnectionID)).Scan(&n)
+	if err != nil {
+		t.Fatalf("processlist: %v", err)
+	}
+	return n
+}
+
 func (p *mysqlProvider) Resolve(ctx context.Context, ref credentials.ConnectionRef) (credentials.Credentials, error) {
-	name := "contract_" + strings.NewReplacer("-", "_").Replace(strings.ToLower(ref.ConnectionID))
+	name := mysqlDatabase(ref.ConnectionID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.created[name] {
@@ -100,5 +115,8 @@ func TestLocalRuntimeContractMySQL(t *testing.T) {
 		Scope:      execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "c1"},
 		WidgetsDDL: "CREATE TABLE widgets (id INT AUTO_INCREMENT PRIMARY KEY, name TEXT)",
 		SlowQuery:  "SELECT SLEEP(600) FROM (SELECT 1 UNION ALL SELECT 2) AS two",
+		// The server sends rows in 16 kB blocks, so each row fills more than one.
+		SlowPages:         "SELECT i, REPEAT('x', 20000) AS pad, IF(i > 3, SLEEP(600), 0) AS slept FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS numbers",
+		RunningStatements: provider.runningStatements,
 	})
 }

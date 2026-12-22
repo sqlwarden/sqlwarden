@@ -22,7 +22,7 @@ type cancelingTxDriver struct {
 
 var _ cancel.StatementCanceler = (*cancelingTxDriver)(nil)
 
-func (d *cancelingTxDriver) StatementContext(ctx context.Context) (context.Context, func()) {
+func (d *cancelingTxDriver) StatementContext(ctx context.Context) (context.Context, func() bool) {
 	return cancel.Passthrough(ctx)
 }
 

@@ -2236,7 +2236,8 @@ func TestExecuteQueryCancellationRemovesOnlyCancelledSession(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	assert.Equal(t, payload["error"].(map[string]any)["message"], "Query was cancelled.")
+	// The fake driver cannot confirm that a statement stopped.
+	assert.Equal(t, payload["error"].(map[string]any)["code"], any(apiErrorQueryCancelUnconfirmed))
 
 	if _, ok := testConnManager(t, app).Get(cancelledSession.ID); ok {
 		t.Fatal("expected cancelled session to be removed")

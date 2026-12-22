@@ -49,7 +49,11 @@ export function applyCursorPageError(
   result: SuccessfulQueryResult,
   error: unknown,
 ): SuccessfulQueryResult {
-  const expired = error instanceof ApiError && error.code === 'query_cursor_unavailable'
+  const code = error instanceof ApiError ? error.code : undefined
+  const expired = code === 'query_cursor_unavailable'
+  // A cancelled fetch ends the cursor as well.
+  const cancelled = code === 'query_cancelled' || code === 'query_cancel_unconfirmed'
+  const ended = expired || cancelled
   return {
     ...result,
     isFetchingNextPage: false,
@@ -58,8 +62,8 @@ export function applyCursorPageError(
       : errorMessage(error, 'Failed to load more rows.'),
     data: {
       ...result.data,
-      query_cursor_id: expired ? undefined : result.data.query_cursor_id,
-      exhausted: expired ? true : result.data.exhausted,
+      query_cursor_id: ended ? undefined : result.data.query_cursor_id,
+      exhausted: ended ? true : result.data.exhausted,
     },
   }
 }
