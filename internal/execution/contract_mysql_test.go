@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
 	mysqlconfig "github.com/go-sql-driver/mysql"
+	"github.com/moby/moby/api/types/network"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/executiontest"
@@ -74,7 +74,7 @@ func TestLocalRuntimeContractMySQL(t *testing.T) {
 		tcmysql.WithUsername("testuser"),
 		tcmysql.WithPassword(mysqlContractPassword),
 		testcontainers.WithWaitStrategy(
-			wait.ForSQL("3306/tcp", "mysql", func(host string, port nat.Port) string {
+			wait.ForSQL("3306/tcp", "mysql", func(host string, port network.Port) string {
 				return fmt.Sprintf("testuser:%s@tcp(%s:%s)/contract", mysqlContractPassword, host, port.Port())
 			}).WithStartupTimeout(90*time.Second),
 		),

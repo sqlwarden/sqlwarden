@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/go-connections/nat"
 	mysqlconfig "github.com/go-sql-driver/mysql"
+	"github.com/moby/moby/api/types/network"
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 			"/var/lib/mysql": "rw",
 		}),
 		testcontainers.WithWaitStrategy(
-			wait.ForSQL("3306/tcp", "mysql", func(host string, port nat.Port) string {
+			wait.ForSQL("3306/tcp", "mysql", func(host string, port network.Port) string {
 				return fmt.Sprintf("testuser:testpass@tcp(%s:%s)/testdb", host, port.Port())
 			}).WithStartupTimeout(90*time.Second),
 		),
