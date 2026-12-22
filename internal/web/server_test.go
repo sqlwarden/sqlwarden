@@ -3,7 +3,6 @@ package web
 import (
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"testing"
 
@@ -38,14 +37,4 @@ func TestNewServer(t *testing.T) {
 		err := NewServer(-1, http.NotFoundHandler(), logger).ListenAndServe()
 		assert.NotNil(t, err)
 	})
-}
-
-func GetFreePort(t *testing.T) int {
-	l, err := net.Listen("tcp", "localhost:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer assert.Close(t, l)
-
-	return l.Addr().(*net.TCPAddr).Port
 }

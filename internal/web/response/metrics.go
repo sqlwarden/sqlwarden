@@ -44,6 +44,8 @@ func (mw *MetricsResponseWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// Unwrap returns the wrapped writer, which lets [http.ResponseController] reach
+// its optional methods.
 func (mw *MetricsResponseWriter) Unwrap() http.ResponseWriter {
 	return mw.wrapped
 }

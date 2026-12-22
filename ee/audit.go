@@ -103,6 +103,8 @@ func NewAuditWriter(core audit.Writer, deps edition.Dependencies, options AuditO
 	return &AuditWriter{core: core, events: deps.AuditEvents, db: deps.SQL, logger: deps.Logger, now: deps.Now, options: options}
 }
 
+// Write implements [audit.Writer]. A nil error means that the event is durable;
+// sealing and export may still be pending.
 func (w *AuditWriter) Write(ctx context.Context, event audit.Event) error {
 	if err := event.Validate(); err != nil {
 		return err

@@ -10,8 +10,6 @@ linters:
     # Also enabled in .golangci.yml. It detects a stale directive only for a
     # linter in the same run, so funlen needs it here.
     - nolintlint
-    - revive
-    - staticcheck
   settings:
     funlen:
       # Blank lines count towards the limit; comments do not.
@@ -22,17 +20,6 @@ linters:
       allow-unused: false
       require-explanation: true
       require-specific: true
-    revive:
-      rules:
-        - name: context-as-argument
-        - name: error-strings
-        - name: exported
-          arguments:
-            - checkPrivateReceivers
-            - checkPublicInterface
-    staticcheck:
-      # S1016 is here for the one file that .golangci.yml exempts.
-      checks: ["ST1000", "S1016"]
   exclusions:
     paths:
       # The npm package "flatted" ships Go source.

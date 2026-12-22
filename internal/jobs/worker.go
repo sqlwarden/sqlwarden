@@ -307,7 +307,9 @@ type noopEventWriter struct{}
 func (noopEventWriter) Info(context.Context, string, string, any) {}
 
 // Warn implements [EventWriter].
-func (noopEventWriter) Warn(context.Context, string, string, any)  {}
+func (noopEventWriter) Warn(context.Context, string, string, any) {}
+
+// Error implements [EventWriter].
 func (noopEventWriter) Error(context.Context, string, string, any) {}
 
 type storeEventWriter struct {
@@ -336,6 +338,7 @@ func (w storeEventWriter) Warn(ctx context.Context, code, message string, detail
 	w.write(ctx, EventLevelWarn, code, message, details)
 }
 
+// Error implements [EventWriter].
 func (w storeEventWriter) Error(ctx context.Context, code, message string, details any) {
 	w.write(ctx, EventLevelError, code, message, details)
 }

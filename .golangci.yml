@@ -27,20 +27,27 @@ linters:
       require-specific: true
     revive:
       rules:
+        - name: context-as-argument
+        - name: error-strings
+        # Every exported identifier needs a comment that starts with its name.
+        # The rule skips test files, package main and a few method names;
+        # internal/architecture checks those (docs_test.go).
+        - name: exported
+          arguments:
+            - checkPrivateReceivers
+            - checkPublicInterface
+            # Names such as result.ResultSet stay although they repeat the
+            # package name.
+            - disableStutteringCheck
         - name: var-naming
     staticcheck:
       # QF checks are editor quick-fix hints that the staticcheck command does
-      # not report. ST1000 (package comments) is in the preview set.
-      checks: ["all", "-ST1000", "-QF*"]
+      # not report.
+      checks: ["all", "-QF*"]
   exclusions:
     paths:
       # The npm package "flatted" ships Go source.
       - ^frontend/node_modules/
-    rules:
-      # S1016 is enforced everywhere else; the preview set reports this finding.
-      - path: ^ee/credentials_test\.go$
-        linters: [staticcheck]
-        text: "^S1016:"
 
 issues:
   # The defaults truncate repeated findings and hide all but one per line.
