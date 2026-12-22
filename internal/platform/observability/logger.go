@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/lmittmann/tint"
-	"github.com/sqlwarden/internal/version"
+	"github.com/sqlwarden/internal/platform/version"
 )
 
 // NewLogger builds the process logger. Its level starts at info and is updated

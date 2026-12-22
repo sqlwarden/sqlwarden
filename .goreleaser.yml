@@ -22,9 +22,9 @@ builds:
       - arm64
     ldflags:
       - -s -w
-      - -X github.com/sqlwarden/internal/version.version={{.Version}}
-      - -X github.com/sqlwarden/internal/version.commit={{.Commit}}
-      - -X github.com/sqlwarden/internal/version.date={{.Date}}
+      - -X github.com/sqlwarden/internal/platform/version.version={{.Version}}
+      - -X github.com/sqlwarden/internal/platform/version.commit={{.Commit}}
+      - -X github.com/sqlwarden/internal/platform/version.date={{.Date}}
 
 archives:
   - format: tar.gz

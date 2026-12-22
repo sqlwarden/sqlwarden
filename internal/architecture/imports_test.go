@@ -112,7 +112,7 @@ func TestForbiddenProductionImports(t *testing.T) {
 			}
 			if (owner == "platform" || owner == "config") && strings.HasPrefix(importPath, "github.com/sqlwarden/internal/") {
 				allowed := owner == "config" && importPath == "github.com/sqlwarden/internal/validator"
-				allowed = allowed || owner == "platform" && importPath == "github.com/sqlwarden/internal/version"
+				allowed = allowed || owner == "platform" && importPath == "github.com/sqlwarden/internal/platform/version"
 				if !allowed {
 					t.Errorf("%s imports %q; %s must stay a leaf package", rel, importPath, owner)
 				}
