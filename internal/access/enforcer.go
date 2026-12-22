@@ -141,8 +141,15 @@ func (e *Enforcer) EffectivePermissions(ctx context.Context,
 	return permissions, nil
 }
 
-// principalsFor returns all principals the account matches within orgID.
+// principalsFor returns all principals the account matches within orgID, loaded
+// at most once per operation.
 func (e *Enforcer) principalsFor(ctx context.Context, orgID, accountID int64) (Principals, error) {
+	return operationFact(ctx, principalsFact{e, orgID, accountID}, func() (Principals, error) {
+		return e.loadPrincipals(ctx, orgID, accountID)
+	})
+}
+
+func (e *Enforcer) loadPrincipals(ctx context.Context, orgID, accountID int64) (Principals, error) {
 	if principals, ok := e.cache.GetPrincipals(orgID, accountID); ok {
 		return principals, nil
 	}
@@ -215,8 +222,20 @@ func (e *Enforcer) ancestryFor(ctx context.Context, _ /*ownerType*/ string, reso
 		return levels, nil
 	}
 
+	ancestry, err := operationFact(ctx, ancestryFact{e, orgID, resourceType, resourceID}, func() ([]AncestorLevel, error) {
+		return e.loadAncestry(ctx, resourceType, resourceID, orgID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(levels, ancestry...), nil
+}
+
+// loadAncestry returns the levels above the resource. Callers must not modify
+// the slice.
+func (e *Enforcer) loadAncestry(ctx context.Context, resourceType string, resourceID, orgID int64) ([]AncestorLevel, error) {
 	if cached, ok := e.cache.GetAncestry(resourceType, resourceID); ok {
-		return append(levels, cached...), nil
+		return cached, nil
 	}
 
 	var rows []struct {
@@ -262,11 +281,18 @@ FROM ancestors`,
 	}
 
 	e.cache.SetAncestry(resourceType, resourceID, ancestry)
-	return append(levels, ancestry...), nil
+	return ancestry, nil
 }
 
-// orgPolicy loads (or returns cached) the full org policy.
+// orgPolicy returns the full org policy, loaded at most once per operation.
+// Callers must not modify it.
 func (e *Enforcer) orgPolicy(ctx context.Context, orgID int64) (*OrgPolicy, error) {
+	return operationFact(ctx, policyFact{e, orgID}, func() (*OrgPolicy, error) {
+		return e.loadOrgPolicy(ctx, orgID)
+	})
+}
+
+func (e *Enforcer) loadOrgPolicy(ctx context.Context, orgID int64) (*OrgPolicy, error) {
 	if p, ok := e.cache.GetOrgPolicy(orgID); ok {
 		return p, nil
 	}

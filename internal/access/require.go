@@ -369,6 +369,7 @@ func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgI
 	if _, ok := r.policy.(Restricting); !ok {
 		return items
 	}
+	ctx = withinOperation(ctx)
 	kept := make([]T, 0, len(items))
 	for _, item := range items {
 		id := resourceID(item)
@@ -413,8 +414,9 @@ func (r *Requirer) Connection(ctx context.Context, p Principal, ref ConnRef, any
 		})
 	}
 	var reason string
+	checks := withinOperation(ctx)
 	for i, permission := range anyOf {
-		ok, why := r.decide(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
+		ok, why := r.decide(checks, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
 		if ok {
 			return conn, ws, nil
 		}

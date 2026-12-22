@@ -3,7 +3,9 @@ package architecture
 import (
 	"go/ast"
 	"go/token"
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,6 +56,25 @@ func TestPolicyEvaluatorIsCalledOnlyThroughTheRequirer(t *testing.T) {
 			}
 			if !isRequirerExpr(selector.X) {
 				t.Errorf("%s:%d calls Can on %s; authorize through access.Requirer", rel, fset.Position(call.Pos()).Line, exprName(selector.X))
+			}
+			return true
+		})
+	})
+}
+
+// TestOperationsBeginOnlyInReadingServices limits who may reuse loaded
+// authorization facts. Transport and background work span several operations, and
+// services that change roles or memberships must check against fresh facts.
+func TestOperationsBeginOnlyInReadingServices(t *testing.T) {
+	allowed := map[string]bool{"internal/access": true, "internal/catalog": true, "internal/query": true}
+	walkProductionGo(t, func(_ string, rel string, file *ast.File, fset *token.FileSet) {
+		dir := path.Dir(rel)
+		if allowed[dir] {
+			return
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "BeginOperation" {
+				t.Errorf("%s:%d begins an authorization operation; only %v may", rel, fset.Position(selector.Pos()).Line, slices.Sorted(maps.Keys(allowed)))
 			}
 			return true
 		})

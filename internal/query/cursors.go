@@ -44,7 +44,9 @@ type StartCursorInput struct {
 func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartCursorInput) (CursorPage, error) {
 	ref := in.Ref
 
-	conn, ws, err := s.runtimeConnection(ctx, p, ref)
+	// Used for permission checks only, so the runtime never holds the facts.
+	authz := access.BeginOperation(ctx)
+	conn, ws, err := s.runtimeConnection(authz, p, ref)
 	if err != nil {
 		return CursorPage{}, err
 	}
@@ -72,8 +74,8 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartC
 	if err != nil {
 		return CursorPage{}, err
 	}
-	hasBroadExecute := s.can(ctx, p, ref, ws, conn, access.PermConnExecute)
-	if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+	hasBroadExecute := s.can(authz, p, ref, ws, conn, access.PermConnExecute)
+	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, ref, ws, conn, classification), "required_permission", required)...)
 		}
