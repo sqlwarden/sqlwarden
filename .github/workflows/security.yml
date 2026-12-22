@@ -30,7 +30,7 @@ jobs:
           cache: true
 
       - name: Run staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest -checks=all,-ST1000,-U1000 ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -checks=all,-ST1000,-U1000 ./...
 
   govulncheck:
     name: Go Vulnerability Check
@@ -49,4 +49,4 @@ jobs:
           cache: true
 
       - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: make vuln/go

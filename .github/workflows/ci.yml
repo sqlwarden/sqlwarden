@@ -121,6 +121,7 @@ jobs:
               - 'assets/migrations_postgres/**'
               - 'assets/migrations_sqlite/**'
               - 'Makefile'
+              - '.golangci*.yml'
 
       - name: No Go quality changes
         if: steps.changes.outputs.go != 'true'
@@ -141,13 +142,9 @@ jobs:
         if: steps.changes.outputs.go == 'true'
         run: go mod verify
 
-      - name: Check formatting
+      - name: Lint Go
         if: steps.changes.outputs.go == 'true'
-        run: test -z "$(gofmt -l .)"
-
-      - name: Run go vet
-        if: steps.changes.outputs.go == 'true'
-        run: go vet ./...
+        run: make lint/go
 
   frontend:
     name: Frontend

@@ -1,0 +1,38 @@
+# Mandatory Go lint rules, run by `make lint/go` locally and in CI.
+# Formatting (gofmt) and `go vet` run directly from the Makefile target, so
+# neither is enabled here. Stricter rules live in .golangci.preview.yml.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - nolintlint
+    - revive
+    - staticcheck
+  settings:
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: var-naming
+    staticcheck:
+      # QF checks are editor quick-fix hints that the staticcheck command does
+      # not report. ST1000 (package comments) is in the preview set.
+      checks: ["all", "-ST1000", "-QF*"]
+  exclusions:
+    paths:
+      # The npm package "flatted" ships Go source.
+      - ^frontend/node_modules/
+    rules:
+      # S1016 is enforced everywhere else; the preview set reports this finding.
+      - path: ^ee/credentials_test\.go$
+        linters: [staticcheck]
+        text: "^S1016:"
+
+issues:
+  # The defaults truncate repeated findings and hide all but one per line.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
