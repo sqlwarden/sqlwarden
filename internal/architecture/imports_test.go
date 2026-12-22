@@ -18,11 +18,6 @@ import (
 func TestForbiddenProductionImports(t *testing.T) {
 	repositoryRoot := repoRoot(t)
 	fset := token.NewFileSet()
-	applicationModules := map[string]bool{
-		"access": true, "audit": true, "config": true, "files": true,
-		"identity": true, "jobs": true, "schema": true, "platform": true, "database": true, "orgs": true, "profile": true,
-		"rbac": true,
-	}
 
 	err := walkProductionFiles(repositoryRoot, func(path string) error {
 		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
@@ -46,18 +41,11 @@ func TestForbiddenProductionImports(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(rel, "internal/platform/clientip/") && strings.Contains(strings.Split(importPath, "/")[0], ".") {
-				t.Errorf("%s imports %q; platform/clientip may import only the standard library", rel, importPath)
-			}
 			if parts[0] != "ee" && rel != "cmd/sqlwarden/edition_ee.go" && (importPath == "github.com/sqlwarden/ee" || strings.HasPrefix(importPath, "github.com/sqlwarden/ee/")) {
 				t.Errorf("%s imports enterprise implementation %q", rel, importPath)
 			}
-			if applicationModules[owner] {
-				for _, forbidden := range []string{"github.com/sqlwarden/internal/web"} {
-					if importPath == forbidden || strings.HasPrefix(importPath, forbidden+"/") {
-						t.Errorf("%s imports outer adapter %q", rel, importPath)
-					}
-				}
+			if importsWebFromOutside(rel, importPath) {
+				t.Errorf("%s imports %q; outside internal/web, only the composition root internal/app may import the HTTP transport", rel, importPath)
 			}
 			if authzServicePackages[owner] {
 				for _, forbidden := range []string{"internal/web", "internal/app", "internal/profile"} {
@@ -127,6 +115,39 @@ func TestForbiddenProductionImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestImportsWebFromOutside(t *testing.T) {
+	for _, tt := range []struct {
+		rel, imported string
+		want          bool
+	}{
+		{"internal/execution/runtime.go", "github.com/sqlwarden/internal/web", true},
+		{"internal/edition/edition.go", "github.com/sqlwarden/internal/web/request", true},
+		{"internal/orgs/service.go", "github.com/sqlwarden/internal/web/response", true},
+		{"internal/platform/observability/logger.go", "github.com/sqlwarden/internal/web/clientip", true},
+		{"internal/webhooks/sender.go", "github.com/sqlwarden/internal/web/response", true},
+		{"cmd/sqlwarden/main.go", "github.com/sqlwarden/internal/web", true},
+		{"ee/enterprise.go", "github.com/sqlwarden/internal/web/response", true},
+		{"internal/app/app.go", "github.com/sqlwarden/internal/web", false},
+		{"internal/web/app.go", "github.com/sqlwarden/internal/web/response", false},
+		{"internal/orgs/service.go", "github.com/sqlwarden/internal/webhooks", false},
+	} {
+		if got := importsWebFromOutside(tt.rel, tt.imported); got != tt.want {
+			t.Errorf("importsWebFromOutside(%q, %q) = %v, want %v", tt.rel, tt.imported, got, tt.want)
+		}
+	}
+}
+
+// importsWebFromOutside reports whether the production file rel imports
+// internal/web or one of its subpackages from outside that tree. Only
+// internal/app, which builds the HTTP process kind, may do so.
+func importsWebFromOutside(rel, importPath string) bool {
+	pkg, ok := strings.CutPrefix(importPath, modulePrefix)
+	if !ok || (pkg != "internal/web" && !strings.HasPrefix(pkg, "internal/web/")) {
+		return false
+	}
+	return path.Dir(rel) != "internal/app" && !strings.HasPrefix(rel, "internal/web/")
 }
 
 // TestProductionDoesNotImportTestSupport keeps test helpers and contract

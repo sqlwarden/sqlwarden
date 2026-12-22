@@ -21,8 +21,8 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/token"
+	"github.com/sqlwarden/internal/web/clientip"
 )
 
 func newTestApp(t *testing.T) *application {

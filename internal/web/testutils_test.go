@@ -28,13 +28,13 @@ import (
 	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/platform/smtp"
 	"github.com/sqlwarden/internal/profile/server"
 	"github.com/sqlwarden/internal/services"
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/token"
+	"github.com/sqlwarden/internal/web/clientip"
 
 	"github.com/pascaldekloe/jwt"
 )

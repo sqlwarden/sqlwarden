@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/sqlwarden/internal/rbac"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) getEffectivePermissions(w http.ResponseWriter, r *http.Request) {

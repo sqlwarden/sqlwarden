@@ -9,9 +9,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/validator"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // orgError translates orgs service failures to the standard error envelope.

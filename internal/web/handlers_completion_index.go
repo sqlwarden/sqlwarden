@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	queryapp "github.com/sqlwarden/internal/query"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) getConnectionCompletionIndex(w http.ResponseWriter, r *http.Request) {

@@ -14,9 +14,9 @@ import (
 	"github.com/sqlwarden/internal/orgs"
 	queryapp "github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/rbac"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/validator"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) catalogService() *catalog.Service { return app.services.Catalog }

@@ -3,7 +3,7 @@ package web
 import (
 	"net/http"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // sessionRevocationStatusPending reports that some live sessions the change

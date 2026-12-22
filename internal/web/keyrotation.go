@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/sqlwarden/internal/keyrotation"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // EncryptionRotationReport summarizes a key-rotation pass over all
