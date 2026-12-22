@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/credentials"
 )
@@ -115,7 +116,11 @@ func RunProviderContract(t *testing.T, provider credentials.Resolver, fx Fixture
 				func(b *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(b, nil) },
 			} {
 				var buf bytes.Buffer
-				slog.New(h(&buf)).Info("resolved", "creds", got, "ssh", got.SSH)
+				record := slog.NewRecord(time.Time{}, slog.LevelInfo, "resolved", 0)
+				record.AddAttrs(slog.Any("creds", got), slog.Any("ssh", got.SSH))
+				if err := h(&buf).Handle(context.Background(), record); err != nil {
+					t.Fatalf("render log record: %v", err)
+				}
 				assertNoSecrets(t, "slog", buf.String(), fx.Secrets)
 			}
 			if b, err := json.Marshal(got); err == nil {
