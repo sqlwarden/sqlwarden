@@ -3,6 +3,7 @@ package databasetest_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/database/databasetest"
@@ -48,5 +49,37 @@ func TestNewSQLiteDatabasesAreIndependent(t *testing.T) {
 		if count != want {
 			t.Fatalf("%s: %d organizations, want %d", name, count, want)
 		}
+	}
+}
+
+func TestCleanupWaitsForTheConnection(t *testing.T) {
+	giveUp := make(chan struct{})
+	released := make(chan bool, 1)
+	t.Run("transaction outlives the test body", func(t *testing.T) {
+		db := databasetest.NewSQLite(t)
+		tx, err := db.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			ticker := time.NewTicker(time.Millisecond)
+			defer ticker.Stop()
+			cleanupWaited := false
+			for !cleanupWaited {
+				select {
+				case <-giveUp:
+					_ = tx.Rollback()
+					released <- false
+					return
+				case <-ticker.C:
+					cleanupWaited = db.Stats().WaitCount > 0
+				}
+			}
+			released <- tx.Rollback() == nil
+		}()
+	})
+	close(giveUp)
+	if !<-released {
+		t.Fatal("cleanup closed the database while a transaction still held its connection")
 	}
 }
