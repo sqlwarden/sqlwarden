@@ -102,9 +102,21 @@ Pull request titles must also follow the conventional commits format. For squash
 3. Make your changes
 4. Write tests for your changes
 5. Ensure all tests pass (`make test`)
-6. Commit your changes using conventional commits
-7. Push to your fork
-8. Open a pull request with a conventional commit title and complete the repository's pull request template
+6. For Go changes, run the [Go quality check](#go-quality-check) (`make lint/go`)
+7. Commit your changes using conventional commits
+8. Push to your fork
+9. Open a pull request with a conventional commit title and complete the repository's pull request template
+
+## Go Quality Check
+
+`make lint/go` checks Go formatting, `go vet` and the rules in `.golangci.yml` on the Community and Enterprise builds. It changes no files and downloads the pinned linter itself. The **Go Quality** job on every pull request runs the same command, after `go mod tidy -diff` and `go mod verify`. If a pull request changes nothing the check reads, the job passes without running it.
+
+Fix a finding instead of suppressing it. If a fix would make the code worse, for example splitting one declarative test table, add an exception:
+
+- Put `//nolint:<linter> // <reason>` on the smallest declaration or line that needs it. The reason must say why the code is better as it is.
+- Do not use a bare `//nolint`, a directive for a whole file, or a directive that suppresses nothing. CI rejects them.
+- List each new exception in the pull request description, so that a reviewer can accept or reject it.
+- To disable a rule or add an exclusion in `.golangci.yml`, explain the reason in a comment there and in the pull request. Do not lower a rule to make one change pass.
 
 ## Merge Strategy
 

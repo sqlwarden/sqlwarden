@@ -1,7 +1,6 @@
 # Mandatory Go lint rules, run by `make lint/go` locally and in CI.
 # Formatting (gofmt) and `go vet` run directly from the Makefile target, so
-# neither is enabled here. Rules with a backlog go in
-# .golangci.preview.yml first.
+# neither is enabled here.
 version: "2"
 
 linters:
