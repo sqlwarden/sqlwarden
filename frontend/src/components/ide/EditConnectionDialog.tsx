@@ -181,7 +181,7 @@ export function EditConnectionDialog({
             {form.conflict ? (
               <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
                 <p className="text-xs text-destructive">
-                  This connection has active sessions. Rotating the credentials will drop them.
+                  This connection has active database sessions. Saving these changes will end them.
                 </p>
                 <Button
                   type="button"
@@ -191,7 +191,7 @@ export function EditConnectionDialog({
                   disabled={isPending}
                   onClick={() => form.submit(true)}
                 >
-                  Rotate anyway
+                  Save anyway
                 </Button>
               </div>
             ) : null}

@@ -32,7 +32,6 @@ SQLWarden pairs a Go backend and an embedded React SQL editor with custom RBAC, 
 - **Self-hosted, single binary** — an embedded web UI ships inside the Go server; no separate frontend deployment.
 - **Organizations, workspaces, environments, connections** — model real team structure instead of one flat list of database credentials.
 - **Custom additive RBAC** — fine-grained roles and policies, with effective-permissions APIs the frontend uses to drive capability checks.
-- **Workspace and personal spaces** — shared team resources alongside an individual sandbox for personal database work.
 - **Broad database support** — PostgreSQL, MySQL, SQL Server, Oracle, SQLite, and popular wire-compatible variants; see [Supported Databases](#supported-databases).
 - **Full SQL editor** — split editor layouts, schema browsing and filtering, object details and diagrams, query results, explain plans, transactions, history, favorites, and same-browser multi-window sync.
 - **Cancellable query execution** — stop long-running queries from the UI without waiting them out.
