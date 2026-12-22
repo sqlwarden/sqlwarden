@@ -79,6 +79,7 @@ func runAuthCharacterization(t *testing.T, cases []authCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newAuthCharacterizationFixture(t)
 			if tc.prep != nil {
 				tc.prep(t, f)
@@ -122,6 +123,7 @@ func userBody(body map[string]any) func(*authCharacterizationFixture) map[string
 }
 
 func TestAuthRegisterAndLoginCharacterization(t *testing.T) {
+	t.Parallel()
 	const register, login = "/api/v1/auth/register", "/api/v1/auth/login"
 	runAuthCharacterization(t, []authCase{
 		{name: "register missing fields", method: http.MethodPost, path: register, body: userBody(map[string]any{}), want: expectValidation},
@@ -155,6 +157,7 @@ func TestAuthRegisterAndLoginCharacterization(t *testing.T) {
 }
 
 func TestAuthRegisterBeforeSetupCharacterization(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	res := registerTestUser(t, app, uniqueEmail(t, "auth-char-early"), "Early", authCharacterizationPassword)
 	if res.StatusCode != http.StatusForbidden || res.ErrorCode() != apiErrorNotPermitted {
@@ -163,6 +166,7 @@ func TestAuthRegisterBeforeSetupCharacterization(t *testing.T) {
 }
 
 func TestAuthRefreshAndLogoutCharacterization(t *testing.T) {
+	t.Parallel()
 	const refresh, logout = "/api/v1/auth/refresh", "/api/v1/auth/logout"
 	withCookie := func(_ *testing.T, f *authCharacterizationFixture) *http.Cookie { return f.cookie }
 	runAuthCharacterization(t, []authCase{
@@ -199,6 +203,7 @@ func TestAuthRefreshAndLogoutCharacterization(t *testing.T) {
 }
 
 func TestAuthAccountRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	anonymous := accessExpect{http.StatusUnauthorized, apiErrorAuthenticationRequired}
 	type route struct {
 		name    string
@@ -243,6 +248,7 @@ func TestAuthAccountRoutesCharacterization(t *testing.T) {
 }
 
 func TestAuthOwnSessionRevokeCharacterization(t *testing.T) {
+	t.Parallel()
 	sessionPath := func(f *authCharacterizationFixture) string { return "/api/v1/account/sessions/" + f.sessionID }
 	runAuthCharacterization(t, []authCase{
 		{name: "revoke without authorization", method: http.MethodDelete, path2: sessionPath, want: accessExpect{http.StatusUnauthorized, apiErrorAuthenticationRequired}},

@@ -7,6 +7,7 @@ import (
 )
 
 func TestTeamRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	teamPath := func(suffix string) func(*accessCharacterizationFixture) string {
 		return func(f *accessCharacterizationFixture) string {

@@ -24,6 +24,7 @@ type jobsCharacterizationFixture struct {
 }
 
 func TestJobRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	routes := []struct {
 		name   string
 		method string
@@ -38,6 +39,7 @@ func TestJobRoutesCharacterization(t *testing.T) {
 	for _, route := range routes {
 		route := route
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newJobsCharacterizationFixture(t)
 			baseURL := "/api/v1/orgs/" + fixture.org.Slug + "/workspaces/" + strconv.FormatInt(fixture.workspace.ID, 10) + "/jobs"
 			path := baseURL + route.suffix(fixture, fixture.ownerJobID)
@@ -94,6 +96,7 @@ func TestJobRoutesCharacterization(t *testing.T) {
 // workspace access sees 403 whether or not the query is valid, and a caller
 // with access sees 422 for a bad one.
 func TestJobListQueryAuthorizationPrecedesValidation(t *testing.T) {
+	t.Parallel()
 	fixture := newJobsCharacterizationFixture(t)
 	baseURL := "/api/v1/orgs/" + fixture.org.Slug + "/workspaces/" + strconv.FormatInt(fixture.workspace.ID, 10) + "/jobs"
 	paths := map[string]string{

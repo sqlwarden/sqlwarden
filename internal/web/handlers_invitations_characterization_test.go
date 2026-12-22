@@ -10,6 +10,7 @@ func newInvitationCharacterizationFixture(t *testing.T) *accessCharacterizationF
 }
 
 func TestOrgInvitationRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	invitationPath := func(suffix string) func(*accessCharacterizationFixture) string {
 		return func(f *accessCharacterizationFixture) string {
@@ -65,6 +66,7 @@ func TestOrgInvitationRoutesCharacterization(t *testing.T) {
 }
 
 func TestPublicInvitationRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	existingToken := func(f *accessCharacterizationFixture) string { return "/api/v1/invitations/" + f.inviteToken }
 	newcomerToken := func(f *accessCharacterizationFixture) string { return "/api/v1/invitations/" + f.newInviteTok }
 	unknownToken := func(*accessCharacterizationFixture) string { return "/api/v1/invitations/unknown-token" }

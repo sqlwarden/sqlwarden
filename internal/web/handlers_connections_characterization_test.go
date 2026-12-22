@@ -125,6 +125,7 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 }
 
 func TestConnectionRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	fixture := newConnectionCharacterizationFixture(t)
 
 	for _, route := range connectionCharacterizationRoutes {

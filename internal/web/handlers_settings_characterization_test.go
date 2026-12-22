@@ -7,6 +7,7 @@ import (
 )
 
 func TestOrgRuntimeSettingsRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	settings := func(f *accessCharacterizationFixture) string { return f.orgPath() + "/runtime-settings" }
 
@@ -46,6 +47,7 @@ func TestOrgRuntimeSettingsRoutesCharacterization(t *testing.T) {
 }
 
 func TestOrgMemberAccessSessionRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	sessions := func(f *accessCharacterizationFixture) string {
 		return f.orgPath() + "/members/" + strconv.FormatInt(f.target.ID, 10) + "/sessions"

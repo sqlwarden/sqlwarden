@@ -28,6 +28,7 @@ type schemaCharacterizationCase struct {
 }
 
 func TestSchemaRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	tableScope := navDB("main")
 	tableRef := map[string]any{
 		"scope": []map[string]any{{"kind": "database", "name": "main"}},
@@ -143,6 +144,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newQueryCharacterizationFixture(t)
 			app := fixture.app
 			run := func(token, url, sessionID string, body map[string]any, noSession bool) testResponse {
@@ -208,6 +210,7 @@ func TestSchemaRoutesCharacterization(t *testing.T) {
 }
 
 func TestSchemaStatementGenerationAllowedCharacterization(t *testing.T) {
+	t.Parallel()
 	app := newTestApp(t)
 	owner, token, org := seedOrgOwner(t, app, uniqueEmail(t, "schema-char-owner"), "Schema Characterization Owner", "Schema Characterization")
 	ws := seedWorkspaceForAccount(t, app, org, owner, "Schema Characterization Workspace", "")

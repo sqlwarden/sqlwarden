@@ -24,6 +24,7 @@ func withInstanceCases(extra ...accessCase) []accessCase {
 }
 
 func TestInstanceRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	accountSessions := func(f *accessCharacterizationFixture) string {
 		return "/api/v1/instance/accounts/" + strconv.FormatInt(f.target.ID, 10) + "/sessions"
 	}
@@ -123,6 +124,7 @@ func TestInstanceRoutesCharacterization(t *testing.T) {
 }
 
 func TestInstanceLastAdminRemovalCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 	remove := func(accountID int64, token string) testResponse {
 		return send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/instance/admins/"+strconv.FormatInt(accountID, 10), nil, token), f.app.routes())
@@ -137,7 +139,9 @@ func TestInstanceLastAdminRemovalCharacterization(t *testing.T) {
 }
 
 func TestSetupRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	t.Run("status before setup is public", func(t *testing.T) {
+		t.Parallel()
 		app := newTestApp(t)
 		res := send(t, newTestRequest(t, http.MethodGet, "/api/setup/status", nil), app.routes())
 		if res.StatusCode != http.StatusOK {
@@ -145,6 +149,7 @@ func TestSetupRoutesCharacterization(t *testing.T) {
 		}
 	})
 	t.Run("status after setup is public", func(t *testing.T) {
+		t.Parallel()
 		app := newTestApp(t)
 		setupInstance(t, app, uniqueEmail(t, "setup-char"), "Setup Admin", "securepass99")
 		res := send(t, newTestRequest(t, http.MethodGet, "/api/setup/status", nil), app.routes())
@@ -153,6 +158,7 @@ func TestSetupRoutesCharacterization(t *testing.T) {
 		}
 	})
 	t.Run("setup twice conflicts", func(t *testing.T) {
+		t.Parallel()
 		app := newTestApp(t)
 		setupInstance(t, app, uniqueEmail(t, "setup-char-first"), "Setup Admin", "securepass99")
 		res := send(t, newTestRequest(t, http.MethodPost, "/api/setup", map[string]any{
@@ -163,6 +169,7 @@ func TestSetupRoutesCharacterization(t *testing.T) {
 		}
 	})
 	t.Run("setup validation", func(t *testing.T) {
+		t.Parallel()
 		app := newTestApp(t)
 		res := send(t, newTestRequest(t, http.MethodPost, "/api/setup", map[string]any{}), app.routes())
 		if res.StatusCode != http.StatusUnprocessableEntity || res.ErrorCode() != apiErrorValidationFailed {

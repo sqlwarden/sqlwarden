@@ -14,6 +14,7 @@ import (
 )
 
 func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 
 	t.Run("account returns the signed-in account", func(t *testing.T) {
@@ -55,6 +56,7 @@ func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
 }
 
 func TestMissingOrMalformedCredentialsCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 	org := f.orgPath()
 	cases := []struct {
@@ -85,6 +87,7 @@ func TestMissingOrMalformedCredentialsCharacterization(t *testing.T) {
 }
 
 func TestInvitationAcceptUnavailableCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 	accept := func(plain string) testResponse {
 		return send(t, newTestRequest(t, http.MethodPost, "/api/v1/invitations/"+plain+"/accept", map[string]any{"name": "Late Invitee", "password": "securepass99"}), f.app.routes())
@@ -123,6 +126,7 @@ func TestInvitationAcceptUnavailableCharacterization(t *testing.T) {
 }
 
 func TestOwnOrgAccessSessionRevocationCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 	owner := f.tokens["owner"]
 	sessions := f.orgPath() + "/members/" + strconv.FormatInt(f.owner.ID, 10) + "/sessions"
@@ -154,6 +158,7 @@ func TestOwnOrgAccessSessionRevocationCharacterization(t *testing.T) {
 }
 
 func TestMalformedBodyPrecedesAuthorizationCharacterization(t *testing.T) {
+	t.Parallel()
 	f := newAccessCharacterizationFixture(t)
 	routes := []struct {
 		name   string

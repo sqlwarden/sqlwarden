@@ -7,6 +7,7 @@ import (
 )
 
 func TestWorkspaceMembershipRoutesCharacterization(t *testing.T) {
+	t.Parallel()
 	notPermitted := expectNotPermitted
 	users := func(suffix string) func(*accessCharacterizationFixture) string {
 		return func(f *accessCharacterizationFixture) string { return f.wsPath() + "/users" + suffix }
