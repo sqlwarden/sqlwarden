@@ -63,10 +63,28 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 
 ### Workspace Files
 
-- The shared, private, and recent file list responses return the list under `items` instead of `files`. File search still returns its matches under `results`.
+- The shared, private, and recent file list responses return the list under `items` instead of `files`.
+- File search returns its matches under `items` instead of `results`.
+
+### Error Codes
+
+These failures have named codes. Earlier versions returned `http_<status>`, such as `http_410`, for a status without a name. Statuses are unchanged.
+
+| Status | New code | Cause |
+| --- | --- | --- |
+| 410 | `database_session_unavailable` | The database session expired or does not exist. |
+| 410 | `transaction_unavailable` | The open transaction ended with its database session. |
+| 410 | `invitation_expired` | The invitation expired. |
+| 413 | `request_too_large` | File content or completion SQL is over its limit. |
+| 428 | `precondition_required` | An update of existing file content has no `If-Match` header. |
+| 499 | `query_cancelled` | The statement was cancelled. |
+| 501 | `not_supported` | The database does not support the operation. |
+| 503 | `file_storage_unavailable` | The file storage backend is unavailable. |
 
 ### Other Routes
 
+- `GET /api/v1/engines` returns the list under `items` instead of `engines`.
+- `GET /api/v1/session` no longer returns `feature_flags`, which was always empty.
 - `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept.
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.

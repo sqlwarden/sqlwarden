@@ -30,6 +30,14 @@ const (
 	apiErrorSettingsUnavailable        = "settings_unavailable"
 	apiErrorConnectionTestFailed       = "connection_test_failed"
 	apiErrorConnectionNeedsReentry     = "connection_needs_reentry"
+	apiErrorDatabaseSessionUnavailable = "database_session_unavailable"
+	apiErrorTransactionUnavailable     = "transaction_unavailable"
+	apiErrorInvitationExpired          = "invitation_expired"
+	apiErrorQueryCancelled             = "query_cancelled"
+	apiErrorFileStorageUnavailable     = "file_storage_unavailable"
+	apiErrorRequestTooLarge            = "request_too_large"
+	apiErrorPreconditionRequired       = "precondition_required"
+	apiErrorNotSupported               = "not_supported"
 )
 
 func (app *application) reportServerError(r *http.Request, err error) {
@@ -181,8 +189,14 @@ func defaultAPIErrorCode(status int) string {
 		return apiErrorValidationFailed
 	case http.StatusConflict:
 		return apiErrorConflict
+	case http.StatusRequestEntityTooLarge:
+		return apiErrorRequestTooLarge
+	case http.StatusPreconditionRequired:
+		return apiErrorPreconditionRequired
 	case http.StatusInternalServerError:
 		return apiErrorInternalServer
+	case http.StatusNotImplemented:
+		return apiErrorNotSupported
 	default:
 		return fmt.Sprintf("http_%d", status)
 	}

@@ -32,12 +32,12 @@ type EngineView struct {
 
 // EngineCatalog lists every registered engine.
 type EngineCatalog struct {
-	Engines []EngineView `json:"engines"`
+	Items []EngineView `json:"items"`
 }
 
 // ConnectionFields are the connection form fields of a driver.
 type ConnectionFields struct {
-	Fields []engine.FieldSpec `json:"fields"`
+	Items []engine.FieldSpec `json:"items"`
 }
 
 func engineToView(set engine.CapabilitySet) EngineView {
@@ -77,7 +77,7 @@ func (s *Service) Engines(ctx context.Context, p access.Principal) (EngineCatalo
 	for _, set := range sets {
 		views = append(views, engineToView(set))
 	}
-	return EngineCatalog{Engines: views}, nil
+	return EngineCatalog{Items: views}, nil
 }
 
 type EngineInput struct {
@@ -113,5 +113,5 @@ func (s *Service) EngineConnectionFields(ctx context.Context, p access.Principal
 	if !ok {
 		return ConnectionFields{}, ErrUnknownEngine
 	}
-	return ConnectionFields{Fields: spec.Fields()}, nil
+	return ConnectionFields{Items: spec.Fields()}, nil
 }

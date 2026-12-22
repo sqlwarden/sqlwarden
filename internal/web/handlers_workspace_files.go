@@ -425,7 +425,7 @@ func (app *application) workspaceFileError(w http.ResponseWriter, r *http.Reques
 	switch {
 	case errors.Is(err, files.ErrStorageBackendUnavailable):
 		app.logWarn(r, "workspace file storage unavailable")
-		app.errorMessage(w, r, http.StatusServiceUnavailable, "File storage backend is unavailable.", nil)
+		app.apiError(w, r, http.StatusServiceUnavailable, apiErrorFileStorageUnavailable, "File storage backend is unavailable.", response.APIError{}, nil)
 	case errors.Is(err, files.ErrInvalidName):
 		app.failedValidation(w, r, fieldErrors(map[string]string{"name": "Name must be a valid file or folder name."}))
 	case errors.Is(err, files.ErrInvalidObjectType):

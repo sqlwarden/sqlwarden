@@ -116,7 +116,7 @@ type SearchFileResult struct {
 // SearchResult is the full response for a workspace file content search.
 type SearchResult struct {
 	Query        string             `json:"query"`
-	Results      []SearchFileResult `json:"results"`
+	Items        []SearchFileResult `json:"items"`
 	FilesScanned int                `json:"files_scanned"`
 	Truncated    bool               `json:"truncated"`
 }
@@ -210,7 +210,7 @@ func (s *Service) Search(ctx context.Context, p access.Principal, in SearchInput
 
 	return SearchResult{
 		Query:        query,
-		Results:      results,
+		Items:        results,
 		FilesScanned: len(candidates),
 		Truncated:    truncated,
 	}, nil

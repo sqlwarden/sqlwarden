@@ -174,10 +174,10 @@ export function engineConnectionFieldsQueryOptions(driver: string) {
     queryKey: queryKeys.engineConnectionFields(driver),
     queryFn: async () =>
       (
-        await api.get<{ fields: ConnectionFieldSpec[] }>(
+        await api.get<{ items: ConnectionFieldSpec[] }>(
           `/api/v1/engines/${driver}/connection-fields`,
         )
-      ).fields,
+      ).items,
     staleTime: Infinity,
   })
 }

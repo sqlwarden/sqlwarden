@@ -37,7 +37,7 @@ These operations let a client find what an account can reach. All are `GET` and 
 Not listed as candidates:
 
 - Connection detail: it returns connection parameters, TLS and SSH configuration, and secret state. The list does not.
-- `GET /engines` and `GET /engines/{engine_id}`: the list uses `engines` instead of `items`, and the payload carries editor capabilities. Normalize it first.
+- `GET /engines` and `GET /engines/{engine_id}`: the payload carries editor capabilities.
 - Query, cursor, transaction, session, schema, and completion routes: they depend on a live session named by `X-Warden-Session`, and their shapes follow the editor. Publishing them would promise a long-lived IDE session API.
 - All writes, administration, and RBAC routes.
 
@@ -146,7 +146,7 @@ Base path: `/api/v1`. Owner: `identity.Service`. Authentication: Bearer.
 | GET | `/account/sessions` | none | internal | 200 Page of auth sessions | 200, 401 | `handlers_auth_test.go` `TestAccountSessionsListAndRevoke`; `handlers_auth_characterization_test.go` |
 | DELETE | `/account/sessions` | none | internal | 204 | 204, 401 | `handlers_auth_characterization_test.go` `TestAuthRefreshAndLogoutCharacterization` |
 | DELETE | `/account/sessions/{session_id}` | none | internal | 204 | 204, 401, 404 | `handlers_auth_characterization_test.go` `TestAuthAccountRoutesCharacterization` |
-| GET | `/session` | `sessionQueryOptions` | internal | 200 `{account, organizations, is_instance_admin, feature_flags}` | 200, 401 | `handlers_auth_test.go` `TestGetSession`; `handlers_auth_characterization_test.go` |
+| GET | `/session` | `sessionQueryOptions` | internal | 200 `{account, organizations, is_instance_admin}` | 200, 401 | `handlers_auth_test.go` `TestGetSession`; `handlers_auth_characterization_test.go` |
 
 ### Engine catalog
 
@@ -154,10 +154,10 @@ Base path: `/api/v1/engines`. Owner: `catalog.Service`; vocabulary: `query.Servi
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
-| GET | `(base)` | none | internal | 200 `{engines}` | 200, 401 | `handlers_engines_test.go` `TestListEngines`; `handlers_gap_characterization_test.go` |
+| GET | `(base)` | none | internal | 200 `{items}` | 200, 401 | `handlers_engines_test.go` `TestListEngines`; `handlers_gap_characterization_test.go` |
 | GET | `/{engine_id}` | `engineDetailQueryOptions` | internal | 200 EngineView | 200, 404 | `handlers_engines_test.go` `TestGetEngineIncludesExplainSpec` |
 | GET | `/{engine_id}/completion-vocabulary` | `getSQLCompletionVocabulary` | ide | 200 `{dialect, version, suggestions}` | 200, 404 | `handlers_engines_test.go` `TestGetEngineCompletionVocabulary` |
-| GET | `/{driver}/connection-fields` | `engineConnectionFieldsQueryOptions` | internal | 200 `{fields}` | 200, 401, 404 | `handlers_connection_secrets_test.go` `TestEngineConnectionFields` |
+| GET | `/{driver}/connection-fields` | `engineConnectionFieldsQueryOptions` | internal | 200 `{items}` | 200, 401, 404 | `handlers_connection_secrets_test.go` `TestEngineConnectionFields` |
 
 ### Instance administration
 
@@ -308,7 +308,7 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/files`. Owner: `files.Ser
 | POST | `/private` | `createPrivateWorkspaceFile` | ide | 201 WorkspaceFile | 201, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | GET | `/private/browser` | `orgWorkspacePrivateFileBrowserQueryOptions` | ide | 200 `{file, path, children}` | 200, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | GET | `/private/recent` | `orgWorkspacePrivateRecentFilesQueryOptions` (no caller) | ide | 200 `{items}` | 200, 403, 422 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
-| GET | `/private/search` | `orgWorkspacePrivateFileSearchQueryOptions` | ide | 200 `{query, results, files_scanned, truncated}` | 200, 403, 422 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
+| GET | `/private/search` | `orgWorkspacePrivateFileSearchQueryOptions` | ide | 200 `{query, items, files_scanned, truncated}` | 200, 403, 422 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | GET | `/private/{file_id}` | none | ide | 200 WorkspaceFile | 200, 404 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | PATCH | `/private/{file_id}` | `renamePrivateWorkspaceFile` | ide | 200 WorkspaceFile | 200, 404, 409, 422 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | DELETE | `/private/{file_id}` | `deletePrivateWorkspaceFile` | ide | 204 | 204, 404 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
@@ -319,7 +319,7 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/files`. Owner: `files.Ser
 | POST | `/shared` | none | ide | 201 WorkspaceFile | 201, 400, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization`; `handlers_orgs_characterization_test.go` |
 | GET | `/shared/browser` | `orgWorkspaceSharedFileBrowserQueryOptions` | ide | 200 `{file, path, children}` | 200, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | GET | `/shared/recent` | `orgWorkspaceSharedRecentFilesQueryOptions` (no caller) | ide | 200 `{items}` | 200, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
-| GET | `/shared/search` | `orgWorkspaceSharedFileSearchQueryOptions` | ide | 200 `{query, results, files_scanned, truncated}` | 200, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
+| GET | `/shared/search` | `orgWorkspaceSharedFileSearchQueryOptions` | ide | 200 `{query, items, files_scanned, truncated}` | 200, 403 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | GET | `/shared/{file_id}` | none | ide | 200 WorkspaceFile | 200, 403, 404 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | PATCH | `/shared/{file_id}` | `renameSharedWorkspaceFile` | ide | 200 WorkspaceFile | 200, 403, 404 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
 | DELETE | `/shared/{file_id}` | none | ide | 204 | 204, 403, 404 | `handlers_files_characterization_test.go` `TestWorkspaceFileRoutesCharacterization` |
@@ -404,16 +404,13 @@ Not an alias: `POST .../query-cursors` overlaps with `POST .../query` when `use_
 
 ## Differences From The API Contract
 
-Inputs for the normalization ticket, SQLW-263:
+Accepted exceptions. The [API contract](sqlwarden-architecture.md#api-contract) describes the rules:
 
-1. These lists do not use `items`: `GET /engines` (`engines`), `GET /engines/{driver}/connection-fields` (`fields`), file search (`results`), and `POST .../schema/objects` (`objects`).
+1. `POST .../schema/objects` returns `objects`, not `items`. It is an editor-specific body that answers a requested set of refs.
 2. Job events page by cursor with `after_id` and `next_after_id`, not by `page`.
 3. Success for updates varies: `PATCH` returns 204 for team, workspace, environment, connection, and member role, but the resource for account, organization, role, file, and favorite.
-4. `POST` policy returns 204 for both organization and workspace. The client types the organization call as returning `PolicyBinding`. Nothing reads the value.
-5. The error envelope can carry `error.reason` (credential rejections). The contract does not list it, and the web app does not read it.
-6. Statuses without a named code produce `http_<status>`, for example `http_410`, `http_499`, and `http_501`. Decide on names before promising that codes are stable.
-7. `GET /session` returns `feature_flags`, which is always empty and missing from the client type.
-8. The architecture document calls edition capabilities an unauthenticated endpoint. The route requires an account.
+
+SQLW-263 removed the other differences as internal cleanup. It adds no support promise.
 
 ## Contract Pilot
 

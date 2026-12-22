@@ -15,7 +15,9 @@ import {
 export function connectionFieldsHandler(
   fields: ConnectionFieldSpec[] = connectionFieldSpecFixture(),
 ) {
-  return http.get('/api/v1/engines/:driver/connection-fields', () => HttpResponse.json({ fields }))
+  return http.get('/api/v1/engines/:driver/connection-fields', () =>
+    HttpResponse.json({ items: fields }),
+  )
 }
 
 export function setupStatusHandler(payload: SetupStatusResponse = setupStatusFixture()) {

@@ -103,14 +103,14 @@ function SearchResultsSection({
   title: string
   query: string
   queryResult: {
-    data?: { results: WorkspaceFileSearchFileResult[] } | undefined
+    data?: { items: WorkspaceFileSearchFileResult[] } | undefined
     isLoading: boolean
     isError: boolean
     refetch: () => void
   }
   onOpenMatch: (result: WorkspaceFileSearchFileResult, snippet: WorkspaceFileSearchSnippet) => void
 }) {
-  const results = queryResult.data?.results ?? []
+  const results = queryResult.data?.items ?? []
 
   return (
     <div className="flex h-full min-h-0 flex-col">

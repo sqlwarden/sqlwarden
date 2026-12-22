@@ -207,7 +207,7 @@ HTTP request
 
 `internal/web` never imports `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`; `internal/architecture` enforces this (see Testing). Service packages expose type aliases for the types handlers encode.
 
-Every authenticated handler takes the request principal before it reads the body, query, or headers; a request that reaches a handler without one gets 401 `authentication_required`. The handlers that take no principal are the unauthenticated endpoints: register, login, refresh, logout, edition capabilities, setup, setup status, and invitation lookup and acceptance.
+Every authenticated handler takes the request principal before it reads the body, query, or headers; a request that reaches a handler without one gets 401 `authentication_required`. The handlers that take no principal are the unauthenticated endpoints: register, login, refresh, logout, setup, setup status, and invitation lookup and acceptance. Edition capabilities also takes none, because it returns the same data to every caller, but its route requires an account through `requireAccount`.
 
 Handlers decode and validate the request shape before calling the service. A malformed body, query, or path id therefore yields 400, 422, or 404 for any caller whose request reached the handler, including callers the service would deny. Organization membership is still checked first by `orgScope`, so non-members learn nothing across organizations.
 
@@ -233,8 +233,9 @@ Error responses use a standard envelope:
 
 Fields:
 
-- `code`: stable machine-readable error code.
+- `code`: machine-readable error code. Clients branch on it or on the status, never on `message`.
 - `message`: user-facing summary.
+- `reason`: optional machine-readable cause of a rejected credential. Only a 401 `invalid_authentication_token` carries it, for example `token_invalid`, `auth_session_expired`, or `invalid_credentials`. The values come from `identity.CredentialError`.
 - `field_errors`: optional map for form fields.
 - `errors`: optional non-field validation messages.
 - `details`: optional structured metadata.
@@ -246,12 +247,20 @@ Common HTTP semantics:
 - `403`: authenticated but not permitted. On organization routes only members get 403.
 - `404`: missing resource, resource outside requested scope, or an organization the caller is not a member of.
 - `409`: state conflict.
+- `410`: something the caller held has ended. The code says what: `database_session_unavailable`, `transaction_unavailable`, `query_cursor_unavailable`, or `invitation_expired`.
+- `413`: `request_too_large`, for file content or completion SQL over its limit.
 - `422`: validation failure.
+- `428`: `precondition_required`, when existing file content is updated without `If-Match`.
+- `499`: `query_cancelled`, when the statement was cancelled or interrupted.
 - `500`: unexpected server error.
+- `501`: `not_supported`, when the database driver lacks the operation.
+- `503`: a dependency is unavailable: `settings_unavailable` or `file_storage_unavailable`.
+
+`errorMessage` derives the code from the status through `defaultAPIErrorCode`. When a status has more than one meaning, the handler names the code with `apiError`. `TestErrorMessageStatusesHaveNamedCodes` fails when a handler sends a status that has no named code.
 
 Each service has a domain mapper in `internal/web` for its own sentinels. Every mapper falls through to the shared `serviceError`, which alone maps `access.ErrNotFound` to 404 `not_found`, `access.ErrForbidden` to 403 `not_permitted`, and each service's `ValidationError` to 422 `validation_failed` with its field errors; anything else is 500. Mappers for runtime-backed operations (query execution, schema edits, exports) apply the same shared cases and treat the remainder as an execution failure.
 
-Execution failures for a session that is gone return 410 with a message that names the cause: `The database session has expired or does not exist.` for an unknown or expired session, and `The transaction is no longer available because its database session ended. Reconnect and run it again.` when an open transaction was lost with its session.
+Execution failures for a session that is gone return 410 with a code and message that name the cause: `database_session_unavailable`, `The database session has expired or does not exist.` for an unknown or expired session, and `transaction_unavailable`, `The transaction is no longer available because its database session ended. Reconnect and run it again.` when an open transaction was lost with its session.
 
 ### Lists
 
@@ -276,7 +285,7 @@ Shared query parameters:
 
 Resource-specific filters stay as flat query params, for example `driver`, `access_mode`, `role`, `slug`, or `name`.
 
-Small non-paginated list endpoints must still avoid top-level arrays and use the same `items` key, for example workspace file list/recent, query favorites, and live sessions:
+Small non-paginated list endpoints must still avoid top-level arrays and use the same `items` key, for example workspace file list/recent, query favorites, live sessions, the engine list, connection fields, and file search:
 
 ```json
 {
@@ -285,6 +294,14 @@ Small non-paginated list endpoints must still avoid top-level arrays and use the
 ```
 
 ### Single Resources And Actions
+
+A successful update returns 200 with the resource, or an empty 204. Both are accepted, and a client must follow the route's entry in [api-support.md](api-support.md):
+
+- `PATCH` on a team, workspace, environment, connection, or organization member role returns 204. Clients refetch.
+- `PATCH` on an account, organization, role, file, query favorite, or settings returns 200 with the updated resource. Changing the account password returns 204.
+- When access removal leaves session revocation pending, the response is 202 with `session_revocation` instead of an empty 204. A role update keeps the role in its body and answers 202 instead of 200.
+
+Job events page by cursor (`after_id`, `next_after_id`) because clients follow them as they are appended. `POST .../schema/objects` returns `objects`, an editor-specific body for a requested set of refs, not a list.
 
 Many current create/update/get endpoints still return the raw resource directly. This is accepted current state but should be cleaned up incrementally if the API contract is tightened further. Query execution and live database session endpoints have specialized response shapes and should be changed carefully because frontend editor behavior depends on them.
 

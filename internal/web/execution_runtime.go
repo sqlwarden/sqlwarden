@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 const sessionHeader = "X-Warden-Session"
@@ -35,11 +36,11 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 		switch failure.Code {
 		case execution.FailureSessionNotFound:
 			app.logDebug(r, "execution session unavailable", slog.String("failure_code", string(failure.Code)))
-			app.errorMessage(w, r, http.StatusGone, sessionGoneMessage, nil)
+			app.databaseSessionUnavailable(w, r)
 			return
 		case execution.FailureTransactionLost:
 			app.logDebug(r, "execution transaction unavailable", slog.String("failure_code", string(failure.Code)))
-			app.errorMessage(w, r, http.StatusGone, transactionGoneMessage, nil)
+			app.apiError(w, r, http.StatusGone, apiErrorTransactionUnavailable, transactionGoneMessage, response.APIError{}, nil)
 			return
 		case execution.FailureCursorLost:
 			app.logDebug(r, "query cursor unavailable", slog.String("failure_code", string(failure.Code)))
@@ -47,7 +48,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 			return
 		case execution.FailureExecutionOutcomeUnknown:
 			app.logDebug(r, "execution cancelled with unknown outcome", slog.String("failure_code", string(failure.Code)))
-			app.errorMessage(w, r, statusClientClosedRequest, "Query was cancelled.", nil)
+			app.queryCancelled(w, r)
 			return
 		case execution.FailureLimitExceeded:
 			app.logInfo(r, "execution limit exceeded", slog.String("failure_code", string(failure.Code)))
@@ -56,7 +57,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 		}
 	}
 	if isRequestCanceled(r, err) {
-		app.errorMessage(w, r, statusClientClosedRequest, "Query was cancelled.", nil)
+		app.queryCancelled(w, r)
 		return
 	}
 	var target *execution.TargetError
@@ -80,6 +81,14 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 	default:
 		app.serverError(w, r, err)
 	}
+}
+
+func (app *application) databaseSessionUnavailable(w http.ResponseWriter, r *http.Request) {
+	app.apiError(w, r, http.StatusGone, apiErrorDatabaseSessionUnavailable, sessionGoneMessage, response.APIError{}, nil)
+}
+
+func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request) {
+	app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Query was cancelled.", response.APIError{}, nil)
 }
 
 // executionErrorKind classifies a runtime error for logs without its text,

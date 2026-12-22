@@ -266,7 +266,7 @@ export function deleteOrgRole(slug: string, roleId: string | number) {
 }
 
 export function createOrgPolicy(slug: string, body: Record<string, unknown>) {
-  return api.post<PolicyBinding>(`/api/v1/orgs/${slug}/policies`, body)
+  return api.post<void>(`/api/v1/orgs/${slug}/policies`, body)
 }
 
 export function deleteOrgPolicy(slug: string, bindingId: string | number) {

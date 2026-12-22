@@ -185,9 +185,9 @@ func TestEngineConnectionFields(t *testing.T) {
 
 	res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/engines/postgres/connection-fields", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
-	fields, ok := res.BodyFields["fields"].([]any)
+	fields, ok := res.BodyFields["items"].([]any)
 	if !ok || len(fields) == 0 {
-		t.Fatalf("fields = %#v", res.BodyFields["fields"])
+		t.Fatalf("fields = %#v", res.BodyFields["items"])
 	}
 
 	unknown := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/engines/db2/connection-fields", nil, tok), app.routes())

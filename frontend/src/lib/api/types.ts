@@ -340,7 +340,7 @@ export interface WorkspaceFileSearchFileResult {
 
 export interface WorkspaceFileSearchResult {
   query: string
-  results: WorkspaceFileSearchFileResult[]
+  items: WorkspaceFileSearchFileResult[]
   files_scanned: number
   truncated: boolean
 }

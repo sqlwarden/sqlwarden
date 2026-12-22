@@ -13,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/exports"
+	"github.com/sqlwarden/internal/files"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/orgs"
@@ -160,8 +161,26 @@ func TestCompletionTooLargeIsRequestEntityTooLarge(t *testing.T) {
 	status, body := recordError(t, func(w http.ResponseWriter, r *http.Request) {
 		app.completionError(w, r, fmt.Errorf("complete: %w", queryapp.ErrCompletionTooLarge))
 	})
-	if status != http.StatusRequestEntityTooLarge || body.Error.Message != "SQL exceeds the completion limit." {
+	if status != http.StatusRequestEntityTooLarge || body.Error.Code != apiErrorRequestTooLarge || body.Error.Message != "SQL exceeds the completion limit." {
 		t.Fatalf("got %d %+v", status, body.Error)
+	}
+}
+
+func TestWorkspaceFileErrorCodes(t *testing.T) {
+	t.Parallel()
+	app := newTestApplication(t)
+	for _, tc := range []struct {
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{files.ErrStorageBackendUnavailable, http.StatusServiceUnavailable, apiErrorFileStorageUnavailable},
+		{files.ErrPreconditionRequired, http.StatusPreconditionRequired, apiErrorPreconditionRequired},
+	} {
+		status, body := recordError(t, func(w http.ResponseWriter, r *http.Request) { app.workspaceFileError(w, r, tc.err) })
+		if status != tc.wantStatus || body.Error.Code != tc.wantCode {
+			t.Fatalf("%v: got %d %q, want %d %q", tc.err, status, body.Error.Code, tc.wantStatus, tc.wantCode)
+		}
 	}
 }
 

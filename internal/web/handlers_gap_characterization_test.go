@@ -33,7 +33,7 @@ func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", res.StatusCode)
 		}
-		engines, _ := res.BodyFields["engines"].([]any)
+		engines, _ := res.BodyFields["items"].([]any)
 		if len(engines) == 0 {
 			t.Fatalf("engines missing from %s", res.BodyBytes)
 		}
@@ -103,6 +103,9 @@ func TestInvitationAcceptUnavailableCharacterization(t *testing.T) {
 		}
 		if got := res.errorField("message"); !strings.Contains(got, "expired") {
 			t.Fatalf("message = %q, want an expiry message", got)
+		}
+		if res.ErrorCode() != apiErrorInvitationExpired {
+			t.Fatalf("code = %q, want %q", res.ErrorCode(), apiErrorInvitationExpired)
 		}
 	})
 
