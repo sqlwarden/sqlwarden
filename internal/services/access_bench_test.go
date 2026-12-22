@@ -29,9 +29,6 @@ import (
 //	go test ./internal/services -run '^$' -bench 'BenchmarkAccess/engine=sqlite' -benchmem -benchtime=200x
 //	go test ./internal/services -run '^$' -bench 'BenchmarkAccess/engine=postgres' -benchmem -benchtime=200x
 //
-// Rechecking a list through a restricting policy takes seconds for the large
-// organization; select grant=restricted on its own with a smaller -benchtime.
-//
 // Besides the standard columns it reports, per operation, the metadata
 // queries, the rows they returned, and the time spent in them, and the
 // latency percentiles of the individual operations. p99 is omitted below 100
@@ -481,7 +478,7 @@ func TestOperationsLoadAuthorizationFactsOnce(t *testing.T) {
 			f := newAccessFixture(t, "sqlite", t.TempDir()+"/bench.db", grant, 10)
 			stats := &queryStats{}
 			f.deps.DB.AddQueryHook(stats)
-			limits := map[string]int64{"open": 13, "read": 13, "read-broad": 13, "open-denied": 11}
+			limits := map[string]int64{"list": 11, "open": 13, "read": 13, "read-broad": 13, "open-denied": 11}
 			for _, op := range f.ops(grant) {
 				limit, ok := limits[op.name]
 				if !ok {

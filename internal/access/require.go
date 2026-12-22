@@ -365,11 +365,23 @@ func (r *Requirer) DiscoveryScope(p Principal) DiscoveryScope {
 // apply role bindings, their expiry, and the principal's DiscoveryScope, so
 // unless the Requirer's evaluator is Restricting the items are returned
 // unchanged and none is evaluated.
+//
+// The evaluator prefetches its facts for all items together, and then decides
+// every item with Can like any other check, so decorators see each of them.
 func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgID int64, ownerType, resourceType string, anyOf []string, items []T, resourceID func(T) int64) []T {
 	if _, ok := r.policy.(Restricting); !ok {
 		return items
 	}
 	ctx = withinOperation(ctx)
+	if p.OrgBinding == nil || *p.OrgBinding == orgID {
+		ids := make([]int64, len(items))
+		for i, item := range items {
+			ids[i] = resourceID(item)
+		}
+		// Can looks up whatever a failed prefetch did not load, and denies when
+		// that fails too.
+		_ = r.policy.Prefetch(ctx, p.Subject.ID, orgID, ownerType, resourceType, ids)
+	}
 	kept := make([]T, 0, len(items))
 	for _, item := range items {
 		id := resourceID(item)

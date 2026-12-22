@@ -55,6 +55,10 @@ func (fakePolicy) EffectivePermissions(context.Context, int64, int64, string, st
 	return nil, nil
 }
 
+func (fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 const (
 	reqAccount   int64 = 7
 	reqOrg       int64 = 1

@@ -98,6 +98,10 @@ func (*fakePolicy) EffectivePermissions(context.Context, int64, int64, string, s
 	return nil, nil
 }
 
+func (*fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 type fakeQueue struct {
 	inputs []jobs.EnqueueInput
 }

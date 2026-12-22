@@ -21,6 +21,10 @@ func (*discoveryPolicy) EffectivePermissions(context.Context, int64, int64, stri
 	return nil, nil
 }
 
+func (*discoveryPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 type restrictingDiscoveryPolicy struct{ discoveryPolicy }
 
 func (*restrictingDiscoveryPolicy) RestrictsRoleBindings() {}
@@ -124,6 +128,10 @@ func (p *anyPermissionPolicy) Can(_ context.Context, _, _ int64, _, _ string, re
 
 func (*anyPermissionPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
 	return nil, nil
+}
+
+func (*anyPermissionPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
 }
 
 func (*anyPermissionPolicy) RestrictsRoleBindings() {}

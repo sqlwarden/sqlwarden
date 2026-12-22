@@ -203,6 +203,9 @@ type AuditDecorator func(audit.Writer) audit.Writer
 
 // PolicyDecorator wraps the policy evaluator. A wrapper can deny but never
 // grant: Composition.Policy intersects its answers with the core evaluator.
+// Lists ask the wrapper's Can about every resource. A wrapper that looks up data
+// for its decision should load it for all of them in Prefetch, through
+// [access.StoreOperationFact], and read it in Can with [access.OperationFact].
 type PolicyDecorator func(access.PolicyEvaluator) access.PolicyEvaluator
 
 // AuthenticatorDecorator wraps the request authenticator.
@@ -604,6 +607,15 @@ func (restrictivePolicy) RestrictsRoleBindings() {}
 func (p restrictivePolicy) Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
 	return p.baseline.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission) &&
 		p.extension.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission)
+}
+
+// Prefetch implements [access.PolicyEvaluator]. It prefetches for the core
+// evaluator even when a decorator does not forward the call.
+func (p restrictivePolicy) Prefetch(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceIDs []int64) error {
+	return errors.Join(
+		p.baseline.Prefetch(ctx, accountID, orgID, ownerType, resourceType, resourceIDs),
+		p.extension.Prefetch(ctx, accountID, orgID, ownerType, resourceType, resourceIDs),
+	)
 }
 
 // EffectivePermissions implements [access.PolicyEvaluator]. It returns the

@@ -46,6 +46,10 @@ func (p *recordingPolicy) EffectivePermissions(context.Context, int64, int64, st
 	return nil, nil
 }
 
+func (*recordingPolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 func newTestDeps(t testing.TB) Deps {
 	t.Helper()
 	return newTestDepsWith(t, databasetest.NewSQLite(t))

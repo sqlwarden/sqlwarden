@@ -379,6 +379,10 @@ func (p *fakePolicy) EffectivePermissions(_ context.Context, accountID, orgID in
 	return []string{fmt.Sprintf("%d/%d/%s/%s/%d", accountID, orgID, ownerType, resourceType, resourceID)}, nil
 }
 
+func (*fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 func (p *fakePolicy) setWorkspace(accountID int64, permissions ...string) {
 	granted := map[string]bool{}
 	for _, permission := range permissions {

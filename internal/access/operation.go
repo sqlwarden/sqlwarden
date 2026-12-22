@@ -54,11 +54,12 @@ func (o *operation) set(key, fact any) {
 	o.facts[key] = fact
 }
 
-// operationFact returns the fact stored under key in the operation of ctx, or
+// OperationFact returns the fact stored under key in the operation of ctx, or
 // loads and stores it. Outside an operation it only loads. A failed load is not
 // stored. The key must name everything the fact depends on, including the
-// account, and have a type private to its owner.
-func operationFact[T any](ctx context.Context, key any, load func() (T, error)) (T, error) {
+// account when it does, and have a type private to its owner. Every caller of
+// one key must use the same T. A policy decorator uses it for its own lookups.
+func OperationFact[T any](ctx context.Context, key any, load func() (T, error)) (T, error) {
 	op := operationFrom(ctx)
 	if op == nil {
 		return load()
@@ -72,6 +73,15 @@ func operationFact[T any](ctx context.Context, key any, load func() (T, error)) 
 	}
 	op.set(key, fact)
 	return fact, nil
+}
+
+// StoreOperationFact stores a fact that OperationFact then returns for key. It
+// lets PolicyEvaluator.Prefetch load the facts of many resources in one query.
+// Outside an operation it does nothing.
+func StoreOperationFact[T any](ctx context.Context, key any, fact T) {
+	if op := operationFrom(ctx); op != nil {
+		op.set(key, fact)
+	}
 }
 
 // Keys of the facts an Enforcer stores in an operation. Each names the enforcer,

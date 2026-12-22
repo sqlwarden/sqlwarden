@@ -63,6 +63,10 @@ func (p policyEvaluator) EffectivePermissions(context.Context, int64, int64, str
 	return nil, nil
 }
 
+func (policyEvaluator) Prefetch(context.Context, int64, int64, string, string, []int64) error {
+	return nil
+}
+
 // memoryDirectory has one account that belongs to org 1 only, with workspace
 // 10 in org 1 and workspace 20 in org 2.
 type memoryDirectory struct{}

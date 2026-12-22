@@ -119,3 +119,56 @@ func TestOperationIsSafeForConcurrentChecks(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPrefetchedAnswersMatchSingleChecks(t *testing.T) {
+	f := newOperationFixture(t)
+	ctx := context.Background()
+	workspaces := make([]int64, 0, 3)
+	for _, name := range []string{"one", "two", "three"} {
+		orgID := f.orgID
+		workspace, err := f.db.InsertWorkspace(ctx, &orgID, "org", f.orgID, name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.enforcer.SeedWorkspace(ctx, f.orgID, workspace.ID, f.member); err != nil {
+			t.Fatal(err)
+		}
+		workspaces = append(workspaces, workspace.ID)
+	}
+	var connections []int64
+	for i, workspaceID := range workspaces {
+		conn, err := f.db.InsertConnection(ctx, workspaceID, nil, "connection", "postgres", "restricted")
+		if err != nil {
+			t.Fatal(err)
+		}
+		connections = append(connections, conn.ID)
+		if i == 1 {
+			roleID, err := f.enforcer.CreateRole(ctx, f.orgID, nil, "reader", "", "connection", []string{access.PermConnRead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.enforcer.BindRole(ctx, f.orgID, roleID, access.SubjectTypeAccount, f.second, "connection", conn.ID, f.member); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	unknown := connections[len(connections)-1] + 1000
+	ids := append(connections, unknown)
+
+	for _, account := range []int64{f.member, f.second} {
+		batch := access.BeginOperation(ctx)
+		if err := f.enforcer.Prefetch(batch, account, f.orgID, "org", "connection", ids); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			single := f.enforcer.Can(ctx, account, f.orgID, "org", "connection", id, access.PermConnRead)
+			if got := f.enforcer.Can(batch, account, f.orgID, "org", "connection", id, access.PermConnRead); got != single {
+				t.Errorf("account %d connection %d: prefetched = %t, single = %t", account, id, got, single)
+			}
+		}
+	}
+	if !f.enforcer.Can(ctx, f.second, f.orgID, "org", "connection", connections[1], access.PermConnRead) ||
+		f.enforcer.Can(ctx, f.second, f.orgID, "org", "connection", connections[0], access.PermConnRead) {
+		t.Fatal("the fixture does not separate granted from refused connections")
+	}
+}
