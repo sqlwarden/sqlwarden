@@ -34,7 +34,7 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/exports` owns export requests, bounded downloads, and background export jobs; `internal/jobs.Service` owns user job list/get/events/cancel routes.
 - `internal/engine` contains external data-system integrations and capabilities; current engines support PostgreSQL, MySQL, and SQLite.
 - `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/files/filestore` implements content storage.
-- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code, no `slog.Default()` in components, no import of `internal/web` or its subpackages outside that tree except from `internal/app`, an import allow-list for each `internal/web` subpackage, no `internal/assert` or `*test` support packages in production code, `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
+- `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code and its subpackages, no `slog.Default()` in production code, no import of `internal/web` or its subpackages outside that tree except from `internal/app`, an import allow-list for each `internal/web` subpackage, no `internal/assert` or `*test` support packages in production code, no module imports in the shared leaf packages (`pagination`, `password`, `revocation`, `token`, `validator`), `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
 - `deploy/experimental/helm` is an experimental, unpublished Helm chart (modes `all` and `split`; split requires PostgreSQL).
 - `frontend/` is the React app using TanStack Router, TanStack Query, Tailwind CSS, shadcn/ui, Base UI, CodeMirror, Zustand, IndexedDB, Y.js, and BroadcastChannel.
 
@@ -112,6 +112,7 @@ Configuration uses spf13/viper through `internal/config`.
 
 - Keep `cmd/sqlwarden` thin.
 - Put reusable HTTP behavior in `internal/web`.
+- Before adding or moving a Go package, follow "Repository Layout" in `docs/sqlwarden-architecture.md`; a move can silently change which architecture rules cover the package.
 - Authorize in the service method (via `access.Requirer` and the policy evaluator), never in route middleware or handlers. Route middleware only authenticates, enters the org (`orgScope`), and parses path ids.
 - Handlers must not read the metadata database, keyring, or engines; add a service method and, if handlers encode its types, a type alias in the service package.
 - Use `internal/web/request` for JSON decoding and `internal/web/response` for JSON responses.

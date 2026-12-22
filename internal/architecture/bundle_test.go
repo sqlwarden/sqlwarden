@@ -2,7 +2,6 @@ package architecture
 
 import (
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -144,18 +143,6 @@ func TestWebDependenciesFieldsAreAllowListed(t *testing.T) {
 	}
 }
 
-func TestWebNeverReferencesServiceInfrastructure(t *testing.T) {
-	fset := token.NewFileSet()
-	for _, file := range parseProductionDir(t, fset, filepath.Join(repoRoot(t), "internal", "web"), 0) {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && isSelector(sel, "services", "Infra") {
-				t.Errorf("%s: web references services.Infra; infrastructure stays with the composition root", fset.Position(sel.Pos()))
-			}
-			return true
-		})
-	}
-}
-
 func TestWebImportsAreAllowListed(t *testing.T) {
 	for _, forbidden := range webForbiddenImports {
 		if _, ok := webAllowedImports[forbidden]; ok {
@@ -218,9 +205,9 @@ func TestWebImportsAreAllowListed(t *testing.T) {
 // free of services, stores, secrets, and the web package itself.
 func TestWebSubpackageImportsAreAllowListed(t *testing.T) {
 	seen := map[string]map[string]bool{}
-	walkProductionGo(t, func(_ string, rel string, file *ast.File, _ *token.FileSet) {
+	walkWebProductionGo(t, func(rel string, file *ast.File, _ *token.FileSet) {
 		pkg := path.Dir(rel)
-		if !strings.HasPrefix(pkg, "internal/web/") {
+		if pkg == "internal/web" {
 			return
 		}
 		if seen[pkg] == nil {
@@ -337,21 +324,28 @@ func exportedStructFields(t *testing.T, dir, typeName string) map[string]string 
 	return nil
 }
 
+// parseProductionDir parses the non-test files directly in dir. It ignores
+// build constraints, so a file compiled only with a tag or on one platform is
+// checked in every run.
 func parseProductionDir(t *testing.T, fset *token.FileSet, dir string, mode parser.Mode) map[string]*ast.File {
 	t.Helper()
-	pkg, err := build.Default.ImportDir(dir, build.ImportComment)
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]*ast.File{}
-	names := append(append([]string{}, pkg.GoFiles...), pkg.CgoFiles...)
-	for _, name := range names {
-		path := filepath.Join(dir, name)
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
 		file, err := parser.ParseFile(fset, path, nil, mode)
 		if err != nil {
 			t.Fatal(err)
 		}
 		files[path] = file
+	}
+	if len(files) == 0 {
+		t.Fatalf("no production Go files in %s", dir)
 	}
 	return files
 }

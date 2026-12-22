@@ -62,7 +62,7 @@ Create `internal/engine/engines/<name>/` and mirror the file layout of
 | `completer.go` | autocomplete + keyword vocabulary + catalog invalidation | `completion.Completer`, `completion.VocabularyProvider`, `completion.CatalogInvalidator` |
 
 Register the package for the binary with a blank import in
-`internal/web/drivers.go`. Add the dialect constant to
+`internal/services/drivers.go`. Add the dialect constant to
 `internal/engine/driver.go` (`Dialect<Name>`), and an alias in `NormalizeName`
 if the engine has common alternate names.
 
@@ -246,7 +246,7 @@ the bastion. Host-key verification is mandatory (no default
 
 ## 12. Web layer + API
 
-- Blank-import the package in `internal/web/drivers.go`.
+- Blank-import the package in `internal/services/drivers.go`.
 - The `/api/v1/engines/<id>` catalog endpoint and its capability payload are
   generic — they derive from the capability set, no per-engine handler code.
 - Add endpoint coverage in `internal/web/*_test.go` following
@@ -272,7 +272,7 @@ the bastion. Host-key verification is mandatory (no default
 
 - [ ] `go.mod` updated; `make tidy`, `make audit` clean.
 - [ ] Every capability file in the section 2 table present or a documented reason for each omission.
-- [ ] `engine.Register` in `<name>.go`; blank import in `internal/web/drivers.go`.
+- [ ] `engine.Register` in `<name>.go`; blank import in `internal/services/drivers.go`.
 - [ ] Dialect constant + `NormalizeName` alias in `internal/engine/driver.go`.
 - [ ] Colocated unit tests for every capability file; `make test` green.
 - [ ] Build-tagged integration test covering every capability; passes locally
