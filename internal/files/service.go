@@ -987,11 +987,32 @@ func (s *Service) pathSegments(ctx context.Context, file database.WorkspaceFile)
 }
 
 // enrichFilesWithCurrentContent adds current content metadata to file entries
-// without exposing storage keys or backend details.
+// without exposing storage keys or backend details. It reads the metadata of
+// all entries together, so its cost does not grow with a query per file.
 func (s *Service) enrichFilesWithCurrentContent(ctx context.Context, files []database.WorkspaceFile) error {
+	ids := make([]int64, 0, len(files))
+	for _, file := range files {
+		if file.ObjectType == database.FileObjectTypeFile && file.CurrentContentID != nil {
+			ids = append(ids, *file.CurrentContentID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	contents, err := s.db.ListWorkspaceFileContents(ctx, ids)
+	if err != nil {
+		return err
+	}
+	byID := make(map[int64]database.WorkspaceFileContent, len(contents))
+	for _, content := range contents {
+		byID[content.ID] = content
+	}
 	for i := range files {
-		if err := s.enrichFileWithCurrentContent(ctx, &files[i]); err != nil {
-			return err
+		if files[i].ObjectType != database.FileObjectTypeFile || files[i].CurrentContentID == nil {
+			continue
+		}
+		if content, found := byID[*files[i].CurrentContentID]; found {
+			setCurrentContent(&files[i], content)
 		}
 	}
 	return nil
@@ -1006,11 +1027,15 @@ func (s *Service) enrichFileWithCurrentContent(ctx context.Context, file *databa
 		return err
 	}
 	if found {
-		file.ContentHash = content.ContentHash
-		file.ContentVersion = content.Version
-		file.SizeBytes = content.SizeBytes
+		setCurrentContent(file, content)
 	}
 	return nil
+}
+
+func setCurrentContent(file *database.WorkspaceFile, content database.WorkspaceFileContent) {
+	file.ContentHash = content.ContentHash
+	file.ContentVersion = content.Version
+	file.SizeBytes = content.SizeBytes
 }
 
 // workspaceLock serializes writes and structural mutations per workspace inside

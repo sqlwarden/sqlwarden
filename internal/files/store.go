@@ -26,6 +26,7 @@ type Store interface {
 	DeleteWorkspaceFileTree(ctx context.Context, fileID, actorID int64) error
 
 	CurrentWorkspaceFileContent(ctx context.Context, file database.WorkspaceFile) (database.WorkspaceFileContent, bool, error)
+	ListWorkspaceFileContents(ctx context.Context, contentIDs []int64) ([]database.WorkspaceFileContent, error)
 	SaveWorkspaceFileContent(ctx context.Context, fileID, actorID int64, content database.WorkspaceFileContent, versioned bool) (database.WorkspaceFileContent, error)
 	ListWorkspaceFileContentRetentionCandidates(ctx context.Context, fileID int64, keepLatest int) ([]database.WorkspaceFileContent, error)
 	EnqueueWorkspaceFileContentDeletions(ctx context.Context, contents []database.WorkspaceFileContent) error

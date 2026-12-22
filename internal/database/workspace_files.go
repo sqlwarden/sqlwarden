@@ -353,6 +353,20 @@ func (db *DB) GetWorkspaceFileContent(ctx context.Context, contentID int64) (Wor
 	return content, err == nil, err
 }
 
+// ListWorkspaceFileContents returns the content metadata rows with the given
+// IDs, in no particular order. IDs without a row are left out.
+func (db *DB) ListWorkspaceFileContents(ctx context.Context, contentIDs []int64) ([]WorkspaceFileContent, error) {
+	if len(contentIDs) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var contents []WorkspaceFileContent
+	err := db.NewSelect().Model(&contents).Where("id IN (?)", bun.List(contentIDs)).Scan(ctx)
+	return contents, err
+}
+
 // ListApplicationEncryptedFileContents returns every content row whose bytes
 // were sealed by the application encryption key. It is used by encryption-key
 // rotation to re-encrypt at-rest file content and must not be tenant-scoped.
