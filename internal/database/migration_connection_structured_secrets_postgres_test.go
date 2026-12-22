@@ -5,10 +5,6 @@ import (
 	"io"
 	"log/slog"
 	"testing"
-
-	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/sqlwarden/assets"
 )
 
 func TestMigration46PostgresPreservesDataAndSeedsRevealPermission(t *testing.T) {
@@ -98,21 +94,4 @@ func TestMigration46PostgresPreservesDataAndSeedsRevealPermission(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func migratePostgresToVersion(t *testing.T, dsn string, version uint) {
-	t.Helper()
-	source, err := iofs.New(assets.EmbeddedFiles, "migrations_postgres")
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrator, err := migrate.NewWithSourceInstance("iofs", source, "postgres://"+dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := migrator.Migrate(version); err != nil {
-		closeTestMigrator(t, migrator)
-		t.Fatal(err)
-	}
-	closeTestMigrator(t, migrator)
 }
