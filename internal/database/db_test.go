@@ -114,7 +114,9 @@ func TestMigrateUp(t *testing.T) {
 			var version int
 			err = db.NewSelect().ColumnExpr("version").TableExpr("schema_migrations").Limit(1).Scan(context.Background(), &version)
 			assert.Nil(t, err)
-			assert.True(t, version > 0)
+			assert.Equal(t, version, int(CoreMigrationVersion))
+
+			assertMigrateUpChangesNothing(t, db)
 		})
 	}
 }

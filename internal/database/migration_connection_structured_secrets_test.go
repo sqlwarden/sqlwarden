@@ -6,10 +6,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
-
-	"github.com/golang-migrate/migrate/v4"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/sqlwarden/assets"
 )
 
 func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
@@ -159,40 +155,6 @@ func TestMigration46SQLitePreservesDataAndSeedsRevealPermission(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("%s rows after migration down = %d, want 1", table, count)
 		}
-	}
-}
-
-func migrateSQLiteToVersion(t *testing.T, path string, version uint) {
-	t.Helper()
-	migrator := newSQLiteTestMigrator(t, path)
-	if err := migrator.Migrate(version); err != nil {
-		closeTestMigrator(t, migrator)
-		t.Fatal(err)
-	}
-	closeTestMigrator(t, migrator)
-}
-
-func newSQLiteTestMigrator(t *testing.T, path string) *migrate.Migrate {
-	t.Helper()
-	source, err := iofs.New(assets.EmbeddedFiles, "migrations_sqlite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrator, err := migrate.NewWithSourceInstance("iofs", source, "sqlite://"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return migrator
-}
-
-func closeTestMigrator(t *testing.T, migrator *migrate.Migrate) {
-	t.Helper()
-	sourceErr, databaseErr := migrator.Close()
-	if sourceErr != nil {
-		t.Error(sourceErr)
-	}
-	if databaseErr != nil {
-		t.Error(databaseErr)
 	}
 }
 
