@@ -187,6 +187,23 @@ Three-run medians for the services group, same machine and command, under the sh
 
 `execution` now sets the wall time. The six fewer passes are `TestSQLStoreContract` and its subtests.
 
+### Batch 2 and 3 results (SQLW-266)
+
+- **B3:** the characterization tests run in parallel. Cases run in parallel only where each case builds its own application and database. Suites that share one fixture between the cases of a route run the routes in parallel and keep the cases in order. All 2,034 test names stayed the same.
+- **PostgreSQL limit:** each test database pool is capped at one connection, and Go runs at most `GOMAXPROCS` tests at a time. The sampled peak was 12 client connections on 16 CPUs; the container allows 200.
+- **B6:** the workspace role characterization now has a "role of a sibling workspace" case for get, update and delete. The old "role of another workspace" case is renamed "role of a workspace in another org", which is what it checks. It does not detect a missing workspace check; the new case does.
+- **B4, B5, B6, B8, B9, B10:** 22 tests are removed. For each one, a temporary break in production code failed both the removed test and its named replacement.
+- **B12 is not removed.** `TestRBACBuiltinRoleIsImmutable` and `TestRBACDeleteRoleInUseIsRefused` are the only tests that refuse these role changes on a SQLite metadata store. With a break that affects SQLite only, no other test in `web`, `services`, `rbac`, `access` or `database` failed.
+
+Three-run medians for `go test -count=1 -json ./internal/web`, under the shared lock:
+
+| | Inventory | Before batch 2, re-measured | After batch 2 | After batch 3 |
+|---|---|---|---|---|
+| Wall | 106.8 s | 103.6 s | 65.7 s | **64.5 s** |
+| Passed, skipped | 2,060, 0 | 2,034, 0 | 2,034, 0 | 2,015, 0 |
+
+SQLW-265 made the change from 2,060 to 2,034.
+
 ## Not Verified
 
 - No saving was measured, because no test was changed.

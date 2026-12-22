@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -108,52 +107,6 @@ func TestUpdateRoleValidation(t *testing.T) {
 		"/api/v1/orgs/"+slug+"/roles/"+strconv.FormatInt(roleID, 10),
 		map[string]any{"name": "renamed", "permissions": []string{"not:a_permission"}}, tok), app.routes())
 	assert.Equal(t, badRes2.StatusCode, http.StatusUnprocessableEntity)
-}
-
-func TestUpdateBuiltinRoleForbidden(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	_, tok, slug := registerAndLogin(t, app, "builtin-update@example.com", "Builtin Update", "securepass99")
-
-	listRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/roles", nil, tok), app.routes())
-	assert.Equal(t, listRes.StatusCode, http.StatusOK)
-
-	var payload struct {
-		Items []map[string]any `json:"items"`
-	}
-	if err := json.Unmarshal(listRes.BodyBytes, &payload); err != nil {
-		t.Fatal(err)
-	}
-
-	var builtinID string
-	for _, r := range payload.Items {
-		if isBuiltin, ok := r["is_builtin"].(bool); ok && isBuiltin {
-			builtinID = fmt.Sprintf("%v", r["id"])
-			break
-		}
-	}
-	if builtinID == "" {
-		t.Skip("no builtin roles found")
-	}
-
-	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		"/api/v1/orgs/"+slug+"/roles/"+builtinID,
-		map[string]any{"name": "renamed"}, tok), app.routes())
-	assert.Equal(t, updateRes.StatusCode, http.StatusForbidden)
-}
-
-func TestUpdateRoleNotFoundReturns404(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	_, tok, slug := registerAndLogin(t, app, "update-missing-role@example.com", "Update Missing Role", "securepass99")
-
-	res := send(t, newAuthRequest(t, http.MethodPatch,
-		"/api/v1/orgs/"+slug+"/roles/999999",
-		map[string]any{"name": "renamed"}, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
 }
 
 func TestUpdateRoleDuplicateNameReturns422(t *testing.T) {
@@ -309,55 +262,6 @@ func TestListPermissions(t *testing.T) {
 	assert.Equal(t, workspaceScopePerms["ws:delete"], false)
 	assert.Equal(t, workspaceResourcePerms["ws:delete"], true)
 	assert.Equal(t, workspaceResourcePerms["ws:create"], false)
-}
-
-func TestDeleteBuiltinRoleForbidden(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	_, tok, slug := registerAndLogin(t, app, "builtin-del@example.com", "Builtin Del", "securepass99")
-
-	// List roles to find a builtin role ID.
-	listRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/roles", nil, tok), app.routes())
-	assert.Equal(t, listRes.StatusCode, http.StatusOK)
-
-	var payload struct {
-		Items []map[string]any `json:"items"`
-	}
-	err := json.Unmarshal(listRes.BodyBytes, &payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Find a builtin role.
-	var builtinID string
-	for _, r := range payload.Items {
-		if isBuiltin, ok := r["is_builtin"].(bool); ok && isBuiltin {
-			builtinID = fmt.Sprintf("%v", r["id"])
-			break
-		}
-	}
-
-	if builtinID == "" {
-		t.Skip("no builtin roles found")
-	}
-
-	// Attempt to delete a builtin role should be forbidden.
-	delRes := send(t, newAuthRequest(t, http.MethodDelete,
-		"/api/v1/orgs/"+slug+"/roles/"+builtinID, nil, tok), app.routes())
-	assert.Equal(t, delRes.StatusCode, http.StatusForbidden)
-}
-
-func TestDeleteRoleNotFoundReturns404(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-
-	_, tok, slug := registerAndLogin(t, app, "missing-role@example.com", "Missing Role", "securepass99")
-
-	res := send(t, newAuthRequest(t, http.MethodDelete,
-		"/api/v1/orgs/"+slug+"/roles/999999", nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
 }
 
 func TestDeleteRoleWithBindingsReturnsConflict(t *testing.T) {

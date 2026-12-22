@@ -398,40 +398,6 @@ func TestGetWorkspaceRole(t *testing.T) {
 	assert.Equal(t, getRes.BodyFields["name"].(string), "viewer")
 }
 
-func TestGetWorkspaceRoleCrossWorkspaceIsolation(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-iso@example.com", "WSR Iso")
-
-	// Create a second workspace.
-	ws2Res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/orgs/"+slug+"/workspaces",
-		map[string]any{"name": "Second WS"}, tok), app.routes())
-	assert.Equal(t, ws2Res.StatusCode, http.StatusCreated)
-	ws2ID := fmt.Sprintf("%v", ws2Res.BodyFields["id"])
-
-	// Create a role in ws2.
-	roleRes := send(t, newAuthRequest(t, http.MethodPost,
-		"/api/v1/orgs/"+slug+"/workspaces/"+ws2ID+"/roles",
-		map[string]any{"name": "ws2-role", "permissions": []string{"ws:read"}}, tok), app.routes())
-	assert.Equal(t, roleRes.StatusCode, http.StatusCreated)
-	ws2RoleID := fmt.Sprintf("%v", roleRes.BodyFields["id"])
-
-	// Getting ws2's role via ws1's URL returns 404.
-	res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+ws2RoleID, nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
-}
-
-func TestGetWorkspaceRoleNotFound(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-nf@example.com", "WSR NF")
-
-	res := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/9999", nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
-}
-
 // ── Update workspace role ─────────────────────────────────────────────────────
 
 func TestUpdateWorkspaceRole(t *testing.T) {
@@ -461,55 +427,6 @@ func TestUpdateWorkspaceRole(t *testing.T) {
 	assert.Equal(t, getRes.BodyFields["name"].(string), "viewer-plus")
 	perms := getRes.BodyFields["permissions"].([]any)
 	assert.Equal(t, len(perms), 2)
-}
-
-func TestUpdateWorkspaceRoleCrossWorkspaceIsolation(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-update-iso@example.com", "WSR Update Iso")
-
-	ws2Res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/orgs/"+slug+"/workspaces",
-		map[string]any{"name": "Second WS"}, tok), app.routes())
-	assert.Equal(t, ws2Res.StatusCode, http.StatusCreated)
-	ws2ID := fmt.Sprintf("%v", ws2Res.BodyFields["id"])
-
-	roleRes := send(t, newAuthRequest(t, http.MethodPost,
-		"/api/v1/orgs/"+slug+"/workspaces/"+ws2ID+"/roles",
-		map[string]any{"name": "ws2-role", "permissions": []string{"ws:read"}}, tok), app.routes())
-	assert.Equal(t, roleRes.StatusCode, http.StatusCreated)
-	ws2RoleID := fmt.Sprintf("%v", roleRes.BodyFields["id"])
-
-	res := send(t, newAuthRequest(t, http.MethodPatch,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+ws2RoleID,
-		map[string]any{"name": "hijacked", "permissions": []string{"ws:read"}}, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
-}
-
-func TestUpdateBuiltinWorkspaceRoleForbidden(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-update-builtin@example.com", "WSR Update Builtin")
-
-	rolesRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles", nil, tok), app.routes())
-	var rolePayload struct {
-		Items []map[string]any `json:"items"`
-	}
-	if err := json.Unmarshal(rolesRes.BodyBytes, &rolePayload); err != nil {
-		t.Fatal(err)
-	}
-	var builtinID string
-	for _, r := range rolePayload.Items {
-		if r["name"].(string) == access.BuiltinWorkspaceAdminRole {
-			builtinID = fmt.Sprintf("%v", r["id"])
-			break
-		}
-	}
-
-	res := send(t, newAuthRequest(t, http.MethodPatch,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+builtinID,
-		map[string]any{"name": "renamed"}, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
 }
 
 func TestUpdateWorkspaceRoleByWsMemberForbidden(t *testing.T) {
@@ -554,33 +471,6 @@ func TestDeleteWorkspaceRole(t *testing.T) {
 	assert.Equal(t, getRes.StatusCode, http.StatusNotFound)
 }
 
-func TestDeleteBuiltinWorkspaceRoleForbidden(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-dbuilt@example.com", "WSR DBuilt")
-
-	// Get the Workspace Admin builtin role ID.
-	rolesRes := send(t, newAuthRequest(t, http.MethodGet,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles", nil, tok), app.routes())
-	var rolePayload struct {
-		Items []map[string]any `json:"items"`
-	}
-	if err := json.Unmarshal(rolesRes.BodyBytes, &rolePayload); err != nil {
-		t.Fatal(err)
-	}
-	var builtinID string
-	for _, r := range rolePayload.Items {
-		if r["name"].(string) == access.BuiltinWorkspaceAdminRole {
-			builtinID = fmt.Sprintf("%v", r["id"])
-			break
-		}
-	}
-
-	res := send(t, newAuthRequest(t, http.MethodDelete,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+builtinID, nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
 func TestDeleteWorkspaceRoleWithBindingsReturnsConflict(t *testing.T) {
 	app := newTestApp(t)
 	owner, tok, org := seedOrgOwner(t, app, uniqueEmail(t, "ws-role-in-use-owner"), "Workspace Role In Use Owner", "Workspace Role In Use")
@@ -620,26 +510,6 @@ func TestDeleteWorkspaceRoleByWsMemberForbidden(t *testing.T) {
 	res := send(t, newAuthRequest(t, http.MethodDelete,
 		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+roleID, nil, memberTok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusForbidden)
-}
-
-func TestDeleteWorkspaceRoleCrossWorkspaceIsolation(t *testing.T) {
-	t.Parallel()
-	app := newTestApp(t)
-	slug, wsID, tok := wsSetup(t, app, "wsr-diso@example.com", "WSR DIso")
-
-	ws2Res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/orgs/"+slug+"/workspaces",
-		map[string]any{"name": "Second WS"}, tok), app.routes())
-	ws2ID := fmt.Sprintf("%v", ws2Res.BodyFields["id"])
-
-	roleRes := send(t, newAuthRequest(t, http.MethodPost,
-		"/api/v1/orgs/"+slug+"/workspaces/"+ws2ID+"/roles",
-		map[string]any{"name": "ws2-role", "permissions": []string{"ws:read"}}, tok), app.routes())
-	ws2RoleID := fmt.Sprintf("%v", roleRes.BodyFields["id"])
-
-	// Deleting ws2's role via ws1's URL returns 404.
-	res := send(t, newAuthRequest(t, http.MethodDelete,
-		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles/"+ws2RoleID, nil, tok), app.routes())
-	assert.Equal(t, res.StatusCode, http.StatusNotFound)
 }
 
 // ── List workspace permissions ────────────────────────────────────────────────
