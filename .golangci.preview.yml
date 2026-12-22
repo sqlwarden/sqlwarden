@@ -1,21 +1,16 @@
 # Stricter Go lint rules that still have a backlog, run by
 # `make lint/go/preview`. The command fails while any finding remains. Move a
-# rule to .golangci.yml when its backlog is empty.
+# rule to .golangci.yml when its backlog is empty. No rule has a backlog now.
 version: "2"
 
 linters:
   default: none
   enable:
-    - funlen
-    # Also enabled in .golangci.yml. It detects a stale directive only for a
-    # linter in the same run, so funlen needs it here.
+    # Also enabled in .golangci.yml. It is here because golangci-lint refuses to
+    # run without a linter, and because it detects a stale directive only for a
+    # linter in the same run.
     - nolintlint
   settings:
-    funlen:
-      # Blank lines count towards the limit; comments do not.
-      lines: 80
-      statements: 50
-      ignore-comments: true
     nolintlint:
       allow-unused: false
       require-explanation: true

@@ -1,15 +1,11 @@
 package architecture
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,40 +43,9 @@ func TestDocGapFixtures(t *testing.T) {
 	assertFindings(t, docGaps(t, filepath.Join(root, docFixtures), filepath.Join(root, docFixtures)), want)
 }
 
-// TestDocLintRules runs the linter named by SQLWARDEN_GOLANGCI_LINT, with the
-// repository configuration, on the same fixtures. `make lint/go` sets the
-// variable to the pinned version, so a changed configuration or linter that no
-// longer finds these declarations fails there.
+// TestDocLintRules checks what the linter itself finds in the same fixtures.
 func TestDocLintRules(t *testing.T) {
-	linter := strings.Fields(os.Getenv("SQLWARDEN_GOLANGCI_LINT"))
-	if len(linter) == 0 {
-		t.Skip("SQLWARDEN_GOLANGCI_LINT is not set; run make lint/go")
-	}
-	args := append(linter[1:], "run", "--enable-only", "revive",
-		"--output.json.path", "stdout", "--show-stats=false", "./"+docFixtures+"/...")
-	cmd := exec.CommandContext(t.Context(), linter[0], args...)
-	cmd.Dir = repoRoot(t)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		t.Fatal(err)
-	}
-	var report struct {
-		Issues []struct {
-			Text string
-			Pos  struct{ Filename string }
-		}
-	}
-	if err := json.Unmarshal(output, &report); err != nil {
-		t.Fatalf("decode linter report: %v\n%s", err, stderr.String())
-	}
-	var got []string
-	for _, issue := range report.Issues {
-		file := strings.TrimPrefix(filepath.ToSlash(issue.Pos.Filename), docFixtures+"/")
-		got = append(got, file+": "+issue.Text)
-	}
+	got := lintFindings(t, docFixtures, "revive")
 	want := []string{
 		"lib/invalid.go: exported: comment on exported function WrongPrefix should be of the form \"WrongPrefix ...\"",
 		"lib/invalid.go: exported: exported const GroupFirst should have comment (or a comment on this block) or be unexported",
