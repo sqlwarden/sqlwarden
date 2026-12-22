@@ -1224,6 +1224,7 @@ Frontend API principles:
 Backend tests are substantial and should be extended with every behavior change:
 
 - `internal/web/*_test.go`: routes, middleware, handlers, auth, RBAC, files, sessions, integration flows.
+- `cmd/sqlwarden/route_classification_test.go`: every route the built server registers, in both builds, has exactly one class in [api-support.md](api-support.md#adding-or-changing-a-route).
 - `internal/access/*_test.go`: enforcer, permissions, inheritance, policy behavior.
 - `internal/database/*_test.go`: query helpers and persistence behavior.
 - `internal/files/*_test.go` and `internal/files/filestore/*_test.go`: file service/storage behavior.

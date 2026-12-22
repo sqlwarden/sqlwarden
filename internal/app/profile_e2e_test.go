@@ -21,7 +21,7 @@ func TestDesktopProfileEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = built.Close(context.Background()) })
-	h := built.httpHandler()
+	h := built.Handler()
 
 	do := func(method, path, body, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

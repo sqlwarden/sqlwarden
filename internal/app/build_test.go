@@ -145,7 +145,7 @@ func TestHealthRoutesOnAllProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = built.Close(context.Background()) })
-	handler := built.httpHandler()
+	handler := built.Handler()
 	for _, path := range []string{"/livez", "/api/setup/status"} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -218,7 +218,7 @@ func TestReadyzReportsStartState(t *testing.T) {
 	t.Cleanup(func() { _ = built.Close(context.Background()) })
 	probe := func() int {
 		rec := httptest.NewRecorder()
-		built.httpHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		built.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 		return rec.Code
 	}
 	if code := probe(); code != http.StatusServiceUnavailable {

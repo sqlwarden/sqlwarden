@@ -36,6 +36,8 @@ jobs:
               - 'assets/migrations_postgres/**'
               - 'assets/migrations_sqlite/**'
               - 'ee/**'
+              - 'docs/api-support.md'
+              - 'internal/web/testdata/route_inventory.golden'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
@@ -163,6 +165,7 @@ jobs:
           filters: |
             frontend:
               - 'frontend/**'
+              - 'internal/web/testdata/route_inventory.golden'
 
       - name: No frontend changes
         if: steps.changes.outputs.frontend != 'true'

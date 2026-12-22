@@ -399,7 +399,9 @@ func (a *Application) RotateEncryptionKeys(ctx context.Context) (keyrotation.Rep
 	return a.services.KeyRotation.Rotate(ctx, keyrotation.OperatorPrincipal(), keyrotation.Options{})
 }
 
-func (a *Application) httpHandler() http.Handler { return a.handler }
+// Handler returns the complete HTTP surface of the process: health probes, the
+// API, edition routes, and the embedded web app.
+func (a *Application) Handler() http.Handler { return a.handler }
 
 func logConfiguration(logger *slog.Logger, cfg config.Config) {
 	logger.Info("application configuration loaded",

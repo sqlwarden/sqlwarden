@@ -133,6 +133,7 @@ Configuration uses spf13/viper through `internal/config`.
 - UI-facing paginated lists use `{ "items": [], "page": 1, "page_size": 25, "total": 0 }`.
 - Non-paginated list responses should still avoid top-level arrays.
 - Keep API JSON lower snake_case.
+- When you add, change, or remove a route, update its row and class in `docs/api-support.md`. `TestRouteClassificationMatchesServer` in `cmd/sqlwarden` fails otherwise.
 - Add robust logs for new backend behavior where useful. Use request-aware `logDebug`, `logInfo`, and `logWarn` helpers in `internal/web` for HTTP/domain events so logs carry request/resource correlation. Log high-signal lifecycle events, denied/degraded paths, unsupported capabilities, cache decisions, and background worker outcomes. Do not log request bodies, authorization headers, DSNs, SQL text, bind parameters, raw query strings, or row values.
 
 ## RBAC Invariants
