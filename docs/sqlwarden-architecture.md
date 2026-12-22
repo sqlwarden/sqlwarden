@@ -90,9 +90,10 @@ sqlwarden/
     ├── database/                     # Bun models and query helpers
     ├── engine/                       # external data-system engines and capabilities
     ├── execution/                    # runtime contract for live target DB execution
+    │   └── resultstream/             # CSV row streaming behind Runtime.Stream (no authorization)
     ├── exports/                      # authorized export downloads and background export jobs
     ├── files/                        # workspace file service
-    ├── filestore/                    # filesystem object storage
+    │   └── filestore/                # filesystem object storage
     ├── identity/                     # identity chain, principals, auth/session, setup, instance administration
     ├── jobs/                         # job runner, supervisor, scheduler, and user-facing job service
     ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
@@ -990,7 +991,7 @@ Implemented:
 - Metadata in `workspace_files`.
 - Content metadata in `workspace_file_contents`.
 - Deletion queue in `workspace_file_content_deletions`.
-- Filesystem-backed content storage through `internal/filestore`.
+- Filesystem-backed content storage through `internal/files/filestore`.
 - Private/shared file APIs.
 - Recent file APIs.
 - Browser/tree API.
@@ -1186,7 +1187,7 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/web/*_test.go`: routes, middleware, handlers, auth, RBAC, files, sessions, integration flows.
 - `internal/access/*_test.go`: enforcer, permissions, inheritance, policy behavior.
 - `internal/database/*_test.go`: query helpers and persistence behavior.
-- `internal/files/*_test.go` and `internal/filestore/*_test.go`: file service/storage behavior.
+- `internal/files/*_test.go` and `internal/files/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exports, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
 - `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
 - `internal/architecture/imports_test.go` (`TestProductionDoesNotImportTestSupport`): production code, in `cmd` and `ee` too, never imports `internal/assert` or a package in a directory whose name ends in `test` (for example `accesstest` or `databasetest`). Test support packages may import each other. Give a new test support package this suffix so that the rule covers it.

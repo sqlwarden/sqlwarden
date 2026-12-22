@@ -17,7 +17,7 @@ import (
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/files"
-	"github.com/sqlwarden/internal/filestore"
+	"github.com/sqlwarden/internal/files/filestore"
 	"github.com/sqlwarden/internal/orgs"
 )
 
