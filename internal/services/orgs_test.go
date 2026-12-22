@@ -30,7 +30,7 @@ func (r *orgRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string
 	return 1, r.err
 }
 
-func seedOwnedOrg(t *testing.T, svc *Services, deps Deps, slug string) (database.Organization, database.Account) {
+func seedOwnedOrg(t testing.TB, svc *Services, deps Deps, slug string) (database.Organization, database.Account) {
 	t.Helper()
 	ctx := context.Background()
 	owner, err := deps.DB.InsertAccount(ctx, slug+"-owner@example.com", "Owner", nil)

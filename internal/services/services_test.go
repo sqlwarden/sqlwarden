@@ -43,10 +43,27 @@ func (p *recordingPolicy) EffectivePermissions(context.Context, int64, int64, st
 	return nil, nil
 }
 
-func newTestDeps(t *testing.T) Deps {
+func newTestDeps(t testing.TB) Deps {
+	t.Helper()
+	return newTestDepsWith(t, databasetest.NewSQLite(t))
+}
+
+func newTestDepsOver(t testing.TB, driver, dsn string) Deps {
+	t.Helper()
+	db, err := database.New(driver, dsn, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := db.MigrateUp(); err != nil {
+		t.Fatal(err)
+	}
+	return newTestDepsWith(t, db)
+}
+
+func newTestDepsWith(t testing.TB, db *database.DB) Deps {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	db := databasetest.NewSQLite(t)
 	enforcer, err := access.New(db.DB)
 	if err != nil {
 		t.Fatal(err)
