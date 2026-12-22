@@ -8,6 +8,9 @@ import (
 	"github.com/sqlwarden/internal/engine/safety"
 )
 
+// sourceNone marks a result for a driver that has no analyzer of its own.
+const sourceNone = "none"
+
 // Analyzers resolves the stateless per-driver SQL capabilities the query use
 // cases depend on.
 type Analyzers interface {

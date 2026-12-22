@@ -1026,6 +1026,17 @@ func TestExecuteQueryUnsafeDeleteRequiresConfirmation(t *testing.T) {
 	countRes := send(t, countReq, app.routes())
 	assert.Equal(t, countRes.StatusCode, http.StatusOK)
 
+	// VACUUM makes the parser reject the whole script. The DELETE in it is
+	// still refused, and a script without one still runs.
+	scriptReq := newAuthRequest(t, http.MethodPost, queryURL,
+		map[string]any{"sql": "DELETE FROM t; VACUUM"}, tok)
+	scriptReq.Header.Set("X-Warden-Session", sessionID)
+	assertAPIError(t, send(t, scriptReq, app.routes()), "unsafe_query_confirmation_required", "")
+	vacuumReq := newAuthRequest(t, http.MethodPost, queryURL,
+		map[string]any{"sql": "DELETE FROM t WHERE id > 100; VACUUM"}, tok)
+	vacuumReq.Header.Set("X-Warden-Session", sessionID)
+	assert.Equal(t, send(t, vacuumReq, app.routes()).StatusCode, http.StatusOK)
+
 	// The same DELETE with confirm_unsafe: true executes.
 	confirmedReq := newAuthRequest(t, http.MethodPost, queryURL,
 		map[string]any{"sql": "DELETE FROM t", "confirm_unsafe": true}, tok)

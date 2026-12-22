@@ -479,7 +479,10 @@ constructs require `conn:execute`. Every engine must have
 its own classifier and safety checker; a test over the registered engines enforces
 it. If one is missing anyway, the server does not guess: without a classifier every
 statement requires `conn:execute` and SQL export is unavailable, and without a safety
-checker every data-changing statement requires confirmation. A keyword heuristic
+checker every data-changing statement requires confirmation. An `UPDATE` or `DELETE`
+without a WHERE clause requires confirmation also in a script that is classified as
+unknown, for example because the SQLite parser rejects the `VACUUM` next to it; there
+the SQLite checker reads the tokens of each statement instead. A keyword heuristic
 exists only behind the `engine_onboarding` build tag, for trying a new engine during
 development; release and enterprise builds do not contain it (see
 [Adding a Database Engine](adding-a-database-engine.md)).
