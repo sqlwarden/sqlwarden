@@ -472,3 +472,29 @@ func TestAccessBenchmarkOperations(t *testing.T) {
 		})
 	}
 }
+
+// TestOperationsLoadAuthorizationFactsOnce bounds the metadata queries of an
+// operation, so a check that loads its own copy of the facts again is noticed.
+func TestOperationsLoadAuthorizationFactsOnce(t *testing.T) {
+	for _, grant := range []benchGrant{grantInherited, grantRestricted} {
+		t.Run(string(grant), func(t *testing.T) {
+			f := newAccessFixture(t, "sqlite", t.TempDir()+"/bench.db", grant, 10)
+			stats := &queryStats{}
+			f.deps.DB.AddQueryHook(stats)
+			limits := map[string]int64{"open": 13, "read": 13, "read-broad": 13, "open-denied": 11}
+			for _, op := range f.ops(grant) {
+				limit, ok := limits[op.name]
+				if !ok {
+					continue
+				}
+				*stats = queryStats{}
+				if err := op.run(context.Background()); err != nil {
+					t.Fatalf("%s: %v", op.name, err)
+				}
+				if stats.queries > limit {
+					t.Errorf("%s ran %d metadata queries, want at most %d", op.name, stats.queries, limit)
+				}
+			}
+		})
+	}
+}

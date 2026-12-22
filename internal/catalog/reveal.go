@@ -24,6 +24,7 @@ type RevealSecretInput struct {
 // are an ErrReveal and ErrForbidden. The value is returned only after its audit
 // event is written. Callers must not log it.
 func (s *Service) RevealSecret(ctx context.Context, p access.Principal, in RevealSecretInput) (string, error) {
+	ctx = access.BeginOperation(ctx)
 	ref := in.Ref
 	name := in.Name
 
@@ -96,6 +97,7 @@ type RevealableInput struct {
 
 // Revealable evaluates every reveal gate except opening the secret value.
 func (s *Service) Revealable(ctx context.Context, p access.Principal, in RevealableInput) (bool, error) {
+	ctx = access.BeginOperation(ctx)
 	ref := in.Ref
 	name := in.Name
 

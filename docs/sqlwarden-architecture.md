@@ -560,6 +560,8 @@ Evaluation flow:
 
 Services call the composed `access.PolicyEvaluator`, not the enforcer directly. An edition may wrap the enforcer with policy decorators. A decorator can deny a grant, but it cannot grant a permission the enforcer denied.
 
+One service operation can check several permissions. An operation that begins with `access.BeginOperation(ctx)` loads the account's memberships, the resource ancestry, and the organization policy once and shares them between its checks. `Requirer.Connection` does the same for the permissions of one call. Only these facts are shared, never decisions: binding expiry, the principal's `Ceiling` and `OrgBinding`, policy decorators, and denial recording apply to every check. Organization membership and the organization access session are not shared. A grant removed while an operation runs may therefore take effect on the next operation. Facts are never reused across requests, jobs, or accounts: every `BeginOperation` starts empty, only connection and query services call it (`internal/architecture` enforces this), and a job is authorized on its own when it runs. Services that change roles, bindings, or memberships do not begin an operation.
+
 Inheritance is additive. Parent bindings can grant access to children. There are no deny rules, so revocation means removing the granting binding or membership source.
 
 `access.Requirer` is the shared authorization boundary used by services that operate on org-owned resources. Its `Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, and `ResolveConnection` methods resolve hierarchy facts, enforce organization and workspace membership, and apply permissions where required (`Connection` takes any-of permissions; `ResolveConnection` checks no permission and is for operations whose authorization the execution runtime owns). `OrgPermission` checks membership and a permission on the organization itself. `Authorize`, `Can`, and `EffectivePermissions` operate on an already-resolved resource and do not resolve it or check membership: `Authorize` refuses with `ErrForbidden`, `Can` only reports the answer for callers that branch on it, and `EffectivePermissions` lists the held permissions. These methods return the shared `access.ErrForbidden` and `access.ErrNotFound` sentinels so services and HTTP error mapping use one denial contract:
@@ -657,7 +659,7 @@ Lists honor the same limits as the open path. Discovery skips bindings whose `ex
 
 ### Caching
 
-The enforcer reads org policy, principals and ancestry from the metadata database on every check, so a committed access change applies to the next check in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.
+The enforcer reads org policy, principals and ancestry from the metadata database once per operation, or on every check outside one (see [Authorization Evaluation](#authorization-evaluation)), so a committed access change applies to the next operation in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.
 
 Memory cache categories:
 

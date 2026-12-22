@@ -49,3 +49,17 @@ func TestPermanentRoleBindingRemainsAllowed(t *testing.T) {
 		t.Fatal("permanent binding was denied")
 	}
 }
+
+func TestRoleBindingExpiresDuringAnOperation(t *testing.T) {
+	now := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(time.Minute)
+	enforcer := cachedTestEnforcer(&now, &expires)
+	ctx := BeginOperation(context.Background())
+	if !enforcer.Can(ctx, 2, 1, "org", "org", 1, PermOrgRead) {
+		t.Fatal("future binding was denied")
+	}
+	now = expires
+	if enforcer.Can(ctx, 2, 1, "org", "org", 1, PermOrgRead) {
+		t.Fatal("an expired binding was allowed because the operation had loaded it")
+	}
+}

@@ -44,7 +44,9 @@ type ExecuteOutput struct {
 func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInput) (ExecuteOutput, error) {
 	ref := in.Ref
 
-	conn, ws, err := s.runtimeConnection(ctx, p, ref)
+	// Used for permission checks only, so the runtime never holds the facts.
+	authz := access.BeginOperation(ctx)
+	conn, ws, err := s.runtimeConnection(authz, p, ref)
 	if err != nil {
 		return ExecuteOutput{}, err
 	}
@@ -64,7 +66,7 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		return ExecuteOutput{}, err
 	}
 
-	hasBroadExecute := s.can(ctx, p, ref, ws, conn, access.PermConnExecute)
+	hasBroadExecute := s.can(authz, p, ref, ws, conn, access.PermConnExecute)
 	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL})
 	if err != nil {
 		return ExecuteOutput{}, err
@@ -85,7 +87,7 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		return ExecuteOutput{}, err
 	}
 
-	if required, err := s.kindPermission(ctx, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(logAttrs, "required_permission", required)...)
 		}

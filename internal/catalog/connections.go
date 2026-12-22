@@ -461,6 +461,7 @@ func (discardWriter) Write(p []byte) (int, error) { return len(p), nil }
 // Create stores a connection with its secrets in one transaction after checking
 // the target policy. It does not connect to the target.
 func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput) (ConnectionView, error) {
+	ctx = access.BeginOperation(ctx)
 	ws, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
 	if err != nil {
 		return ConnectionView{}, err
@@ -555,6 +556,7 @@ func normalizeCreateInput(in *CreateInput) error {
 // Get returns the connection when p may read it. Secrets are described, never
 // returned.
 func (s *Service) Get(ctx context.Context, p access.Principal, ref ConnRef) (ConnectionView, error) {
+	ctx = access.BeginOperation(ctx)
 	conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnRead)
 	if err != nil {
 		return ConnectionView{}, err
@@ -582,6 +584,7 @@ var errConnectionMoved = errors.New("catalog: connection changed while the updat
 // update is planned again from the newer state. in.ExpectedVersion is compared
 // with each snapshot, so it holds for the state the update commits on.
 func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput) (revocation.Status, error) {
+	ctx = access.BeginOperation(ctx)
 	ref := in.Ref
 
 	var none revocation.Status
@@ -999,6 +1002,7 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (
 // Test probes the connection settings in the input without saving them. A
 // failure to reach the target is reported in the result, not as an error.
 func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (TestResult, error) {
+	ctx = access.BeginOperation(ctx)
 	ws, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
 	if err != nil {
 		return TestResult{}, err
