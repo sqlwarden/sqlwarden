@@ -446,3 +446,60 @@ func TestListAllWorkspaceFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestListWorkspaceFileContents(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDB(t, driver)
+			ctx := context.Background()
+			org, err := db.InsertOrg(ctx, "file-contents-"+driver, "FileContents")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ownerID := testUsers["alice"].id
+			ws, err := db.InsertWorkspace(ctx, &org.ID, "org", org.ID, "Workspace", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[int64]string{}
+			var ids []int64
+			for _, name := range []string{"a.sql", "b.sql", "not-requested.sql"} {
+				file := WorkspaceFile{WorkspaceID: ws.ID, Visibility: FileVisibilityShared, ObjectType: FileObjectTypeFile, Name: name, CreatedBy: ownerID, UpdatedBy: ownerID}
+				if err := db.InsertWorkspaceFile(ctx, &file); err != nil {
+					t.Fatal(err)
+				}
+				content, err := db.SaveWorkspaceFileContent(ctx, file.ID, ownerID, WorkspaceFileContent{StorageKey: name, ContentHash: "hash-" + name, SizeBytes: 1}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name != "not-requested.sql" {
+					want[content.ID] = content.ContentHash
+					ids = append(ids, content.ID)
+				}
+			}
+			// A folder has no size limit, so the list must accept more IDs than
+			// a statement accepts bound parameters. None of these has a row.
+			for i := range 70000 {
+				ids = append(ids, int64(1_000_000_000+i))
+			}
+
+			contents, err := db.ListWorkspaceFileContents(ctx, ids)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(contents) != len(want) {
+				t.Fatalf("got %d contents, want %d", len(contents), len(want))
+			}
+			for _, content := range contents {
+				if hash, ok := want[content.ID]; !ok || hash != content.ContentHash {
+					t.Fatalf("content %d has hash %q, want %q", content.ID, content.ContentHash, hash)
+				}
+			}
+
+			none, err := db.ListWorkspaceFileContents(ctx, nil)
+			if err != nil || len(none) != 0 {
+				t.Fatalf("no IDs = %v, %v, want no contents", none, err)
+			}
+		})
+	}
+}
