@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -611,86 +612,12 @@ type connectionUpdate struct {
 // which sessions it invalidates. It writes nothing.
 func (s *Service) planUpdate(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection, in UpdateInput) (connectionUpdate, error) {
 	var none connectionUpdate
-	currentParams, currentTLS, currentSSH, err := decodeConfigs(conn)
+	target, err := s.planTarget(ctx, p, ref, ws, conn, in)
 	if err != nil {
 		return none, err
 	}
-	nextParams := currentParams
-	if in.Params != nil {
-		nextParams = in.Params
-	}
-	nextParams, spec, err := s.validateParams(conn.Driver, nextParams)
-	if err != nil {
-		return none, err
-	}
-	nextTLS, nextSSH := currentTLS, currentSSH
-	if in.TLSConfig != nil {
-		nextTLS = in.TLSConfig
-	}
-	if in.SSHConfig != nil {
-		nextSSH = in.SSHConfig
-	}
-	plainChanges, err := inputSecretValues(in.Secrets)
-	if err != nil {
-		return none, err
-	}
-	if err := s.rejectReferenceSecretChanges(ctx, credentialsRef(ref), in.Secrets); err != nil {
-		return none, err
-	}
-	tlsSecretChanged := secretChanged(in.Secrets, credentials.SecretTLSClientKey)
-	sshSecretChanged := secretChanged(in.Secrets, credentials.SecretSSHPassword) || secretChanged(in.Secrets, credentials.SecretSSHPrivateKey) || secretChanged(in.Secrets, credentials.SecretSSHPassphrase)
-	tlsInputsChanged := in.TLSConfig != nil || tlsSecretChanged
-	sshInputsChanged := in.SSHConfig != nil || sshSecretChanged
-	baseline := currentParams
-	if normalized, _, err := s.validateParams(conn.Driver, currentParams); err == nil {
-		baseline = normalized
-	}
-	currentTarget := canonicalConnectionTarget(baseline, currentTLS, currentSSH)
-	nextTarget := canonicalConnectionTarget(nextParams, nextTLS, nextSSH)
-	paramsChanged := in.Params != nil && !equalParams(currentTarget.Params, nextTarget.Params)
-	tlsConfigChanged := currentTarget.TLS != nextTarget.TLS
-	sshConfigChanged := currentTarget.SSH != nextTarget.SSH
-	if connectionTargetChanged(spec, currentTarget, nextTarget) {
-		gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
-		if err := s.requireSecretsResupplied(ctx, ref, in.Secrets, allSecretNames[:], gate); err != nil {
-			return none, err
-		}
-	}
-	if tlsInputsChanged || sshInputsChanged {
-		validationSecrets, err := s.mergeStoredSecrets(ctx, credentialsRef(ref), in.Secrets, plainChanges)
-		if err != nil {
-			return none, err
-		}
-		if tlsInputsChanged {
-			if err := validateTLS(conn.Driver, nextTLS, validationSecrets); err != nil {
-				return none, err
-			}
-		}
-		if sshInputsChanged {
-			if err := validateSSH(conn.Driver, nextSSH, validationSecrets); err != nil {
-				return none, err
-			}
-		}
-	}
-	dsn, err := spec.BuildDSN(nextParams, engine.Secrets(plainChanges))
-	if err != nil {
-		return none, validationError("params", "Connection parameters are invalid.")
-	}
-	if s.deps.TargetPolicy != nil {
-		if err := s.deps.TargetPolicy.Check(ctx, conn.Driver, dsn); err != nil {
-			return none, err
-		}
-	}
-
-	plan := connectionUpdate{name: conn.Name, accessMode: conn.AccessMode, snapshotPolicy: conn.SchemaSnapshotPolicy, defaultScope: conn.DefaultScope}
-	passwordChanged := secretChanged(in.Secrets, credentials.SecretPassword)
-	if in.DefaultScope != nil {
-		plan.defaultScope = *in.DefaultScope
-	}
-	plan.scopeChanged = plan.defaultScope != conn.DefaultScope
-	// A rotated TLS or SSH secret changes how sessions reach the target even
-	// when the stored configuration is identical, so it is gated like a move.
-	plan.targetChanged = paramsChanged || tlsConfigChanged || sshConfigChanged || passwordChanged || tlsSecretChanged || sshSecretChanged
+	plan := planSettings(conn, in)
+	plan.targetChanged = target.changed
 	if plan.targetChanged || plan.scopeChanged {
 		if s.deps.Revoker != nil {
 			active, err := s.deps.Revoker.CountForConnection(ctx, strconv.FormatInt(conn.ID, 10))
@@ -703,7 +630,122 @@ func (s *Service) planUpdate(ctx context.Context, p access.Principal, ref ConnRe
 			plan.dropSessions = active > 0 && in.Force
 		}
 	}
+	plan.params, err = json.Marshal(target.params)
+	if err != nil {
+		return none, errors.New("catalog: encode connection parameters")
+	}
+	plan.tlsConfig, plan.sshConfig, err = encodeConfigs(target.tls, target.ssh)
+	if err != nil {
+		return none, err
+	}
+	return plan, nil
+}
 
+// targetUpdate is the target configuration an update leaves the connection
+// with. changed reports whether live sessions no longer match it.
+type targetUpdate struct {
+	params  engine.Params
+	tls     *TLSConfig
+	ssh     *SSHConfig
+	changed bool
+}
+
+// planTarget validates the parameters, transport configuration and secrets the
+// update leaves the connection with, and refuses to point a stored secret at a
+// target the principal could not have revealed it to.
+func (s *Service) planTarget(ctx context.Context, p access.Principal, ref ConnRef, ws access.Workspace, conn database.Connection, in UpdateInput) (targetUpdate, error) {
+	var none targetUpdate
+	currentParams, currentTLS, currentSSH, err := decodeConfigs(conn)
+	if err != nil {
+		return none, err
+	}
+	next := targetUpdate{params: currentParams, tls: currentTLS, ssh: currentSSH}
+	if in.Params != nil {
+		next.params = in.Params
+	}
+	if in.TLSConfig != nil {
+		next.tls = in.TLSConfig
+	}
+	if in.SSHConfig != nil {
+		next.ssh = in.SSHConfig
+	}
+	var spec engine.ConnectionSpec
+	next.params, spec, err = s.validateParams(conn.Driver, next.params)
+	if err != nil {
+		return none, err
+	}
+	plainChanges, err := inputSecretValues(in.Secrets)
+	if err != nil {
+		return none, err
+	}
+	// The checks below share one read of the secret states. A secret written
+	// while they run makes the update plan again, so they need no newer read.
+	states := sync.OnceValues(func() (secretStates, error) { return s.describeSecrets(ctx, ref) })
+	if err := rejectReferenceSecretChanges(states, in.Secrets); err != nil {
+		return none, err
+	}
+	baseline := currentParams
+	if normalized, _, err := s.validateParams(conn.Driver, currentParams); err == nil {
+		baseline = normalized
+	}
+	currentTarget := canonicalConnectionTarget(baseline, currentTLS, currentSSH)
+	nextTarget := canonicalConnectionTarget(next.params, next.tls, next.ssh)
+	if connectionTargetChanged(spec, currentTarget, nextTarget) {
+		gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
+		if err := requireSecretsResupplied(ctx, states, in.Secrets, gate); err != nil {
+			return none, err
+		}
+	}
+	if err := s.validateUpdatedTransport(ctx, ref, states, conn.Driver, next, in, plainChanges); err != nil {
+		return none, err
+	}
+	dsn, err := spec.BuildDSN(next.params, engine.Secrets(plainChanges))
+	if err != nil {
+		return none, validationError("params", "Connection parameters are invalid.")
+	}
+	if s.deps.TargetPolicy != nil {
+		if err := s.deps.TargetPolicy.Check(ctx, conn.Driver, dsn); err != nil {
+			return none, err
+		}
+	}
+	paramsChanged := in.Params != nil && !equalParams(currentTarget.Params, nextTarget.Params)
+	// A rotated TLS or SSH secret changes how sessions reach the target even
+	// when the stored configuration is identical, so it is gated like a move.
+	next.changed = paramsChanged || currentTarget.TLS != nextTarget.TLS || currentTarget.SSH != nextTarget.SSH ||
+		secretChanged(in.Secrets, credentials.SecretPassword) || tlsSecretChanged(in.Secrets) || sshSecretChanged(in.Secrets)
+	return next, nil
+}
+
+// validateUpdatedTransport checks the TLS and SSH configuration the update
+// touches against the secrets it leaves in place. Stored secrets are opened
+// only when one of them is touched.
+func (s *Service) validateUpdatedTransport(ctx context.Context, ref ConnRef, states secretStatesReader, driver string, next targetUpdate, in UpdateInput, plainChanges map[string]string) error {
+	tlsInputsChanged := in.TLSConfig != nil || tlsSecretChanged(in.Secrets)
+	sshInputsChanged := in.SSHConfig != nil || sshSecretChanged(in.Secrets)
+	if !tlsInputsChanged && !sshInputsChanged {
+		return nil
+	}
+	secrets, err := s.mergeStoredSecrets(ctx, ref, states, in.Secrets, plainChanges)
+	if err != nil {
+		return err
+	}
+	if tlsInputsChanged {
+		if err := validateTLS(driver, next.tls, secrets); err != nil {
+			return err
+		}
+	}
+	if sshInputsChanged {
+		return validateSSH(driver, next.ssh, secrets)
+	}
+	return nil
+}
+
+// planSettings resolves the settings outside the connection target.
+func planSettings(conn database.Connection, in UpdateInput) connectionUpdate {
+	plan := connectionUpdate{
+		name: conn.Name, accessMode: conn.AccessMode, snapshotPolicy: conn.SchemaSnapshotPolicy, defaultScope: conn.DefaultScope,
+		showSystemSchemas: conn.ShowSystemSchemas, showAllDatabases: conn.ShowAllDatabases,
+	}
 	if in.Name != nil {
 		plan.name = *in.Name
 	}
@@ -716,32 +758,26 @@ func (s *Service) planUpdate(ctx context.Context, p access.Principal, ref ConnRe
 	if in.SchemaSnapshotPolicy != nil {
 		plan.snapshotPolicy = *in.SchemaSnapshotPolicy
 	}
-	plan.showSystemSchemas = conn.ShowSystemSchemas
+	if in.DefaultScope != nil {
+		plan.defaultScope = *in.DefaultScope
+	}
 	if in.ShowSystemSchemas != nil {
 		plan.showSystemSchemas = *in.ShowSystemSchemas
 	}
 	plan.showSystemSchemas = plan.showSystemSchemas && driverSupportsSystemSchemas(conn.Driver)
-	plan.showAllDatabases = conn.ShowAllDatabases
 	if in.ShowAllDatabases != nil {
 		plan.showAllDatabases = *in.ShowAllDatabases
 	}
 	set, _ := engine.Describe(conn.Driver)
 	plan.showAllDatabases = resolveShowAllDatabases(set.Tree, plan.defaultScope, plan.showAllDatabases)
 
-	plan.params, err = json.Marshal(nextParams)
-	if err != nil {
-		return none, errors.New("catalog: encode connection parameters")
-	}
-	plan.tlsConfig, plan.sshConfig, err = encodeConfigs(nextTLS, nextSSH)
-	if err != nil {
-		return none, err
-	}
+	plan.scopeChanged = plan.defaultScope != conn.DefaultScope
 	// Restricting an open connection withdraws access from every workspace
 	// member who is not a connection member, so its sessions are closed and
 	// members reconnect.
 	plan.restricted = conn.AccessMode != "restricted" && plan.accessMode == "restricted"
 	plan.snapshotsDisabled = conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && plan.snapshotPolicy == database.SchemaSnapshotPolicyDisabled
-	return plan, nil
+	return plan
 }
 
 // applyUpdate writes a planned update through tx.
@@ -987,12 +1023,9 @@ func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (T
 // holding conn:read could steer a stored secret to a host of their choosing,
 // bypassing the reveal permission, policy and audit trail.
 func (s *Service) fillStoredSecretsForTest(ctx context.Context, ref ConnRef, conn database.Connection, in TestInput, params engine.Params, spec engine.ConnectionSpec, plain map[string]string, gate *revealGate) error {
-	if s.deps.Credentials == nil {
-		return errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, credentialsRef(ref))
+	states, err := s.describeSecrets(ctx, ref)
 	if err != nil {
-		return normalizeCredentialError(err)
+		return err
 	}
 	sameTarget := s.sameStoredTarget(conn, in, params, spec)
 	for _, name := range allSecretNames {
@@ -1109,15 +1142,12 @@ func connectionTargetChanged(spec engine.ConnectionSpec, current, next connectio
 // while leaving a stored secret untouched. Otherwise a caller holding
 // conn:update but not conn:reveal_secret could repoint the connection at a
 // host they control and receive the stored credential.
-func (s *Service) requireSecretsResupplied(ctx context.Context, ref ConnRef, changes map[credentials.SecretName]*string, names []credentials.SecretName, gate *revealGate) error {
-	if s.deps.Credentials == nil {
-		return errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, credentialsRef(ref))
+func requireSecretsResupplied(ctx context.Context, read secretStatesReader, changes map[credentials.SecretName]*string, gate *revealGate) error {
+	states, err := read()
 	if err != nil {
-		return normalizeCredentialError(err)
+		return err
 	}
-	for _, name := range names {
+	for _, name := range allSecretNames {
 		if _, supplied := changes[name]; supplied {
 			continue
 		}
@@ -1288,18 +1318,34 @@ func writeSecrets(ctx context.Context, writer credentials.TransactionalWriter, t
 	return nil
 }
 
+type secretStates = map[credentials.SecretName]credentials.SecretState
+
+// secretStatesReader returns a connection's secret states, reading them on the
+// first call.
+type secretStatesReader = func() (secretStates, error)
+
+// describeSecrets reports which secrets the connection has and where they come
+// from, without opening any value.
+func (s *Service) describeSecrets(ctx context.Context, ref ConnRef) (secretStates, error) {
+	if s.deps.Credentials == nil {
+		return nil, errors.New("catalog: credential provider is not configured")
+	}
+	states, err := s.deps.Credentials.Describe(ctx, credentialsRef(ref))
+	if err != nil {
+		return nil, normalizeCredentialError(err)
+	}
+	return states, nil
+}
+
 // rejectReferenceSecretChanges keeps externally managed secrets immutable so a
 // failed update can never lose a reference binding that cannot be restored.
-func (s *Service) rejectReferenceSecretChanges(ctx context.Context, ref credentials.ConnectionRef, changes map[credentials.SecretName]*string) error {
+func rejectReferenceSecretChanges(read secretStatesReader, changes map[credentials.SecretName]*string) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	if s.deps.Credentials == nil {
-		return errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, ref)
+	states, err := read()
 	if err != nil {
-		return normalizeCredentialError(err)
+		return err
 	}
 	for _, name := range allSecretNames {
 		if _, changed := changes[name]; !changed {
@@ -1314,17 +1360,14 @@ func (s *Service) rejectReferenceSecretChanges(ctx context.Context, ref credenti
 
 const referenceSecretMarker = "\x00managed-by-reference"
 
-func (s *Service) mergeStoredSecrets(ctx context.Context, ref credentials.ConnectionRef, changes map[credentials.SecretName]*string, supplied map[string]string) (map[string]string, error) {
+func (s *Service) mergeStoredSecrets(ctx context.Context, ref ConnRef, read secretStatesReader, changes map[credentials.SecretName]*string, supplied map[string]string) (map[string]string, error) {
 	merged := make(map[string]string, len(allSecretNames))
 	for name, value := range supplied {
 		merged[name] = value
 	}
-	if s.deps.Credentials == nil {
-		return nil, errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, ref)
+	states, err := read()
 	if err != nil {
-		return nil, normalizeCredentialError(err)
+		return nil, err
 	}
 	for _, name := range allSecretNames {
 		if _, changed := changes[name]; changed {
@@ -1338,7 +1381,7 @@ func (s *Service) mergeStoredSecrets(ctx context.Context, ref credentials.Connec
 			merged[string(name)] = referenceSecretMarker
 			continue
 		}
-		value, err := s.deps.Credentials.Reveal(ctx, ref, name)
+		value, err := s.deps.Credentials.Reveal(ctx, credentialsRef(ref), name)
 		if err != nil {
 			return nil, normalizeCredentialError(err)
 		}
@@ -1352,12 +1395,9 @@ func (s *Service) connectionView(ctx context.Context, p access.Principal, ref Co
 	if err != nil {
 		return ConnectionView{}, err
 	}
-	if s.deps.Credentials == nil {
-		return ConnectionView{}, errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, credentialsRef(ref))
+	states, err := s.describeSecrets(ctx, ref)
 	if err != nil {
-		return ConnectionView{}, normalizeCredentialError(err)
+		return ConnectionView{}, err
 	}
 	gate := &revealGate{service: s, principal: p, ref: ref, ownerType: ws.OwnerType}
 	secretViews := make(map[credentials.SecretName]SecretView, len(allSecretNames))
@@ -1408,6 +1448,14 @@ func inputSecretValues(changes map[credentials.SecretName]*string) (map[string]s
 func secretChanged(changes map[credentials.SecretName]*string, name credentials.SecretName) bool {
 	_, ok := changes[name]
 	return ok
+}
+
+func tlsSecretChanged(changes map[credentials.SecretName]*string) bool {
+	return secretChanged(changes, credentials.SecretTLSClientKey)
+}
+
+func sshSecretChanged(changes map[credentials.SecretName]*string) bool {
+	return secretChanged(changes, credentials.SecretSSHPassword) || secretChanged(changes, credentials.SecretSSHPrivateKey) || secretChanged(changes, credentials.SecretSSHPassphrase)
 }
 
 func equalParams(a, b engine.Params) bool {

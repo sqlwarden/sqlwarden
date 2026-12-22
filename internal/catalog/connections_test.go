@@ -193,7 +193,9 @@ type fakeCredentials struct {
 	setCalls    map[credentials.SecretName][]string
 	clearCalls  map[credentials.SecretName]int
 	revealCalls int
-	setErr      map[credentials.SecretName]error
+	// describeCalls counts reads of the secret states.
+	describeCalls int
+	setErr        map[credentials.SecretName]error
 }
 
 func newFakeCredentials() *fakeCredentials {
@@ -211,6 +213,7 @@ func (f *fakeCredentials) Reveal(_ context.Context, _ credentials.ConnectionRef,
 	return f.values[name], nil
 }
 func (f *fakeCredentials) Describe(context.Context, credentials.ConnectionRef) (map[credentials.SecretName]credentials.SecretState, error) {
+	f.describeCalls++
 	states := make(map[credentials.SecretName]credentials.SecretState, len(allSecretNames))
 	for _, name := range allSecretNames {
 		states[name] = f.states[name]
@@ -931,6 +934,51 @@ func TestUpdateReplansWhenSecretsChangeBeforeLock(t *testing.T) {
 	if provider.values[credentials.SecretPassword] != "new-password" || provider.values[credentials.SecretSSHPassword] != "concurrent" {
 		t.Fatalf("secrets = %v, want both the update and the concurrent secret", provider.values)
 	}
+}
+
+func TestUpdateReadsSecretStatesAtMostOncePerPlan(t *testing.T) {
+	password, sshPassword := "new-password", "new-ssh"
+	name := "renamed"
+	ssh := &SSHConfig{Enabled: true, Host: "bastion", User: "ops", AuthMethod: "password", InsecureSkipHostKey: true}
+	// Every check that needs the states applies: a secret changes, the target
+	// moves, and the SSH configuration is validated against stored secrets.
+	everything := UpdateInput{Params: engine.Params{"host": "new"}, SSHConfig: ssh, Secrets: map[credentials.SecretName]*string{
+		credentials.SecretPassword: &password, credentials.SecretSSHPassword: &sshPassword,
+	}}
+	concurrentRename := func(s *fakeStore) {
+		s.beforeLock = nil
+		conn := s.connections[30]
+		conn.Name = "concurrent"
+		s.connections[30] = conn
+	}
+	for label, tc := range map[string]struct {
+		input      UpdateInput
+		beforeLock func(*fakeStore)
+		want       int
+	}{
+		"name only":                 {input: UpdateInput{Name: &name}, want: 0},
+		"secret, target and tunnel": {input: everything, want: 1},
+		"replanned after a rename":  {input: everything, beforeLock: concurrentRename, want: 2},
+	} {
+		t.Run(label, func(t *testing.T) {
+			service, store, provider, principal := catalogFixture()
+			store.connections[30] = withDriver(store.connections[30], "postgres")
+			provider.states[credentials.SecretTLSClientKey] = credentials.SecretState{Set: true, Source: credentials.SourceStored}
+			provider.values[credentials.SecretTLSClientKey] = "stored-key"
+			store.beforeLock = tc.beforeLock
+			if _, err := service.Update(context.Background(), principal, updateInputFor(ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}, tc.input)); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if provider.describeCalls != tc.want {
+				t.Fatalf("secret states read %d times, want %d", provider.describeCalls, tc.want)
+			}
+		})
+	}
+}
+
+func withDriver(conn database.Connection, driver string) database.Connection {
+	conn.Driver = driver
+	return conn
 }
 
 func TestUpdateGivesUpWhenConnectionKeepsChanging(t *testing.T) {

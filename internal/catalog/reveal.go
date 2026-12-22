@@ -106,12 +106,9 @@ func (s *Service) Revealable(ctx context.Context, p access.Principal, in Reveala
 }
 
 func (s *Service) secretState(ctx context.Context, ref ConnRef, name credentials.SecretName) (credentials.SecretState, error) {
-	if s.deps.Credentials == nil {
-		return credentials.SecretState{}, errors.New("catalog: credential provider is not configured")
-	}
-	states, err := s.deps.Credentials.Describe(ctx, credentialsRef(ref))
+	states, err := s.describeSecrets(ctx, ref)
 	if err != nil {
-		return credentials.SecretState{}, normalizeCredentialError(err)
+		return credentials.SecretState{}, err
 	}
 	state, ok := states[name]
 	if !ok {
