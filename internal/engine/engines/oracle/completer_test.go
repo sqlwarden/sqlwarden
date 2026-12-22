@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 )
 
 func TestOracleCompleteKeywords(t *testing.T) {
 	d := &oracleDriver{}
-	res, err := d.Complete(context.Background(), completer.Request{SQL: "SEL", CursorOffset: 3})
+	res, err := d.Complete(context.Background(), completion.Request{SQL: "SEL", CursorOffset: 3})
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestOracleCompleteKeywords(t *testing.T) {
 
 func TestOracleCompleteCursorOutOfRange(t *testing.T) {
 	d := &oracleDriver{}
-	if _, err := d.Complete(context.Background(), completer.Request{SQL: "SELECT", CursorOffset: 99}); err == nil {
+	if _, err := d.Complete(context.Background(), completion.Request{SQL: "SELECT", CursorOffset: 99}); err == nil {
 		t.Fatal("expected out-of-range error")
 	}
 }
@@ -61,8 +61,8 @@ func TestOracleCompletionVocabularyFunctionsUseSharedKindScore(t *testing.T) {
 			continue
 		}
 		functions++
-		if s.Score != completer.KindScore("function") {
-			t.Fatalf("%s score = %d, want %d", s.Label, s.Score, completer.KindScore("function"))
+		if s.Score != completion.KindScore("function") {
+			t.Fatalf("%s score = %d, want %d", s.Label, s.Score, completion.KindScore("function"))
 		}
 	}
 	if functions == 0 {
@@ -83,7 +83,7 @@ func TestOracleCompleteColumnsFromSchema(t *testing.T) {
 		Relational: &metadata.RelationalDetail{Columns: []metadata.Column{{Name: "EMPLOYEE_ID"}, {Name: "FIRST_NAME"}}},
 	}}, nil)
 	const sql = "SELECT  FROM EMPLOYEES"
-	res, err := d.Complete(context.Background(), completer.Request{
+	res, err := d.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len("SELECT "), Metadata: view, ConnectionID: "conn-1",
 	})
 	if err != nil {
@@ -121,7 +121,7 @@ func TestOracleCompletionCatalogAndIdentifierInsertion(t *testing.T) {
 	} {
 		cursor := strings.IndexByte(tt.sql, '|')
 		query := strings.Replace(tt.sql, "|", "", 1)
-		result, err := (&oracleDriver{}).Complete(context.Background(), completer.Request{SQL: query, CursorOffset: cursor, Metadata: view})
+		result, err := (&oracleDriver{}).Complete(context.Background(), completion.Request{SQL: query, CursorOffset: cursor, Metadata: view})
 		if err != nil {
 			t.Fatal(err)
 		}

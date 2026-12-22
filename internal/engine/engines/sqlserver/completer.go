@@ -6,40 +6,40 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
-	"github.com/sqlwarden/internal/engine/completioncore/mssql"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
+	"github.com/sqlwarden/internal/engine/completion/core/mssql"
 )
 
-func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer.Result, error) {
+func (d *Driver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
-		return completer.Result{}, fmt.Errorf("sqlserver completion cursor offset %d is out of range", req.CursorOffset)
+		return completion.Result{}, fmt.Errorf("sqlserver completion cursor offset %d is out of range", req.CursorOffset)
 	}
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
-	var resolver *completioncore.SchemaResolver
+	var resolver *core.SchemaResolver
 	if req.Metadata != nil {
-		resolver = completioncore.NewSchemaResolver(req.Metadata, req.Metadata.DefaultScope().Name("schema"))
+		resolver = core.NewSchemaResolver(req.Metadata, req.Metadata.DefaultScope().Name("schema"))
 	}
 	candidates, cursorContext, err := mssql.Complete(ctx, req.SQL, req.CursorOffset, resolver)
 	if err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
 	start, end, prefix, _ := mssql.CursorWord(req.SQL, req.CursorOffset)
-	suggestions := make([]completer.Suggestion, 0, len(candidates))
+	suggestions := make([]completion.Suggestion, 0, len(candidates))
 	for _, candidate := range candidates {
 		kind := string(candidate.Type)
 		insertText := candidate.InsertText
 		if insertText == "" {
 			insertText = candidate.Text
-			if candidate.Type != completioncore.CandidateKeyword && candidate.Type != completioncore.CandidateTypeName {
+			if candidate.Type != core.CandidateKeyword && candidate.Type != core.CandidateTypeName {
 				insertText = mssql.QuoteIdentifier(candidate.Text)
 			}
 		}
-		suggestions = append(suggestions, completer.Suggestion{
+		suggestions = append(suggestions, completion.Suggestion{
 			Label:        candidate.Text,
 			DisplayLabel: candidate.DisplayText,
 			Kind:         kind,
@@ -47,16 +47,16 @@ func (d *Driver) Complete(ctx context.Context, req completer.Request) (completer
 			InsertText:   insertText,
 			ReplaceStart: start,
 			ReplaceEnd:   end,
-			Score:        completer.KindScore(kind),
+			Score:        completion.KindScore(kind),
 		})
 	}
 	sqlServerSortSuggestions(suggestions, prefix)
 
 	position := cursorContext.Position
 	if position == "" {
-		position = completioncore.PositionAny
+		position = core.PositionAny
 	}
-	result := completer.Result{Suggestions: suggestions, Context: position}
+	result := completion.Result{Suggestions: suggestions, Context: position}
 	if resolver != nil {
 		result.Demands = resolver.Demands()
 	}
@@ -72,10 +72,10 @@ func sqlServerFirstNonEmpty(values ...string) string {
 	return ""
 }
 
-func sqlServerSortSuggestions(suggestions []completer.Suggestion, prefix string) {
+func sqlServerSortSuggestions(suggestions []completion.Suggestion, prefix string) {
 	sort.SliceStable(suggestions, func(i, j int) bool {
-		leftTier := completer.MatchTier(suggestions[i].Label, prefix)
-		rightTier := completer.MatchTier(suggestions[j].Label, prefix)
+		leftTier := completion.MatchTier(suggestions[i].Label, prefix)
+		rightTier := completion.MatchTier(suggestions[j].Label, prefix)
 		if leftTier != rightTier {
 			return leftTier > rightTier
 		}
@@ -89,4 +89,4 @@ func sqlServerSortSuggestions(suggestions []completer.Suggestion, prefix string)
 	})
 }
 
-var _ completer.Completer = (*Driver)(nil)
+var _ completion.Completer = (*Driver)(nil)

@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/completer"
+	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/pkg/result"
@@ -195,15 +195,15 @@ func (*navTestDriver) InspectObjects(_ context.Context, refs []metadata.ObjectRe
 
 // Complete suggests the tables of app.public from the cached view and demands
 // the listing when it has not been loaded.
-func (*navTestDriver) Complete(_ context.Context, req completer.Request) (completer.Result, error) {
+func (*navTestDriver) Complete(_ context.Context, req completion.Request) (completion.Result, error) {
 	if req.Metadata == nil {
-		return completer.Result{}, nil
+		return completion.Result{}, nil
 	}
 	scope := navSchema("app", "public")
 	refs, loaded := req.Metadata.Objects(scope, "table")
-	result := completer.Result{}
+	result := completion.Result{}
 	for _, ref := range refs {
-		result.Suggestions = append(result.Suggestions, completer.Suggestion{Label: ref.Name, Kind: ref.Kind, InsertText: ref.Name})
+		result.Suggestions = append(result.Suggestions, completion.Suggestion{Label: ref.Name, Kind: ref.Kind, InsertText: ref.Name})
 	}
 	if !loaded {
 		result.Demands = req.Metadata.ObjectDemands(scope, "table")

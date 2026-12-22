@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sqlwarden/internal/completion"
-	"github.com/sqlwarden/internal/engine/completer"
+	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
+	querycompletion "github.com/sqlwarden/internal/query/completion"
 	"github.com/sqlwarden/internal/schema"
 	"github.com/sqlwarden/internal/schema/schematest"
 )
@@ -25,9 +25,9 @@ func (l completionTestLoader) View(ctx context.Context) (*metadata.CompletionVie
 
 func (l completionTestLoader) Live() bool { return l.live != nil }
 
-func (l completionTestLoader) Ensure(ctx context.Context, demands []metadata.Demand) completion.LoadReport {
+func (l completionTestLoader) Ensure(ctx context.Context, demands []metadata.Demand) querycompletion.LoadReport {
 	*l.ensured++
-	return completion.LoadReport(l.nav.EnsureForCompletion(ctx, l.conn, l.tree, schematest.Live(l.live), demands))
+	return querycompletion.LoadReport(l.nav.EnsureForCompletion(ctx, l.conn, l.tree, schematest.Live(l.live), demands))
 }
 
 func TestCompletionResolvesObjectsAgainstLiveConnection(t *testing.T) {
@@ -74,7 +74,7 @@ func TestCompletionResolvesObjectsAgainstLiveConnection(t *testing.T) {
 	)
 	nav := schema.NewNavigator(nil, nil)
 	ensured := 0
-	complete := func(t *testing.T, sql string) (completer.Result, completion.Outcome) {
+	complete := func(t *testing.T, sql string) (enginecompletion.Result, querycompletion.Outcome) {
 		t.Helper()
 		ensured = 0
 		loader := completionTestLoader{
@@ -84,24 +84,24 @@ func TestCompletionResolvesObjectsAgainstLiveConnection(t *testing.T) {
 			live:    d,
 			ensured: &ensured,
 		}
-		result, outcome, err := completion.NewService().CompleteWithMetadata(ctx, "sqlserver", completer.Request{SQL: sql, CursorOffset: len(sql)}, loader)
+		result, outcome, err := querycompletion.NewCoordinator().CompleteWithMetadata(ctx, "sqlserver", enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
 		if err != nil {
 			t.Fatalf("%q: %v", sql, err)
 		}
 		return result, outcome
 	}
-	find := func(result completer.Result, kind, label string) (completer.Suggestion, bool) {
+	find := func(result enginecompletion.Result, kind, label string) (enginecompletion.Suggestion, bool) {
 		for _, suggestion := range result.Suggestions {
 			if suggestion.Kind == kind && suggestion.Label == label {
 				return suggestion, true
 			}
 		}
-		return completer.Suggestion{}, false
+		return enginecompletion.Suggestion{}, false
 	}
 
 	t.Run("unqualified relations shadow dbo", func(t *testing.T) {
 		result, outcome := complete(t, "SELECT * FROM cmp_")
-		if outcome.Status != completion.MetadataReady {
+		if outcome.Status != querycompletion.MetadataReady {
 			t.Fatalf("outcome = %+v", outcome)
 		}
 		orders, ok := find(result, "table", "cmp_orders")
@@ -120,7 +120,7 @@ func TestCompletionResolvesObjectsAgainstLiveConnection(t *testing.T) {
 
 	t.Run("columns and qualified scalar functions", func(t *testing.T) {
 		result, outcome := complete(t, "SELECT * FROM cmp_orders o WHERE ")
-		if outcome.Status != completion.MetadataReady {
+		if outcome.Status != querycompletion.MetadataReady {
 			t.Fatalf("outcome = %+v", outcome)
 		}
 		for _, column := range []string{"id", "total"} {

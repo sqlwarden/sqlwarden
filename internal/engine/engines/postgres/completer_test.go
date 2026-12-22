@@ -5,15 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/metadata/metadatatest"
 )
 
 func TestPostgresCompleteKeywordsAndSchema(t *testing.T) {
 	driver := &Driver{}
-	keywordResult, err := driver.Complete(context.Background(), completer.Request{
+	keywordResult, err := driver.Complete(context.Background(), completion.Request{
 		SQL: "SEL", CursorOffset: 3,
 	})
 	if err != nil {
@@ -23,7 +23,7 @@ func TestPostgresCompleteKeywordsAndSchema(t *testing.T) {
 
 	view := completionTestView("public")
 	sql := "SELECT  FROM public.users"
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len("SELECT "),
 		Metadata:     view,
 		ConnectionID: "7",
@@ -34,7 +34,7 @@ func TestPostgresCompleteKeywordsAndSchema(t *testing.T) {
 	requireCompletion(t, result, "display name", "column")
 
 	fromSQL := "SELECT * FROM "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: fromSQL, CursorOffset: len(fromSQL),
 		Metadata: view,
 	})
@@ -52,36 +52,36 @@ func TestPostgresCompleteClassifiesCursorContext(t *testing.T) {
 	view := completionTestView("public")
 
 	fromSQL := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: fromSQL, CursorOffset: len(fromSQL), Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Context != completioncore.PositionRelation {
-		t.Fatalf("Context = %q, want %q", result.Context, completioncore.PositionRelation)
+	if result.Context != core.PositionRelation {
+		t.Fatalf("Context = %q, want %q", result.Context, core.PositionRelation)
 	}
 
 	keywordSQL := `SELECT * FROM users `
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: keywordSQL, CursorOffset: len(keywordSQL), Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Context != completioncore.PositionKeyword {
-		t.Fatalf("Context = %q, want %q", result.Context, completioncore.PositionKeyword)
+	if result.Context != core.PositionKeyword {
+		t.Fatalf("Context = %q, want %q", result.Context, core.PositionKeyword)
 	}
 }
 
 func TestPostgresCompleteRejectsInvalidCursorAndCancellation(t *testing.T) {
 	driver := &Driver{}
-	if _, err := driver.Complete(context.Background(), completer.Request{SQL: "x", CursorOffset: 2}); err == nil {
+	if _, err := driver.Complete(context.Background(), completion.Request{SQL: "x", CursorOffset: 2}); err == nil {
 		t.Fatal("expected invalid cursor error")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := driver.Complete(ctx, completer.Request{}); err == nil {
+	if _, err := driver.Complete(ctx, completion.Request{}); err == nil {
 		t.Fatal("expected cancellation")
 	}
 }
@@ -135,7 +135,7 @@ func TestPostgresCompleteUsesDefaultSchemaForUnqualifiedTables(t *testing.T) {
 	}
 	view := metadatatest.Build(driver.Tree(), metadatatest.Fixture{DefaultScope: tenant, Objects: objects})
 	sql := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql), Metadata: view,
 	})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestPostgresCompleteHidesNativeParserArtifacts(t *testing.T) {
 	view := completionTestView("public")
 
 	afterSelectList := "SELECT * "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: afterSelectList, CursorOffset: len(afterSelectList),
 		Metadata: view,
 	})
@@ -162,7 +162,7 @@ func TestPostgresCompleteHidesNativeParserArtifacts(t *testing.T) {
 	requireNoCompletion(t, result, ";", "keyword")
 
 	afterFrom := "SELECT * FROM "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: afterFrom, CursorOffset: len(afterFrom),
 		Metadata: view,
 	})
@@ -179,10 +179,10 @@ func TestPostgresCompleteCuratesCompletedRelationContext(t *testing.T) {
 	view := completionTestView("public")
 
 	sql := "SELECT * FROM users "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerInvoked,
+		TriggerKind: completion.TriggerInvoked,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -195,10 +195,10 @@ func TestPostgresCompleteCuratesCompletedRelationContext(t *testing.T) {
 	}
 
 	joinedSQL := "SELECT * FROM users u JOIN \"Order Items\" oi "
-	result, err = driver.Complete(context.Background(), completer.Request{
+	result, err = driver.Complete(context.Background(), completion.Request{
 		SQL: joinedSQL, CursorOffset: len(joinedSQL),
 		Metadata:    view,
-		TriggerKind: completer.TriggerInvoked,
+		TriggerKind: completion.TriggerInvoked,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ join address a
 on a.address_id = s.address_id;
 
 select * from `
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata: view,
 	})
@@ -241,7 +241,7 @@ on a.address_id = s.address_id;
 select * from actor
 
 select * from `
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata: view,
 	})
@@ -281,7 +281,7 @@ func TestPostgresCompleteRespectsQualifiedAliasesAndJoinConflicts(t *testing.T) 
 	view := metadatatest.Build((&Driver{}).Tree(), metadatatest.Fixture{DefaultScope: completionTestScope("public"), Objects: objects})
 
 	qualifiedSQL := "SELECT * FROM inventory i JOIN store s ON i.id = s.id WHERE s."
-	qualified, err := driver.Complete(context.Background(), completer.Request{
+	qualified, err := driver.Complete(context.Background(), completion.Request{
 		SQL: qualifiedSQL, CursorOffset: len(qualifiedSQL),
 		Metadata: view,
 	})
@@ -292,7 +292,7 @@ func TestPostgresCompleteRespectsQualifiedAliasesAndJoinConflicts(t *testing.T) 
 	requireNoCompletion(t, qualified, "inventory_name", "column")
 
 	unqualifiedSQL := "SELECT * FROM inventory i JOIN store s ON i.id = s.id WHERE "
-	unqualified, err := driver.Complete(context.Background(), completer.Request{
+	unqualified, err := driver.Complete(context.Background(), completion.Request{
 		SQL: unqualifiedSQL, CursorOffset: len(unqualifiedSQL),
 		Metadata: view,
 	})
@@ -326,10 +326,10 @@ func TestPostgresCompleteUsesFinalAliasAfterEarlierQualifiedColumn(t *testing.T)
 	view := metadatatest.Build((&Driver{}).Tree(), metadatatest.Fixture{DefaultScope: completionTestScope("public"), Objects: objects})
 
 	sql := "select * from film f\njoin film_actor fa\nwhere f.\"description\" = fa."
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata:    view,
-		TriggerKind: completer.TriggerAutomatic,
+		TriggerKind: completion.TriggerAutomatic,
 		TriggerChar: ".",
 	})
 	if err != nil {
@@ -343,8 +343,8 @@ func TestPostgresCompleteUsesFinalAliasAfterEarlierQualifiedColumn(t *testing.T)
 func TestPostgresAutomaticBareSelectIsCurated(t *testing.T) {
 	driver := &Driver{}
 	sql := "SELECT "
-	result, err := driver.Complete(context.Background(), completer.Request{
-		SQL: sql, CursorOffset: len(sql), TriggerKind: completer.TriggerAutomatic,
+	result, err := driver.Complete(context.Background(), completion.Request{
+		SQL: sql, CursorOffset: len(sql), TriggerKind: completion.TriggerAutomatic,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -362,13 +362,13 @@ func TestPostgresCompletionVocabulary(t *testing.T) {
 	if vocabulary.Dialect != "postgres" || vocabulary.Version == "" {
 		t.Fatalf("invalid vocabulary metadata: %+v", vocabulary)
 	}
-	requireCompletion(t, completer.Result{Suggestions: vocabulary.Suggestions}, "SELECT", "keyword")
-	requireCompletion(t, completer.Result{Suggestions: vocabulary.Suggestions}, "count", "function")
-	requireCompletion(t, completer.Result{Suggestions: vocabulary.Suggestions}, "sum", "function")
+	requireCompletion(t, completion.Result{Suggestions: vocabulary.Suggestions}, "SELECT", "keyword")
+	requireCompletion(t, completion.Result{Suggestions: vocabulary.Suggestions}, "count", "function")
+	requireCompletion(t, completion.Result{Suggestions: vocabulary.Suggestions}, "sum", "function")
 }
 
 func TestPostgresSuggestionRankingPrioritizesTypedPrefix(t *testing.T) {
-	suggestions := []completer.Suggestion{
+	suggestions := []completion.Suggestion{
 		{Label: "consumer", Score: 100},
 		{Label: "summary", Score: 1},
 		{Label: "gross_sum", Score: 100},
@@ -386,7 +386,7 @@ func TestPostgresSuggestionRankingPrioritizesTypedPrefix(t *testing.T) {
 func TestPostgresCompleteDoesNotEchoUnknownRelationPrefix(t *testing.T) {
 	view := completionTestView("public")
 	sql := "SELECT * FROM veraxasdwadqwd"
-	result, err := (&Driver{}).Complete(context.Background(), completer.Request{
+	result, err := (&Driver{}).Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata: view,
 	})
@@ -396,7 +396,7 @@ func TestPostgresCompleteDoesNotEchoUnknownRelationPrefix(t *testing.T) {
 	requireNoCompletion(t, result, "veraxasdwadqwd", "table")
 
 	partialSQL := "SELECT * FROM us"
-	partial, err := (&Driver{}).Complete(context.Background(), completer.Request{
+	partial, err := (&Driver{}).Complete(context.Background(), completion.Request{
 		SQL: partialSQL, CursorOffset: len(partialSQL),
 		Metadata: view,
 	})
@@ -410,7 +410,7 @@ func TestPostgresCompleteDoesNotEchoUnknownRelationPrefix(t *testing.T) {
 func TestPostgresCompletePreservesCTERelation(t *testing.T) {
 	view := completionTestView("public")
 	sql := "WITH recent_orders AS (SELECT * FROM users) SELECT * FROM recent"
-	result, err := (&Driver{}).Complete(context.Background(), completer.Request{
+	result, err := (&Driver{}).Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql),
 		Metadata: view,
 	})
@@ -434,8 +434,8 @@ func TestPostgresCompleteSelectAliasesByClause(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := driver.Complete(context.Background(), completer.Request{
-				SQL: test.sql, CursorOffset: len(test.sql), TriggerKind: completer.TriggerInvoked,
+			result, err := driver.Complete(context.Background(), completion.Request{
+				SQL: test.sql, CursorOffset: len(test.sql), TriggerKind: completion.TriggerInvoked,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -452,7 +452,7 @@ func TestPostgresCompleteSelectAliasesByClause(t *testing.T) {
 func TestPostgresCompleteInsideStandaloneCTE(t *testing.T) {
 	driver := &Driver{}
 	view := completionTestView("public")
-	for _, trigger := range []completer.TriggerKind{completer.TriggerAutomatic, completer.TriggerInvoked} {
+	for _, trigger := range []completion.TriggerKind{completion.TriggerAutomatic, completion.TriggerInvoked} {
 		for _, suffix := range []string{"", "\n-- block\n-- SELECT\n-- FROM users\n-- block"} {
 			name := string(trigger)
 			if suffix != "" {
@@ -462,7 +462,7 @@ func TestPostgresCompleteInsideStandaloneCTE(t *testing.T) {
 				template := "WITH picked AS (\n  SELECT \n    |\n  FROM users\n)" + suffix
 				cursor := strings.IndexByte(template, '|')
 				sql := strings.Replace(template, "|", "", 1)
-				result, err := driver.Complete(context.Background(), completer.Request{
+				result, err := driver.Complete(context.Background(), completion.Request{
 					SQL: sql, CursorOffset: cursor, TriggerKind: trigger, Metadata: view,
 				})
 				if err != nil {
@@ -478,11 +478,11 @@ func TestPostgresCompleteInsideStandaloneCTE(t *testing.T) {
 func TestPostgresCompleteCTERelationsAndProjectedColumns(t *testing.T) {
 	driver := &Driver{}
 	view := completionTestView("public")
-	for _, trigger := range []completer.TriggerKind{completer.TriggerAutomatic, completer.TriggerInvoked} {
+	for _, trigger := range []completion.TriggerKind{completion.TriggerAutomatic, completion.TriggerInvoked} {
 		for _, prefix := range []string{"", "pic"} {
 			t.Run(string(trigger)+"/relation/"+prefix, func(t *testing.T) {
 				sql := `WITH picked AS (SELECT id, "display name" AS amt FROM users) SELECT * FROM ` + prefix
-				result, err := driver.Complete(context.Background(), completer.Request{
+				result, err := driver.Complete(context.Background(), completion.Request{
 					SQL: sql, CursorOffset: len(sql), TriggerKind: trigger, Metadata: view,
 				})
 				if err != nil {
@@ -496,8 +496,8 @@ func TestPostgresCompleteCTERelationsAndProjectedColumns(t *testing.T) {
 	template := `WITH picked AS (SELECT id, "display name" AS amt FROM users) SELECT | FROM picked`
 	cursor := strings.IndexByte(template, '|')
 	sql := strings.Replace(template, "|", "", 1)
-	result, err := driver.Complete(context.Background(), completer.Request{
-		SQL: sql, CursorOffset: cursor, TriggerKind: completer.TriggerInvoked, Metadata: view,
+	result, err := driver.Complete(context.Background(), completion.Request{
+		SQL: sql, CursorOffset: cursor, TriggerKind: completion.TriggerInvoked, Metadata: view,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +544,7 @@ func TestPostgresCompletionContextMatrix(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cursor := strings.IndexByte(test.sql, '|')
 			sql := strings.Replace(test.sql, "|", "", 1)
-			result, err := driver.Complete(context.Background(), completer.Request{
+			result, err := driver.Complete(context.Background(), completion.Request{
 				SQL: sql, CursorOffset: cursor, Metadata: view,
 			})
 			if err != nil {
@@ -591,7 +591,7 @@ func completionTestScope(namespace string) metadata.ScopePath {
 	)
 }
 
-func requireCompletion(t *testing.T, result completer.Result, label, kind string) completer.Suggestion {
+func requireCompletion(t *testing.T, result completion.Result, label, kind string) completion.Suggestion {
 	t.Helper()
 	for _, suggestion := range result.Suggestions {
 		if suggestion.Label == label && suggestion.Kind == kind {
@@ -599,10 +599,10 @@ func requireCompletion(t *testing.T, result completer.Result, label, kind string
 		}
 	}
 	t.Fatalf("completion %q (%s) missing from %+v", label, kind, result.Suggestions)
-	return completer.Suggestion{}
+	return completion.Suggestion{}
 }
 
-func requireNoCompletion(t *testing.T, result completer.Result, label, kind string) {
+func requireNoCompletion(t *testing.T, result completion.Result, label, kind string) {
 	t.Helper()
 	for _, suggestion := range result.Suggestions {
 		if suggestion.Label == label && suggestion.Kind == kind {
@@ -611,14 +611,14 @@ func requireNoCompletion(t *testing.T, result completer.Result, label, kind stri
 	}
 }
 
-func firstSuggestionKind(result completer.Result) string {
+func firstSuggestionKind(result completion.Result) string {
 	if len(result.Suggestions) == 0 {
 		return ""
 	}
 	return result.Suggestions[0].Kind
 }
 
-func requireNoSuggestionKinds(t *testing.T, result completer.Result, kinds ...string) {
+func requireNoSuggestionKinds(t *testing.T, result completion.Result, kinds ...string) {
 	t.Helper()
 	excluded := make(map[string]bool, len(kinds))
 	for _, kind := range kinds {
@@ -639,7 +639,7 @@ func TestPostgresCompleteQualifiesRelationsWithoutDefaultScope(t *testing.T) {
 		Refs: []metadata.ObjectRef{{Scope: sales, Kind: "table", Name: "Order Items"}},
 	})
 	sql := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql), Metadata: view,
 	})
 	if err != nil {
@@ -664,7 +664,7 @@ func TestPostgresCompleteUsesSessionCurrentScopeWithoutDefaultScope(t *testing.T
 		{Parent: sales, Folder: "foreign_tables"}:     {},
 	}, nil)
 	sql := "SELECT * FROM "
-	result, err := driver.Complete(context.Background(), completer.Request{
+	result, err := driver.Complete(context.Background(), completion.Request{
 		SQL: sql, CursorOffset: len(sql), Metadata: view,
 	})
 	if err != nil {

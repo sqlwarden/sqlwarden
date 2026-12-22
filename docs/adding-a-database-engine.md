@@ -35,7 +35,7 @@ The architecture context for this guide is `docs/sqlwarden-architecture.md`
   - a **custom context dialer** hook (needed for SSH tunnelling — see §11),
   - a programmatic **`*tls.Config`** hook (needed for custom CA / mTLS — see §10).
 - Record the parser's license and provenance if it is vendored or adapted
-  (see `internal/engine/completioncore/PROVENANCE.md` for the pattern).
+  (see `internal/engine/completion/core/PROVENANCE.md` for the pattern).
 
 ## 2. Engine package skeleton
 
@@ -59,7 +59,7 @@ Create `internal/engine/engines/<name>/` and mirror the file layout of
 | `navigator.go` | navigator grammar (`Tree()`) + folder loaders | `metadata.SchemaInspector` |
 | `inspector.go` | database-scoped `Querier` + object detail + lazy definition | `metadata.SchemaInspector`, `metadata.DefinitionInspector` |
 | `relationships.go` | foreign-key graph per scope | `metadata.RelationshipInspector` |
-| `completer.go` | autocomplete + keyword vocabulary + catalog invalidation | `completer.Completer`, `completer.VocabularyProvider`, `completer.CatalogInvalidator` |
+| `completer.go` | autocomplete + keyword vocabulary + catalog invalidation | `completion.Completer`, `completion.VocabularyProvider`, `completion.CatalogInvalidator` |
 
 Register the package for the binary with a blank import in
 `internal/web/drivers.go`. Add the dialect constant to
@@ -171,8 +171,8 @@ derive their tree from the parent engine's through `Tree.WithNode`,
 
 ## 8. Completion (`completer.go`)
 
-- Implement `Complete` against `completioncore` with a
-  `completioncore.NewSchemaResolver(index, defaultSchema)` built from the
+- Implement `Complete` against `completion/core` with a
+  `core.NewSchemaResolver(index, defaultSchema)` built from the
   immutable `metadata.Index`. **No completer opens a live connection.**
 - Quote identifiers on insert unless they are lexically safe/bare for the
   engine's folding rules.
@@ -181,7 +181,7 @@ derive their tree from the parent engine's through `Tree.WithNode`,
 - `InvalidateCompletionCatalog(connectionID)` — drop cached indexes on schema
   change.
 - Add the dialect's completion package under
-  `internal/engine/completioncore/<name>/` if grammar-level candidates are
+  `internal/engine/completion/core/<name>/` if grammar-level candidates are
   needed.
 
 ## 9. Frontend wiring

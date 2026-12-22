@@ -9,41 +9,41 @@ import (
 
 	oracleparser "github.com/bytebase/omni/oracle/parser"
 
-	"github.com/sqlwarden/internal/engine/completer"
-	"github.com/sqlwarden/internal/engine/completioncore"
-	oraclecompletion "github.com/sqlwarden/internal/engine/completioncore/oracle"
+	"github.com/sqlwarden/internal/engine/completion"
+	"github.com/sqlwarden/internal/engine/completion/core"
+	oraclecompletion "github.com/sqlwarden/internal/engine/completion/core/oracle"
 )
 
 var (
-	_ completer.Completer          = (*oracleDriver)(nil)
-	_ completer.VocabularyProvider = (*oracleDriver)(nil)
+	_ completion.Completer          = (*oracleDriver)(nil)
+	_ completion.VocabularyProvider = (*oracleDriver)(nil)
 
 	oracleVocabularyOnce sync.Once
-	oracleVocabulary     completer.Vocabulary
+	oracleVocabulary     completion.Vocabulary
 )
 
-func (d *oracleDriver) Complete(ctx context.Context, req completer.Request) (completer.Result, error) {
+func (d *oracleDriver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
-		return completer.Result{}, fmt.Errorf("oracle completion cursor offset %d is out of range", req.CursorOffset)
+		return completion.Result{}, fmt.Errorf("oracle completion cursor offset %d is out of range", req.CursorOffset)
 	}
 	if err := ctx.Err(); err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
-	var resolver *completioncore.SchemaResolver
-	var metadataResolver completioncore.MetadataResolver
+	var resolver *core.SchemaResolver
+	var metadataResolver core.MetadataResolver
 	if req.Metadata != nil {
-		resolver = completioncore.NewSchemaResolver(req.Metadata, req.Metadata.DefaultScope().Name("schema"))
+		resolver = core.NewSchemaResolver(req.Metadata, req.Metadata.DefaultScope().Name("schema"))
 		metadataResolver = resolver
 	}
 
 	candidates, cursorContext, err := oraclecompletion.Complete(ctx, req.SQL, req.CursorOffset, metadataResolver)
 	if err != nil {
-		return completer.Result{}, err
+		return completion.Result{}, err
 	}
 
 	start, end, prefix, _ := oraclecompletion.CursorWord(req.SQL, req.CursorOffset)
-	suggestions := make([]completer.Suggestion, 0, len(candidates))
+	suggestions := make([]completion.Suggestion, 0, len(candidates))
 	for _, candidate := range candidates {
 		kind := oracleCandidateKind(candidate.Type)
 		insertText := candidate.Text
@@ -52,7 +52,7 @@ func (d *oracleDriver) Complete(ctx context.Context, req completer.Request) (com
 		} else if kind != "keyword" && !isSafeOracleIdentifier(candidate.Text) {
 			insertText = oracleQuoteIdent(candidate.Text)
 		}
-		suggestions = append(suggestions, completer.Suggestion{
+		suggestions = append(suggestions, completion.Suggestion{
 			Label:        candidate.Text,
 			DisplayLabel: candidate.DisplayText,
 			Kind:         kind,
@@ -60,25 +60,25 @@ func (d *oracleDriver) Complete(ctx context.Context, req completer.Request) (com
 			InsertText:   insertText,
 			ReplaceStart: start,
 			ReplaceEnd:   end,
-			Score:        completer.KindScore(kind),
+			Score:        completion.KindScore(kind),
 		})
 	}
 	oracleSortSuggestions(suggestions, prefix)
 
 	position := cursorContext.Position
 	if position == "" {
-		position = completioncore.PositionAny
+		position = core.PositionAny
 	}
-	result := completer.Result{Suggestions: suggestions, Context: position}
+	result := completion.Result{Suggestions: suggestions, Context: position}
 	if resolver != nil {
 		result.Demands = resolver.Demands()
 	}
 	return result, ctx.Err()
 }
 
-func (d *oracleDriver) CompletionVocabulary() completer.Vocabulary {
+func (d *oracleDriver) CompletionVocabulary() completion.Vocabulary {
 	oracleVocabularyOnce.Do(func() {
-		var items []completer.Suggestion
+		var items []completion.Suggestion
 		seen := map[string]bool{}
 		for token := 0; token < 20000; token++ {
 			name := oracleparser.TokenName(token)
@@ -90,41 +90,41 @@ func (d *oracleDriver) CompletionVocabulary() completer.Vocabulary {
 				continue
 			}
 			seen[upper] = true
-			items = append(items, completer.Suggestion{Label: upper, Kind: "keyword", Score: 40})
+			items = append(items, completion.Suggestion{Label: upper, Kind: "keyword", Score: 40})
 		}
 		for _, name := range strings.Fields(
 			"NUMBER VARCHAR2 NVARCHAR2 CHAR NCHAR CLOB NCLOB BLOB RAW DATE TIMESTAMP " +
 				"BINARY_FLOAT BINARY_DOUBLE FLOAT INTERVAL",
 		) {
-			items = append(items, completer.Suggestion{Label: name, Kind: "type", Score: 35})
+			items = append(items, completion.Suggestion{Label: name, Kind: "type", Score: 35})
 		}
 		for _, function := range oraclecompletion.BuiltinFunctions() {
-			items = append(items, completer.Suggestion{Label: function.Name, InsertText: function.Name, Detail: function.Detail, Kind: "function", Score: completer.KindScore("function")})
+			items = append(items, completion.Suggestion{Label: function.Name, InsertText: function.Name, Detail: function.Detail, Kind: "function", Score: completion.KindScore("function")})
 		}
-		oracleVocabulary = completer.NewVocabulary("oracle", items)
+		oracleVocabulary = completion.NewVocabulary("oracle", items)
 	})
 	return oracleVocabulary
 }
 
-func oracleCandidateKind(t completioncore.CandidateType) string {
+func oracleCandidateKind(t core.CandidateType) string {
 	switch t {
-	case completioncore.CandidateColumn:
+	case core.CandidateColumn:
 		return "column"
-	case completioncore.CandidateTable:
+	case core.CandidateTable:
 		return "table"
-	case completioncore.CandidateView:
+	case core.CandidateView:
 		return "view"
-	case completioncore.CandidateMaterializedView:
+	case core.CandidateMaterializedView:
 		return "materialized_view"
-	case completioncore.CandidateSchema:
+	case core.CandidateSchema:
 		return "schema"
-	case completioncore.CandidateSequence:
+	case core.CandidateSequence:
 		return "sequence"
-	case completioncore.CandidateFunction:
+	case core.CandidateFunction:
 		return "function"
-	case completioncore.CandidateProcedure:
+	case core.CandidateProcedure:
 		return "procedure"
-	case completioncore.CandidateKeyword:
+	case core.CandidateKeyword:
 		return "keyword"
 	default:
 		return "text"
@@ -172,10 +172,10 @@ func isAlphaWord(s string) bool {
 	return s != ""
 }
 
-func oracleSortSuggestions(suggestions []completer.Suggestion, prefix string) {
+func oracleSortSuggestions(suggestions []completion.Suggestion, prefix string) {
 	sort.SliceStable(suggestions, func(i, j int) bool {
-		leftTier := completer.MatchTier(suggestions[i].Label, prefix)
-		rightTier := completer.MatchTier(suggestions[j].Label, prefix)
+		leftTier := completion.MatchTier(suggestions[i].Label, prefix)
+		rightTier := completion.MatchTier(suggestions[j].Label, prefix)
 		if leftTier != rightTier {
 			return leftTier > rightTier
 		}

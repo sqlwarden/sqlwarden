@@ -80,7 +80,7 @@ jobs:
           filters: |
             oracle:
               - 'internal/engine/engines/oracle/**'
-              - 'internal/engine/completioncore/oracle/**'
+              - 'internal/engine/completion/core/oracle/**'
               - 'go.mod'
               - 'go.sum'
 

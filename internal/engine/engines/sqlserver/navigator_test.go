@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/completioncore/mssql"
+	"github.com/sqlwarden/internal/engine/completion/core/mssql"
 	"github.com/sqlwarden/internal/engine/enginetest"
 	"github.com/sqlwarden/internal/engine/metadata"
 )

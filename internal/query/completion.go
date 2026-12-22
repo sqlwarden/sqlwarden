@@ -15,11 +15,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/sqlwarden/internal/access"
-	"github.com/sqlwarden/internal/completion"
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/completer"
+	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
+	querycompletion "github.com/sqlwarden/internal/query/completion"
 	"github.com/sqlwarden/internal/schema"
 )
 
@@ -54,8 +54,8 @@ func completionInputError(message string) error { return &CompletionInputError{m
 
 // Completer runs connectionless SQL completion against loaded metadata.
 type Completer interface {
-	CompleteWithMetadata(ctx context.Context, driver string, req completer.Request, loader completion.Loader) (completer.Result, completion.Outcome, error)
-	Vocabulary(driver string) (completer.Vocabulary, error)
+	CompleteWithMetadata(ctx context.Context, driver string, req enginecompletion.Request, loader querycompletion.Loader) (enginecompletion.Result, querycompletion.Outcome, error)
+	Vocabulary(driver string) (enginecompletion.Vocabulary, error)
 }
 
 // CompleteInput is a completion request. CursorOffset counts UTF-16 code
@@ -72,12 +72,12 @@ type CompleteInput struct {
 
 // Completion is the result of a completion request.
 type Completion struct {
-	Suggestions       []completer.Suggestion `json:"suggestions"`
-	Mode              string                 `json:"mode"`
-	MetadataAvailable bool                   `json:"metadata_available"`
-	MetadataStatus    string                 `json:"metadata_status"`
-	MetadataLoaded    bool                   `json:"metadata_loaded"`
-	Context           string                 `json:"context,omitempty"`
+	Suggestions       []enginecompletion.Suggestion `json:"suggestions"`
+	Mode              string                        `json:"mode"`
+	MetadataAvailable bool                          `json:"metadata_available"`
+	MetadataStatus    string                        `json:"metadata_status"`
+	MetadataLoaded    bool                          `json:"metadata_loaded"`
+	Context           string                        `json:"context,omitempty"`
 }
 
 type CompletionIndexObject struct {
@@ -143,12 +143,12 @@ func (s *Service) Complete(ctx context.Context, p access.Principal, in CompleteI
 		return Completion{}, err
 	}
 	out := Completion{
-		Suggestions:    []completer.Suggestion{},
+		Suggestions:    []enginecompletion.Suggestion{},
 		Mode:           schemaMode(nav.Persistent),
-		MetadataStatus: completion.MetadataUnavailable,
+		MetadataStatus: querycompletion.MetadataUnavailable,
 	}
 	driver := req.conn.Driver
-	var loader completion.Loader = staticCompletionLoader{view: metadata.NewCompletionView(metadata.Tree{}, nav.DefaultScope, "", nil, nil)}
+	var loader querycompletion.Loader = staticCompletionLoader{view: metadata.NewCompletionView(metadata.Tree{}, nav.DefaultScope, "", nil, nil)}
 	if tree, ok := s.navigatorTree(driver); ok {
 		loader = navigatorCompletionLoader{
 			navigator: s.deps.Navigator, logger: s.deps.Logger, conn: nav,
@@ -156,18 +156,18 @@ func (s *Service) Complete(ctx context.Context, p access.Principal, in CompleteI
 		}
 	}
 	result, outcome, err := s.deps.Completion.CompleteWithMetadata(ctx, driver, creq, loader)
-	if errors.Is(err, completion.ErrUnsupported) {
+	if errors.Is(err, querycompletion.ErrUnsupported) {
 		return Completion{}, ErrCompletionUnsupported
 	}
 	if err != nil {
 		return Completion{}, err
 	}
-	if outcome.Status == completion.MetadataDegraded {
+	if outcome.Status == querycompletion.MetadataDegraded {
 		s.deps.Logger.WarnContext(ctx, "schema-aware SQL completion failed; retried without metadata",
 			slog.Int64("connection_id", req.conn.ID), slog.String("driver", driver))
 	}
 	out.MetadataStatus = outcome.Status
-	out.MetadataAvailable = outcome.Available && outcome.Status != completion.MetadataDegraded
+	out.MetadataAvailable = outcome.Available && outcome.Status != querycompletion.MetadataDegraded
 	out.MetadataLoaded = outcome.Loaded
 	if len(result.Suggestions) > maxCompletionSuggestions {
 		result.Suggestions = result.Suggestions[:maxCompletionSuggestions]
@@ -202,25 +202,25 @@ func (s *Service) Complete(ctx context.Context, p access.Principal, in CompleteI
 
 // completerRequest validates the input and converts the cursor to a byte
 // offset.
-func completerRequest(ref access.ConnRef, in CompleteInput) (completer.Request, error) {
+func completerRequest(ref access.ConnRef, in CompleteInput) (enginecompletion.Request, error) {
 	if len(in.SQL) > maxCompletionSQLBytes {
-		return completer.Request{}, ErrCompletionTooLarge
+		return enginecompletion.Request{}, ErrCompletionTooLarge
 	}
 	byteOffset, err := utf16OffsetToByteOffset(in.SQL, in.CursorOffset)
 	if err != nil {
-		return completer.Request{}, err
+		return enginecompletion.Request{}, err
 	}
-	triggerKind := completer.TriggerKind(in.TriggerKind)
+	triggerKind := enginecompletion.TriggerKind(in.TriggerKind)
 	if triggerKind == "" {
-		triggerKind = completer.TriggerInvoked
+		triggerKind = enginecompletion.TriggerInvoked
 	}
-	if triggerKind != completer.TriggerInvoked && triggerKind != completer.TriggerAutomatic {
-		return completer.Request{}, completionInputError("trigger_kind must be invoked or automatic")
+	if triggerKind != enginecompletion.TriggerInvoked && triggerKind != enginecompletion.TriggerAutomatic {
+		return enginecompletion.Request{}, completionInputError("trigger_kind must be invoked or automatic")
 	}
 	if utf8.RuneCountInString(in.TriggerChar) > 1 {
-		return completer.Request{}, completionInputError("trigger_character must contain at most one character")
+		return enginecompletion.Request{}, completionInputError("trigger_character must contain at most one character")
 	}
-	return completer.Request{
+	return enginecompletion.Request{
 		SQL: in.SQL, CursorOffset: byteOffset, ConnectionID: strconv.FormatInt(ref.ConnectionID, 10),
 		TriggerKind: triggerKind, TriggerChar: in.TriggerChar,
 	}, nil
@@ -280,21 +280,21 @@ type CompletionVocabularyInput struct {
 
 // CompletionVocabulary returns the static keyword and function vocabulary of
 // an engine. Any signed-in account may read it.
-func (s *Service) CompletionVocabulary(ctx context.Context, p access.Principal, in CompletionVocabularyInput) (completer.Vocabulary, error) {
+func (s *Service) CompletionVocabulary(ctx context.Context, p access.Principal, in CompletionVocabularyInput) (enginecompletion.Vocabulary, error) {
 	engineID := in.EngineID
 
 	if p.Subject.Kind != access.SubjectAccount || p.Subject.ID == 0 {
-		return completer.Vocabulary{}, ErrForbidden
+		return enginecompletion.Vocabulary{}, ErrForbidden
 	}
 	if _, ok := s.deps.Engines.Describe(engineID); !ok {
-		return completer.Vocabulary{}, ErrUnknownEngine
+		return enginecompletion.Vocabulary{}, ErrUnknownEngine
 	}
 	vocabulary, err := s.deps.Completion.Vocabulary(engineID)
-	if errors.Is(err, completion.ErrUnsupported) {
-		return completer.Vocabulary{}, ErrVocabularyUnsupported
+	if errors.Is(err, querycompletion.ErrUnsupported) {
+		return enginecompletion.Vocabulary{}, ErrVocabularyUnsupported
 	}
 	if err != nil {
-		return completer.Vocabulary{}, err
+		return enginecompletion.Vocabulary{}, err
 	}
 	return vocabulary, nil
 }
@@ -325,7 +325,7 @@ func (l navigatorCompletionLoader) View(ctx context.Context) (*metadata.Completi
 
 func (l navigatorCompletionLoader) Live() bool { return l.live != nil }
 
-func (l navigatorCompletionLoader) Ensure(ctx context.Context, demands []metadata.Demand) completion.LoadReport {
+func (l navigatorCompletionLoader) Ensure(ctx context.Context, demands []metadata.Demand) querycompletion.LoadReport {
 	report := l.navigator.EnsureForCompletion(ctx, l.conn, l.tree, l.live, demands)
 	if report.Failed > 0 {
 		l.logger.WarnContext(ctx, "completion metadata loads failed",
@@ -334,7 +334,7 @@ func (l navigatorCompletionLoader) Ensure(ctx context.Context, demands []metadat
 			slog.Int("loads_failed", report.Failed),
 		)
 	}
-	return completion.LoadReport(report)
+	return querycompletion.LoadReport(report)
 }
 
 type staticCompletionLoader struct{ view *metadata.CompletionView }
@@ -343,8 +343,8 @@ func (l staticCompletionLoader) View(context.Context) (*metadata.CompletionView,
 	return l.view, nil
 }
 func (staticCompletionLoader) Live() bool { return false }
-func (staticCompletionLoader) Ensure(context.Context, []metadata.Demand) completion.LoadReport {
-	return completion.LoadReport{}
+func (staticCompletionLoader) Ensure(context.Context, []metadata.Demand) querycompletion.LoadReport {
+	return querycompletion.LoadReport{}
 }
 
 func utf16OffsetToByteOffset(text string, offset int) (int, error) {
@@ -449,7 +449,7 @@ func projectCompletionIndex(view *metadata.CompletionView) (CompletionIndexView,
 		DefaultSchema:               view.DefaultScope().Name("schema"),
 		SearchSchemas:               searchSchemas,
 		DefaultScopeRelationsListed: searchRelationsListed(view, scopes),
-		ColumnScore:                 completer.KindScore("column"),
+		ColumnScore:                 enginecompletion.KindScore("column"),
 		Schemas:                     []string{},
 		Objects:                     []CompletionIndexObject{},
 		Columns:                     []CompletionIndexColumn{},
@@ -462,7 +462,7 @@ func projectCompletionIndex(view *metadata.CompletionView) (CompletionIndexView,
 	}
 	for _, ref := range view.Refs() {
 		schema := ref.Scope.Name("schema")
-		out.Objects = append(out.Objects, CompletionIndexObject{Schema: schema, Name: ref.Name, Kind: ref.Kind, Score: completer.KindScore(ref.Kind)})
+		out.Objects = append(out.Objects, CompletionIndexObject{Schema: schema, Name: ref.Name, Kind: ref.Kind, Score: enginecompletion.KindScore(ref.Kind)})
 		columns, _ := view.Columns(ref)
 		for _, column := range columns {
 			out.Columns = append(out.Columns, CompletionIndexColumn{
