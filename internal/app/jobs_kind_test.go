@@ -27,11 +27,15 @@ func startBuilt(t *testing.T, opts Options) *Application {
 }
 
 func TestAllProcessRunsQueuedJobs(t *testing.T) {
-	built := startBuilt(t, Options{Config: testConfig(t), Logger: discardLogger(), Edition: testEdition()})
+	built := startBuilt(t, Options{Config: testConfig(t), Logger: discardLogger(), Edition: jobEdition{def: jobs.Definition{
+		Type:        "probe",
+		MaxAttempts: 1,
+		Handler:     jobs.HandlerFunc(func(context.Context, jobs.Runtime) (any, error) { return nil, nil }),
+	}}})
 	ctx := context.Background()
 	const key = "process-kind-jobs"
 	if _, _, err := built.infra.JobStore.EnqueueSingleton(ctx, jobs.EnqueueInput{
-		Type:         "noop",
+		Type:         "probe",
 		SingletonKey: key,
 		Visibility:   jobs.VisibilityInternal,
 		MaxAttempts:  1,
@@ -138,7 +142,7 @@ func TestCloseCancelsInFlightJobDuringRunnerRestart(t *testing.T) {
 
 func TestBuildRejectsDuplicateEditionJob(t *testing.T) {
 	_, err := Build(context.Background(), Options{Config: testConfig(t), Logger: discardLogger(), Edition: jobEdition{def: jobs.Definition{
-		Type:    "noop",
+		Type:    jobs.TypeSessionRevoke,
 		Handler: jobs.HandlerFunc(func(context.Context, jobs.Runtime) (any, error) { return nil, nil }),
 	}}})
 	if err == nil {

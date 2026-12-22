@@ -9,6 +9,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/identity"
+	"github.com/sqlwarden/internal/orgs"
 	"github.com/sqlwarden/internal/settings"
 )
 
@@ -77,7 +78,7 @@ func TestIdentitySetupSeedsOwnedOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.Config.JWT.SecretKey = "services-setup-test-secret-key-32"
-	svc, infra, err := Build(deps)
+	svc, _, err := Build(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +90,10 @@ func TestIdentitySetupSeedsOwnedOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := accountPrincipal(result.Account.ID)
-	if _, err := infra.Requirer.Org(ctx, owner, result.Org.ID); err != nil {
+	if _, err := svc.Orgs.Get(ctx, owner, orgs.GetInput{OrgID: result.Org.ID}); err != nil {
 		t.Fatalf("owner is not an org member: %v", err)
 	}
-	if !infra.Requirer.Can(ctx, owner, result.Org.ID, "org", "org", result.Org.ID, access.PermOrgDelete) {
+	if !deps.Enforcer.Can(ctx, owner.Subject.ID, result.Org.ID, "org", "org", result.Org.ID, access.PermOrgDelete) {
 		t.Fatal("owner policy was not seeded")
 	}
 }

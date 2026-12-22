@@ -24,6 +24,7 @@ import (
 	"github.com/sqlwarden/internal/keyrotation"
 	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/profile"
 	"github.com/sqlwarden/internal/services"
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/web"
@@ -61,11 +62,47 @@ var (
 
 // Build constructs the process in dependency order: configuration, database,
 // edition composition, migrations, database-backed startup checks, enforcer,
-// file stores, keyring, the service graph and the initial instance settings,
-// then, for a serving process, the web application (API processes only) and
-// the process kinds. If a step
-// fails, every resource already acquired is closed in reverse order.
+// file stores, keyring, execution runtime, the service graph and the initial
+// instance settings, then, for a serving process, the web application (API
+// processes only) and the process kinds. If a step fails, every resource
+// already acquired is closed in reverse order.
 func Build(ctx context.Context, opts Options) (*Application, error) {
+	b, err := newBuilder(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.build(ctx); err != nil {
+		b.app.resources.closeAll(context.WithoutCancel(ctx))
+		return nil, err
+	}
+	return b.app, nil
+}
+
+// builder carries what one Build step makes for the later ones. Resources
+// that need closing are pushed on app as soon as they are acquired.
+type builder struct {
+	command Command
+	edition edition.Edition
+	cfg     config.Config
+	logger  *slog.Logger
+	app     *Application
+
+	profile     profile.Profile
+	db          *database.DB
+	composition *edition.Composition
+	// invalidator is the bus shared by the enforcer, the services, and the
+	// settings watcher.
+	invalidator invalidate.Invalidator
+	enforcer    *access.Enforcer
+	stores      *FileStores
+	keyring     *encrypt.Keyring
+	initial     settings.Instance
+	appliers    []settings.Applier
+}
+
+// newBuilder resolves and checks the configuration. It acquires nothing that
+// needs closing.
+func newBuilder(opts Options) (*builder, error) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = discardLogger()
@@ -94,217 +131,262 @@ func Build(ctx context.Context, opts Options) (*Application, error) {
 		return nil, err
 	}
 	logConfiguration(logger, cfg)
+	return &builder{
+		command: opts.Command,
+		edition: opts.Edition,
+		cfg:     cfg,
+		logger:  logger,
+		app: &Application{
+			logger:           logger,
+			resources:        &resourceStack{logger: logger},
+			shutdownDeadline: cfg.ShutdownTimeout,
+		},
+	}, nil
+}
 
-	application := &Application{
-		logger:           logger,
-		resources:        &resourceStack{logger: logger},
-		shutdownDeadline: cfg.ShutdownTimeout,
+func (b *builder) build(ctx context.Context) error {
+	if err := b.openDatabase(); err != nil {
+		return err
 	}
-	fail := func(err error) (*Application, error) {
-		application.resources.closeAll(context.WithoutCancel(ctx))
-		return nil, err
+	if err := b.composeEdition(ctx); err != nil {
+		return err
 	}
+	if b.command == CommandMigrate || b.cfg.DB.Automigrate {
+		if err := b.migrate(ctx); err != nil {
+			return err
+		}
+	}
+	if b.command == CommandMigrate {
+		return nil
+	}
+	if err := b.checkMetadata(ctx); err != nil {
+		return err
+	}
+	if err := b.openStores(ctx); err != nil {
+		return err
+	}
+	if err := b.buildServices(ctx); err != nil {
+		return err
+	}
+	if b.command != CommandServe {
+		return nil
+	}
+	return b.buildProcessKinds()
+}
 
-	logger.Info("initializing database", slog.Group("database", "driver", cfg.DB.Driver, "automigrate", cfg.DB.Automigrate))
-	db, err := database.New(cfg.DB.Driver, cfg.DB.DSN, logger)
+func (b *builder) openDatabase() error {
+	b.logger.Info("initializing database", slog.Group("database", "driver", b.cfg.DB.Driver, "automigrate", b.cfg.DB.Automigrate))
+	db, err := database.New(b.cfg.DB.Driver, b.cfg.DB.DSN, b.logger)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	openDatabases.Add(1)
-	application.resources.push("database", func(context.Context) error {
+	b.app.resources.push("database", func(context.Context) error {
 		db.Close()
 		openDatabases.Add(-1)
 		return nil
 	})
-	application.readiness = append(application.readiness, readinessCheck{name: "metadata database", check: db.PingContext})
+	b.app.readiness = append(b.app.readiness, readinessCheck{name: "metadata database", check: db.PingContext})
+	b.db = db
 	// The reveal policy reads organization settings, so the profile is
 	// selected again now that the database exists.
-	if prof, err = selectProfile(cfg.Profile, db); err != nil {
-		return fail(err)
-	}
+	b.profile, err = selectProfile(b.cfg.Profile, db)
+	return err
+}
 
-	composition, err := edition.Compose(ctx, opts.Edition, edition.Dependencies{
-		SQL: db.DB, AuditEvents: audit.NewSQLStore(db.DB), Logger: logger, Now: time.Now,
+func (b *builder) composeEdition(ctx context.Context) error {
+	composition, err := edition.Compose(ctx, b.edition, edition.Dependencies{
+		SQL: b.db.DB, AuditEvents: audit.NewSQLStore(b.db.DB), Logger: b.logger, Now: time.Now,
 	})
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	if unwired := composition.Unwired(); len(unwired) > 0 {
-		return fail(fmt.Errorf("edition %q registers contributions this build does not support: %s", composition.Name(), strings.Join(unwired, ", ")))
+		return fmt.Errorf("edition %q registers contributions this build does not support: %s", composition.Name(), strings.Join(unwired, ", "))
 	}
+	b.composition = composition
+	return nil
+}
 
-	if opts.Command == CommandMigrate || cfg.DB.Automigrate {
-		logger.Info("running database migrations", "lock_timeout_ms", cfg.DB.MigrationTimeout.Milliseconds())
-		migrateCtx, cancel := context.WithTimeout(ctx, cfg.DB.MigrationTimeout)
-		err := db.MigrateLocked(migrateCtx, func(migrationCtx context.Context) error {
-			if err := db.MigrateUp(); err != nil {
-				return err
-			}
-			return edition.Migrate(migrationCtx, db, composition.Migrations())
-		})
-		cancel()
-		if err != nil {
-			return fail(err)
+func (b *builder) migrate(ctx context.Context) error {
+	b.logger.Info("running database migrations", "lock_timeout_ms", b.cfg.DB.MigrationTimeout.Milliseconds())
+	ctx, cancel := context.WithTimeout(ctx, b.cfg.DB.MigrationTimeout)
+	defer cancel()
+	err := b.db.MigrateLocked(ctx, func(ctx context.Context) error {
+		if err := b.db.MigrateUp(); err != nil {
+			return err
 		}
-		logger.Info("database migrations complete")
+		return edition.Migrate(ctx, b.db, b.composition.Migrations())
+	})
+	if err != nil {
+		return err
 	}
-	if opts.Command == CommandMigrate {
-		return application, nil
-	}
-	if err := credentials.VerifySchema(ctx, db); err != nil {
-		logger.Error(err.Error())
-		return fail(err)
-	}
+	b.logger.Info("database migrations complete")
+	return nil
+}
 
-	if err := settings.InitializeInstanceBaseURL(ctx, db, cfg.BootstrapBaseURL); err != nil {
-		return fail(err)
+// checkMetadata refuses an outdated schema, then initializes and validates
+// the instance settings row.
+func (b *builder) checkMetadata(ctx context.Context) error {
+	if err := credentials.VerifySchema(ctx, b.db); err != nil {
+		b.logger.Error(err.Error())
+		return err
 	}
-	if err := settings.ValidateInvariant(ctx, db); err != nil {
-		return fail(err)
+	if err := settings.InitializeInstanceBaseURL(ctx, b.db, b.cfg.BootstrapBaseURL); err != nil {
+		return err
 	}
-	invalidator := invalidate.NewMemory(logger)
-	enforcer, err := access.New(db.DB, access.WithInvalidator(invalidator), access.WithLogger(logger))
-	if err != nil {
-		return fail(fmt.Errorf("enforcer init: %w", err))
-	}
-	stores, err := NewFileStores(cfg)
-	if err != nil {
-		return fail(fmt.Errorf("file storage init: %w", err))
-	}
-	if err := validateReferencedFileStores(ctx, db, stores); err != nil {
-		return fail(err)
-	}
-	logger.Info("file storage initialized", slog.Group("files", "storage_mode", cfg.Files.StorageMode, "active_backend", stores.ActiveBackendID()))
-	keyring, err := encrypt.NewKeyring(cfg.Encryption.Key, cfg.Encryption.PreviousKeys...)
-	if err != nil {
-		return fail(fmt.Errorf("encryption keyring init: %w", err))
-	}
-	if opts.Command == CommandServe {
-		convertLegacyConnections(ctx, logger, credentials.NewRotator(db, keyring, engine.ConnectionSpecFor))
-	}
+	return settings.ValidateInvariant(ctx, b.db)
+}
 
-	targetPolicy := settings.NewTargetPolicy(db)
-	credentialCore := credentials.NewEncryptedColumnProvider(db, credentials.NewKeyringSealer(keyring), engine.ConnectionSpecFor)
-	credentialProvider := composition.Credentials(credentialCore)
+// openStores builds the enforcer, file stores, and keyring. A serving process
+// then converts the legacy connection rows the keyring can read.
+func (b *builder) openStores(ctx context.Context) error {
+	b.invalidator = invalidate.NewMemory(b.logger)
+	var err error
+	if b.enforcer, err = access.New(b.db.DB, access.WithInvalidator(b.invalidator), access.WithLogger(b.logger)); err != nil {
+		return fmt.Errorf("enforcer init: %w", err)
+	}
+	if b.stores, err = NewFileStores(b.cfg); err != nil {
+		return fmt.Errorf("file storage init: %w", err)
+	}
+	if err := validateReferencedFileStores(ctx, b.db, b.stores); err != nil {
+		return err
+	}
+	b.logger.Info("file storage initialized", slog.Group("files", "storage_mode", b.cfg.Files.StorageMode, "active_backend", b.stores.ActiveBackendID()))
+	if b.keyring, err = encrypt.NewKeyring(b.cfg.Encryption.Key, b.cfg.Encryption.PreviousKeys...); err != nil {
+		return fmt.Errorf("encryption keyring init: %w", err)
+	}
+	if b.command == CommandServe {
+		convertLegacyConnections(ctx, b.logger, credentials.NewRotator(b.db, b.keyring, engine.ConnectionSpecFor))
+	}
+	return nil
+}
+
+// buildServices starts the execution runtime, builds the service graph over
+// it, and applies the stored instance settings to this process.
+func (b *builder) buildServices(ctx context.Context) error {
+	targetPolicy := settings.NewTargetPolicy(b.db)
+	credentialCore := credentials.NewEncryptedColumnProvider(b.db, credentials.NewKeyringSealer(b.keyring), engine.ConnectionSpecFor)
+	credentialProvider := b.composition.Credentials(credentialCore)
 	runtime := execution.NewLocal(execution.LocalConfig{
 		Credentials: credentialProvider,
 		Policy:      targetPolicy,
 		IdleTimeout: sessionIdleTimeout,
-		Logger:      logger,
+		Logger:      b.logger,
 	})
-	application.runtime = runtime
-	application.resources.push("execution", func(context.Context) error { runtime.Shutdown(); return nil })
+	b.app.runtime = runtime
+	b.app.resources.push("execution", func(context.Context) error { runtime.Shutdown(); return nil })
 
 	if failWebConstruction != nil {
-		return fail(failWebConstruction)
+		return failWebConstruction
 	}
-	trustedProxies, err := config.ParseTrustedProxies(cfg.Server.TrustedProxies)
+	svc, infra, err := services.Build(services.Deps{
+		Config:           b.cfg,
+		DB:               b.db,
+		Enforcer:         b.enforcer,
+		Policy:           b.composition.Policy(b.enforcer),
+		Runtime:          runtime,
+		Audit:            b.composition.Audit(audit.NewCoreWriter(audit.NewSQLStore(b.db.DB), time.Now)),
+		Logger:           b.logger,
+		FileStores:       b.stores,
+		Credentials:      credentialProvider,
+		CredentialWriter: credentialCore,
+		RevealPolicy:     b.profile.RevealPolicy(),
+		TargetPolicy:     targetPolicy,
+		Keyring:          b.keyring,
+		Invitations:      b.profile.Invitations(),
+		SignIn:           b.profile.SignIn(b.db),
+		Setup:            b.profile.Setup(),
+		Invalidator:      b.invalidator,
+	})
 	if err != nil {
-		return fail(err)
+		return fmt.Errorf("services init: %w", err)
 	}
-	auditWriter := composition.Audit(audit.NewCoreWriter(audit.NewSQLStore(db.DB), time.Now))
-	policy := composition.Policy(enforcer)
-	capabilities := composition.Capabilities()
-	webFeatures := make([]web.EditionFeature, 0, len(capabilities.Features))
+	b.app.services = svc
+	b.app.infra = infra
+	if b.initial, err = svc.Settings.Instance(ctx); err != nil {
+		return fmt.Errorf("read instance settings: %w", err)
+	}
+	b.appliers = infra.SettingsAppliers()
+	if err := settings.Apply(ctx, b.initial, b.appliers...); err != nil {
+		return fmt.Errorf("apply instance settings: %w", err)
+	}
+	return nil
+}
+
+func (b *builder) buildProcessKinds() error {
+	svc, infra := b.app.services, b.app.infra
+	// Every serving process builds the registry, so a duplicate edition job
+	// fails startup whichever process kinds are selected.
+	registry, err := infra.JobRegistry(b.composition.Jobs()...)
+	if err != nil {
+		return err
+	}
+	health := NewHealth()
+	serveAPI, runJobs := selectKinds(b.cfg)
+	var api http.Handler
+	if serveAPI {
+		if api, err = b.buildWeb(); err != nil {
+			return err
+		}
+	}
+	handler := httpHandler(api, health)
+	b.app.handler = handler
+	tls := web.TLSFiles{Enabled: b.cfg.TLS.Enabled, CertFile: b.cfg.TLS.CertFile, KeyFile: b.cfg.TLS.KeyFile}
+	b.app.kinds = serveKinds(serveKindsPlan{
+		runJobs:  runJobs,
+		initial:  b.initial,
+		appliers: b.appliers,
+		workerID: jobs.NewWorkerID(),
+		newJobs: func() (jobSupervisor, jobScheduler) {
+			return jobs.NewSupervisor(infra.JobStore, registry, b.logger), jobs.NewScheduler(b.logger, infra.FileReapSchedule())
+		},
+		newWatcher: func(appliers []settings.Applier) settingsWatcher {
+			return settings.NewWatcher(svc.Settings, b.invalidator, b.logger, appliers...)
+		},
+		http: newHTTPKind(web.NewServer(b.cfg.HTTPPort, handler, b.logger), tls, b.logger),
+	})
+	health.bind(b.app)
+	b.logger.Info("process kinds built",
+		"process_kinds", b.app.ProcessKindNames(),
+		"serve_api", serveAPI,
+		"run_jobs", runJobs,
+	)
+	return nil
+}
+
+func (b *builder) buildWeb() (http.Handler, error) {
+	trustedProxies, err := config.ParseTrustedProxies(b.cfg.Server.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	capabilities := b.composition.Capabilities()
+	features := make([]web.EditionFeature, 0, len(capabilities.Features))
 	for _, feature := range capabilities.Features {
-		webFeatures = append(webFeatures, web.EditionFeature{
+		features = append(features, web.EditionFeature{
 			Key: feature.Key, Label: feature.Label, Description: feature.Description,
 			DocsURL: feature.DocsURL, Navigation: feature.Navigation, State: string(feature.State),
 		})
 	}
-	svc, infra, err := services.Build(services.Deps{
-		Config:           cfg,
-		DB:               db,
-		Enforcer:         enforcer,
-		Policy:           policy,
-		Runtime:          runtime,
-		Audit:            auditWriter,
-		Logger:           logger,
-		FileStores:       stores,
-		Credentials:      credentialProvider,
-		CredentialWriter: credentialCore,
-		RevealPolicy:     prof.RevealPolicy(),
-		TargetPolicy:     targetPolicy,
-		SecretSealer:     keyring,
-		Keyring:          keyring,
-		Invitations:      prof.Invitations(),
-		SignIn:           prof.SignIn(db),
-		Setup:            prof.Setup(),
-		Invalidator:      invalidator,
+	webApp, err := web.NewApplication(web.Dependencies{
+		Config:                b.cfg,
+		Logger:                b.logger,
+		Services:              b.app.services,
+		AccessLogsEnabled:     b.app.infra.AccessLogs.Enabled,
+		Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: features},
+		EditionHandler:        b.composition.Handler(),
+		Authenticators:        b.composition.Authenticators(),
+		DecorateAuthenticator: b.composition.Authenticator,
+		RequestPolicies:       b.composition.RequestPolicies(),
+		PostureProviders:      b.composition.PostureProviders(),
+		TrustedProxies:        trustedProxies,
+		Invitations:           b.profile.Invitations(),
 	})
 	if err != nil {
-		return fail(fmt.Errorf("services init: %w", err))
+		return nil, err
 	}
-	application.services = svc
-	application.infra = infra
-	initial, err := svc.Settings.Instance(ctx)
-	if err != nil {
-		return fail(fmt.Errorf("read instance settings: %w", err))
-	}
-	appliers := infra.SettingsAppliers()
-	if err := settings.Apply(ctx, initial, appliers...); err != nil {
-		return fail(fmt.Errorf("apply instance settings: %w", err))
-	}
-
-	if opts.Command != CommandServe {
-		return application, nil
-	}
-
-	// Every serving process builds the registry, so a duplicate edition job
-	// fails startup whichever process kinds are selected.
-	registry, err := infra.JobRegistry(composition.Jobs()...)
-	if err != nil {
-		return fail(err)
-	}
-	health := NewHealth()
-	serveAPI, runJobs := selectKinds(cfg)
-	var api http.Handler
-	if serveAPI {
-		webApp, err := web.NewApplication(web.Dependencies{
-			Config:                cfg,
-			Logger:                logger,
-			Services:              svc,
-			AccessLogsEnabled:     infra.AccessLogs.Enabled,
-			Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: webFeatures},
-			EditionHandler:        composition.Handler(),
-			Authenticators:        composition.Authenticators(),
-			DecorateAuthenticator: composition.Authenticator,
-			RequestPolicies:       composition.RequestPolicies(),
-			PostureProviders:      composition.PostureProviders(),
-
-			TrustedProxies: trustedProxies,
-
-			Invitations: prof.Invitations(),
-		})
-		if err != nil {
-			return fail(err)
-		}
-		application.resources.push("web", func(context.Context) error { webApp.Close(); return nil })
-		api = webApp.Handler()
-	}
-	handler := httpHandler(api, health)
-	application.handler = handler
-	tls := web.TLSFiles{Enabled: cfg.TLS.Enabled, CertFile: cfg.TLS.CertFile, KeyFile: cfg.TLS.KeyFile}
-	application.kinds = serveKinds(serveKindsPlan{
-		runJobs:  runJobs,
-		initial:  initial,
-		appliers: appliers,
-		workerID: jobs.NewWorkerID(),
-		newJobs: func() (jobSupervisor, jobScheduler) {
-			return jobs.NewSupervisor(infra.JobStore, registry, logger), jobs.NewScheduler(logger, infra.FileReapSchedule())
-		},
-		newWatcher: func(appliers []settings.Applier) settingsWatcher {
-			return settings.NewWatcher(svc.Settings, infra.Invalidator, logger, appliers...)
-		},
-		http: newHTTPKind(web.NewServer(cfg.HTTPPort, handler, logger), tls, logger),
-	})
-	health.bind(application)
-	logger.Info("process kinds built",
-		"process_kinds", application.ProcessKindNames(),
-		"serve_api", serveAPI,
-		"run_jobs", runJobs,
-	)
-	return application, nil
+	b.app.resources.push("web", func(context.Context) error { webApp.Close(); return nil })
+	return webApp.Handler(), nil
 }
 
 // RotateEncryptionKeys re-encrypts application-encrypted data with the

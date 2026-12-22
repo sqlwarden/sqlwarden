@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -18,9 +17,6 @@ type firstRunStore struct {
 }
 
 func (s firstRunStore) CreateFirstRun(ctx context.Context, in identity.FirstRun) (identity.FirstRunRecords, error) {
-	if s.enforcer == nil {
-		return identity.FirstRunRecords{}, errors.New("services: enforcer is required to seed organization roles")
-	}
 	var out identity.FirstRunRecords
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		// The service checked before hashing the password. Re-checking under

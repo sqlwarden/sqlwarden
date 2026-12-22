@@ -177,10 +177,6 @@ type fakeFiles struct {
 	writeF  func(r io.Reader) error
 }
 
-func (f *fakeFiles) ForWorkspace(context.Context, access.Workspace) (FileWriter, error) {
-	return f, nil
-}
-
 func (f *fakeFiles) List(context.Context, access.Principal, files.ListInput) ([]database.WorkspaceFile, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

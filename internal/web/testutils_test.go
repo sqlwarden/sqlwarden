@@ -176,7 +176,6 @@ func newTestApplicationWith(t *testing.T, opts testAppOptions) *application {
 		Credentials:      core,
 		CredentialWriter: core,
 		RevealPolicy:     server.New(testDB(app)).RevealPolicy(),
-		SecretSealer:     testKeyring(app),
 		Keyring:          testKeyring(app),
 		Invitations:      app.invitationPolicy,
 		SignIn:           signIn,

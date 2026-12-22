@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -44,18 +45,18 @@ func (r *stubRevoker) RevokeOrgAccount(_ context.Context, org, acct string) (int
 	return 1, nil
 }
 
+func stubInfra() *Infra {
+	return &Infra{contents: &stubReaper{}, exports: &stubExports{}, revoker: &stubRevoker{}, logger: slog.New(slog.DiscardHandler)}
+}
+
 func TestJobRegistryRegistersBuiltinTypes(t *testing.T) {
 	reaper, exports, revoker := &stubReaper{}, &stubExports{}, &stubRevoker{}
-	registry, err := JobRegistry(JobRegistryDeps{Files: reaper, Exports: exports, Revoker: revoker})
+	infra := &Infra{contents: reaper, exports: exports, revoker: revoker, logger: slog.New(slog.DiscardHandler)}
+	registry, err := infra.JobRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-
-	noop, ok := registry.Definition("noop")
-	if !ok || noop.MaxAttempts != 1 {
-		t.Fatalf("noop definition = %+v, found %v", noop, ok)
-	}
 
 	reap, ok := registry.Definition(jobs.TypeFileContentReap)
 	if !ok || reap.MaxAttempts != 3 || reap.Backoff(2) != 2*time.Minute {
@@ -94,9 +95,8 @@ func TestJobRegistryRegistersBuiltinTypes(t *testing.T) {
 }
 
 func TestJobRegistryAddsEditionJobs(t *testing.T) {
-	registry, err := JobRegistry(JobRegistryDeps{
-		Files: &stubReaper{}, Exports: &stubExports{}, Revoker: &stubRevoker{},
-		Edition: []jobs.Definition{{Type: "ee_report", Handler: jobs.HandlerFunc(func(context.Context, jobs.Runtime) (any, error) { return nil, nil })}},
+	registry, err := stubInfra().JobRegistry(jobs.Definition{
+		Type: "ee_report", Handler: jobs.HandlerFunc(func(context.Context, jobs.Runtime) (any, error) { return nil, nil }),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -107,11 +107,7 @@ func TestJobRegistryAddsEditionJobs(t *testing.T) {
 }
 
 func TestJobRegistryRejectsDuplicateEditionJob(t *testing.T) {
-	_, err := JobRegistry(JobRegistryDeps{
-		Files: &stubReaper{}, Exports: &stubExports{}, Revoker: &stubRevoker{},
-		Edition: []jobs.Definition{{Type: jobs.TypeSessionRevoke}},
-	})
-	if err == nil {
+	if _, err := stubInfra().JobRegistry(jobs.Definition{Type: jobs.TypeSessionRevoke}); err == nil {
 		t.Fatal("duplicate edition job type was accepted")
 	}
 }
@@ -125,7 +121,7 @@ func TestServicesJobRegistryUsesServiceGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, jobType := range []string{"noop", jobs.TypeFileContentReap, jobs.TypeExportQueryCSV, jobs.TypeSessionRevoke} {
+	for _, jobType := range []string{jobs.TypeFileContentReap, jobs.TypeExportQueryCSV, jobs.TypeSessionRevoke} {
 		if _, ok := registry.Definition(jobType); !ok {
 			t.Fatalf("%s is not registered", jobType)
 		}
@@ -154,7 +150,7 @@ func TestFileReapScheduleEnqueuesOneActiveSingleton(t *testing.T) {
 	if job.Visibility != jobs.VisibilityInternal || job.Priority != jobs.PriorityLow || job.MaxAttempts != 3 {
 		t.Fatalf("reap job = %+v", job)
 	}
-	count, err := infra.services.deps.DB.NewSelect().Model((*jobs.Record)(nil)).Where("type = ?", jobs.TypeFileContentReap).Count(ctx)
+	count, err := infra.db.NewSelect().Model((*jobs.Record)(nil)).Where("type = ?", jobs.TypeFileContentReap).Count(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

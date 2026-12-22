@@ -58,7 +58,7 @@ func workspaceRoleCount(t *testing.T, deps Deps, orgID int64, workspaceID *int64
 
 func TestCatalogCreateWorkspaceWritesHierarchyAndSeedsRoles(t *testing.T) {
 	deps := newTestDeps(t)
-	svc, infra, err := Build(deps)
+	svc, _, err := Build(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestCatalogCreateWorkspaceWritesHierarchyAndSeedsRoles(t *testing.T) {
 	if workspaceRoleCount(t, deps, org.ID, &ws.ID) == 0 {
 		t.Fatal("workspace builtin roles were not seeded")
 	}
-	if !infra.Policy.Can(ctx, owner.ID, org.ID, "org", "workspace", ws.ID, "ws:delete") {
+	if !deps.Enforcer.Can(ctx, owner.ID, org.ID, "org", "workspace", ws.ID, "ws:delete") {
 		t.Fatal("creator was not bound as workspace administrator")
 	}
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -38,7 +37,8 @@ import (
 type Deps struct {
 	Config config.Config
 	DB     *database.DB
-	// Enforcer invalidates cached resource ancestry after catalog changes.
+	// Enforcer seeds builtin roles, writes roles and bindings, and drops cached
+	// authorization state after changes.
 	Enforcer *access.Enforcer
 	// Policy is the edition-composed policy evaluator. It defaults to
 	// Enforcer.
@@ -60,11 +60,9 @@ type Deps struct {
 	// TargetPolicy vets target drivers and DSNs. It defaults to the instance
 	// settings policy over DB.
 	TargetPolicy execution.TargetPolicy
-	// SecretSealer encrypts instance secrets such as the SMTP password.
-	SecretSealer settings.Sealer
-	// Keyring opens and re-seals every application-encrypted value during
-	// key rotation.
-	Keyring KeyRing
+	// Keyring seals and opens instance secrets such as the SMTP password, and
+	// re-seals every application-encrypted value during key rotation.
+	Keyring credentials.RotationKeyring
 	// Invitations is the profile's organization invitation policy. It
 	// defaults to orgs.InvitationsDisabled.
 	Invitations orgs.InvitationPolicy
@@ -79,19 +77,13 @@ type Deps struct {
 	Invalidator invalidate.Invalidator
 }
 
-// KeyRing is the application keyring surface key rotation needs.
-type KeyRing interface {
-	credentials.RotationKeyring
-}
-
 // Services is the half of the service graph handed to transports: service
 // types whose methods authorize the caller, plus narrow ports that cannot
 // bypass authorization (send mail, build the authentication chain, redact a
-// connect failure). Infra is the other half: the raw handles (requirer,
-// policy, runtime, navigator, job store, invalidation bus, live mailer) that
-// only the composition root keeps for background process kinds. Build returns
-// both; transports never receive Infra. internal/architecture pins the
-// exported fields of Services.
+// connect failure). It keeps no reference to Deps. Infra is the other half:
+// what the composition root needs to run background process kinds and apply
+// instance settings. Build returns both; transports never receive Infra.
+// internal/architecture pins the exported fields of Services.
 type Services struct {
 	Settings *settings.Service
 	Identity *identity.Service
@@ -115,21 +107,13 @@ type Services struct {
 	// ConnectErrors redacts resolved connection secrets from connect
 	// failures.
 	ConnectErrors catalog.ConnectErrorRedactor
-
-	deps Deps
 }
 
 // Infra is the infrastructure half of the service graph. See Services.
 type Infra struct {
-	Requirer *access.Requirer
-	Policy   access.PolicyEvaluator
-	Runtime  execution.Runtime
 	// Navigator is the schema metadata cache the query service reads through.
 	Navigator *schema.Navigator
 	JobStore  *jobs.DatabaseStore
-	// Invalidator is the cache-invalidation bus the services publish on. The
-	// settings watcher subscribes to it for instance settings changes.
-	Invalidator invalidate.Invalidator
 	// Mailer is the live mailer behind Services.Mailer. SettingsAppliers
 	// swaps it when the SMTP settings change.
 	Mailer *settings.LiveMailer
@@ -137,192 +121,240 @@ type Infra struct {
 	// SettingsAppliers sets it from the instance settings.
 	AccessLogs *observability.AccessLogSwitch
 
-	services *Services
+	// The settings appliers use db and mailKeys; the job handlers use
+	// contents, exports, and revoker.
+	db       *database.DB
+	mailKeys settings.Decrypter
+	contents contentReaper
+	exports  exportRunner
+	revoker  jobs.SessionRevoker
+	logger   *slog.Logger
 }
 
 // Build wires the service graph from deps.
 func Build(deps Deps) (*Services, *Infra, error) {
-	if deps.DB == nil {
-		return nil, nil, errors.New("services: database is required")
+	deps, err := deps.withDefaults()
+	if err != nil {
+		return nil, nil, err
 	}
-	if deps.Runtime == nil {
-		return nil, nil, errors.New("services: execution runtime is required")
+	g := newGraph(deps)
+	s := &Services{
+		Settings:       g.settings,
+		Identity:       g.newIdentity(),
+		Catalog:        g.newCatalog(),
+		Orgs:           g.newOrgs(),
+		RBAC:           g.newRBAC(),
+		Query:          g.newQuery(),
+		Files:          g.newFiles(),
+		Jobs:           jobs.New(jobs.Deps{Store: g.jobStore, Requirer: g.requirer, Logger: deps.Logger}),
+		KeyRotation:    g.newKeyRotation(),
+		Mailer:         g.mailer,
+		Authentication: identity.NewAuthentication(deps.DB, deps.Invalidator),
+		ConnectErrors:  catalog.NewConnectErrorRedactor(deps.Credentials, g.requirer),
 	}
-	if deps.Credentials == nil || deps.CredentialWriter == nil || deps.RevealPolicy == nil {
-		return nil, nil, errors.New("services: credential provider, credential writer, and reveal policy are required")
-	}
-	if deps.SecretSealer == nil {
-		return nil, nil, errors.New("services: secret sealer is required")
-	}
-	if deps.Keyring == nil {
-		return nil, nil, errors.New("services: keyring is required")
-	}
-	if deps.Policy == nil && deps.Enforcer != nil {
-		deps.Policy = deps.Enforcer
-	}
-	if deps.Policy == nil {
-		return nil, nil, errors.New("services: policy evaluator is required")
-	}
-	if deps.Revoker == nil {
-		deps.Revoker = deps.Runtime
-	}
-	if deps.Audit == nil {
-		deps.Audit = audit.Discard
-	}
-	if deps.Logger == nil {
-		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
-	if deps.TargetPolicy == nil {
-		deps.TargetPolicy = settings.NewTargetPolicy(deps.DB)
-	}
-	if deps.Invitations == nil {
-		deps.Invitations = orgs.InvitationsDisabled
-	}
-	if deps.Invalidator == nil {
-		deps.Invalidator = invalidate.NewMemory(deps.Logger)
-	}
+	s.Exports = g.newExports(s.Files)
+	forgetSchemaOnPurge(s.Orgs, g.navigator, deps.Runtime)
+	return s, &Infra{
+		Navigator:  g.navigator,
+		JobStore:   g.jobStore,
+		Mailer:     g.mailer,
+		AccessLogs: &observability.AccessLogSwitch{},
+		db:         deps.DB,
+		mailKeys:   deps.Keyring,
+		contents:   s.Files,
+		exports:    s.Exports,
+		revoker:    deps.Revoker,
+		logger:     deps.Logger,
+	}, nil
+}
 
-	mailer := settings.NewLiveMailer()
-	jobStore := jobs.NewStore(deps.DB)
+// withDefaults rejects deps without a required collaborator and fills in the
+// optional ones.
+func (d Deps) withDefaults() (Deps, error) {
+	switch {
+	case d.DB == nil:
+		return Deps{}, errors.New("services: database is required")
+	case d.Enforcer == nil:
+		return Deps{}, errors.New("services: enforcer is required")
+	case d.Runtime == nil:
+		return Deps{}, errors.New("services: execution runtime is required")
+	case d.Credentials == nil || d.CredentialWriter == nil || d.RevealPolicy == nil:
+		return Deps{}, errors.New("services: credential provider, credential writer, and reveal policy are required")
+	case d.Keyring == nil:
+		return Deps{}, errors.New("services: keyring is required")
+	}
+	if d.Policy == nil {
+		d.Policy = d.Enforcer
+	}
+	if d.Revoker == nil {
+		d.Revoker = d.Runtime
+	}
+	if d.Audit == nil {
+		d.Audit = audit.Discard
+	}
+	if d.Logger == nil {
+		d.Logger = slog.New(slog.DiscardHandler)
+	}
+	if d.TargetPolicy == nil {
+		d.TargetPolicy = settings.NewTargetPolicy(d.DB)
+	}
+	if d.Invitations == nil {
+		d.Invitations = orgs.InvitationsDisabled
+	}
+	if d.Invalidator == nil {
+		d.Invalidator = invalidate.NewMemory(d.Logger)
+	}
+	return d, nil
+}
+
+// graph holds the collaborators that several services share while Build
+// constructs them.
+type graph struct {
+	deps      Deps
+	requirer  *access.Requirer
+	settings  *settings.Service
+	jobStore  *jobs.DatabaseStore
+	navigator *schema.Navigator
+	mailer    *settings.LiveMailer
+	revoker   queuedRevoker
+}
+
+func newGraph(deps Deps) graph {
 	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
 		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)),
 		access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
-	s := &Services{
-		Mailer:         mailer,
-		Authentication: identity.NewAuthentication(deps.DB, deps.Invalidator),
-		ConnectErrors:  catalog.NewConnectErrorRedactor(deps.Credentials, requirer),
-		deps:           deps,
+	jobStore := jobs.NewStore(deps.DB)
+	return graph{
+		deps:     deps,
+		requirer: requirer,
+		settings: settings.New(settings.Deps{
+			Store:           deps.DB,
+			Requirer:        requirer,
+			Sealer:          deps.Keyring,
+			FileStorageMode: deps.Config.Files.StorageMode,
+			Invalidator:     deps.Invalidator,
+			Audit:           deps.Audit,
+			Logger:          deps.Logger,
+		}),
+		jobStore:  jobStore,
+		navigator: schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator)),
+		mailer:    settings.NewLiveMailer(),
+		revoker:   queuedRevoker{revoker: deps.Revoker, queue: jobStore, logger: deps.Logger},
 	}
-	infra := &Infra{
-		Requirer:    requirer,
-		Policy:      deps.Policy,
-		Runtime:     deps.Runtime,
-		JobStore:    jobStore,
-		Invalidator: deps.Invalidator,
-		Mailer:      mailer,
-		AccessLogs:  &observability.AccessLogSwitch{},
-		services:    s,
-	}
-	s.Settings = settings.New(settings.Deps{
-		Store:           deps.DB,
-		Requirer:        requirer,
-		Sealer:          deps.SecretSealer,
-		FileStorageMode: deps.Config.Files.StorageMode,
-		Invalidator:     deps.Invalidator,
-		Audit:           deps.Audit,
-		Logger:          deps.Logger,
-	})
-	identityDeps := identity.Deps{
-		Store:       deps.DB,
-		SignIn:      deps.SignIn,
-		Setup:       deps.Setup,
-		FirstRun:    firstRunStore{db: deps.DB, enforcer: deps.Enforcer},
-		Requirer:    requirer,
-		Tokens:      accessTokenPolicy{settings: s.Settings},
-		Secret:      deps.Config.JWT.SecretKey,
-		Invalidator: deps.Invalidator,
-		Audit:       deps.Audit,
-		Logger:      deps.Logger,
-	}
-	if deps.Enforcer != nil {
-		identityDeps.Cache = deps.Enforcer
-	}
-	s.Identity = identity.New(identityDeps)
-	s.Jobs = jobs.New(jobs.Deps{Store: jobStore, Requirer: requirer, Logger: deps.Logger})
+}
 
-	s.Files = files.New(files.Deps{
-		DB:        deps.DB,
-		Stores:    deps.FileStores,
-		Requirer:  requirer,
-		Revisions: fileRevisions{settings: s.Settings},
-		Audit:     deps.Audit,
-		Logger:    deps.Logger,
+func (g graph) newIdentity() *identity.Service {
+	return identity.New(identity.Deps{
+		Store:       g.deps.DB,
+		SignIn:      g.deps.SignIn,
+		Setup:       g.deps.Setup,
+		FirstRun:    firstRunStore{db: g.deps.DB, enforcer: g.deps.Enforcer},
+		Requirer:    g.requirer,
+		Tokens:      accessTokenPolicy{settings: g.settings},
+		Secret:      g.deps.Config.JWT.SecretKey,
+		Cache:       g.deps.Enforcer,
+		Invalidator: g.deps.Invalidator,
+		Audit:       g.deps.Audit,
+		Logger:      g.deps.Logger,
+	})
+}
+
+func (g graph) newFiles() *files.Service {
+	return files.New(files.Deps{
+		DB:        g.deps.DB,
+		Stores:    g.deps.FileStores,
+		Requirer:  g.requirer,
+		Revisions: fileRevisions{settings: g.settings},
+		Audit:     g.deps.Audit,
+		Logger:    g.deps.Logger,
 		Config: files.Config{
-			StorageMode:            deps.Config.Files.StorageMode,
-			ActiveStorageBackendID: deps.Config.Files.ActiveStorageBackend,
+			StorageMode:            g.deps.Config.Files.StorageMode,
+			ActiveStorageBackendID: g.deps.Config.Files.ActiveStorageBackend,
 		},
 		Locks: &sync.Map{},
 	})
+}
 
-	infra.Navigator = schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator))
-	s.Query = query.New(query.Deps{
-		Store:       deps.DB,
-		Settings:    queryPolicies{settings: s.Settings},
-		Requirer:    requirer,
-		Runtime:     deps.Runtime,
-		SchemaStore: deps.DB,
-		Navigator:   infra.Navigator,
-		Audit:       deps.Audit,
-		Logger:      deps.Logger,
+func (g graph) newQuery() *query.Service {
+	return query.New(query.Deps{
+		Store:       g.deps.DB,
+		Settings:    queryPolicies{settings: g.settings},
+		Requirer:    g.requirer,
+		Runtime:     g.deps.Runtime,
+		SchemaStore: g.deps.DB,
+		Navigator:   g.navigator,
+		Audit:       g.deps.Audit,
+		Logger:      g.deps.Logger,
 	})
+}
 
-	s.Exports = exports.New(exports.Deps{
-		Requirer: requirer,
-		Queue:    jobStore,
-		Runtime:  deps.Runtime,
-		Settings: exportPolicies{settings: s.Settings},
-		Files:    exportFiles{services: s},
-		Audit:    deps.Audit,
-		Logger:   deps.Logger,
+func (g graph) newExports(writer exports.FileWriter) *exports.Service {
+	return exports.New(exports.Deps{
+		Requirer: g.requirer,
+		Queue:    g.jobStore,
+		Runtime:  g.deps.Runtime,
+		Settings: exportPolicies{settings: g.settings},
+		Files:    writer,
+		Audit:    g.deps.Audit,
+		Logger:   g.deps.Logger,
 	})
+}
 
-	revoker := queuedRevoker{revoker: deps.Revoker, queue: jobStore, logger: deps.Logger}
-	catalogDeps := catalog.Deps{
-		Store:        deps.DB,
-		Workspaces:   workspaceStore{DB: deps.DB, enforcer: deps.Enforcer},
-		Requirer:     requirer,
-		Credentials:  deps.Credentials,
-		Writer:       deps.CredentialWriter,
-		RevealPolicy: deps.RevealPolicy,
-		Audit:        deps.Audit,
-		Logger:       deps.Logger,
-		TargetPolicy: deps.TargetPolicy,
-		Prober:       deps.Runtime,
-		ProbeLimits:  probeLimits{settings: s.Settings},
-		Revoker:      revoker,
-		Schema:       infra.Navigator,
-	}
-	// A nil *Enforcer stored in the interface would not compare equal to nil.
-	if deps.Enforcer != nil {
-		catalogDeps.Ancestry = deps.Enforcer
-		catalogDeps.Cache = deps.Enforcer
-	}
-	s.Catalog = catalog.New(catalogDeps)
+func (g graph) newCatalog() *catalog.Service {
+	return catalog.New(catalog.Deps{
+		Store:        g.deps.DB,
+		Workspaces:   workspaceStore{DB: g.deps.DB, enforcer: g.deps.Enforcer},
+		Requirer:     g.requirer,
+		Credentials:  g.deps.Credentials,
+		Writer:       g.deps.CredentialWriter,
+		RevealPolicy: g.deps.RevealPolicy,
+		Audit:        g.deps.Audit,
+		Logger:       g.deps.Logger,
+		TargetPolicy: g.deps.TargetPolicy,
+		Prober:       g.deps.Runtime,
+		ProbeLimits:  probeLimits{settings: g.settings},
+		Revoker:      g.revoker,
+		Schema:       g.navigator,
+		Ancestry:     g.deps.Enforcer,
+		Cache:        g.deps.Enforcer,
+	})
+}
 
-	store := orgStore{DB: deps.DB, enforcer: deps.Enforcer}
-	orgDeps := orgs.Deps{
+func (g graph) newOrgs() *orgs.Service {
+	store := orgStore{DB: g.deps.DB, enforcer: g.deps.Enforcer}
+	return orgs.New(orgs.Deps{
 		Store:            store,
-		Teams:            deps.DB,
-		Requirer:         requirer,
-		Revoker:          revoker,
+		Teams:            g.deps.DB,
+		Requirer:         g.requirer,
+		Revoker:          g.revoker,
+		Cache:            g.deps.Enforcer,
 		Invitations:      store,
-		InvitationPolicy: deps.Invitations,
-		Mailer:           invitationMailer{live: mailer},
-		BaseURL:          instanceBaseURL{settings: s.Settings},
-		Audit:            deps.Audit,
-		Logger:           deps.Logger,
-	}
-	if deps.Enforcer != nil {
-		orgDeps.Cache = deps.Enforcer
-	}
-	s.Orgs = orgs.New(orgDeps)
-	forgetSchemaOnPurge(s.Orgs, infra.Navigator, deps.Runtime)
+		InvitationPolicy: g.deps.Invitations,
+		Mailer:           invitationMailer{live: g.mailer},
+		BaseURL:          instanceBaseURL{settings: g.settings},
+		Audit:            g.deps.Audit,
+		Logger:           g.deps.Logger,
+	})
+}
 
-	s.RBAC = rbac.New(rbac.Deps{
-		Store:    rbacStore{DB: deps.DB, enforcer: deps.Enforcer},
-		Requirer: requirer,
-		Revoker:  revoker,
-		Audit:    deps.Audit,
-		Logger:   deps.Logger,
+func (g graph) newRBAC() *rbac.Service {
+	return rbac.New(rbac.Deps{
+		Store:    rbacStore{DB: g.deps.DB, enforcer: g.deps.Enforcer},
+		Requirer: g.requirer,
+		Revoker:  g.revoker,
+		Audit:    g.deps.Audit,
+		Logger:   g.deps.Logger,
 	})
-	s.KeyRotation = keyrotation.New(keyrotation.Deps{
-		Connections: credentials.NewRotator(deps.DB, deps.Keyring, engine.ConnectionSpecFor),
-		SMTP:        settings.NewSMTPRotation(s.Settings, deps.Keyring),
-		Files:       files.NewContentRotator(deps.DB, deps.FileStores, deps.Keyring),
-		Audit:       deps.Audit,
-		Logger:      deps.Logger,
+}
+
+func (g graph) newKeyRotation() *keyrotation.Service {
+	return keyrotation.New(keyrotation.Deps{
+		Connections: credentials.NewRotator(g.deps.DB, g.deps.Keyring, engine.ConnectionSpecFor),
+		SMTP:        settings.NewSMTPRotation(g.settings, g.deps.Keyring),
+		Files:       files.NewContentRotator(g.deps.DB, g.deps.FileStores, g.deps.Keyring),
+		Audit:       g.deps.Audit,
+		Logger:      g.deps.Logger,
 	})
-	return s, infra, nil
 }
 
 // connectionEmptyNotifier is implemented by runtimes that can report when the
@@ -355,7 +387,7 @@ func (i *Infra) SettingsAppliers() []settings.Applier {
 }
 
 func (i *Infra) applyLogLevel(_ context.Context, in settings.Instance) error {
-	if err := observability.SetLevel(i.services.deps.Logger, in.LogLevel); err != nil {
+	if err := observability.SetLevel(i.logger, in.LogLevel); err != nil {
 		return fmt.Errorf("apply runtime log level: %w", err)
 	}
 	return nil
@@ -367,7 +399,7 @@ func (i *Infra) applyAccessLogs(_ context.Context, in settings.Instance) error {
 }
 
 func (i *Infra) applyMailer(_ context.Context, in settings.Instance) error {
-	mailer, err := settings.NewMailer(in, i.services.deps.Keyring)
+	mailer, err := settings.NewMailer(in, i.mailKeys)
 	if err != nil {
 		return err
 	}
@@ -376,7 +408,7 @@ func (i *Infra) applyMailer(_ context.Context, in settings.Instance) error {
 }
 
 func (i *Infra) applyQueryTracing(_ context.Context, in settings.Instance) error {
-	i.services.deps.DB.SetQueryTracing(in.DatabaseQueryTracingEnabled)
+	i.db.SetQueryTracing(in.DatabaseQueryTracingEnabled)
 	return nil
 }
 
@@ -449,12 +481,6 @@ func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (
 		return exports.Policy{}, err
 	}
 	return exports.Policy{SyncMaxBytes: e.ExportsSyncMaxBytes, BackgroundMaxBytes: e.ExportsBackgroundMaxBytes}, nil
-}
-
-type exportFiles struct{ services *Services }
-
-func (f exportFiles) ForWorkspace(context.Context, access.Workspace) (exports.FileWriter, error) {
-	return f.services.Files, nil
 }
 
 // queuedRevoker revokes live sessions after an access change. A failed
