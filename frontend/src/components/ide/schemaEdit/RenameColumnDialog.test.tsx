@@ -1,7 +1,17 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { RenameColumnDialog } from './RenameColumnDialog'
+
+/** Waits for the dialog to preselect the name shortly after it opens; typing before that is overwritten. */
+async function findPreselectedInput() {
+  const input = screen.getByLabelText<HTMLInputElement>(/new name for orders\.status/i)
+  await waitFor(() => {
+    expect(input).toHaveFocus()
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'status'.length])
+  })
+  return input
+}
 
 describe('RenameColumnDialog', () => {
   it('preselects the current name for quick overtyping', () => {
@@ -31,7 +41,7 @@ describe('RenameColumnDialog', () => {
         onSubmit={onSubmit}
       />,
     )
-    const input = screen.getByLabelText(/new name for orders\.status/i)
+    const input = await findPreselectedInput()
     await user.clear(input)
     expect(screen.getByRole('button', { name: /^rename$/i })).toBeDisabled()
 
@@ -58,7 +68,7 @@ describe('RenameColumnDialog', () => {
         onSubmit={onSubmit}
       />,
     )
-    const input = screen.getByLabelText(/new name for orders\.status/i)
+    const input = await findPreselectedInput()
     await user.clear(input)
     await user.type(input, '  order_status  ')
     await user.click(screen.getByRole('button', { name: /^rename$/i }))
