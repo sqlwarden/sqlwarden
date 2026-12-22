@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -56,16 +57,26 @@ var webAllowedImports = map[string]string{
 	"internal/jobs":                   "job service and its validation error",
 	"internal/keyrotation":            "key rotation options, report, and the operator principal of the rotate-keys command",
 	"internal/orgs":                   "organization service and the invitation policy",
-	"internal/platform/clientip":      "client IP resolution over trusted proxies",
 	"internal/platform/observability": "request id context",
 	"internal/platform/smtp":          "ErrDisabled, so a disabled mailer is not reported as an error",
 	"internal/query":                  "query service and its error and result types",
 	"internal/rbac":                   "RBAC service and its types",
-	"internal/request":                "JSON request decoding",
-	"internal/response":               "JSON response and error envelopes",
 	"internal/services":               "the transport bundle",
 	"internal/settings":               "settings service and instance settings types",
 	"internal/validator":              "request validation",
+	"internal/web/clientip":           "client IP resolution over trusted proxies",
+	"internal/web/request":            "JSON request decoding",
+	"internal/web/response":           "JSON response and error envelopes",
+}
+
+// webSubpackageAllowedImports lists every package below internal/web and the
+// module packages its production code may import. The standard library, apart
+// from webForbiddenStdlibImports, is allowed; third-party packages are not. A
+// new subpackage must be added here.
+var webSubpackageAllowedImports = map[string][]string{
+	"internal/web/clientip": nil,
+	"internal/web/request":  nil,
+	"internal/web/response": {"internal/pagination"},
 }
 
 // webAllowedExternalImports lists the third-party packages production web may
@@ -201,6 +212,87 @@ func TestWebImportsAreAllowListed(t *testing.T) {
 			t.Errorf("webAllowedExternalImports lists %s, which production web no longer imports; remove it", pkg)
 		}
 	}
+}
+
+// TestWebSubpackageImportsAreAllowListed keeps the helpers below internal/web
+// free of services, stores, secrets, and the web package itself.
+func TestWebSubpackageImportsAreAllowListed(t *testing.T) {
+	seen := map[string]map[string]bool{}
+	walkProductionGo(t, func(_ string, rel string, file *ast.File, _ *token.FileSet) {
+		pkg := path.Dir(rel)
+		if !strings.HasPrefix(pkg, "internal/web/") {
+			return
+		}
+		if seen[pkg] == nil {
+			seen[pkg] = map[string]bool{}
+			if _, listed := webSubpackageAllowedImports[pkg]; !listed {
+				t.Errorf("%s is not in webSubpackageAllowedImports; add it with the module packages it may import", pkg)
+			}
+		}
+		for _, imported := range file.Imports {
+			importPath, err := strconv.Unquote(imported.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen[pkg][strings.TrimPrefix(importPath, modulePrefix)] = true
+			if !webSubpackageMayImport(pkg, importPath) {
+				t.Errorf("%s imports %q, which webSubpackageAllowedImports does not allow for %s", rel, importPath, pkg)
+			}
+		}
+	})
+	for pkg, allowed := range webSubpackageAllowedImports {
+		if seen[pkg] == nil {
+			t.Errorf("webSubpackageAllowedImports lists %s, which has no production code; remove it", pkg)
+			continue
+		}
+		for _, imported := range allowed {
+			if !seen[pkg][imported] {
+				t.Errorf("webSubpackageAllowedImports lists %s for %s, which no longer imports it; remove it", imported, pkg)
+			}
+		}
+	}
+}
+
+func TestWebSubpackageMayImport(t *testing.T) {
+	for _, tt := range []struct {
+		pkg, imported string
+		want          bool
+	}{
+		{"internal/web/clientip", "net/netip", true},
+		{"internal/web/request", "encoding/json", true},
+		{"internal/web/response", "github.com/sqlwarden/internal/pagination", true},
+		{"internal/web/clientip", "github.com/sqlwarden/internal/pagination", false},
+		{"internal/web/clientip", "github.com/go-chi/chi/v5", false},
+		{"internal/web/request", "github.com/sqlwarden/internal/validator", false},
+		{"internal/web/request", "database/sql", false},
+		{"internal/web/request", "database/sql/driver", false},
+		{"internal/web/response", "github.com/sqlwarden/internal/orgs", false},
+		{"internal/web/response", "github.com/sqlwarden/internal/platform/encrypt", false},
+		{"internal/web/response", "github.com/sqlwarden/internal/web", false},
+		{"internal/web/response", "github.com/sqlwarden/internal/web/request", false},
+		{"internal/web/unlisted", "github.com/sqlwarden/internal/pagination", false},
+	} {
+		if got := webSubpackageMayImport(tt.pkg, tt.imported); got != tt.want {
+			t.Errorf("webSubpackageMayImport(%q, %q) = %v, want %v", tt.pkg, tt.imported, got, tt.want)
+		}
+	}
+}
+
+// webSubpackageMayImport reports whether production code of pkg, a package
+// below internal/web, may import importPath.
+func webSubpackageMayImport(pkg, importPath string) bool {
+	if imported, ok := strings.CutPrefix(importPath, modulePrefix); ok {
+		return slices.Contains(webSubpackageAllowedImports[pkg], imported)
+	}
+	if strings.Contains(strings.Split(importPath, "/")[0], ".") {
+		return false
+	}
+	for _, forbidden := range webForbiddenStdlibImports {
+		if importPath == forbidden || strings.HasPrefix(importPath, forbidden+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 // exportedStructFields returns the exported field names of the named struct

@@ -14,9 +14,9 @@ import (
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/execution"
 	queryapp "github.com/sqlwarden/internal/query"
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/validator"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) listConnections(w http.ResponseWriter, r *http.Request) {

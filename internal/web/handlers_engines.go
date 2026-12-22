@@ -8,7 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/sqlwarden/internal/catalog"
 	queryapp "github.com/sqlwarden/internal/query"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // engineError maps engine catalog failures.

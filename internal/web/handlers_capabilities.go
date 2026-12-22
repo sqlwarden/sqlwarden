@@ -3,7 +3,7 @@ package web
 import (
 	"net/http"
 
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 type EditionFeature struct {

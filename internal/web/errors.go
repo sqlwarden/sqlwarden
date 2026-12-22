@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/sqlwarden/internal/platform/smtp"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/settings"
 	"github.com/sqlwarden/internal/validator"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 const statusClientClosedRequest = 499

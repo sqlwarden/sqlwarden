@@ -10,8 +10,8 @@ import (
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
-	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/services"
+	"github.com/sqlwarden/internal/web/clientip"
 )
 
 type App = application

@@ -7,8 +7,8 @@ import (
 
 	"github.com/sqlwarden/internal/execution"
 	queryapp "github.com/sqlwarden/internal/query"
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // transactionStatusView is the JSON shape shared by the transaction endpoints

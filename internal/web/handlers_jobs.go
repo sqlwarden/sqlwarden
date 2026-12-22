@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sqlwarden/internal/jobs"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) jobError(w http.ResponseWriter, r *http.Request, err error) {

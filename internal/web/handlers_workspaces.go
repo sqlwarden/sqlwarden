@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/sqlwarden/internal/catalog"
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 func (app *application) listWorkspaces(w http.ResponseWriter, r *http.Request) {

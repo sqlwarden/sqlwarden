@@ -23,8 +23,8 @@ func TestServicesDoNotImportTransportResponses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if path == "github.com/sqlwarden/internal/response" {
-				t.Errorf("%s imports internal/response; services and their store ports return domain types", rel)
+			if path == "github.com/sqlwarden/internal/web/response" {
+				t.Errorf("%s imports internal/web/response; services and their store ports return domain types", rel)
 			}
 		}
 	})

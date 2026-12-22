@@ -99,16 +99,17 @@ sqlwarden/
     ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
     ├── orgs/                         # organizations, members, teams, invitations
     ├── password/                     # bcrypt hashing
-    ├── platform/                     # cross-cutting infrastructure (clientip, encrypt, invalidate, observability, smtp, version)
+    ├── platform/                     # cross-cutting infrastructure (encrypt, invalidate, observability, smtp, version)
     ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
     ├── rbac/                         # roles, policy bindings, permission catalog
-    ├── request/                      # JSON decoding helpers
-    ├── response/                     # JSON, pagination, API error envelopes
     ├── services/                     # service graph composition (Build, Deps)
     ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
     ├── token/                        # JWT helpers
     ├── validator/                    # validation helpers
     └── web/                          # config, app wiring, routes, middleware, handlers
+        ├── clientip/                 # client IP resolution over trusted proxies
+        ├── request/                  # JSON decoding helpers
+        └── response/                 # JSON, pagination, API error envelopes
 ```
 
 `cmd/sqlwarden` should remain thin. New reusable HTTP behavior belongs in `internal/web`, not in `cmd/sqlwarden`, so future `cmd/desktop` can embed or start the same web application.
@@ -146,7 +147,7 @@ Important concepts:
 
 - `profile` (`server` or `desktop`) selects a `profile.Profile` implementation. The profile supplies config defaults, validation, the setup plan, the invitation policy, and the sign-in strategy. Shared code reads these capabilities and never branches on the profile name.
 - The desktop profile requires SQLite, derives the default DB path from `desktop.app_dir`, disables invitations, and disables password sign-in.
-- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/platform/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check. The same resolution supplies `remote_ip` in request and access logs and the client IP recorded on auth sessions and audit events.
+- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/web/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check. The same resolution supplies `remote_ip` in request and access logs and the client IP recorded on auth sessions and audit events.
 - Session revocation can be enabled/disabled for deployments that do not need account session management overhead.
 - File storage currently supports local filesystem storage. Config names are designed around active backend plus future backend registry.
 - Target SQLite connections are explicitly gated through database-backed instance settings; REST clients cannot rely on the frontend driver list as the security control.
@@ -1190,12 +1191,14 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/files/*_test.go` and `internal/files/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exports, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
 - `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
+- `internal/architecture/imports_test.go`: outside the `internal/web` tree, only `internal/app` may import `internal/web` or its subpackages in production code. This covers `cmd` and `ee` too.
 - `internal/architecture/imports_test.go` (`TestProductionDoesNotImportTestSupport`): production code, in `cmd` and `ee` too, never imports `internal/assert` or a package in a directory whose name ends in `test` (for example `accesstest` or `databasetest`). Test support packages may import each other. Give a new test support package this suffix so that the rule covers it.
 - `internal/architecture/bundle_test.go` (`TestWebImportsAreAllowListed`): production `internal/web` code may import only the packages in `webAllowedImports`, each with a reason. The test is strict in both directions: an unlisted import fails, a stale entry fails, and an entry that is on the deny-list fails.
+- `internal/architecture/bundle_test.go` (`TestWebSubpackageImportsAreAllowListed`): every package below `internal/web` is listed in `webSubpackageAllowedImports` with the module packages it may import. `internal/web/request` and `internal/web/clientip` use only the standard library; `internal/web/response` may also import `internal/pagination`. No subpackage may import a third-party package or `database/sql`. An unlisted subpackage and a stale entry both fail.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each; production web never names `services.Infra`.
 - `internal/architecture/webdb_test.go`: any `.db` selector, on any receiver, in production `internal/web` code is ratcheted at an exact ceiling of 0: handlers reach metadata only through services.
 - `internal/architecture/logger_test.go`: production code outside `cmd/` and contract suites never calls `slog.Default()`; components use their injected logger or a discard logger.
-- `internal/architecture/conformance_test.go`: authorization services and `internal/services` never import `internal/response`; outside `internal/access`, `internal/edition` itself, and its `editiontest` contract suite, `Can` is called only on the `Requirer`; in production web code only `sharedServiceError` matches `access.ErrForbidden` and `access.ErrNotFound`; a web handler that takes a principal calls `requestPrincipal` before `request.DecodeJSON` or `readListQuery`.
+- `internal/architecture/conformance_test.go`: authorization services and `internal/services` never import `internal/web/response`; outside `internal/access`, `internal/edition` itself, and its `editiontest` contract suite, `Can` is called only on the `Requirer`; in production web code only `sharedServiceError` matches `access.ErrForbidden` and `access.ErrNotFound`; a web handler that takes a principal calls `requestPrincipal` before `request.DecodeJSON` or `readListQuery`.
 
 Database tests use testcontainers where needed; Docker must be available locally.
 

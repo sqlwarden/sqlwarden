@@ -13,8 +13,8 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/database"
-	"github.com/sqlwarden/internal/platform/clientip"
 	"github.com/sqlwarden/internal/token"
+	"github.com/sqlwarden/internal/web/clientip"
 )
 
 // testWithParams injects chi URL params into the request context.

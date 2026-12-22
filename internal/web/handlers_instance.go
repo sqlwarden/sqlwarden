@@ -7,9 +7,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/sqlwarden/internal/identity"
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/settings"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // setup handles POST /api/setup. It works only while the instance has no

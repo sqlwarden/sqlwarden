@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/platform/observability"
-	"github.com/sqlwarden/internal/response"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 const maxRequestIDLength = 128

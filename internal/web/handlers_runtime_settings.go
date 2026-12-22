@@ -3,9 +3,9 @@ package web
 import (
 	"net/http"
 
-	"github.com/sqlwarden/internal/request"
-	"github.com/sqlwarden/internal/response"
 	"github.com/sqlwarden/internal/settings"
+	"github.com/sqlwarden/internal/web/request"
+	"github.com/sqlwarden/internal/web/response"
 )
 
 // settingsError maps settings service failures to the standard error
