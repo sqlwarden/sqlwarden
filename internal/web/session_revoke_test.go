@@ -40,7 +40,7 @@ func (f *fakeRevoker) record(ctx context.Context, call string) (int, error) {
 }
 
 func (f *fakeRevoker) CountForConnection(ctx context.Context, connID string) (int, error) {
-	f.record(ctx, "count:"+connID)
+	_, _ = f.record(ctx, "count:"+connID)
 	return f.count, nil
 }
 

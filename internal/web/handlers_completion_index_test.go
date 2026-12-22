@@ -53,16 +53,6 @@ func hasIndexColumn(columns []map[string]any, schema, table, name, dataType stri
 	return false
 }
 
-func hasString(values any, want string) bool {
-	list, _ := values.([]any)
-	for _, v := range list {
-		if v == want {
-			return true
-		}
-	}
-	return false
-}
-
 func TestCompletionIndexIgnoresForeignSession(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)

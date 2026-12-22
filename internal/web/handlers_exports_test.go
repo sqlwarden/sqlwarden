@@ -389,7 +389,7 @@ func TestDownloadConnectionExportAbortsConnectionOnMidStreamFailure(t *testing.T
 	if err != nil {
 		return
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if _, err := io.ReadAll(res.Body); err == nil {
 		t.Fatalf("status %d with a complete body, want the connection aborted", res.StatusCode)
 	}

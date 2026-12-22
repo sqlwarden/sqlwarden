@@ -45,7 +45,7 @@ func GetFreePort(t *testing.T) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer assert.Close(t, l)
 
 	return l.Addr().(*net.TCPAddr).Port
 }
