@@ -38,7 +38,7 @@ var allSecretNames = [...]credentials.SecretName{
 }
 
 // ConnRef identifies a connection and the routed hierarchy used to reach it.
-// EnvironmentID is optional for workspace-level connection routes.
+// When EnvironmentID is set, the connection must also sit in that environment.
 type ConnRef = access.ConnRef
 
 // ScopePath addresses a database, schema, or other scope in a connection's

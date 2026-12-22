@@ -40,7 +40,7 @@ func TestConnectionResponsesReportSecretStateWithoutValues(t *testing.T) {
 	envID := defaultEnvironmentID(t, app, ws.ID)
 
 	connID := createPostgresConnectionWithPassword(t, app, org.Slug, ws.ID, envID, tok, "shape-secret-value")
-	res := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	res := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 	assert.False(t, strings.Contains(string(res.BodyBytes), "shape-secret-value"))
 
@@ -57,10 +57,10 @@ func TestConnectionResponsesReportSecretStateWithoutValues(t *testing.T) {
 	params, _ := res.BodyFields["params"].(map[string]any)
 	assert.Equal(t, params["host"], "localhost")
 
-	clearRes := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+	clearRes := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, connID),
 		map[string]any{"secrets": map[string]any{"password": nil}, "force": true}, tok), app.routes())
 	assert.Equal(t, clearRes.StatusCode, http.StatusNoContent)
-	after := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	after := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	state := after.BodyFields["secrets"].(map[string]any)["password"].(map[string]any)
 	assert.Equal(t, state["set"], false)
 }
@@ -73,7 +73,7 @@ func TestRevealConnectionSecretStatuses(t *testing.T) {
 	ws := seedWorkspaceForAccount(t, app, org, owner, "Status WS", "")
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	connID := createPostgresConnectionWithPassword(t, app, org.Slug, ws.ID, envID, tok, "status-secret")
-	base := orgConnectionURL(org.Slug, ws.ID, envID, connID)
+	base := orgConnectionURL(org.Slug, ws.ID, connID)
 
 	unset := send(t, newAuthRequest(t, http.MethodPost, base+"/secrets/ssh_password/reveal", nil, tok), app.routes())
 	assert.Equal(t, unset.StatusCode, http.StatusConflict)
@@ -85,13 +85,13 @@ func TestRevealConnectionSecretStatuses(t *testing.T) {
 	assert.Equal(t, unknownName.Header.Get("Cache-Control"), "no-store")
 
 	missing := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.Itoa(999999))+"/secrets/password/reveal", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, strconv.Itoa(999999))+"/secrets/password/reveal", nil, tok), app.routes())
 	assert.Equal(t, missing.StatusCode, http.StatusNotFound)
 	assert.Equal(t, missing.Header.Get("Cache-Control"), "no-store")
 
 	_, foreignTok, foreignOrg := seedOrgOwner(t, app, "conn-reveal-foreign@example.com", "Foreign Owner", "Foreign Org")
 	cross := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(foreignOrg.Slug, ws.ID, envID, connID)+"/secrets/password/reveal", nil, foreignTok), app.routes())
+		orgConnectionURL(foreignOrg.Slug, ws.ID, connID)+"/secrets/password/reveal", nil, foreignTok), app.routes())
 	assert.Equal(t, cross.StatusCode, http.StatusNotFound)
 	assert.False(t, strings.Contains(string(cross.BodyBytes), "status-secret"))
 	assert.Equal(t, cross.Header.Get("Cache-Control"), "no-store")
@@ -114,8 +114,8 @@ func TestRevealConnectionSecretWorkspaceAdminScope(t *testing.T) {
 	envB := defaultEnvironmentID(t, app, wsB.ID)
 	connA := createPostgresConnectionWithPassword(t, app, org.Slug, wsA.ID, envA, ownerTok, "secret-in-a")
 	connB := createPostgresConnectionWithPassword(t, app, org.Slug, wsB.ID, envB, ownerTok, "secret-in-b")
-	revealA := orgConnectionURL(org.Slug, wsA.ID, envA, connA) + "/secrets/password/reveal"
-	revealB := orgConnectionURL(org.Slug, wsB.ID, envB, connB) + "/secrets/password/reveal"
+	revealA := orgConnectionURL(org.Slug, wsA.ID, connA) + "/secrets/password/reveal"
+	revealB := orgConnectionURL(org.Slug, wsB.ID, connB) + "/secrets/password/reveal"
 
 	adminTok := wsJoinAs(t, app, org.Slug, strconv.FormatInt(wsA.ID, 10), access.BuiltinWorkspaceAdminRole, "conn-reveal-wsadmin@example.com", ownerTok)
 
@@ -263,7 +263,7 @@ func TestConnectionSecretsNeverLeak(t *testing.T) {
 	createRes := record("create", send(t, newAuthRequest(t, http.MethodPost, base, full(map[string]any{"name": "Leaky", "driver": "postgres"}), tok), app.routes()))
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connURL := orgConnectionURL(org.Slug, ws.ID, envID, connID)
+	connURL := orgConnectionURL(org.Slug, ws.ID, connID)
 
 	record("get", send(t, newAuthRequest(t, http.MethodGet, connURL, nil, tok), app.routes()))
 	record("list", send(t, newAuthRequest(t, http.MethodGet, base, nil, tok), app.routes()))

@@ -77,10 +77,9 @@ type sshConfigInput = catalog.SSHConfig
 func connectionRef(r *http.Request) catalog.ConnRef {
 	ids := contextGetPathIDs(r)
 	return catalog.ConnRef{
-		OrgID:         ids.OrgID,
-		WorkspaceID:   ids.WorkspaceID,
-		EnvironmentID: routeEnvironmentID(r),
-		ConnectionID:  ids.ConnectionID,
+		OrgID:        ids.OrgID,
+		WorkspaceID:  ids.WorkspaceID,
+		ConnectionID: ids.ConnectionID,
 	}
 }
 

@@ -127,23 +127,6 @@ export function orgEnvironmentsQueryOptions(
   })
 }
 
-export function orgConnectionsQueryOptions(
-  slug: string,
-  workspaceId: string | number,
-  environmentId: string | number,
-  query?: ListQuery,
-) {
-  return queryOptions({
-    queryKey: queryKeys.orgConnections(slug, workspaceId, environmentId, query),
-    queryFn: () =>
-      api.get<Paginated<Connection>>(
-        `/api/v1/orgs/${slug}/workspaces/${workspaceId}/environments/${environmentId}/connections`,
-        { query },
-      ),
-    placeholderData: keepPreviousData,
-  })
-}
-
 export function orgWorkspaceConnectionsQueryOptions(
   slug: string,
   workspaceId: string | number,

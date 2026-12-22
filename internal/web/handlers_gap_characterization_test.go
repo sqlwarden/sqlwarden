@@ -16,8 +16,8 @@ import (
 func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
 	f := newAccessCharacterizationFixture(t)
 
-	t.Run("me returns the signed-in account", func(t *testing.T) {
-		res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/me", nil, f.tokens["member"]), f.app.routes())
+	t.Run("account returns the signed-in account", func(t *testing.T) {
+		res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/account", nil, f.tokens["member"]), f.app.routes())
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", res.StatusCode)
 		}
@@ -25,7 +25,7 @@ func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
 			t.Fatalf("body = %s", res.BodyBytes)
 		}
 		if _, leaked := res.BodyFields["password"]; leaked {
-			t.Fatalf("me exposed a password field: %s", res.BodyBytes)
+			t.Fatalf("account exposed a password field: %s", res.BodyBytes)
 		}
 	})
 	t.Run("engines lists registered engines", func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestAccountAndEngineRoutesCharacterization(t *testing.T) {
 			}
 		}
 	})
-	for _, path := range []string{"/api/v1/me", "/api/v1/engines"} {
+	for _, path := range []string{"/api/v1/account", "/api/v1/engines"} {
 		t.Run("anonymous "+path, func(t *testing.T) {
 			res := send(t, newTestRequest(t, http.MethodGet, path, nil), f.app.routes())
 			if res.StatusCode != http.StatusUnauthorized || res.ErrorCode() != apiErrorAuthenticationRequired {

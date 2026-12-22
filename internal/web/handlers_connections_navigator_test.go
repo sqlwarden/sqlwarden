@@ -26,7 +26,7 @@ func newNavConnections(t *testing.T) navConnections {
 		tok:    tok,
 		create: orgEnvConnectionsURL(org.Slug, ws.ID, envID),
 		one: func(id any) string {
-			return orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(int64(id.(float64)), 10))
+			return orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(int64(id.(float64)), 10))
 		},
 	}
 }

@@ -29,7 +29,7 @@ func TestQueryResultWireJSON(t *testing.T) {
 	wsID := int64(wsRes.BodyFields["id"].(float64))
 	envID := defaultEnvironmentID(t, app, wsID)
 	conn := insertStructuredConnection(t, app, wsID, &envID, "Wire JSON", "sqlite", map[string]any{"path": ":memory:"})
-	connURL := orgConnectionURL(slug, wsID, envID, strconv.FormatInt(conn.ID, 10))
+	connURL := orgConnectionURL(slug, wsID, strconv.FormatInt(conn.ID, 10))
 	sessionID := connectCharacterizationSession(t, app, connURL, tok)
 
 	post := func(path string, body map[string]any) testResponse {

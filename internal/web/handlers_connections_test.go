@@ -250,7 +250,7 @@ func TestCreateConnectionAndGetExcludesDSN(t *testing.T) {
 	}
 
 	// Get the connection.
-	getReq := newTestRequest(t, http.MethodGet, orgConnectionURL(slug, wsIDInt, envID, connID), nil)
+	getReq := newTestRequest(t, http.MethodGet, orgConnectionURL(slug, wsIDInt, connID), nil)
 	getReq.Header.Set("Authorization", "Bearer "+tok)
 	getRes := send(t, getReq, app.routes())
 	assert.Equal(t, getRes.StatusCode, http.StatusOK)
@@ -451,7 +451,7 @@ func TestUpdateConnection(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envIDInt, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":        "Primary Updated",
 			"params":      map[string]any{"path": ":memory:"},
@@ -460,7 +460,7 @@ func TestUpdateConnection(t *testing.T) {
 	assert.Equal(t, updateRes.StatusCode, http.StatusNoContent)
 
 	getRes := send(t, newAuthRequest(t, http.MethodGet,
-		orgConnectionURL(slug, wsIDInt, envIDInt, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		nil, tok), app.routes())
 	assert.Equal(t, getRes.StatusCode, http.StatusOK)
 	assert.Equal(t, getRes.BodyFields["name"], "Primary Updated")
@@ -482,7 +482,7 @@ func TestRevealConnectionSecret(t *testing.T) {
 	envID := defaultEnvironmentID(t, app, ws.ID)
 
 	connID := createPostgresConnectionWithPassword(t, app, org.Slug, ws.ID, envID, ownerTok, "hunter2-distinct")
-	revealURL := orgConnectionURL(org.Slug, ws.ID, envID, connID) + "/secrets/password/reveal"
+	revealURL := orgConnectionURL(org.Slug, ws.ID, connID) + "/secrets/password/reveal"
 
 	memberRes := send(t, newAuthRequest(t, http.MethodPost, revealURL, nil, memberTok), app.routes())
 	assert.Equal(t, memberRes.StatusCode, http.StatusForbidden)
@@ -505,7 +505,7 @@ func TestRevealConnectionSecretDisabledByOrgSetting(t *testing.T) {
 	setConnectionSecretRevealForTest(t, app, org.Slug, false)
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/secrets/password/reveal", nil, ownerTok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/secrets/password/reveal", nil, ownerTok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusForbidden)
 	assert.Equal(t, res.ErrorCode(), "reveal_disabled")
 }
@@ -538,7 +538,7 @@ func TestUpdateConnectionRejectsSQLiteFileTargetWhenInstanceDisablesLocalTargets
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envID, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":        "Primary",
 			"params":      map[string]any{"path": filepath.Join(t.TempDir(), "host.db")},
@@ -579,7 +579,7 @@ func TestUpdateConnectionRejectsImmutableFields(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envIDInt, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":   "Primary Updated",
 			"driver": "postgres",
@@ -609,11 +609,11 @@ func TestUpdateConnectionBlocksDSNChangeWhileSessionActive(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envID, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":        "Primary Rotated",
 			"params":      map[string]any{"path": filepath.Join(t.TempDir(), "rotated.db")},
@@ -643,12 +643,12 @@ func TestUpdateConnectionForceDropsActiveSessionsOnDSNChange(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envID, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":        "Primary Rotated",
 			"params":      map[string]any{"path": filepath.Join(t.TempDir(), "rotated.db")},
@@ -658,7 +658,7 @@ func TestUpdateConnectionForceDropsActiveSessionsOnDSNChange(t *testing.T) {
 	assert.Equal(t, updateRes.StatusCode, http.StatusNoContent)
 
 	queryReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/query",
+		orgConnectionURL(slug, wsIDInt, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, tok)
 	queryReq.Header.Set("X-Warden-Session", sessionID)
 	queryRes := send(t, queryReq, app.routes())
@@ -686,11 +686,11 @@ func TestUpdateConnectionAllowsNonDSNChangesWithActiveSession(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 
 	updateRes := send(t, newAuthRequest(t, http.MethodPatch,
-		orgConnectionURL(slug, wsIDInt, envID, connID),
+		orgConnectionURL(slug, wsIDInt, connID),
 		map[string]any{
 			"name":        "Primary Updated",
 			"params":      map[string]any{"path": ":memory:"},
@@ -752,8 +752,8 @@ func TestExecuteQueryCursorAndValidationBranches(t *testing.T) {
 		map[string]any{"name": "SQLConn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, ownerTok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	queryURL := orgConnectionURL(org.Slug, ws.ID, envID, connID) + "/query"
-	connectURL := orgConnectionURL(org.Slug, ws.ID, envID, connID) + "/connect"
+	queryURL := orgConnectionURL(org.Slug, ws.ID, connID) + "/query"
+	connectURL := orgConnectionURL(org.Slug, ws.ID, connID) + "/connect"
 
 	validationRes := send(t, newAuthRequest(t, http.MethodPost, queryURL, map[string]any{}, ownerTok), app.routes())
 	assert.Equal(t, validationRes.StatusCode, http.StatusUnprocessableEntity)
@@ -811,12 +811,12 @@ func TestExecuteQueryExecuteBranch(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
 	execReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/query",
+		orgConnectionURL(slug, wsIDInt, connID)+"/query",
 		map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}, tok)
 	execReq.Header.Set("X-Warden-Session", sessionID)
 	execRes := send(t, execReq, app.routes())
@@ -825,7 +825,7 @@ func TestExecuteQueryExecuteBranch(t *testing.T) {
 	assert.Equal(t, reportsRowsAffected, false)
 
 	insertReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/query",
+		orgConnectionURL(slug, wsIDInt, connID)+"/query",
 		map[string]any{"sql": "INSERT INTO t (id) VALUES (1), (2), (3)"}, tok)
 	insertReq.Header.Set("X-Warden-Session", sessionID)
 	insertRes := send(t, insertReq, app.routes())
@@ -833,7 +833,7 @@ func TestExecuteQueryExecuteBranch(t *testing.T) {
 	assert.Equal(t, insertRes.BodyFields["rows_affected"], any(float64(3)))
 
 	updateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/query",
+		orgConnectionURL(slug, wsIDInt, connID)+"/query",
 		map[string]any{"sql": "UPDATE t SET id = id WHERE id = 99"}, tok)
 	updateReq.Header.Set("X-Warden-Session", sessionID)
 	updateRes := send(t, updateReq, app.routes())
@@ -879,10 +879,10 @@ func TestExecuteQueryExplainWrapsSQLServerSide(t *testing.T) {
 		map[string]any{"name": "ExplainConn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
@@ -947,10 +947,10 @@ func TestExecuteQueryExplainRejectsInvalidMode(t *testing.T) {
 		map[string]any{"name": "ExplainInvalidConn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
@@ -987,11 +987,11 @@ func TestExecuteQueryUnsafeDeleteRequiresConfirmation(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 
 	createTableReq := newAuthRequest(t, http.MethodPost, queryURL,
 		map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}, tok)
@@ -1055,11 +1055,11 @@ func TestExecuteQuerySafeUpdateExecutesWithoutConfirmation(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 
 	createTableReq := newAuthRequest(t, http.MethodPost, queryURL,
 		map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}, tok)
@@ -1100,11 +1100,11 @@ func TestExecuteQueryDQLAndDDLUnaffectedByConfirmation(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 
 	// DDL with no WHERE concept at all executes without confirmation.
 	createTableReq := newAuthRequest(t, http.MethodPost, queryURL,
@@ -1140,11 +1140,11 @@ func TestExecuteQueryAppliesConfiguredResultLimit(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
-	queryURL := orgConnectionURL(slug, wsIDInt, envID, connID) + "/query"
+	queryURL := orgConnectionURL(slug, wsIDInt, connID) + "/query"
 	for _, sql := range []string{
 		"CREATE TABLE t (id INTEGER)",
 		"INSERT INTO t (id) VALUES (1), (2), (3)",
@@ -1198,7 +1198,7 @@ func TestQueryCursorPagesResultsAndExpiresAfterExhaustion(t *testing.T) {
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
@@ -1265,7 +1265,7 @@ func TestExecuteQueryReturnsCursorForPagedDQL(t *testing.T) {
 		map[string]any{"name": "Unified Cursor Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1318,7 +1318,7 @@ func TestQueryCursorFetchCancellationDoesNotExpireCursor(t *testing.T) {
 		map[string]any{"name": "Cursor Cancel Fetch Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1393,7 +1393,7 @@ func TestExecuteQueryCursorOptOutUsesImmediateResult(t *testing.T) {
 		map[string]any{"name": "Cursor Opt Out Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1439,7 +1439,7 @@ func TestExecuteQueryDoesNotReturnCursorWhenDQLFitsFirstPage(t *testing.T) {
 		map[string]any{"name": "Cursor Fits Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1478,7 +1478,7 @@ func TestQueryCursorCloseAndRouteIsolation(t *testing.T) {
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
-	envConnectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	envConnectionURL := orgConnectionURL(slug, wsIDInt, connID)
 	directConnectionURL := fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%s", slug, wsIDInt, connID)
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, envConnectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1526,7 +1526,7 @@ func TestQueryCursorFetchHandlesParentSessionRemoval(t *testing.T) {
 		map[string]any{"name": "Query Cursor Parent Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, connID)
+	connectionURL := orgConnectionURL(slug, wsIDInt, connID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -1567,7 +1567,7 @@ func TestQueryCursorFetchRequiresRuntimePermission(t *testing.T) {
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 	connIDInt, _ := strconv.ParseInt(connID, 10, 64)
-	connectionURL := orgConnectionURL(org.Slug, ws.ID, envID, connID)
+	connectionURL := orgConnectionURL(org.Slug, ws.ID, connID)
 
 	ownerConnectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, ownerConnectRes.StatusCode, http.StatusOK)
@@ -1649,12 +1649,12 @@ func TestExecuteQueryRejectsSessionFromDifferentConnection(t *testing.T) {
 	connBID := fmt.Sprintf("%v", connBRes.BodyFields["id"])
 
 	connectARes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connAID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connAID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectARes.StatusCode, http.StatusOK)
 	sessionID := connectARes.BodyFields["session_id"].(string)
 
 	crossReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connBID)+"/query",
+		orgConnectionURL(slug, wsIDInt, connBID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, tok)
 	crossReq.Header.Set("X-Warden-Session", sessionID)
 	crossRes := send(t, crossReq, app.routes())
@@ -1678,18 +1678,18 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	connIDInt, _ := strconv.ParseInt(connID, 10, 64)
 
 	ownerConnectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, ownerTok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, ownerConnectRes.StatusCode, http.StatusOK)
 	ownerSessionID := ownerConnectRes.BodyFields["session_id"].(string)
 
 	createTableReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}, ownerTok)
 	createTableReq.Header.Set("X-Warden-Session", ownerSessionID)
 	assert.Equal(t, send(t, createTableReq, app.routes()).StatusCode, http.StatusOK)
 
 	insertReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "INSERT INTO t (id) VALUES (1)"}, ownerTok)
 	insertReq.Header.Set("X-Warden-Session", ownerSessionID)
 	assert.Equal(t, send(t, insertReq, app.routes()).StatusCode, http.StatusOK)
@@ -1712,12 +1712,12 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	_, execTok := mkMember("conn-perm-exec@example.com", "Conn Perm Exec", "conn:execute")
 
 	readConnectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, readTok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, readTok), app.routes())
 	assert.Equal(t, readConnectRes.StatusCode, http.StatusForbidden)
 
 	connectAndSession := func(tok string) string {
 		res := send(t, newAuthRequest(t, http.MethodPost,
-			orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+			orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 		assert.Equal(t, res.StatusCode, http.StatusOK)
 		return res.BodyFields["session_id"].(string)
 	}
@@ -1728,43 +1728,43 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	execSession := connectAndSession(execTok)
 
 	dqlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, dqlTok)
 	dqlSelectReq.Header.Set("X-Warden-Session", dqlSession)
 	assert.Equal(t, send(t, dqlSelectReq, app.routes()).StatusCode, http.StatusOK)
 
 	dqlUpdateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "UPDATE t SET id = 2"}, dqlTok)
 	dqlUpdateReq.Header.Set("X-Warden-Session", dqlSession)
 	assert.Equal(t, send(t, dqlUpdateReq, app.routes()).StatusCode, http.StatusForbidden)
 
 	dmlUpdateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "UPDATE t SET id = 3 WHERE id = 1"}, dmlTok)
 	dmlUpdateReq.Header.Set("X-Warden-Session", dmlSession)
 	assert.Equal(t, send(t, dmlUpdateReq, app.routes()).StatusCode, http.StatusOK)
 
 	dmlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, dmlTok)
 	dmlSelectReq.Header.Set("X-Warden-Session", dmlSession)
 	assert.Equal(t, send(t, dmlSelectReq, app.routes()).StatusCode, http.StatusForbidden)
 
 	ddlCreateReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "CREATE TABLE ddl_only (id INTEGER)"}, ddlTok)
 	ddlCreateReq.Header.Set("X-Warden-Session", ddlSession)
 	assert.Equal(t, send(t, ddlCreateReq, app.routes()).StatusCode, http.StatusOK)
 
 	ddlSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, ddlTok)
 	ddlSelectReq.Header.Set("X-Warden-Session", ddlSession)
 	assert.Equal(t, send(t, ddlSelectReq, app.routes()).StatusCode, http.StatusForbidden)
 
 	execSelectReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, execTok)
 	execSelectReq.Header.Set("X-Warden-Session", execSession)
 	assert.Equal(t, send(t, execSelectReq, app.routes()).StatusCode, http.StatusOK)
@@ -1772,19 +1772,19 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	// PRAGMA classifies as unknown, so it needs conn:execute and is denied to
 	// the DQL-only member.
 	dqlPragmaReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "PRAGMA foreign_keys"}, dqlTok)
 	dqlPragmaReq.Header.Set("X-Warden-Session", dqlSession)
 	assert.Equal(t, send(t, dqlPragmaReq, app.routes()).StatusCode, http.StatusForbidden)
 
 	execPragmaReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "PRAGMA foreign_keys"}, execTok)
 	execPragmaReq.Header.Set("X-Warden-Session", execSession)
 	assert.Equal(t, send(t, execPragmaReq, app.routes()).StatusCode, http.StatusOK)
 
 	execDDLReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "CREATE TABLE exec_only (id INTEGER)"}, execTok)
 	execDDLReq.Header.Set("X-Warden-Session", execSession)
 	assert.Equal(t, send(t, execDDLReq, app.routes()).StatusCode, http.StatusOK)
@@ -1821,7 +1821,7 @@ func TestListActiveSessions_ShowsSessionAfterConnect(t *testing.T) {
 	connIDInt, _ := strconv.ParseInt(connID, 10, 64)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
@@ -1861,12 +1861,12 @@ func TestListActiveSessions_ClearedAfterDisconnect(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
 	disconnectReq := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok)
 	disconnectReq.Header.Set("X-Warden-Session", sessionID)
 	assert.Equal(t, send(t, disconnectReq, app.routes()).StatusCode, http.StatusNoContent)
 
@@ -1902,7 +1902,7 @@ func TestListActiveSessions_OnlyCurrentAccount(t *testing.T) {
 
 	// Owner connects.
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, ownerTok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 
 	// Member's view should be empty (they have no session).
@@ -1937,7 +1937,7 @@ func TestListActiveSessions_OnlyCurrentWorkspace(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws1.ID, envID1, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws1.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 
 	// Query ws2/sessions — should be empty (session belongs to ws1).
@@ -1981,7 +1981,7 @@ func TestListActiveSessions_MultipleConnections(t *testing.T) {
 	// Connect only the first two.
 	for _, cid := range connIDs[:2] {
 		r := send(t, newAuthRequest(t, http.MethodPost,
-			orgConnectionURL(org.Slug, ws.ID, envID, cid)+"/connect", nil, tok), app.routes())
+			orgConnectionURL(org.Slug, ws.ID, cid)+"/connect", nil, tok), app.routes())
 		assert.Equal(t, r.StatusCode, http.StatusOK)
 	}
 
@@ -2105,13 +2105,13 @@ func TestConnectReusesExistingSession(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	first := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, first.StatusCode, http.StatusOK)
 	assert.Equal(t, first.BodyFields["reused"], false)
 	sid1 := first.BodyFields["session_id"].(string)
 
 	second := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, second.StatusCode, http.StatusOK)
 	assert.Equal(t, second.BodyFields["reused"], true)
 	assert.Equal(t, second.BodyFields["session_id"].(string), sid1)
@@ -2142,7 +2142,7 @@ func TestConnectRedactsResolvedSecretsFromError(t *testing.T) {
 	connID := fmt.Sprintf("%v", create.BodyFields["id"])
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusUnprocessableEntity)
 	if strings.Contains(string(res.BodyBytes), password) || !strings.Contains(string(res.BodyBytes), "[redacted]") {
 		t.Fatalf("response was not redacted: %s", res.BodyBytes)
@@ -2163,22 +2163,22 @@ func TestConnectionNeedingReentryIsFlaggedRefusedAndRecoveredByEdit(t *testing.T
 		t.Fatal(err)
 	}
 
-	get := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	get := send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	assert.Equal(t, get.StatusCode, http.StatusOK)
 	assert.Equal(t, get.BodyFields["needs_reentry"], true)
 
-	connect := send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+	connect := send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connect.StatusCode, http.StatusConflict)
 	assert.Equal(t, connect.ErrorCode(), apiErrorConnectionNeedsReentry)
 
-	edit := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+	edit := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, connID),
 		map[string]any{"params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	if edit.StatusCode != http.StatusOK && edit.StatusCode != http.StatusNoContent {
 		t.Fatalf("edit status = %d: %s", edit.StatusCode, edit.BodyBytes)
 	}
-	get = send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	get = send(t, newAuthRequest(t, http.MethodGet, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	assert.Equal(t, get.BodyFields["needs_reentry"], false)
-	connect = send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+	connect = send(t, newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connect.StatusCode, http.StatusOK)
 }
 
@@ -2196,19 +2196,19 @@ func TestDisconnectFromDatabase_HappyPath(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
 	disconnectReq := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok)
 	disconnectReq.Header.Set("X-Warden-Session", sessionID)
 	disconnectRes := send(t, disconnectReq, app.routes())
 	assert.Equal(t, disconnectRes.StatusCode, http.StatusNoContent)
 
 	// Session is gone — query with the old session must return 410.
 	queryReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, tok)
 	queryReq.Header.Set("X-Warden-Session", sessionID)
 	assert.Equal(t, send(t, queryReq, app.routes()).StatusCode, http.StatusGone)
@@ -2247,7 +2247,7 @@ func TestExecuteQueryCancellationRemovesOnlyCancelledSession(t *testing.T) {
 	}
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(connA.ID, 10))+"/query",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(connA.ID, 10))+"/query",
 		map[string]any{"sql": "SELECT pg_sleep(60)"}, tok)
 	req.Header.Set("X-Warden-Session", cancelledSession.ID)
 	ctx, cancel := context.WithCancel(req.Context())
@@ -2302,7 +2302,7 @@ func TestDisconnectFromDatabase_MissingSessionHeader(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	res := send(t, newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusBadRequest)
 }
 
@@ -2318,7 +2318,7 @@ func TestDisconnectFromDatabase_UnknownSessionIsIdempotent(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	req := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok)
 	req.Header.Set("X-Warden-Session", "nonexistent-session-id")
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusNoContent)
@@ -2342,21 +2342,21 @@ func TestDisconnectFromDatabase_WrongAccountLeavesSessionAlive(t *testing.T) {
 
 	// Owner connects and gets a session.
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, ownerTok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	ownerSession := connectRes.BodyFields["session_id"].(string)
 
 	// A foreign session is indistinguishable from an unknown one, so the
 	// idempotent disconnect answers 204 without touching it.
 	req := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, memberTok)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, memberTok)
 	req.Header.Set("X-Warden-Session", ownerSession)
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusNoContent)
 
 	// Owner's session is still alive.
 	queryReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, ownerTok)
 	queryReq.Header.Set("X-Warden-Session", ownerSession)
 	assert.Equal(t, send(t, queryReq, app.routes()).StatusCode, http.StatusOK)
@@ -2381,18 +2381,18 @@ func TestDisconnectFromDatabase_WrongConnectionLeavesSessionAlive(t *testing.T) 
 
 	// Connect to A, then try to disconnect via B's endpoint.
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connAID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connAID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionA := connectRes.BodyFields["session_id"].(string)
 
 	req := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connBID)+"/session", nil, tok)
+		orgConnectionURL(org.Slug, ws.ID, connBID)+"/session", nil, tok)
 	req.Header.Set("X-Warden-Session", sessionA)
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusNoContent)
 
 	queryReq := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connAID)+"/query",
+		orgConnectionURL(org.Slug, ws.ID, connAID)+"/query",
 		map[string]any{"sql": "SELECT 1"}, tok)
 	queryReq.Header.Set("X-Warden-Session", sessionA)
 	assert.Equal(t, send(t, queryReq, app.routes()).StatusCode, http.StatusOK)
@@ -2410,13 +2410,13 @@ func TestDisconnectFromDatabase_Idempotent(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
 	disconnect := func() int {
 		req := newAuthRequest(t, http.MethodDelete,
-			orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok)
+			orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok)
 		req.Header.Set("X-Warden-Session", sessionID)
 		return send(t, req, app.routes()).StatusCode
 	}
@@ -2437,18 +2437,18 @@ func TestDisconnectFromDatabase_CanReconnectAfterDisconnect(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sid1 := connectRes.BodyFields["session_id"].(string)
 
 	disconnectReq := newAuthRequest(t, http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil, tok)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil, tok)
 	disconnectReq.Header.Set("X-Warden-Session", sid1)
 	assert.Equal(t, send(t, disconnectReq, app.routes()).StatusCode, http.StatusNoContent)
 
 	// Re-connect — should get a fresh session (created=true, different ID).
 	reconnectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, reconnectRes.StatusCode, http.StatusOK)
 	assert.Equal(t, reconnectRes.BodyFields["reused"], false)
 	sid2 := reconnectRes.BodyFields["session_id"].(string)
@@ -2469,7 +2469,7 @@ func TestDisconnectFromDatabase_RequiresAuth(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	req, _ := http.NewRequest(http.MethodDelete,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/session", nil)
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/session", nil)
 	req.Header.Set("X-Warden-Session", "any-session")
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
@@ -2489,7 +2489,7 @@ func TestDisconnectFromDatabase_WorkspaceRouteParity(t *testing.T) {
 
 	// Connect via env route.
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
@@ -2525,7 +2525,7 @@ func TestConnectToDatabaseReturns422ForTargetDatabaseError(t *testing.T) {
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusUnprocessableEntity)
 }
 
@@ -2540,7 +2540,7 @@ func TestConnectToDatabaseHidesCredentialResolutionFailure(t *testing.T) {
 	}
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/connect", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusInternalServerError)
 	if strings.Contains(string(res.BodyBytes), "not-a-ciphertext-marker") || strings.Contains(string(res.BodyBytes), "credentials") {
 		t.Fatalf("credential failure leaked: %s", res.BodyBytes)
@@ -2569,7 +2569,7 @@ func TestConnectToDatabaseRejectsPersistedSQLiteFileTargetWhenInstanceDisablesLo
 	testEnforcer(app).InvalidateAncestry("connection", conn.ID)
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(slug, wsIDInt, envID, strconv.FormatInt(conn.ID, 10))+"/connect", nil, tok), app.routes())
+		orgConnectionURL(slug, wsIDInt, strconv.FormatInt(conn.ID, 10))+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusUnprocessableEntity)
 	assertAPIError(t, connectRes, apiErrorValidationFailed, "SQLite file connections are disabled for this instance.")
 }
@@ -2632,7 +2632,7 @@ func TestExecuteQueryFallsBackToSessionQueryWhenCursorUnsupported(t *testing.T) 
 	}
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/query",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/query",
 		map[string]any{"sql": "SELECT 1", "use_cursor": true}, tok)
 	req.Header.Set("X-Warden-Session", session.ID)
 	res := send(t, req, app.routes())
@@ -2737,7 +2737,7 @@ func TestCancelDatabaseStatement_KeepsIdleSession(t *testing.T) {
 		orgEnvConnectionsURL(org.Slug, ws.ID, envID),
 		map[string]any{"name": "CS1", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
-	connectionURL := orgConnectionURL(org.Slug, ws.ID, envID, fmt.Sprintf("%v", createRes.BodyFields["id"]))
+	connectionURL := orgConnectionURL(org.Slug, ws.ID, fmt.Sprintf("%v", createRes.BodyFields["id"]))
 
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
@@ -2771,7 +2771,7 @@ func TestQueryCursorRefusesWriteStatements(t *testing.T) {
 		orgEnvConnectionsURL(slug, wsIDInt, envID),
 		map[string]any{"name": "Query Cursor Write Conn", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
-	connectionURL := orgConnectionURL(slug, wsIDInt, envID, fmt.Sprintf("%v", createRes.BodyFields["id"]))
+	connectionURL := orgConnectionURL(slug, wsIDInt, fmt.Sprintf("%v", createRes.BodyFields["id"]))
 	connectRes := send(t, newAuthRequest(t, http.MethodPost, connectionURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)

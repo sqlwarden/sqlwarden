@@ -37,7 +37,7 @@ func TestConnectionExportsUnavailableWithoutRegisteredClassifier(t *testing.T) {
 	// Every registered engine ships a classifier, so exercise the unavailable
 	// path with a connection whose driver name resolves to no engine.
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, "driver-with-no-engine", "ExportUnavailableConn", "open")
-	baseURL := orgConnectionURL(org.Slug, ws.ID, envID, fmt.Sprintf("%d", conn.ID))
+	baseURL := orgConnectionURL(org.Slug, ws.ID, fmt.Sprintf("%d", conn.ID))
 
 	for _, path := range []string{"/exports", "/exports/download"} {
 		res := send(t, newAuthRequest(t, http.MethodPost, baseURL+path,
@@ -361,7 +361,7 @@ func TestDownloadConnectionExportAbortsConnectionOnMidStreamFailure(t *testing.T
 	conn := insertStructuredConnection(t, app, ws.ID, &envID, "Export Abort Conn", "sqlite",
 		map[string]any{"path": filepath.Join(t.TempDir(), "export.db")})
 	testEnforcer(app).InvalidateAncestry("connection", conn.ID)
-	connURL := orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))
+	connURL := orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))
 	sessionID := connectCharacterizationSession(t, app, connURL, tok)
 
 	rt.streamFn = func(_ context.Context, w io.Writer) error {

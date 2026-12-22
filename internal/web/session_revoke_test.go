@@ -189,7 +189,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 					t.Fatalf("create connection status = %d", createRes.StatusCode)
 				}
 				connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
-				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, connID),
 					map[string]any{"name": "Primary", "params": map[string]any{"path": filepath.Join(t.TempDir(), "rotated.db")}, "access_mode": "open", "force": true}, tok), app.routes())
 				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
 			},
@@ -199,7 +199,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				envID := defaultEnvironmentID(t, app, ws.ID)
 				connID := createSQLiteConnection(t, app, org, ws, envID, tok)
-				res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+				res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
 			},
 		},
@@ -224,7 +224,7 @@ func TestSessionRevokeHandlersEnqueueRetryOnFailure(t *testing.T) {
 			run: func(t *testing.T, app *application, org database.Organization, ws database.Workspace, tok string, member database.Account) (testResponse, []jobs.SessionRevokeInput) {
 				envID := defaultEnvironmentID(t, app, ws.ID)
 				connID := createSQLiteConnection(t, app, org, ws, envID, tok)
-				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, envID, connID),
+				res := send(t, newAuthRequest(t, http.MethodPatch, orgConnectionURL(org.Slug, ws.ID, connID),
 					map[string]any{"name": "Revoked", "access_mode": "restricted"}, tok), app.routes())
 				return res, []jobs.SessionRevokeInput{{Kind: jobs.SessionRevokeConnection, ConnectionID: connID}}
 			},
@@ -314,7 +314,7 @@ func TestSessionRevokeSuccessfulRemovalAnswersNoContent(t *testing.T) {
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	connID := createSQLiteConnection(t, app, org, ws, envID, tok)
 
-	res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, envID, connID), nil, tok), app.routes())
+	res := send(t, newAuthRequest(t, http.MethodDelete, orgConnectionURL(org.Slug, ws.ID, connID), nil, tok), app.routes())
 	if res.StatusCode != http.StatusNoContent || len(res.BodyBytes) != 0 {
 		t.Fatalf("status = %d body = %s, want empty 204", res.StatusCode, res.BodyBytes)
 	}

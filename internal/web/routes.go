@@ -79,12 +79,6 @@ func (app *application) routes() http.Handler {
 			r.Get("/engines/{driver}/connection-fields", app.getEngineConnectionFields)
 		})
 
-		r.Route("/me", func(r chi.Router) {
-			r.Use(app.requireAccount)
-
-			r.Get("/", app.getAccount)
-		})
-
 		r.Route("/orgs/{org_slug}", func(r chi.Router) {
 			r.Use(app.requireAccount, app.orgScope)
 
@@ -231,14 +225,12 @@ func (app *application) routes() http.Handler {
 							r.Patch("/", app.updateEnvironment)
 							r.Delete("/", app.deleteEnvironment)
 
+							// Create and test authorize conn:create on the environment
+							// here, and on the workspace under /connections below.
 							r.Route("/connections", func(r chi.Router) {
 								r.Post("/test", app.testConnection)
 								r.Get("/", app.listConnections)
 								r.Post("/", app.createConnection)
-								r.Route("/{conn_id}", func(r chi.Router) {
-									r.Use(revealNoStore, app.connectionPath)
-									app.connectionRoutes(r)
-								})
 							})
 						})
 					})
@@ -302,8 +294,7 @@ func (app *application) spaHandler(staticFS fs.FS) http.HandlerFunc {
 	}
 }
 
-// connectionRoutes mounts the routes under one connection. They are served
-// both workspace-scoped and environment-scoped.
+// connectionRoutes mounts the routes under one connection.
 func (app *application) connectionRoutes(r chi.Router) {
 	r.Get("/", app.getConnection)
 	r.Patch("/", app.updateConnection)

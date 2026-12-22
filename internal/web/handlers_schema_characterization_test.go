@@ -214,7 +214,7 @@ func TestSchemaStatementGenerationAllowedCharacterization(t *testing.T) {
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, "sqlite", "Schema Characterization Conn", "open")
 	sess := openSchemaSession(t, app, owner.ID, conn.ID, schemaFakeDriver{})
-	endpoint := orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10)) + "/schema/statements"
+	endpoint := orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10)) + "/schema/statements"
 	body := map[string]any{"operation": "select", "ref": map[string]any{
 		"scope": []map[string]any{{"kind": "database", "name": "main"}},
 		"kind":  "table",

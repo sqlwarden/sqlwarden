@@ -13,7 +13,7 @@ The error envelope, status codes, and list envelope are defined in the [API cont
 | # | Decision | State |
 |---|---|---|
 | 1 | Public subset | **Decided 2026-12-22:** no public routes for now. A subset may be chosen later |
-| 2 | Alias removals | **Approved 2026-12-22, not yet removed:** `GET /me` and the environment form of the 31 per-connection routes, after their tests move. The 3 environment-form collection routes stay. See [Aliases](#aliases) |
+| 2 | Alias removals | **Approved 2026-12-22, removed by SQLW-265:** `GET /me` and the environment form of the 31 routes for one connection. The 3 environment-form collection routes stay. See [Aliases](#aliases) |
 | 3 | Breaking changes | **Decided 2026-12-22 for the period before v1.0.0:** any route can change. **Open** for v1.0.0 and later |
 | 4 | Authentication for public routes | **Deferred** until a public subset is chosen. Not approved |
 
@@ -74,10 +74,10 @@ Each route has exactly one class.
 | internal | Used by the web app for account, administration, and resource management. No support promise | 89 |
 | ide | Used by the SQL editor: live sessions, schema, files, jobs, history. No support promise | 60 |
 | protocol | Setup, sign-in, and invitation flows. Not REST resources | 8 |
-| alias | A second path to a handler that another route already serves | 35 |
+| alias | A second path to a handler that another route already serves | 3 |
 | static | `GET /*`, the embedded web app | 1 |
 
-That is the 201 rows of `internal/web/testdata/route_inventory.golden`. Three more surfaces sit outside that file: `/livez`, `/readyz`, and the `/api/v1/ee` mount.
+That is the 169 rows of `internal/web/testdata/route_inventory.golden`. Three more surfaces sit outside that file: `/livez`, `/readyz`, and the `/api/v1/ee` mount.
 
 ## Reading The Tables
 
@@ -140,7 +140,6 @@ Base path: `/api/v1`. Owner: `identity.Service`. Authentication: Bearer.
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
 | GET | `/account` | none | candidate | 200 Account | 200, 401 | `handlers_auth_test.go` `TestGetAccount`; `handlers_auth_characterization_test.go` |
-| GET | `/me` | none | alias | 200 Account | 200, 401 | `handlers_gap_characterization_test.go` `TestAccountAndEngineRoutesCharacterization` |
 | PATCH | `/account` | `updateAccountProfile` | internal | 200 Account | 200, 401, 422 | `handlers_auth_test.go` `TestUpdateAccount`; `handlers_auth_characterization_test.go` |
 | PATCH | `/account/password` | `updateAccountPassword` | internal | 204 | 204, 401, 422 | `handlers_auth_test.go` `TestUpdateAccountPassword`; `handlers_auth_characterization_test.go` |
 | GET | `/account/orgs` | `accountOrganizationsQueryOptions` | candidate | 200 Page of AccountOrganization | 200, 401 | `handlers_auth_test.go` `TestGetAccountOrgs`; `handlers_auth_characterization_test.go` |
@@ -331,44 +330,54 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/files`. Owner: `files.Ser
 
 Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections`. Owner: CRUD, test, reveal: `catalog.Service`; exports: `exportjob.Service`; the rest: `query.Service`. Authentication: Bearer + org membership; live operations also use `X-Warden-Session`.
 
-Each row stands for two routes with the same handler. The class shown is for the workspace form. The environment form, `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections` plus the same suffix, is class `alias`. Its 31 `/{conn_id}` routes are approved for removal; its 3 collection routes stay. It has no consumer: its only client function, `orgConnectionsQueryOptions`, has no caller.
+| Method | Path | SPA client function | Class | Success | Recorded | Test |
+|---|---|---|---|---|---|---|
+| GET | `(base)` | `orgWorkspaceConnectionsQueryOptions` | candidate | 200 Page of Connection | 200, 404 | `handlers_access_test.go` `TestListConnectionsExcludesConnectionsFromEnvironmentReadOnly`; `handlers_connections_characterization_test.go` |
+| POST | `(base)` | `createConnection` | internal | 201 ConnectionDetail | 201, 403, 404 | `handlers_access_test.go` `TestEnvironmentVisibilityFromConnectionPermissionDoesNotGrantWrite`; `handlers_connections_characterization_test.go` |
+| POST | `/test` | `testConnection` | internal | 200 `{ok, latency_ms, error?, scope_discovery?, scope_discovery_error?}` | 200, 403, 404 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
+| GET | `/{conn_id}` | `connectionDetailQueryOptions` | internal | 200 ConnectionDetail | 200, 404 | `handlers_connection_secrets_test.go` `TestConnectionResponsesReportSecretStateWithoutValues`; `handlers_connections_characterization_test.go` |
+| PATCH | `/{conn_id}` | `updateConnection` | internal | 204 or 202 R | 202, 204, 403, 404, 409, 422 | `handlers_connection_secrets_test.go` `TestConnectionResponsesReportSecretStateWithoutValues`; `handlers_connections_characterization_test.go` |
+| DELETE | `/{conn_id}` | `deleteWorkspaceConnection` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
+| POST | `/{conn_id}/secrets/{name}/reveal` | `revealConnectionSecret` | internal | 200 `{value}` | 200, 403, 404, 409, 422 | `handlers_connection_secrets_test.go` `TestConnectionSecretsNeverLeak` |
+| POST | `/{conn_id}/connect` | `connectToConnection` | ide | 200 `{session_id, reused}` | 200, 403, 404, 409, 422, 500 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization`; `handlers_exports_characterization_test.go` |
+| DELETE | `/{conn_id}/session` | `disconnectFromConnection` | ide | 204 | 204, 400, 404 | `handlers_connections_test.go` `TestDisconnectFromDatabase_CanReconnectAfterDisconnect`; `handlers_query_characterization_test.go` |
+| POST | `/{conn_id}/session/cancel` | `cancelConnectionStatement` | ide | 204 | 204, 400 | `handlers_connections_test.go` `TestCancelDatabaseStatement_KeepsIdleSession` |
+| POST | `/{conn_id}/query` | `runConnectionQuery` | ide | 200 ResultSet + `transaction`; cursor fields when paged | 200, 400, 403, 404, 410, 422, 499 | `handlers_connections_test.go` `TestCancelDatabaseStatement_KeepsIdleSession`; `handlers_query_characterization_test.go` |
+| POST | `/{conn_id}/query-cursors` | none | ide | 200 cursor page | 200, 403, 404, 410, 422 | `handlers_connections_test.go` `TestQueryCursorCloseAndRouteIsolation`; `handlers_query_characterization_test.go` |
+| POST | `/{conn_id}/query-cursors/{query_cursor_id}/fetch` | `fetchConnectionCursorPage` | ide | 200 cursor page | 200, 403, 404, 410, 499 | `handlers_connections_test.go` `TestExecuteQueryReturnsCursorForPagedDQL`; `handlers_query_characterization_test.go` |
+| DELETE | `/{conn_id}/query-cursors/{query_cursor_id}` | `closeConnectionQueryCursor` | ide | 204 | 204, 404 | `handlers_connections_test.go` `TestQueryCursorCloseAndRouteIsolation`; `handlers_query_characterization_test.go` |
+| GET | `/{conn_id}/transaction` | `getConnectionTransactionStatus` | ide | 200 TransactionStatus | 200, 403, 404, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| POST | `/{conn_id}/transaction/mode` | `setConnectionTransactionMode` | ide | 200 TransactionStatus | 200, 400, 403, 404, 409, 410, 422 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization`; `handlers_schema_characterization_test.go` |
+| POST | `/{conn_id}/transaction/commit` | `commitConnectionTransaction` | ide | 200 TransactionStatus | 200, 403, 404, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| POST | `/{conn_id}/transaction/rollback` | `rollbackConnectionTransaction` | ide | 200 TransactionStatus | 200, 403, 404, 409, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| GET | `/{conn_id}/history` | `orgConnectionQueryHistoryQueryOptions` (no caller) | ide | 200 Page of QueryHistoryEntry | 200, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| POST | `/{conn_id}/history` | `recordQueryHistoryEntry` | ide | 201 QueryHistoryEntry | 201, 403, 404, 422 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization`; `handlers_schema_characterization_test.go` |
+| DELETE | `/{conn_id}/history` | `clearQueryHistoryForConnection` | ide | 204 | 204, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| DELETE | `/{conn_id}/history/{history_id}` | `deleteQueryHistoryEntry` | ide | 204 | 204, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
+| POST | `/{conn_id}/completion` | `completeConnectionSQL` | ide | 200 completion result | 200, 400, 403, 404 | `handlers_completion_test.go` `TestCompleteConnectionSQLIgnoresSessionFromAnotherConnection`; `handlers_schema_characterization_test.go` |
+| POST | `/{conn_id}/exports` | `createExport` | ide | 201 JobRecord | 201, 403, 404, 501 | `handlers_exports_characterization_test.go` `TestExportRoutesCharacterization` |
+| POST | `/{conn_id}/exports/download` | `downloadExport` | ide | 200 `text/csv` stream | 200, 403, 404, 501 | `handlers_exports_characterization_test.go` `TestExportRoutesCharacterization` |
+| GET | `/{conn_id}/schema/completion-index` | `getConnectionCompletionIndex` | ide | 200 completion index | 200, 403, 404 | `handlers_completion_index_test.go` `TestCompletionIndexIgnoresForeignSession`; `handlers_schema_characterization_test.go` |
+| GET | `/{conn_id}/schema/tree` | `schemaTreeQueryOptions` | ide | 200 navigator grammar + `editor?`, `statements?` | 200, 403, 404, 501 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| GET | `/{conn_id}/schema/nodes` | `schemaNodesQueryOptions` | ide | 200 NavigatorListing | 200, 400, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| POST | `/{conn_id}/schema/refresh` | `refreshSchemaNodes` | ide | 200 `{items}` | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| POST | `/{conn_id}/schema/objects` | `orgConnectionObjectQueryOptions`, `orgConnectionObjectsQueryOptions` | ide | 200 `{objects}` | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| GET | `/{conn_id}/schema/object/definition` | `orgConnectionObjectDefinitionQueryOptions` | ide | 200 `{descriptor}` | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| GET | `/{conn_id}/schema/relationships` | `orgConnectionRelationshipsQueryOptions` | ide | 200 `{graph}` | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| POST | `/{conn_id}/schema/mutations` | `applyConnectionSchemaEdit` | ide | 200 `{applied, schema, transaction, listings?}` | 200, 400, 403, 404, 410, 422 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
+| POST | `/{conn_id}/schema/statements` | `orgConnectionGenerateStatementQueryOptions` | ide | 200 `{sql}` | 200, 400, 403, 404, 410, 422 | `handlers_schema_characterization_test.go` `TestSchemaStatementGenerationAllowedCharacterization` |
 
-| Method | Path | SPA client function | Class | Success | Recorded, workspace form | Recorded, environment form | Test |
-|---|---|---|---|---|---|---|---|
-| GET | `(base)` | `orgWorkspaceConnectionsQueryOptions` | candidate | 200 Page of Connection | 200, 404 | 200, 404 | `handlers_access_test.go` `TestListConnectionsExcludesConnectionsFromEnvironmentReadOnly`; `handlers_connections_characterization_test.go` |
-| POST | `(base)` | `createConnection` | internal | 201 ConnectionDetail | 201, 403, 404 | 201, 400, 403, 404, 422 | `handlers_access_test.go` `TestEnvironmentVisibilityFromConnectionPermissionDoesNotGrantWrite`; `handlers_connections_characterization_test.go` |
-| POST | `/test` | `testConnection` | internal | 200 `{ok, latency_ms, error?, scope_discovery?, scope_discovery_error?}` | 200, 403, 404 | 200, 403, 404, 422 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
-| GET | `/{conn_id}` | `connectionDetailQueryOptions` | internal | 200 ConnectionDetail | 200, 404 | 200, 404 | `handlers_connection_secrets_test.go` `TestConnectionResponsesReportSecretStateWithoutValues`; `handlers_connections_characterization_test.go` |
-| PATCH | `/{conn_id}` | `updateConnection` | internal | 204 or 202 R | 204, 403, 404 | 202, 204, 403, 404, 409, 422 | `handlers_connection_secrets_test.go` `TestConnectionResponsesReportSecretStateWithoutValues`; `handlers_connections_characterization_test.go` |
-| DELETE | `/{conn_id}` | `deleteWorkspaceConnection` | internal | 204 or 202 R | 204, 403, 404 | 202, 204, 403, 404 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization` |
-| POST | `/{conn_id}/secrets/{name}/reveal` | `revealConnectionSecret` | internal | 200 `{value}` | 200 | 200, 403, 404, 409, 422 | `handlers_connection_secrets_test.go` `TestConnectionSecretsNeverLeak` |
-| POST | `/{conn_id}/connect` | `connectToConnection` | ide | 200 `{session_id, reused}` | 200, 403, 404 | 200, 403, 404, 409, 422, 500 | `handlers_connections_characterization_test.go` `TestConnectionRoutesCharacterization`; `handlers_exports_characterization_test.go` |
-| DELETE | `/{conn_id}/session` | `disconnectFromConnection` | ide | 204 | 204 | 204, 400, 404 | `handlers_connections_test.go` `TestDisconnectFromDatabase_CanReconnectAfterDisconnect`; `handlers_query_characterization_test.go` |
-| POST | `/{conn_id}/session/cancel` | `cancelConnectionStatement` | ide | 204 | none | 204, 400 | `handlers_connections_test.go` `TestCancelDatabaseStatement_KeepsIdleSession` |
-| POST | `/{conn_id}/query` | `runConnectionQuery` | ide | 200 ResultSet + `transaction`; cursor fields when paged | 200 | 200, 400, 403, 404, 410, 422, 499 | `handlers_connections_test.go` `TestCancelDatabaseStatement_KeepsIdleSession`; `handlers_query_characterization_test.go` |
-| POST | `/{conn_id}/query-cursors` | none | ide | 200 cursor page | none | 200, 403, 404, 410, 422 | `handlers_connections_test.go` `TestQueryCursorCloseAndRouteIsolation`; `handlers_query_characterization_test.go` |
-| POST | `/{conn_id}/query-cursors/{query_cursor_id}/fetch` | `fetchConnectionCursorPage` | ide | 200 cursor page | 200 | 200, 403, 404, 410, 499 | `handlers_connections_test.go` `TestExecuteQueryReturnsCursorForPagedDQL`; `handlers_query_characterization_test.go` |
-| DELETE | `/{conn_id}/query-cursors/{query_cursor_id}` | `closeConnectionQueryCursor` | ide | 204 | none | 204, 404 | `handlers_connections_test.go` `TestQueryCursorCloseAndRouteIsolation`; `handlers_query_characterization_test.go` |
-| GET | `/{conn_id}/transaction` | `getConnectionTransactionStatus` | ide | 200 TransactionStatus | none | 200, 403, 404, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| POST | `/{conn_id}/transaction/mode` | `setConnectionTransactionMode` | ide | 200 TransactionStatus | none | 200, 400, 403, 404, 409, 410, 422 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization`; `handlers_schema_characterization_test.go` |
-| POST | `/{conn_id}/transaction/commit` | `commitConnectionTransaction` | ide | 200 TransactionStatus | none | 200, 403, 404, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| POST | `/{conn_id}/transaction/rollback` | `rollbackConnectionTransaction` | ide | 200 TransactionStatus | none | 200, 403, 404, 409, 410 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| GET | `/{conn_id}/history` | `orgConnectionQueryHistoryQueryOptions` (no caller) | ide | 200 Page of QueryHistoryEntry | none | 200, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| POST | `/{conn_id}/history` | `recordQueryHistoryEntry` | ide | 201 QueryHistoryEntry | none | 201, 403, 404, 422 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization`; `handlers_schema_characterization_test.go` |
-| DELETE | `/{conn_id}/history` | `clearQueryHistoryForConnection` | ide | 204 | none | 204, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| DELETE | `/{conn_id}/history/{history_id}` | `deleteQueryHistoryEntry` | ide | 204 | none | 204, 403, 404 | `handlers_query_characterization_test.go` `TestQueryRoutesCharacterization` |
-| POST | `/{conn_id}/completion` | `completeConnectionSQL` | ide | 200 completion result | none | 200, 400, 403, 404 | `handlers_completion_test.go` `TestCompleteConnectionSQLIgnoresSessionFromAnotherConnection`; `handlers_schema_characterization_test.go` |
-| POST | `/{conn_id}/exports` | `createExport` | ide | 201 JobRecord | none | 201, 403, 404, 501 | `handlers_exports_characterization_test.go` `TestExportRoutesCharacterization` |
-| POST | `/{conn_id}/exports/download` | `downloadExport` | ide | 200 `text/csv` stream | none | 200, 403, 404, 501 | `handlers_exports_characterization_test.go` `TestExportRoutesCharacterization` |
-| GET | `/{conn_id}/schema/completion-index` | `getConnectionCompletionIndex` | ide | 200 completion index | none | 200, 403, 404 | `handlers_completion_index_test.go` `TestCompletionIndexIgnoresForeignSession`; `handlers_schema_characterization_test.go` |
-| GET | `/{conn_id}/schema/tree` | `schemaTreeQueryOptions` | ide | 200 navigator grammar + `editor?`, `statements?` | none | 200, 403, 404, 501 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| GET | `/{conn_id}/schema/nodes` | `schemaNodesQueryOptions` | ide | 200 NavigatorListing | none | 200, 400, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| POST | `/{conn_id}/schema/refresh` | `refreshSchemaNodes` | ide | 200 `{items}` | none | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| POST | `/{conn_id}/schema/objects` | `orgConnectionObjectQueryOptions`, `orgConnectionObjectsQueryOptions` | ide | 200 `{objects}` | none | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| GET | `/{conn_id}/schema/object/definition` | `orgConnectionObjectDefinitionQueryOptions` | ide | 200 `{descriptor}` | none | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| GET | `/{conn_id}/schema/relationships` | `orgConnectionRelationshipsQueryOptions` | ide | 200 `{graph}` | none | 200, 403, 404, 409, 410 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| POST | `/{conn_id}/schema/mutations` | `applyConnectionSchemaEdit` | ide | 200 `{applied, schema, transaction, listings?}` | none | 200, 400, 403, 404, 410, 422 | `handlers_schema_characterization_test.go` `TestSchemaRoutesCharacterization` |
-| POST | `/{conn_id}/schema/statements` | `orgConnectionGenerateStatementQueryOptions` | ide | 200 `{sql}` | none | 200, 400, 403, 404, 410, 422 | `handlers_schema_characterization_test.go` `TestSchemaStatementGenerationAllowedCharacterization` |
+### Environment connections
+
+Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections`. Owner: `catalog.Service`. Authentication: Bearer + org membership.
+
+These three routes use the same handlers as the workspace form above, but create and test authorize on the environment. See [Aliases](#aliases).
+
+| Method | Path | SPA client function | Class | Success | Recorded | Test |
+|---|---|---|---|---|---|---|
+| GET | `(base)` | none | alias | 200 Page of Connection | 200, 404 | `handlers_access_test.go` `TestListConnectionsExcludesConnectionsFromEnvironmentReadOnly`; `handlers_connections_characterization_test.go` |
+| POST | `(base)` | none | alias | 201 ConnectionDetail | 201, 400, 403, 404, 422 | `handlers_access_test.go` `TestEnvScopedCreateRoleUsesEnvironmentRoutes`; `handlers_connections_characterization_test.go` |
+| POST | `/test` | none | alias | 200 `{ok, latency_ms, error?, scope_discovery?, scope_discovery_error?}` | 200, 403, 404, 422 | `handlers_access_test.go` `TestEnvScopedCreateRoleUsesEnvironmentRoutes`; `handlers_connections_characterization_test.go` |
 
 ## Aliases
 
@@ -376,24 +385,20 @@ The maintainer approved the removals marked below on 2026-12-22:
 
 > yes please. delete duplicate urls given that web is not using it.
 
-SQLW-265 does the removal, and its prerequisites still apply. The routes stay registered until then. Move the tests to the remaining routes first.
+SQLW-265 removed them after moving their tests to the remaining routes.
 
-| Alias | Same as | Decision |
+| Alias | Same as | State |
 |---|---|---|
-| `GET /api/v1/me` | `GET /api/v1/account` | Approved: remove after its tests move |
-| 31 environment-form per-connection routes | Workspace form | Approved: remove after their tests move |
+| `GET /api/v1/me` | `GET /api/v1/account` | Removed |
+| 31 environment-form routes for one connection | Workspace form | Removed |
 | Environment-form `GET /connections` | Workspace form with `?environment_id=` | Stays: one difference, see below |
 | Environment-form `POST /connections` and `POST /connections/test` | Workspace form | Stays: authorization differs |
 
-**`/me` and `/account`.** Both call `getAccount` behind the same middleware. `/me` was the root of the personal-space routes, which are gone. The web app reads `GET /session` instead and calls neither `GET`; it uses only `PATCH /account`. Keep `/account`, because its `PATCH`, password, organization, and session routes live there. The change that removes `/me` must also update `upgrading.md` and `sqlwarden-architecture.md`, which say it remains, and move the tests that use it as a convenient authenticated URL to `/account`.
+**Routes for one connection.** The removed environment form added one check: the connection had to be in that environment, otherwise 404. The workspace form does not need the environment id. Permissions are the same in both forms: a role bound to an environment still grants access to the connections in it (`TestEnvScopedRoleGrantsConnectionListAndConnect`).
 
-**Per-connection routes.** The environment form adds one check: the connection must be in that environment, otherwise 404 (`internal/access/require.go`). The workspace form does not need the environment id.
+**Collection routes.** For create and test, the environment form authorizes `conn:create` on the environment and the workspace form authorizes it on the workspace (`authorizeCreate` in `internal/catalog/connections.go`). Environment-scoped roles can include `conn:create`. An account that holds it only on an environment can create a connection only through the environment form, so removing it would take that ability away. A test with `connection_id` through the environment form also requires the stored connection to be in that environment. `TestEnvScopedCreateRoleUsesEnvironmentRoutes` covers both. For the list, an environment outside the workspace returns 404 in the environment form and an empty page in the workspace form.
 
-**Collection routes.** For create and test, the environment form authorizes `conn:create` on the environment and the workspace form authorizes it on the workspace (`authorizeCreate` in `internal/catalog/connections.go`). Environment-scoped roles can include `conn:create`. An account that holds it only on an environment can create a connection only through the environment form. Removing it would take that ability away. For the list, an environment outside the workspace returns 404 in the environment form and an empty page in the workspace form.
-
-**Tests.** The Go tests send 793 requests to the environment form, covering all 34 routes, and 47 to the workspace form, covering 11. The web app uses only the workspace form. Move the tests before removing the 31 environment-form routes, or the routes in use lose their coverage.
-
-SQLW-23 proposes one route shape for connection runtime routes. The approved removal leaves the workspace form for the 31 per-connection routes. SQLW-23 itself is still open.
+SQLW-23 proposes one route shape for connection runtime routes. The removal leaves the workspace form for the 31 routes under one connection. SQLW-23 itself is still open.
 
 Not an alias: `POST .../query-cursors` overlaps with `POST .../query` when `use_cursor` is true. The web app uses only the second, but the response bodies differ.
 
@@ -449,13 +454,12 @@ These are examples for tracing and tooling. Neither is publicly supported.
   - `POST …/connections/{conn_id}/query-cursors`
 - **Client function without a caller:** 5 routes, marked *no caller* in the tables.
 - **`POST /auth/refresh` has no caller in the web app.** It is part of the sign-in protocol, so do not treat it as unused. Whether the web app should renew tokens is a separate question.
-- **23 workspace-form connection routes have no HTTP test.** They show `none` in the connection table.
-- **Success statuses without an HTTP test on either form:** 202 for organization member role update, organization role update, and workspace role update; 204 for `DELETE /instance/accounts/{account_id}/sessions/{session_id}`.
+- **Success statuses without an HTTP test:** 202 for organization member role update, organization role update, and workspace role update; 204 for `DELETE /instance/accounts/{account_id}/sessions/{session_id}`.
 - `GET /*` has no test in `internal/web`.
 
 ## How This Was Checked
 
-Revision `55c6969b`.
+Revision `55c6969b`. SQLW-265 updated the route list and repeated step 4 for the connection routes after the alias removal.
 
 1. Routes come from `internal/web/testdata/route_inventory.golden`, which `TestArchitectureRouteInventory` compares with the running router. `/livez`, `/readyz`, and the edition mount come from `internal/app` and `internal/edition`.
 2. Every golden row was matched to exactly one table entry by script, with none missing, extra, or duplicated.
