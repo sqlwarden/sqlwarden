@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import { devtools } from '@tanstack/devtools-vite'
 import tsconfigPaths from 'vite-tsconfig-paths'
@@ -46,7 +47,9 @@ const config = defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
-    clearMocks: true,
+    // restoreMocks only restores spies; mockReset also returns every vi.fn() to
+    // its original implementation, so mocks do not leak between tests.
+    mockReset: true,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary', 'html'],

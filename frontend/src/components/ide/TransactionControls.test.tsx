@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { TransactionState } from './useIdeStore'
 import { TransactionControls } from './TransactionControls'
 
@@ -11,11 +11,11 @@ vi.mock('./object-detail/ReadOnlySqlView', () => ({
 }))
 
 describe('TransactionControls', () => {
-  let switchToManual: ReturnType<typeof vi.fn>
-  let switchToAuto: ReturnType<typeof vi.fn>
-  let commit: ReturnType<typeof vi.fn>
-  let rollback: ReturnType<typeof vi.fn>
-  let onSwitchToAutoBlocked: ReturnType<typeof vi.fn>
+  let switchToManual: Mock<() => void>
+  let switchToAuto: Mock<() => Promise<'ok' | 'blocked'>>
+  let commit: Mock<() => Promise<void>>
+  let rollback: Mock<() => Promise<void>>
+  let onSwitchToAutoBlocked: Mock<() => void>
 
   beforeEach(() => {
     switchToManual = vi.fn()
