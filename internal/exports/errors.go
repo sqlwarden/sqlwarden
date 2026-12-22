@@ -55,17 +55,6 @@ func validationError(field, message string) *ValidationError {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
-func targetBlockedMessage(err error) string {
-	switch {
-	case errors.Is(err, settings.ErrSQLiteFileTargetDisabled):
-		return "SQLite file connections are disabled for this instance."
-	case errors.Is(err, settings.ErrSQLiteInMemoryTargetDisabled):
-		return "In-memory SQLite connections are disabled for this instance."
-	default:
-		return "This database type is not supported."
-	}
-}
-
 // openError classifies a failure to open the export session. Credential and
 // unexpected errors are returned as-is so the job fails without echoing them.
 func openError(err error) error {
@@ -75,7 +64,7 @@ func openError(err error) error {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return err
 	case errors.Is(err, settings.ErrTargetDenied):
-		return jobs.Permanent("export_target_blocked", targetBlockedMessage(err))
+		return jobs.Permanent("export_target_blocked", settings.TargetDeniedMessage(err))
 	case errors.Is(err, credentials.ErrNotFound):
 		return jobs.Permanent("connection_not_found", "Connection was not found.")
 	case errors.As(err, &tunnelErr), errors.As(err, &connectErr):

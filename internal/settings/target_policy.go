@@ -23,6 +23,20 @@ var (
 	ErrSQLiteInMemoryTargetDisabled = fmt.Errorf("%w: sqlite in-memory target connections are disabled for this instance", ErrTargetDenied)
 )
 
+// TargetDeniedMessage returns the text shown to users for err, which wraps
+// ErrTargetDenied. A denial without its own text, such as unreadable instance
+// settings, reads as an unsupported database type and never exposes its cause.
+func TargetDeniedMessage(err error) string {
+	switch {
+	case errors.Is(err, ErrSQLiteFileTargetDisabled):
+		return "SQLite file connections are disabled for this instance."
+	case errors.Is(err, ErrSQLiteInMemoryTargetDisabled):
+		return "In-memory SQLite connections are disabled for this instance."
+	default:
+		return "This database type is not supported."
+	}
+}
+
 // InstanceSettingsStore reads the singleton instance settings row.
 type InstanceSettingsStore interface {
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
