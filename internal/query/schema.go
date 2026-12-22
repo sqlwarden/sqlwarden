@@ -7,6 +7,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/statement"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/schema"
@@ -34,9 +35,9 @@ type SchemaReadError struct {
 func (e *SchemaReadError) Error() string { return e.Err.Error() }
 func (e *SchemaReadError) Unwrap() error { return e.Err }
 
-// Schema metadata, DDL, and statement types the schema methods accept and
-// return. Transports name them through this package so they need not depend on
-// the engine packages.
+// Schema metadata, DDL, statement, and result set types the service methods
+// accept and return. Transports name them through this package so they need not
+// depend on the engine packages.
 type (
 	ScopePath          = metadata.ScopePath
 	ScopeSegment       = metadata.ScopeSegment
@@ -49,6 +50,9 @@ type (
 	DDLSpec            = ddl.Spec
 	StatementOperation = statement.Operation
 	StatementSpec      = statement.Spec
+	ResultSet          = result.ResultSet
+	ResultColumn       = result.Column
+	ResultRow          = result.Row
 )
 
 // SchemaTreeSpec is the navigator tree of a driver together with the editor

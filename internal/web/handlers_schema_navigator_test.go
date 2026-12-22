@@ -17,7 +17,7 @@ import (
 	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 const (

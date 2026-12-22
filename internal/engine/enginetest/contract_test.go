@@ -7,7 +7,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/enginetest"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 type selectOneDriver struct{}

@@ -9,7 +9,7 @@ package cursor
 import (
 	"context"
 
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // QueryRequest is a single SQL statement plus positional arguments to open a

@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )

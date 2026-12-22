@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 func TestSQLiteDriver(t *testing.T) {

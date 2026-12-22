@@ -11,7 +11,6 @@ import (
 	queryapp "github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/request"
 	"github.com/sqlwarden/internal/response"
-	"github.com/sqlwarden/pkg/result"
 )
 
 const apiErrorQueryCursorUnavailable = "query_cursor_unavailable"
@@ -26,16 +25,16 @@ type queryCursorFetchRequest struct {
 }
 
 type queryCursorPageResponse struct {
-	QueryCursorID    string          `json:"query_cursor_id"`
-	Columns          []result.Column `json:"columns"`
-	Rows             []result.Row    `json:"rows"`
-	DurationMs       int64           `json:"duration_ms"`
-	Truncated        bool            `json:"truncated"`
-	RowsReturned     int             `json:"rows_returned"`
-	BytesReturned    int64           `json:"bytes_returned"`
-	TruncationReason string          `json:"truncation_reason,omitempty"`
-	Exhausted        bool            `json:"exhausted"`
-	PageSize         int             `json:"page_size"`
+	QueryCursorID    string                  `json:"query_cursor_id"`
+	Columns          []queryapp.ResultColumn `json:"columns"`
+	Rows             []queryapp.ResultRow    `json:"rows"`
+	DurationMs       int64                   `json:"duration_ms"`
+	Truncated        bool                    `json:"truncated"`
+	RowsReturned     int                     `json:"rows_returned"`
+	BytesReturned    int64                   `json:"bytes_returned"`
+	TruncationReason string                  `json:"truncation_reason,omitempty"`
+	Exhausted        bool                    `json:"exhausted"`
+	PageSize         int                     `json:"page_size"`
 }
 
 func (app *application) startQueryCursor(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +142,7 @@ func (app *application) closeQueryCursor(w http.ResponseWriter, r *http.Request)
 func (app *application) writeQueryCursorPage(w http.ResponseWriter, r *http.Request, out execution.QueryResult, pageSize int) {
 	rs := out.Result
 	if rs == nil {
-		rs = &result.ResultSet{}
+		rs = &queryapp.ResultSet{}
 	}
 	payload := queryCursorPageResponse{
 		QueryCursorID:    string(out.CursorID),

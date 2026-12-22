@@ -9,7 +9,7 @@ import (
 	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // blockingDriver has no cancel.StatementCanceler capability. Its statements

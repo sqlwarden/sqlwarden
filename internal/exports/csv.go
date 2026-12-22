@@ -7,7 +7,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/sqlwarden/pkg/result"
+	"github.com/sqlwarden/internal/engine/result"
 )
 
 // CSVWriter writes ResultSet pages as one CSV stream. The first page writes the

@@ -175,3 +175,50 @@ func TestValueNullOmitempty(t *testing.T) {
 		t.Errorf("type field: got %q, want %q", m["type"], ValueTypeNull)
 	}
 }
+
+// TestResultSetWireJSON pins every JSON field name, its order, and its
+// omission rule. API clients read these names.
+func TestResultSetWireJSON(t *testing.T) {
+	at := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
+	rowsAffected := int64(3)
+	exhausted := false
+	full := ResultSet{
+		Columns: []Column{{Name: "id", Type: ColumnTypeInteger, RawType: "int4", Nullable: true}},
+		Rows: []Row{{
+			{Type: ValueTypeNull},
+			{Type: ValueTypeText, Text: "a"},
+			{Type: ValueTypeInteger, Integer: 1},
+			{Type: ValueTypeFloat, Float: 1.5},
+			{Type: ValueTypeDecimal, Decimal: "3.14"},
+			{Type: ValueTypeBool, Bool: true},
+			{Type: ValueTypeTime, Time: &at},
+			{Type: ValueTypeBytes, Bytes: []byte("hi")},
+		}},
+		RowsAffected:     &rowsAffected,
+		DurationMs:       12,
+		Truncated:        true,
+		RowsReturned:     1,
+		BytesReturned:    24,
+		TruncationReason: "max_result_rows",
+		QueryCursorID:    "c1",
+		Exhausted:        &exhausted,
+		PageSize:         50,
+	}
+	for name, tc := range map[string]struct {
+		set  ResultSet
+		want string
+	}{
+		"full": {full, `{"columns":[{"name":"id","type":"integer","raw_type":"int4","nullable":true}],"rows":[[{"type":"null"},{"type":"text","text":"a"},{"type":"integer","integer":1},{"type":"float","float":1.5},{"type":"decimal","decimal":"3.14"},{"type":"bool","bool":true},{"type":"time","time":"2024-06-15T12:00:00Z"},{"type":"bytes","bytes":"aGk="}]],"rows_affected":3,"duration_ms":12,"truncated":true,"rows_returned":1,"bytes_returned":24,"truncation_reason":"max_result_rows","query_cursor_id":"c1","exhausted":false,"page_size":50}`},
+		"zero": {ResultSet{}, `{"columns":null,"rows":null,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := json.Marshal(tc.set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.want {
+				t.Errorf("JSON:\n got %s\nwant %s", data, tc.want)
+			}
+		})
+	}
+}
