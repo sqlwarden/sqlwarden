@@ -163,6 +163,9 @@ func (b *builder) build(ctx context.Context) error {
 	if err := b.checkMetadata(ctx); err != nil {
 		return err
 	}
+	if b.command == CommandServe {
+		reportForeignKeyViolations(ctx, b.logger, b.db)
+	}
 	if err := b.openStores(ctx); err != nil {
 		return err
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/dialect/sqlitedialect"
 	"github.com/uptrace/bun/driver/pgdriver"
-	"github.com/uptrace/bun/driver/sqliteshim"
 
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/database/sqlite"
@@ -43,15 +42,14 @@ type DB struct {
 
 // New opens and pings a metadata database. The driver is "postgres" or
 // "sqlite", and a PostgreSQL dsn may omit its URL scheme. SQLite is limited to
-// one open connection, so its transactions run one at a time. New does not
-// migrate.
+// one open connection, so its transactions run one at a time, and enforces
+// foreign keys on every connection the pool opens. New does not migrate.
 func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
 
 	var sqldb *sql.DB
 	var db *bun.DB
-	var err error
 
 	switch driver {
 	case "postgres":
@@ -63,24 +61,8 @@ func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 		sqldb = sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(pgDSN)))
 		db = bun.NewDB(sqldb, pgdialect.New())
 	case "sqlite":
-		sqldb, err = sql.Open(sqliteshim.ShimName, dsn)
-		if err != nil {
-			return nil, err
-		}
-
+		sqldb = sql.OpenDB(sqliteConnector{dsn: dsn})
 		db = bun.NewDB(sqldb, sqlitedialect.New())
-
-		_, err = db.ExecContext(ctx, "PRAGMA foreign_keys = ON")
-		if err != nil {
-			_ = sqldb.Close()
-			return nil, err
-		}
-		_, err = db.ExecContext(ctx, "PRAGMA busy_timeout = 5000")
-		if err != nil {
-			_ = sqldb.Close()
-			return nil, err
-		}
-
 	default:
 		return nil, fmt.Errorf("unsupported database driver: %s", driver)
 	}
@@ -99,8 +81,7 @@ func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 	sqldb.SetConnMaxIdleTime(5 * time.Minute)
 	sqldb.SetConnMaxLifetime(2 * time.Hour)
 
-	err = db.PingContext(ctx)
-	if err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -120,14 +101,13 @@ func (db *DB) MigrateUp() error {
 	return db.MigrateStream(assets.EmbeddedFiles, "migrations_postgres", "migrations_sqlite", "schema_migrations")
 }
 
-// MigrateStream applies an independently-versioned migration stream using its
-// own history table.
-// sqliteMigrationDSN returns dsn with foreign key enforcement off. SQLite
-// migrations rebuild tables with DROP TABLE, which runs the ON DELETE actions
-// of referencing tables while foreign keys are enforced, and golang-migrate
-// wraps each file in a transaction, where PRAGMA foreign_keys is a no-op. The
-// driver applies _pragma values in sorted order rather than as given, so any
-// foreign_keys pragma in the configured DSN is replaced, not overridden.
+// sqliteMigrationDSN returns dsn with foreign key enforcement off and, unless
+// dsn sets one, the default busy_timeout. SQLite migrations rebuild tables with
+// DROP TABLE, which runs the ON DELETE actions of referencing tables while
+// foreign keys are enforced, and golang-migrate wraps each file in a
+// transaction, where PRAGMA foreign_keys is a no-op. The driver applies _pragma
+// values in sorted order rather than as given, so any foreign_keys pragma in the
+// configured DSN is replaced, not overridden.
 func sqliteMigrationDSN(dsn string) string {
 	path, rawQuery, _ := strings.Cut(dsn, "?")
 	query, err := url.ParseQuery(rawQuery)
@@ -135,13 +115,20 @@ func sqliteMigrationDSN(dsn string) string {
 		// The driver rejects the same query when it opens the connection.
 		return dsn
 	}
-	pragmas := query["_pragma"][:0:0]
+	pragmas := []string{"foreign_keys(0)"}
+	hasBusyTimeout := false
 	for _, pragma := range query["_pragma"] {
-		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(pragma)), "foreign_keys") {
-			pragmas = append(pragmas, pragma)
+		name := strings.ToLower(strings.TrimSpace(pragma))
+		if strings.HasPrefix(name, "foreign_keys") {
+			continue
 		}
+		hasBusyTimeout = hasBusyTimeout || strings.HasPrefix(name, "busy_timeout")
+		pragmas = append(pragmas, pragma)
 	}
-	query["_pragma"] = append(pragmas, "foreign_keys(0)")
+	if !hasBusyTimeout {
+		pragmas = append(pragmas, fmt.Sprintf("busy_timeout(%d)", defaultSQLiteBusyTimeoutMS))
+	}
+	query["_pragma"] = pragmas
 	return path + "?" + query.Encode()
 }
 

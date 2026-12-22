@@ -187,6 +187,8 @@ Defaults:
 - App DB: `~/.sqlwarden/sqlwarden.db`
 - File storage: `~/.sqlwarden/files`
 
+A SQLite metadata database is opened through `sqliteConnector` (`internal/database/sqlite_connector.go`), which sets `foreign_keys` and `busy_timeout` on every connection the pool opens. Do not set connection-scoped pragmas with a statement on the pool: `database/sql` replaces the connection after a cancelled query and at the idle and lifetime limits. Migrations open their own connection with foreign keys off (`sqliteMigrationDSN`), because table rebuilds would otherwise run `ON DELETE` actions. After the migrations, `serve` runs `database.DB.ForeignKeyViolations` and logs one warning with row counts by table; it never repairs rows or stops startup.
+
 ## Request Lifecycle
 
 Typical org-scoped request:
