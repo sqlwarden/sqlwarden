@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
-import { orgRuntimeSettingsQueryOptions, logoutSession } from '#/lib/api/query'
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { orgRuntimeSettingsQueryOptions } from '#/lib/api/query'
 import { useBrand } from '#/lib/brand/brand'
 import { Icon, type AppIcon } from '#/lib/icons'
 import { cn } from '#/lib/utils'
@@ -16,8 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import { clearAccessToken } from '#/lib/auth/access-token'
-import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
+import { useSignOut } from '#/hooks/use-sign-out'
 import type { SessionResponse, Workspace } from '#/lib/api/types'
 import { canReachLandingHub } from '#/lib/user-menu'
 import { useIde } from './useIdeStore'
@@ -207,17 +206,7 @@ function RailPreferencesAndAvatar({
   canAccessWorkspaceAccessControl: boolean
   expanded: boolean
 }) {
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-
-  const logout = useMutation({
-    mutationFn: async () => logoutSession(),
-    onSettled: async () => {
-      clearAccessToken()
-      clearAuthScopedQueryCache(queryClient)
-      await navigate({ to: '/login', replace: true })
-    },
-  })
+  const { signOut, isPending: isSigningOut } = useSignOut()
 
   if (!session) return null
 
@@ -408,15 +397,9 @@ function RailPreferencesAndAvatar({
             ))}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            variant="destructive"
-            disabled={logout.isPending}
-            onClick={() => {
-              logout.mutate()
-            }}
-          >
+          <DropdownMenuItem variant="destructive" disabled={isSigningOut} onClick={signOut}>
             <Icon name="logout-03" size={20} />
-            {logout.isPending ? 'Signing out...' : 'Sign out'}
+            {isSigningOut ? 'Signing out...' : 'Sign out'}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

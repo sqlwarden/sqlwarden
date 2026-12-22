@@ -1,22 +1,21 @@
 import { errorMessage } from '#/lib/api/errors'
 import { useEffect } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate, createFileRoute, useNavigate } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Link, Navigate, createFileRoute } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { useBrand } from '#/lib/brand/brand'
 import { useSetupStatus } from '#/hooks/use-setup-status'
 import { useSession } from '#/hooks/use-session'
+import { useSignOut } from '#/hooks/use-sign-out'
 import {
   accountOrganizationsQueryOptions,
   orgEffectivePermissionsQueryOptions,
-  logoutSession,
 } from '#/lib/api/query'
 import { hasAnyPermission, permission } from '#/lib/permissions'
 import { Button } from '#/components/ui/button'
 import type { AccountOrganization, Organization, SessionResponse } from '#/lib/api/types'
-import { clearAccessToken, getAccessToken } from '#/lib/auth/access-token'
-import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
+import { getAccessToken } from '#/lib/auth/access-token'
 import { buildUserMenuItems } from '#/lib/user-menu'
 import { Badge } from '#/components/ui/badge'
 import { Card, CardContent } from '#/components/ui/card'
@@ -265,22 +264,12 @@ function AdministrationIconLink() {
 }
 
 function LandingUserMenu({ session }: { session: SessionResponse }) {
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
+  const { signOut, isPending: isSigningOut } = useSignOut()
   // Already on the landing hub — a Switch Organization self-link is noise,
   // and Administration has its own icon button beside the avatar here.
   const menuItems = buildUserMenuItems({ session }).filter(
     (item) => item.id !== 'switch-organization' && item.id !== 'administration',
   )
-
-  const logout = useMutation({
-    mutationFn: async () => logoutSession(),
-    onSettled: async () => {
-      clearAccessToken()
-      clearAuthScopedQueryCache(queryClient)
-      await navigate({ to: '/login', replace: true })
-    },
-  })
 
   return (
     <DropdownMenu>
@@ -311,15 +300,9 @@ function LandingUserMenu({ session }: { session: SessionResponse }) {
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={logout.isPending}
-          onClick={() => {
-            void logout.mutateAsync()
-          }}
-        >
+        <DropdownMenuItem variant="destructive" disabled={isSigningOut} onClick={signOut}>
           <Icon name="logout-03" size={20} />
-          {logout.isPending ? 'Signing out...' : 'Sign out'}
+          {isSigningOut ? 'Signing out...' : 'Sign out'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
