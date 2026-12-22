@@ -9,6 +9,7 @@ import (
 
 var _ cursor.QueryCursorDriver = (*sqliteDriver)(nil)
 
+// StartQuery implements [cursor.QueryCursorDriver].
 func (d *sqliteDriver) StartQuery(ctx context.Context, req cursor.QueryRequest) (cursor.QueryCursor, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]

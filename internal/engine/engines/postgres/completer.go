@@ -41,6 +41,7 @@ var (
 	}
 )
 
+// Complete implements [completion.Completer].
 func (d *Driver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
 		return completion.Result{}, fmt.Errorf("postgres completion cursor offset %d is out of range", req.CursorOffset)
@@ -219,6 +220,8 @@ func postgresCompletionDefaultSchema(view *metadata.CompletionView) string {
 	return "public"
 }
 
+// CompletionVocabulary implements [completion.VocabularyProvider]. The
+// vocabulary is built once per process.
 func (d *Driver) CompletionVocabulary() completion.Vocabulary {
 	pgVocabularyOnce.Do(func() {
 		items := make([]completion.Suggestion, 0, len(pgparser.Keywords)+256)

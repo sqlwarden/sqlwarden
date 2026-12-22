@@ -68,6 +68,9 @@ type statementCancelHandler struct {
 	unwatch  context.CancelFunc
 }
 
+// HandleCancel implements [ctxwatch.Handler]. It sends the cancel request in
+// the background and gives the connection a deadline in case the request is
+// lost.
 func (h *statementCancelHandler) HandleCancel(context.Context) {
 	h.finished = make(chan struct{})
 	unwatched, unwatch := context.WithCancel(context.Background())
@@ -87,6 +90,9 @@ func (h *statementCancelHandler) HandleCancel(context.Context) {
 	}()
 }
 
+// HandleUnwatchAfterCancel implements [ctxwatch.Handler]. It waits for the
+// cancel request to finish before it clears the deadline, so the request cannot
+// hit a later statement.
 func (h *statementCancelHandler) HandleUnwatchAfterCancel() {
 	h.unwatch()
 	<-h.finished

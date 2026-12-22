@@ -9,6 +9,8 @@ import (
 
 var _ cursor.QueryCursorDriver = (*oracleDriver)(nil)
 
+// StartQuery implements [cursor.QueryCursorDriver]. It strips a trailing
+// semicolon, which Oracle rejects.
 func (d *oracleDriver) StartQuery(ctx context.Context, req cursor.QueryRequest) (cursor.QueryCursor, error) {
 	// go-ora rejects a trailing statement terminator on a lone statement (ORA-00933);
 	// editor-resolved single statements keep their trailing ";", so strip it here

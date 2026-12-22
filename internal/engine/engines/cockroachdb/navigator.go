@@ -9,6 +9,7 @@ var _ metadata.SchemaInspector = (*driver)(nil)
 
 var systemDatabases = map[string]bool{"system": true}
 
+// Tree implements [metadata.SchemaInspector].
 func (d *driver) Tree() metadata.Tree {
 	return navigatorTree
 }

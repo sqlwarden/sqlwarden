@@ -48,8 +48,10 @@ var oracleDDLSpec = ddl.Spec{
 	},
 }
 
+// DDLSpec implements [ddl.Executor].
 func (d *oracleDriver) DDLSpec() ddl.Spec { return oracleDDLSpec }
 
+// ApplyDDL implements [ddl.Executor].
 func (d *oracleDriver) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if err := ddl.Validate(request, oracleDDLSpec); err != nil {
 		return err

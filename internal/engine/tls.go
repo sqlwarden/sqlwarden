@@ -10,6 +10,7 @@ import (
 // TLSMode is the certificate verification mode for a TLS connection.
 type TLSMode string
 
+// The TLS modes from least to most strict.
 const (
 	TLSModeDisable TLSMode = "disable"
 	// TLSModePrefer attempts an unverified TLS connection and falls back to
@@ -115,6 +116,7 @@ func (c *TLSConfig) Build() (*tls.Config, error) {
 // Resolved by type assertion on an unconnected probe, like
 // metadata.SchemaInspector.
 type TLSCapable interface {
+	// TLSSpec returns the TLS settings the driver accepts.
 	TLSSpec() TLSSpec
 }
 

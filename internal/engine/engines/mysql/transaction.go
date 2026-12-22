@@ -12,6 +12,8 @@ var _ transaction.SavepointController = (*Driver)(nil)
 
 var errAlreadyInTransaction = errors.New("transaction already open")
 
+// BeginTx implements [transaction.Controller]. Beginning a second transaction
+// is an error.
 func (d *Driver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("mysql: begin tx: %w", errAlreadyInTransaction)
@@ -24,6 +26,7 @@ func (d *Driver) BeginTx(ctx context.Context) error {
 	return nil
 }
 
+// Commit implements [transaction.Controller].
 func (d *Driver) Commit(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -36,6 +39,7 @@ func (d *Driver) Commit(ctx context.Context) error {
 	return nil
 }
 
+// Rollback implements [transaction.Controller].
 func (d *Driver) Rollback(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -48,10 +52,12 @@ func (d *Driver) Rollback(ctx context.Context) error {
 	return nil
 }
 
+// InTransaction implements [transaction.Controller].
 func (d *Driver) InTransaction() bool {
 	return d.currentTx != nil
 }
 
+// Savepoint implements [transaction.SavepointController].
 func (d *Driver) Savepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
@@ -63,6 +69,7 @@ func (d *Driver) Savepoint(ctx context.Context, name string) error {
 	return nil
 }
 
+// RollbackToSavepoint implements [transaction.SavepointController].
 func (d *Driver) RollbackToSavepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction

@@ -47,6 +47,9 @@ func intentOf(intent *mssqlparser.CompletionIntent) wants {
 	return w
 }
 
+// Complete returns the T-SQL candidates at the byte offset cursor, and the
+// context it recognized. It suggests nothing inside a comment or string
+// literal.
 func Complete(
 	ctx context.Context,
 	sql string,

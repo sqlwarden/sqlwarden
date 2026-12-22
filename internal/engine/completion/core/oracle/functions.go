@@ -13,6 +13,7 @@ type BuiltinFunction struct {
 
 var builtinFunctions = buildBuiltinFunctions()
 
+// BuiltinFunctions returns a copy of the function catalog.
 func BuiltinFunctions() []BuiltinFunction {
 	return append([]BuiltinFunction(nil), builtinFunctions...)
 }

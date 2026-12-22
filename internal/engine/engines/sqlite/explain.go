@@ -13,6 +13,7 @@ var _ explain.Explainer = (*sqliteDriver)(nil)
 
 var sqliteExplainSpec = explain.Spec{SupportsAnalyze: false}
 
+// ExplainSpec implements [explain.Explainer].
 func (*sqliteDriver) ExplainSpec() explain.Spec { return sqliteExplainSpec }
 
 // Explain wraps sql with SQLite's EXPLAIN QUERY PLAN. SQLite has no ANALYZE

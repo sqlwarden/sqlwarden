@@ -25,6 +25,7 @@ func NewOpaqueAST(value any) AST { return opaqueAST{value: value} }
 // connection. Editor completion and recovery parsing use the separate completer
 // capability.
 type Parser interface {
+	// Parse parses the SQL in req. Invalid SQL is reported as a SyntaxError.
 	Parse(ctx context.Context, req Request) (Result, error)
 }
 

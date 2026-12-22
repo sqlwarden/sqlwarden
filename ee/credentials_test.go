@@ -38,7 +38,7 @@ type credentialTestEdition struct{ resolveCalls *int }
 func (credentialTestEdition) Name() string               { return edition.EnterpriseName }
 func (credentialTestEdition) Licenser() edition.Licenser { return edition.NoopLicenser{} }
 func (e credentialTestEdition) Modules() []edition.Module {
-	return []edition.Module{credentialTestModule{resolveCalls: e.resolveCalls}}
+	return []edition.Module{credentialTestModule(e)}
 }
 
 type credentialTestModule struct{ resolveCalls *int }

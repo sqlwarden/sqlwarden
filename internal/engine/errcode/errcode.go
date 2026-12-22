@@ -8,5 +8,6 @@ package errcode
 // Extractor reports the engine-specific error code carried anywhere in err's
 // chain. The code never contains message text.
 type Extractor interface {
+	// ErrorCode returns false when err carries no code of this engine.
 	ErrorCode(err error) (string, bool)
 }

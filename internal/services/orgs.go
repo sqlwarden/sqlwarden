@@ -19,6 +19,8 @@ type orgStore struct {
 	enforcer *access.Enforcer
 }
 
+// CreateOwnedOrg creates the organization with its builtin roles and owner in
+// one transaction.
 func (s orgStore) CreateOwnedOrg(ctx context.Context, slug, name string, ownerAccountID int64) (database.Organization, error) {
 	var org database.Organization
 	err := s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -32,6 +34,8 @@ func (s orgStore) CreateOwnedOrg(ctx context.Context, slug, name string, ownerAc
 	return org, nil
 }
 
+// AcceptOrganizationInvitation creates the account when newAccount is set, adds
+// the member and marks the invitation accepted, all in one transaction.
 func (s orgStore) AcceptOrganizationInvitation(ctx context.Context, invitation database.OrganizationInvitation, accountID int64, newAccount *orgs.InvitedAccount) (database.Account, error) {
 	var account database.Account
 	err := s.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -65,6 +69,7 @@ func (s orgStore) AcceptOrganizationInvitation(ctx context.Context, invitation d
 // invitationMailer reports disabled delivery as orgs.ErrMailDisabled.
 type invitationMailer struct{ live *settings.LiveMailer }
 
+// SendOnce implements [orgs.Mailer].
 func (m invitationMailer) SendOnce(recipient string, data any, templates ...string) error {
 	err := m.live.SendOnce(recipient, data, templates...)
 	if errors.Is(err, smtp.ErrDisabled) {
@@ -77,6 +82,7 @@ func (m invitationMailer) SendOnce(recipient string, data any, templates ...stri
 // settings, so links follow runtime changes.
 type instanceBaseURL struct{ settings *settings.Service }
 
+// BaseURL implements [orgs.BaseURLSource].
 func (b instanceBaseURL) BaseURL(ctx context.Context) (string, error) {
 	in, err := b.settings.Instance(ctx)
 	if err != nil {

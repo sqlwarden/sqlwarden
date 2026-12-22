@@ -12,6 +12,8 @@ import (
 
 // Decrypter opens instance secrets sealed by a Sealer.
 type Decrypter interface {
+	// Decrypt opens ciphertext with whichever current or previous key sealed
+	// it.
 	Decrypt(ciphertext string) (string, error)
 }
 
@@ -19,6 +21,8 @@ type Decrypter interface {
 type KeyRotator interface {
 	Sealer
 	Decrypter
+	// NeedsRotation reports whether ciphertext was sealed by a key other than
+	// the primary one.
 	NeedsRotation(ciphertext string) bool
 }
 
@@ -46,6 +50,8 @@ func NewMailer(in Instance, keys Decrypter) (*smtp.Mailer, error) {
 // Sender delivers a templated email. A holder of a Sender can send but cannot
 // replace the mailer the instance settings describe.
 type Sender interface {
+	// Send renders templates with data and sends the result to recipient. It
+	// may block while it retries.
 	Send(recipient string, data any, templates ...string) error
 }
 

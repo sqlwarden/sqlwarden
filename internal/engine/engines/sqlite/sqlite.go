@@ -10,6 +10,8 @@ import (
 var _ engine.Driver = (*sqliteDriver)(nil)
 var _ engine.TargetClassifier = (*sqliteDriver)(nil)
 
+// TargetKind implements [engine.TargetClassifier]. Every target that is not in
+// memory is a local file.
 func (*sqliteDriver) TargetKind(dsn string) engine.TargetKind {
 	dsn = strings.TrimSpace(dsn)
 	if dsn == ":memory:" || strings.HasPrefix(dsn, "file::memory:") {

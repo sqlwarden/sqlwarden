@@ -25,6 +25,8 @@ const (
 // does not require a live connection, so it can authorize a query before the
 // engine connects.
 type Classifier interface {
+	// Classify returns the class of the SQL in req. Callers must refuse the SQL
+	// when it returns an error.
 	Classify(ctx context.Context, req Request) (Result, error)
 }
 

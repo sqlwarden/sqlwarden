@@ -24,6 +24,7 @@ type sshDialerAdapter struct {
 	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
+// DialContext dials address through the tunnel.
 func (a sshDialerAdapter) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	return a.dial(ctx, network, address)
 }
@@ -62,6 +63,8 @@ type schemaConnector struct {
 	quotedSchema string
 }
 
+// Connect implements [driver.Connector]. A connection whose schema cannot be
+// set is closed and reported as an error.
 func (c schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	conn, err := c.inner.Connect(ctx)
 	if err != nil {
@@ -85,6 +88,7 @@ func (c schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
+// Driver implements [driver.Connector].
 func (c schemaConnector) Driver() driver.Driver { return c.inner.Driver() }
 
 // ensureOracleSSL forces the tcps protocol on an oracle:// URL by setting
@@ -139,6 +143,7 @@ func buildOracleConnector(cfg engine.ConnectionConfig) (driver.Connector, error)
 	return connector, nil
 }
 
+// Connect implements [engine.Driver].
 func (d *oracleDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error {
 	connector, err := buildOracleConnector(cfg)
 	if err != nil {
@@ -155,18 +160,23 @@ func (d *oracleDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig)
 	return nil
 }
 
+// Ping implements [engine.Driver].
 func (d *oracleDriver) Ping(ctx context.Context) error {
 	return d.db.PingContext(ctx)
 }
 
+// Close implements [engine.Driver].
 func (d *oracleDriver) Close() error {
 	return d.db.Close()
 }
 
+// Query implements [engine.Driver].
 func (d *oracleDriver) Query(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.QueryWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// QueryWithOptions implements [cursor.ResultLimitDriver]. It strips a trailing
+// semicolon, which Oracle rejects.
 func (d *oracleDriver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// go-ora rejects a trailing statement terminator on a lone statement (ORA-00933);
 	// editor-resolved single statements keep their trailing ";", so strip it here
@@ -181,10 +191,14 @@ func (d *oracleDriver) QueryWithOptions(ctx context.Context, query string, opts 
 	return cursor.ScanRows(rows, opts)
 }
 
+// Execute implements [engine.Driver]. It reports only the affected row count.
 func (d *oracleDriver) Execute(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
 	return d.ExecuteWithOptions(ctx, query, d.scanOptions, args...)
 }
 
+// ExecuteWithOptions implements [cursor.ResultLimitDriver]. It ignores the
+// limits and reports only the affected row count. Use QueryWithOptions for a
+// statement that returns rows.
 func (d *oracleDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	query = trimTrailingSemicolon(query)
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
@@ -200,6 +214,7 @@ func (d *oracleDriver) ExecuteWithOptions(ctx context.Context, query string, _ c
 	return result.NewExecutionResult(rowsAffected), nil
 }
 
+// Dialect implements [engine.Driver].
 func (d *oracleDriver) Dialect() engine.Dialect {
 	return engine.DialectOracle
 }

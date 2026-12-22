@@ -13,6 +13,7 @@ var _ explain.Explainer = (*driver)(nil)
 
 var cockroachdbExplainSpec = explain.Spec{SupportsAnalyze: true}
 
+// ExplainSpec implements [explain.Explainer].
 func (*driver) ExplainSpec() explain.Spec { return cockroachdbExplainSpec }
 
 // Explain emits CockroachDB's own EXPLAIN grammar: unlike PostgreSQL,

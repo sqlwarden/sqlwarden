@@ -12,6 +12,8 @@ import (
 
 var _ classifier.Classifier = (*sqliteDriver)(nil)
 
+// Classify implements [classifier.Classifier]. SQL that does not parse is
+// KindUnknown, which needs the broad execute permission.
 func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
 	stmts, _, err := parseSQLite(ctx, req.SQL)
 	if err != nil {
@@ -102,6 +104,7 @@ func combineSQLiteKinds(left, right classifier.Kind) classifier.Kind {
 // from the func stops descent into the current node's children.
 type walkFunc func(rqlitesql.Node) bool
 
+// Visit implements [rqlitesql.Visitor].
 func (f walkFunc) Visit(n rqlitesql.Node) (rqlitesql.Visitor, rqlitesql.Node, error) {
 	if f(n) {
 		return f, n, nil
@@ -109,4 +112,5 @@ func (f walkFunc) Visit(n rqlitesql.Node) (rqlitesql.Visitor, rqlitesql.Node, er
 	return nil, n, nil
 }
 
+// VisitEnd implements [rqlitesql.Visitor].
 func (f walkFunc) VisitEnd(n rqlitesql.Node) (rqlitesql.Node, error) { return n, nil }

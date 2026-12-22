@@ -98,6 +98,7 @@ func buildMySQLDDLSpec() ddl.Spec {
 
 var mysqlDDLSpec = buildMySQLDDLSpec()
 
+// DDLSpec implements [ddl.Executor].
 func (d *Driver) DDLSpec() ddl.Spec {
 	return mysqlDDLSpec
 }
@@ -124,6 +125,7 @@ type ColumnDefault struct {
 // every case), so ApplyDDLWithDefaults takes the flavor's decoder rather than
 // branching on the driver.
 type ColumnDefaultDecoder interface {
+	// DecodeColumnDefault returns the default as an SQL expression.
 	DecodeColumnDefault(ColumnDefault) string
 	// SuppressGeneratedNullability reports whether a GENERATED column's
 	// MODIFY COLUMN redeclaration must omit the NULL/NOT NULL clause
@@ -137,12 +139,16 @@ type ColumnDefaultDecoder interface {
 // information_schema semantics.
 type DefaultDecoder struct{}
 
+// DecodeColumnDefault implements [ColumnDefaultDecoder].
 func (DefaultDecoder) DecodeColumnDefault(def ColumnDefault) string {
 	return mysqlRequoteDefault(def)
 }
 
+// SuppressGeneratedNullability reports false, because MySQL accepts a
+// nullability clause on a generated column.
 func (DefaultDecoder) SuppressGeneratedNullability() bool { return false }
 
+// ApplyDDL implements [ddl.Executor].
 func (d *Driver) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	return d.ApplyDDLWithDefaults(ctx, request, DefaultDecoder{})
 }

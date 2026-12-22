@@ -14,6 +14,7 @@ import (
 	"github.com/sqlwarden/internal/web/clientip"
 )
 
+// App is the web application: the HTTP API and the embedded frontend.
 type App = application
 
 // Dependencies are the already-constructed resources the web application
@@ -96,6 +97,7 @@ func (app *application) Close() {
 	app.logger.Info("web application stopped")
 }
 
+// Handler returns the root handler with every route and middleware.
 func (app *application) Handler() http.Handler {
 	return app.routes()
 }

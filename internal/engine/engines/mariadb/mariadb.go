@@ -17,6 +17,7 @@ var (
 	_ engine.SSHTunnelCapable = (*driver)(nil)
 )
 
+// Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectMariaDB }
 
 func init() {

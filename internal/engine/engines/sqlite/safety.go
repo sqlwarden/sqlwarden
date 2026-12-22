@@ -12,6 +12,8 @@ import (
 
 var _ safety.Checker = (*sqliteDriver)(nil)
 
+// Check implements [safety.Checker]. SQL that the parser rejects may still run,
+// so it falls back to the heuristic checker.
 func (d *sqliteDriver) Check(ctx context.Context, req safety.Request) (safety.Result, error) {
 	stmts, spans, err := parseSQLite(ctx, req.SQL)
 	if err != nil {

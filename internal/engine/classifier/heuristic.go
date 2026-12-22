@@ -11,6 +11,9 @@ type heuristic struct{}
 // used as a fallback for dialects without a registered classifier.
 func NewHeuristic() Classifier { return heuristic{} }
 
+// Classify implements [Classifier]. It looks for keywords followed by a space
+// anywhere in the SQL, so the result is a guess in both directions. Prefer a
+// driver's own classifier.
 func (heuristic) Classify(_ context.Context, req Request) (Result, error) {
 	normalized := strings.ToUpper(strings.TrimSpace(req.SQL))
 	kind := KindUnknown

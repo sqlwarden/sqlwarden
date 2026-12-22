@@ -17,9 +17,14 @@ var ErrNoOpenTransaction = errors.New("no open transaction")
 // transactions. A driver without SavepointController still supports manual
 // mode; it just loses per-statement failure isolation.
 type Controller interface {
+	// BeginTx starts a transaction that later statements on the driver join.
 	BeginTx(ctx context.Context) error
+	// Commit commits the transaction, or returns ErrNoOpenTransaction. The
+	// transaction is over even when the commit fails.
 	Commit(ctx context.Context) error
+	// Rollback discards the transaction, or returns ErrNoOpenTransaction.
 	Rollback(ctx context.Context) error
+	// InTransaction reports whether a transaction is open.
 	InTransaction() bool
 }
 
@@ -29,7 +34,11 @@ type Controller interface {
 // sqlite) implement it.
 type SavepointController interface {
 	Controller
+	// Savepoint sets a savepoint in the open transaction. The driver quotes
+	// name.
 	Savepoint(ctx context.Context, name string) error
+	// RollbackToSavepoint undoes everything after the savepoint and keeps the
+	// transaction open.
 	RollbackToSavepoint(ctx context.Context, name string) error
 }
 

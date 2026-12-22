@@ -10,6 +10,7 @@ import (
 // FieldType describes how a connection field is represented by clients.
 type FieldType string
 
+// The field types that clients can render.
 const (
 	FieldTypeString FieldType = "string"
 	FieldTypeInt    FieldType = "int"
@@ -43,8 +44,12 @@ type Secrets map[string]string
 // "tls_mode" key. BuildDSN always ignores that key because structured
 // ConnectionConfig.TLS is the single source of truth for TLS settings.
 type ConnectionSpec interface {
+	// Fields returns the fields in the order a form shows them.
 	Fields() []FieldSpec
+	// BuildDSN validates the values and returns the driver's DSN, which
+	// contains the secrets. Its errors must not contain secret values.
 	BuildDSN(params Params, secrets Secrets) (string, error)
+	// ParseDSN splits a DSN into parameters and secrets.
 	ParseDSN(dsn string) (Params, Secrets, error)
 }
 
@@ -63,6 +68,7 @@ func ConnectionSpecFor(driver string) (ConnectionSpec, bool) {
 // a native TLS value in Params["tls_mode"]. It translates that value to the
 // structured TLS mode used by connection TLS configuration.
 type LegacyTLSMapper interface {
+	// LegacyTLSMode returns the structured mode for a native value.
 	LegacyTLSMode(native string) TLSMode
 }
 
@@ -70,6 +76,7 @@ type LegacyTLSMapper interface {
 // carry connection semantics that structured Params must state explicitly. It
 // adjusts the result of ParseDSN so BuildDSN accepts it.
 type LegacyDSNNormalizer interface {
+	// NormalizeLegacyDSN returns the adjusted parameters and secrets.
 	NormalizeLegacyDSN(params Params, secrets Secrets) (Params, Secrets)
 }
 

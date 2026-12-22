@@ -11,8 +11,10 @@ var mysqlStatementSpec = statement.Spec{Objects: []statement.ObjectSpec{
 	{Kind: "view", Operations: []statement.Operation{statement.OperationSelect}},
 }}
 
+// StatementSpec implements [statement.Generator].
 func (*Driver) StatementSpec() statement.Spec { return mysqlStatementSpec }
 
+// Generate implements [statement.Generator].
 func (*Driver) Generate(request statement.Request) (string, error) {
 	if err := statement.Validate(request, mysqlStatementSpec); err != nil {
 		return "", err

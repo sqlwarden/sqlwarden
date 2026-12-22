@@ -27,6 +27,7 @@ func LiveFromInspector(inspector metadata.SchemaInspector) Live {
 	return inspectorLive{inspector: inspector}
 }
 
+// LoadChildren implements [Live].
 func (l inspectorLive) LoadChildren(ctx context.Context, database string, folder metadata.Folder, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	q, err := l.inspector.Querier(ctx, database)
 	if err != nil {
@@ -35,6 +36,8 @@ func (l inspectorLive) LoadChildren(ctx context.Context, database string, folder
 	return folder.List(ctx, q, parents)
 }
 
+// InspectObjects implements [Live]. It returns
+// ErrInspectorCapabilityUnsupported when the driver cannot inspect objects.
 func (l inspectorLive) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	inspector, ok := l.inspector.(metadata.ObjectInspector)
 	if !ok {
@@ -43,6 +46,9 @@ func (l inspectorLive) InspectObjects(ctx context.Context, refs []metadata.Objec
 	return inspector.InspectObjects(ctx, refs)
 }
 
+// InspectRelationships implements [Live]. It returns
+// ErrInspectorCapabilityUnsupported when the driver cannot inspect
+// relationships.
 func (l inspectorLive) InspectRelationships(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	inspector, ok := l.inspector.(metadata.RelationshipInspector)
 	if !ok {
@@ -51,6 +57,8 @@ func (l inspectorLive) InspectRelationships(ctx context.Context, scope metadata.
 	return inspector.InspectRelationshipsInScope(ctx, scope)
 }
 
+// CurrentScope implements [Live]. The scope is empty when the driver cannot
+// report one.
 func (l inspectorLive) CurrentScope(ctx context.Context) (metadata.ScopePath, error) {
 	scoper, ok := l.inspector.(metadata.SessionScoper)
 	if !ok {

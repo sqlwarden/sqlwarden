@@ -20,6 +20,8 @@ type DefinitionInspector interface {
 // engines without a foreign-key concept do not, and callers report 501 via the
 // same type-assertion path used for SchemaInspector.
 type RelationshipInspector interface {
+	// InspectRelationshipsInScope returns the foreign keys of the objects in
+	// scope.
 	InspectRelationshipsInScope(ctx context.Context, scope ScopePath) (*RelationshipGraph, error)
 }
 
@@ -30,6 +32,7 @@ type RelationshipInspector interface {
 // in levels the configured default scope leaves open; engines without it get
 // no fill-in.
 type SessionScoper interface {
+	// CurrentScope returns the session's current scope, which may be partial.
 	CurrentScope(ctx context.Context) (ScopePath, error)
 }
 
@@ -44,7 +47,10 @@ type SchemaInspector interface {
 	InspectObjects(ctx context.Context, refs []ObjectRef) ([]Object, error)
 }
 
+// ObjectInspector loads the details of single objects on demand.
 type ObjectInspector interface {
+	// InspectObjects returns the details of the objects named by refs. Objects
+	// that do not exist are left out.
 	InspectObjects(ctx context.Context, refs []ObjectRef) ([]Object, error)
 }
 

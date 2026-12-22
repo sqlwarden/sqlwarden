@@ -11,6 +11,7 @@ import (
 
 var _ engine.ConnectionSpec = (*oracleDriver)(nil)
 
+// Fields implements [engine.ConnectionSpec].
 func (*oracleDriver) Fields() []engine.FieldSpec {
 	return []engine.FieldSpec{
 		{Key: "host", Label: "Host", Type: engine.FieldTypeString, Required: true},
@@ -21,6 +22,7 @@ func (*oracleDriver) Fields() []engine.FieldSpec {
 	}
 }
 
+// BuildDSN implements [engine.ConnectionSpec].
 func (*oracleDriver) BuildDSN(params engine.Params, secrets engine.Secrets) (string, error) {
 	for _, key := range []string{"host", "port", "serviceName", "username"} {
 		if params[key] == "" {
@@ -40,6 +42,7 @@ func (*oracleDriver) BuildDSN(params engine.Params, secrets engine.Secrets) (str
 	return u.String(), nil
 }
 
+// ParseDSN implements [engine.ConnectionSpec].
 func (*oracleDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 	u, err := url.Parse(dsn)
 	if err != nil || u.Scheme != "oracle" || u.Hostname() == "" || u.User == nil || strings.TrimPrefix(u.Path, "/") == "" {

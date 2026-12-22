@@ -12,6 +12,7 @@ import (
 
 var _ parser.Parser = (*Driver)(nil)
 
+// Parse implements [parser.Parser].
 func (d *Driver) Parse(ctx context.Context, req parser.Request) (parser.Result, error) {
 	tree, spans, err := parseMySQL(ctx, req.SQL)
 	if err != nil {

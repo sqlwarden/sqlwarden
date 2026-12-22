@@ -10,12 +10,14 @@ import (
 
 var _ engine.ConnectionSpec = (*sqliteDriver)(nil)
 
+// Fields implements [engine.ConnectionSpec].
 func (*sqliteDriver) Fields() []engine.FieldSpec {
 	return []engine.FieldSpec{
 		{Key: "path", Label: "Database file path", Type: engine.FieldTypeString, Required: true},
 	}
 }
 
+// BuildDSN implements [engine.ConnectionSpec].
 func (*sqliteDriver) BuildDSN(params engine.Params, _ engine.Secrets) (string, error) {
 	path := params["path"]
 	if path == "" {
@@ -28,6 +30,7 @@ func (*sqliteDriver) BuildDSN(params engine.Params, _ engine.Secrets) (string, e
 	return "file:" + escapedPath, nil
 }
 
+// ParseDSN implements [engine.ConnectionSpec].
 func (*sqliteDriver) ParseDSN(dsn string) (engine.Params, engine.Secrets, error) {
 	u, err := url.Parse(escapeBarePercents(dsn))
 	if err != nil || u.Scheme != "file" || u.Host != "" {

@@ -22,6 +22,7 @@ JOIN all_cons_columns rcc
 WHERE c.constraint_type = 'R' AND c.owner = :1
 ORDER BY c.table_name, c.constraint_name, cc.position`
 
+// InspectRelationshipsInScope implements [metadata.RelationshipInspector].
 func (d *oracleDriver) InspectRelationshipsInScope(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	owner := scope.Name("schema")
 	rows, err := d.db.QueryContext(ctx, oracleRelationshipsQuery, owner)

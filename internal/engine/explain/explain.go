@@ -25,6 +25,7 @@ var ErrMultipleStatements = errors.New("explain requires exactly one statement")
 // statement to gather real timing/row data, unlike ModePlain which only plans it.
 type Mode string
 
+// The EXPLAIN variants.
 const (
 	ModePlain   Mode = "plain"
 	ModeAnalyze Mode = "analyze"

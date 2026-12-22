@@ -23,6 +23,7 @@ var (
 	mysqlVocabulary     completion.Vocabulary
 )
 
+// Complete implements [completion.Completer].
 func (d *Driver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
 		return completion.Result{}, fmt.Errorf("mysql completion cursor offset %d is out of range", req.CursorOffset)
@@ -86,6 +87,8 @@ func (d *Driver) Complete(ctx context.Context, req completion.Request) (completi
 	return result, nil
 }
 
+// CompletionVocabulary implements [completion.VocabularyProvider]. The
+// vocabulary is built once per process.
 func (d *Driver) CompletionVocabulary() completion.Vocabulary {
 	mysqlVocabularyOnce.Do(func() {
 		var items []completion.Suggestion

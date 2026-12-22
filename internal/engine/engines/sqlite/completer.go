@@ -19,6 +19,7 @@ var (
 	sqliteVocabulary     completion.Vocabulary
 )
 
+// Complete implements [completion.Completer].
 func (d *sqliteDriver) Complete(ctx context.Context, req completion.Request) (completion.Result, error) {
 	if req.CursorOffset < 0 || req.CursorOffset > len(req.SQL) {
 		return completion.Result{}, fmt.Errorf("sqlite completion cursor offset %d is out of range", req.CursorOffset)
@@ -71,6 +72,8 @@ func (d *sqliteDriver) Complete(ctx context.Context, req completion.Request) (co
 	return result, nil
 }
 
+// CompletionVocabulary implements [completion.VocabularyProvider]. The
+// vocabulary is built once per process.
 func (d *sqliteDriver) CompletionVocabulary() completion.Vocabulary {
 	sqliteVocabularyOnce.Do(func() {
 		var items []completion.Suggestion

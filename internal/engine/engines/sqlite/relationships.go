@@ -9,6 +9,7 @@ import (
 
 var _ metadata.RelationshipInspector = (*sqliteDriver)(nil)
 
+// InspectRelationshipsInScope implements [metadata.RelationshipInspector].
 func (d *sqliteDriver) InspectRelationshipsInScope(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	namespace := scope.Name("database")
 	// SQLite has no scope-wide FK view, so list the database's tables and run

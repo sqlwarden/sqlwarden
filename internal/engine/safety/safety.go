@@ -42,5 +42,7 @@ type Result struct {
 // user confirmation before execution. It is stateless and does not require a
 // live connection, mirroring classifier.Classifier.
 type Checker interface {
+	// Check returns the unsafe statements in req. Callers must ask for
+	// confirmation when it returns an error.
 	Check(ctx context.Context, req Request) (Result, error)
 }

@@ -17,6 +17,8 @@ import (
 	"github.com/sqlwarden/internal/engine/completion/core"
 )
 
+// Complete returns the Oracle candidates at the byte offset cursor, and the
+// context it recognized. A cursor outside sql is moved to the nearest end.
 func Complete(
 	ctx context.Context,
 	sql string,

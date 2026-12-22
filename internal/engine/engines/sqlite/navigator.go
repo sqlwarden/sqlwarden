@@ -16,6 +16,7 @@ var (
 	_ metadata.SessionScoper   = (*sqliteDriver)(nil)
 )
 
+// Tree implements [metadata.SchemaInspector].
 func (d *sqliteDriver) Tree() metadata.Tree {
 	return navigatorTree
 }
@@ -179,6 +180,7 @@ FROM pragma_table_list t
 WHERE t.schema = ? AND t.type IN ('table', 'virtual', 'shadow')
 ORDER BY t.name`
 
+// ListTables lists the ordinary and virtual tables of a database.
 func ListTables(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listInDatabase(ctx, q, parents, "tables", listTablesSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		var name, tableType string
@@ -194,6 +196,7 @@ FROM pragma_table_list t
 WHERE t.schema = ? AND t.type = 'view'
 ORDER BY t.name`
 
+// ListViews lists the views of every parent.
 func ListViews(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listInDatabase(ctx, q, parents, "views", listViewsSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		child := metadata.Child{Kind: "view"}
@@ -211,6 +214,8 @@ JOIN pragma_index_list(t.name, t.schema) i
 WHERE t.schema = ? AND t.type = 'table'
 ORDER BY i.name`
 
+// ListDatabaseIndexes lists the indexes of every parent database with the table
+// each belongs to.
 func ListDatabaseIndexes(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listInDatabase(ctx, q, parents, "indexes", listDatabaseIndexesSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		var name, table, origin string
@@ -233,6 +238,8 @@ WHERE s.name IS NOT NULL
 GROUP BY s.name
 ORDER BY s.name`
 
+// ListSequences lists the AUTOINCREMENT counters of a database. A database that
+// never used AUTOINCREMENT has none.
 func ListSequences(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	if len(parents) == 0 {
 		return map[metadata.ScopePath][]metadata.Child{}, nil
@@ -258,6 +265,7 @@ FROM %s.sqlite_master m
 WHERE m.type = 'trigger'
 ORDER BY m.name`
 
+// ListDatabaseTriggers lists the triggers of every parent database.
 func ListDatabaseTriggers(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listInCatalog(ctx, q, parents, "triggers", listDatabaseTriggersSQL, func(rows *sql.Rows) (metadata.Child, error) {
 		var name, table string
@@ -270,6 +278,8 @@ func ListDatabaseTriggers(ctx context.Context, q metadata.Querier, parents []met
 // to one of them, so the list is the same for every database.
 var dataTypes = []string{"BLOB", "INTEGER", "NUMERIC", "REAL", "TEXT"}
 
+// ListDataTypes lists the fixed set of SQLite type names for every parent
+// without a query.
 func ListDataTypes(_ context.Context, _ metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	out := newListing(parents)
 	for _, p := range parents {
@@ -407,6 +417,7 @@ WHERE i.origin = 'u'
 GROUP BY t.name, i.name
 ORDER BY 1, 5, 2`
 
+// ListKeys lists the primary and unique keys of every parent table.
 func ListKeys(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "keys", listKeysSQL, func(rows *sql.Rows, relation *string) (metadata.Child, error) {
 		var name, keyType string
@@ -429,6 +440,8 @@ JOIN pragma_foreign_key_list(t.name, t.schema) f
 GROUP BY t.name, f.id
 ORDER BY t.name, f.id`
 
+// ListForeignKeys lists the foreign keys of every parent table. SQLite does not
+// report their names, so they are named by position.
 func ListForeignKeys(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "foreign keys", listForeignKeysSQL, func(rows *sql.Rows, relation *string) (metadata.Child, error) {
 		var id int
@@ -453,6 +466,8 @@ WHERE s.schema = (SELECT schema FROM t LIMIT 1) AND s.type = 'table' AND f.seq =
   AND f."table" COLLATE NOCASE IN (SELECT name FROM t)
 ORDER BY 1, 2, 3`
 
+// ListReferences lists the foreign keys of other tables that refer to every
+// parent table.
 func ListReferences(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "references", listReferencesSQL, func(rows *sql.Rows, relation *string) (metadata.Child, error) {
 		var source string
@@ -472,6 +487,7 @@ FROM %[2]s.sqlite_master m
 WHERE m.type = 'trigger' AND m.tbl_name COLLATE NOCASE IN (SELECT name FROM t)
 ORDER BY m.tbl_name, m.name`
 
+// ListTableTriggers lists the triggers of every parent table.
 func ListTableTriggers(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "table triggers", listTableTriggersSQL, func(rows *sql.Rows, relation *string) (metadata.Child, error) {
 		child := metadata.Child{Kind: "trigger"}
@@ -487,6 +503,7 @@ FROM t
 JOIN pragma_index_list(t.name, t.schema) i
 ORDER BY t.name, i.name`
 
+// ListTableIndexes lists the indexes of every parent table.
 func ListTableIndexes(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	return listRelationChildren(ctx, q, parents, "table indexes", listTableIndexesSQL, func(rows *sql.Rows, relation *string) (metadata.Child, error) {
 		var name, origin string

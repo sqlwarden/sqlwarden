@@ -24,6 +24,7 @@ var (
 	_ engine.SSHTunnelCapable = (*driver)(nil)
 )
 
+// Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectPostgres }
 
 // coldStartRetries/backoff bound how long Connect tolerates a suspended Neon

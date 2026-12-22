@@ -8,6 +8,9 @@ import (
 	metadata "github.com/sqlwarden/internal/engine/metadata"
 )
 
+// Objects returns the objects named by refs in the order of refs and leaves out
+// those that do not exist. Objects that are not cached are loaded through live
+// and stored; without live they make the call fail with ErrSessionRequired.
 func (n *Navigator) Objects(ctx context.Context, conn Connection, live Live, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	found := make(map[metadata.ObjectRef]metadata.Object, len(refs))
 	var misses []metadata.ObjectRef
@@ -69,6 +72,9 @@ func (n *Navigator) Objects(ctx context.Context, conn Connection, live Live, ref
 	return out, nil
 }
 
+// Relationships returns the relationships of scope from the cache or through
+// live, whose result it stores. It returns ErrSessionRequired when live is
+// needed but nil. The graph is shared with the cache and must not be modified.
 func (n *Navigator) Relationships(ctx context.Context, conn Connection, live Live, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	n.mu.Lock()
 	entry, ok := n.memoryFor(conn.ID).relationships[scope]
@@ -111,6 +117,9 @@ func (n *Navigator) Relationships(ctx context.Context, conn Connection, live Liv
 	return graph, nil
 }
 
+// Invalidate drops the cached object details and relationships at root, below
+// it and of the scopes that contain it, and tells the other processes. Folder
+// listings stay cached.
 func (n *Navigator) Invalidate(ctx context.Context, conn Connection, root metadata.ScopePath) error {
 	err := n.invalidateDetail(ctx, conn, root)
 	n.publishInvalidation(conn.ID)

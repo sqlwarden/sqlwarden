@@ -13,7 +13,9 @@ import (
 // Querier is the narrow query surface navigator loaders run against.
 // *sql.DB satisfies it.
 type Querier interface {
+	// QueryContext runs a query that returns rows, which the caller must close.
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	// QueryRowContext runs a query that returns at most one row.
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
@@ -22,6 +24,8 @@ type Querier interface {
 // Parents with no children may be absent from the result.
 type Loader func(ctx context.Context, q Querier, parents []ScopePath) (map[ScopePath][]Child, error)
 
+// Child is one entry of a navigator folder. System marks an object that the
+// database itself owns, and Current the database or schema the connection uses.
 type Child struct {
 	Kind       string         `json:"kind"`
 	Name       string         `json:"name"`
@@ -41,6 +45,7 @@ type Folder struct {
 	List       Loader   `json:"-"`
 }
 
+// Contains reports whether the folder lists nodes of kind.
 func (f Folder) Contains(kind string) bool {
 	return f.Child == kind || slices.Contains(f.MixedKinds, kind)
 }
@@ -49,6 +54,8 @@ func (f Folder) kinds() []string {
 	return append([]string{f.Child}, f.MixedKinds...)
 }
 
+// Node describes a kind of navigator node: how it is shown, which folders it
+// has, and what can be done with it.
 type Node struct {
 	Label            string   `json:"label"`
 	Icon             string   `json:"icon"`
@@ -62,6 +69,8 @@ type Node struct {
 	Column           bool     `json:"column"`
 }
 
+// MarshalJSON implements [json.Marshaler]. The folders are encoded in display
+// order and never as null.
 func (n Node) MarshalJSON() ([]byte, error) {
 	type plain Node
 	sorted := plain(n)
@@ -85,6 +94,8 @@ type Tree struct {
 	FallbackScopes []string `json:"fallback_scopes,omitempty"`
 }
 
+// KnownIcons is the set of icon names the frontend can draw. Treat it as
+// read-only.
 var KnownIcons = map[string]bool{
 	"connection": true, "database": true, "schema": true, "table": true, "view": true,
 	"materialized_view": true, "foreign_table": true, "column": true, "constraint": true,
@@ -96,6 +107,8 @@ var KnownIcons = map[string]bool{
 	"extended_property": true,
 }
 
+// Node returns the node kind, or false when the driver does not define it. An
+// empty kind is the root.
 func (t Tree) Node(kind string) (Node, bool) {
 	if kind == "" {
 		return t.Root, true
@@ -104,6 +117,8 @@ func (t Tree) Node(kind string) (Node, bool) {
 	return node, ok
 }
 
+// Folder returns a folder of a node kind, or false when the driver does not
+// define it.
 func (t Tree) Folder(nodeKind, folderKind string) (Folder, bool) {
 	node, ok := t.Node(nodeKind)
 	if !ok {
@@ -137,6 +152,8 @@ func (t Tree) DatabaseOf(path ScopePath) string {
 	return path.Name(kind)
 }
 
+// NodeKindOf returns the kind of the last segment of path, or an empty string
+// for the root.
 func (t Tree) NodeKindOf(path ScopePath) string {
 	last, ok := path.Last()
 	if !ok {
@@ -161,6 +178,8 @@ func (t Tree) FoldersContaining(parentKind, childKind string) []Folder {
 	return out
 }
 
+// Validate checks that the grammar is consistent, and returns every problem
+// found.
 func (t Tree) Validate() error {
 	var errs []error
 	databaseKinds := 0
@@ -219,6 +238,8 @@ func cloneNode(node Node) Node {
 	return node
 }
 
+// WithNode returns a copy of the tree in which the node kind is replaced or
+// added. An empty kind replaces the root.
 func (t Tree) WithNode(kind string, node Node) Tree {
 	out := t.clone()
 	if kind == "" {
@@ -246,6 +267,8 @@ func (t Tree) WithFolder(nodeKind string, folder Folder) Tree {
 	return out.WithNode(nodeKind, node)
 }
 
+// WithoutFolder returns a copy of the tree in which the node kind lacks the
+// folder.
 func (t Tree) WithoutFolder(nodeKind, folderKind string) Tree {
 	out := t.clone()
 	node, _ := out.Node(nodeKind)

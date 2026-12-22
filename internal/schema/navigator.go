@@ -1,3 +1,5 @@
+// Package schema caches the metadata of target databases for the navigator and
+// completion.
 package schema
 
 import (
@@ -15,11 +17,14 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+// Errors of a Navigator. ErrSessionRequired reports a read that the cache
+// cannot answer without a live session.
 var (
 	ErrSessionRequired = errors.New("schema: live session required")
 	ErrUnknownFolder   = errors.New("schema: unknown folder")
 )
 
+// Values of Listing.Source, naming where a listing was read from.
 const (
 	SourceMemory = "memory"
 	SourceStore  = "store"
@@ -36,6 +41,8 @@ type Connection struct {
 	Persistent       bool
 }
 
+// Listing is the content of one navigator folder. Items may be shared with the
+// cache and must not be modified.
 type Listing struct {
 	Parent    metadata.ScopePath
 	Folder    string
@@ -44,17 +51,35 @@ type Listing struct {
 	Source    string
 }
 
+// Store persists the navigator cache of each connection.
 type Store interface {
+	// SchemaListing returns the stored children of a node, or false when they
+	// are not stored.
 	SchemaListing(ctx context.Context, connID int64, parentPath, folder string) (database.SchemaListing, bool, error)
+	// SchemaListingsWithin returns the listings at root and below it.
 	SchemaListingsWithin(ctx context.Context, connID int64, root string) ([]database.SchemaListing, error)
+	// UpsertSchemaListings stores rows, replacing listings of the same nodes.
 	UpsertSchemaListings(ctx context.Context, rows []database.SchemaListing) error
+	// DeleteSchemaListingsWithin deletes the listings at root and below it.
 	DeleteSchemaListingsWithin(ctx context.Context, connID int64, root string) error
+	// SchemaObjects returns the stored objects among keys. Missing keys are
+	// left out.
 	SchemaObjects(ctx context.Context, connID int64, keys []database.SchemaObjectKey) ([]database.SchemaObject, error)
+	// AllSchemaObjects returns every stored object of the connection.
 	AllSchemaObjects(ctx context.Context, connID int64) ([]database.SchemaObject, error)
+	// UpsertSchemaObjects stores rows, replacing objects with the same key.
 	UpsertSchemaObjects(ctx context.Context, rows []database.SchemaObject) error
+	// DeleteSchemaObjects deletes the objects whose scope is within the given
+	// one, and those named by exact.
 	DeleteSchemaObjects(ctx context.Context, connID int64, within string, exact []database.SchemaObjectKey) error
+	// SchemaRelationship returns the stored relationships of a scope, or false
+	// when they are not stored.
 	SchemaRelationship(ctx context.Context, connID int64, scope string) (database.SchemaRelationship, bool, error)
+	// UpsertSchemaRelationship stores row, replacing the relationships of the
+	// same scope.
 	UpsertSchemaRelationship(ctx context.Context, row database.SchemaRelationship) error
+	// DeleteSchemaRelationships deletes the relationships scoped within the
+	// given scope, and those of the exact scopes.
 	DeleteSchemaRelationships(ctx context.Context, connID int64, within string, exact []string) error
 }
 
@@ -133,6 +158,8 @@ func WithClock(now func() time.Time) NavigatorOption {
 	}
 }
 
+// NewNavigator returns a navigator. A nil store keeps the cache in memory only,
+// and a nil logger discards logs.
 func NewNavigator(store Store, logger *slog.Logger, opts ...NavigatorOption) *Navigator {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -207,6 +234,9 @@ func (n *Navigator) PurgeConnection(connID int64) {
 	n.publishInvalidation(connID)
 }
 
+// Children lists one folder of parent. It loads through live only what neither
+// memory nor the store holds, and returns ErrSessionRequired when live is nil
+// then. A folder that tree does not define is ErrUnknownFolder.
 func (n *Navigator) Children(ctx context.Context, conn Connection, tree metadata.Tree, live Live, parent metadata.ScopePath, folderKind string) (Listing, error) {
 	folder, ok := tree.Folder(tree.NodeKindOf(parent), folderKind)
 	if !ok {

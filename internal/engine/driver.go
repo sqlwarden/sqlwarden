@@ -14,11 +14,21 @@ import (
 // metadata.SchemaInspector, cursor.QueryCursorDriver, ddl.Executor, and
 // statement.Generator), resolved by type assertion.
 type Driver interface {
+	// Connect opens the target described by cfg. It is called once, before any
+	// other method that uses the connection.
 	Connect(ctx context.Context, cfg ConnectionConfig) error
+	// Ping checks that the target still answers.
 	Ping(ctx context.Context) error
+	// Close releases the connection. End an open transaction first, because
+	// Close does not.
 	Close() error
+	// Query runs a statement that returns rows and reads all of them.
 	Query(ctx context.Context, sql string, args ...any) (*result.ResultSet, error)
+	// Execute runs a statement for its effect and returns the affected row
+	// count. Rows that the statement returns are discarded.
 	Execute(ctx context.Context, sql string, args ...any) (*result.ResultSet, error)
+	// Dialect returns the dialect, which is also the name the driver is
+	// registered under.
 	Dialect() Dialect
 }
 

@@ -291,7 +291,7 @@ func TestDuplicateCopiesCurrentContentIntoIndependentFile(t *testing.T) {
 			if duplicate.MediaType != source.MediaType || duplicate.FileKind != source.FileKind || duplicate.ContentVersion != 1 {
 				t.Fatalf("duplicate metadata = %+v, source=%+v", duplicate, source)
 			}
-			copied := readServiceContent(t, f.service, f.ctx, principal, scope, duplicate.ID)
+			copied := readServiceContent(f.ctx, t, f.service, principal, scope, duplicate.ID)
 			if copied != "select 1" {
 				t.Fatalf("duplicate content = %q, want select 1", copied)
 			}
@@ -299,7 +299,7 @@ func TestDuplicateCopiesCurrentContentIntoIndependentFile(t *testing.T) {
 			if _, err := f.service.WriteContent(f.ctx, principal, WriteContentInput{Scope: scope, FileID: source.ID, ExpectedHash: first.ContentHash, Content: strings.NewReader("select 2")}); err != nil {
 				t.Fatal(err)
 			}
-			if got := readServiceContent(t, f.service, f.ctx, principal, scope, duplicate.ID); got != "select 1" {
+			if got := readServiceContent(f.ctx, t, f.service, principal, scope, duplicate.ID); got != "select 1" {
 				t.Fatalf("duplicate changed with source: %q", got)
 			}
 
@@ -423,7 +423,7 @@ func TestDuplicateReadsRecordedBackendWritesActiveBackendAndCleansUpFailure(t *t
 	}
 }
 
-func readServiceContent(t *testing.T, service *Service, ctx context.Context, principal access.Principal, scope Scope, fileID int64) string {
+func readServiceContent(ctx context.Context, t *testing.T, service *Service, principal access.Principal, scope Scope, fileID int64) string {
 	t.Helper()
 	result, err := service.ReadContent(ctx, principal, ReadContentInput{Scope: scope, FileID: fileID})
 	if err != nil {

@@ -60,6 +60,8 @@ func (p ScopePath) Segments() ([]ScopeSegment, error) {
 	return segments, nil
 }
 
+// MarshalJSON implements [json.Marshaler]. The path is encoded as an array of
+// segments.
 func (p ScopePath) MarshalJSON() ([]byte, error) {
 	segments, err := p.Segments()
 	if err != nil {
@@ -68,6 +70,8 @@ func (p ScopePath) MarshalJSON() ([]byte, error) {
 	return json.Marshal(segments)
 }
 
+// UnmarshalJSON implements [json.Unmarshaler]. It rejects a path with an
+// invalid segment.
 func (p *ScopePath) UnmarshalJSON(data []byte) error {
 	var segments []ScopeSegment
 	if err := json.Unmarshal(data, &segments); err != nil {
@@ -137,6 +141,7 @@ func (p ScopePath) Parent() ScopePath {
 	return p[:index]
 }
 
+// Depth returns the number of segments.
 func (p ScopePath) Depth() int {
 	if p == "" {
 		return 0
@@ -173,6 +178,7 @@ type ObjectRef struct {
 	Name  string    `json:"name"`
 }
 
+// Path returns the object's scope followed by the object itself as a segment.
 func (r ObjectRef) Path() ScopePath {
 	return r.Scope.Child(ScopeSegment{Kind: r.Kind, Name: r.Name})
 }

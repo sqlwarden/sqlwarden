@@ -12,6 +12,8 @@ import (
 
 var _ classifier.Classifier = (*oracleDriver)(nil)
 
+// Classify implements [classifier.Classifier]. SQL that does not parse is
+// KindUnknown, which needs the broad execute permission.
 func (d *oracleDriver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
 	statements, _, err := parseOracle(ctx, req.SQL)
 	if err != nil {

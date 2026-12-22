@@ -15,12 +15,15 @@ import (
 // metadata rather than the completer fetching it, so completion needs no
 // connection.
 type Completer interface {
+	// Complete returns ranked suggestions for the cursor in req.
 	Complete(ctx context.Context, req Request) (Result, error)
 }
 
 // VocabularyProvider exposes connection-independent lexical completions for a
 // dialect. Vocabulary never contains customer schema metadata.
 type VocabularyProvider interface {
+	// CompletionVocabulary returns the keywords, functions and types of the
+	// dialect.
 	CompletionVocabulary() Vocabulary
 }
 
@@ -35,8 +38,10 @@ type Request struct {
 	TriggerChar  string
 }
 
+// TriggerKind says why the editor asked for completion.
 type TriggerKind string
 
+// The reasons an editor reports.
 const (
 	TriggerInvoked   TriggerKind = "invoked"
 	TriggerAutomatic TriggerKind = "automatic"
