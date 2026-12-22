@@ -43,9 +43,9 @@ lint/go:
 	go vet -tags $(LINT_TAGS) ./...
 	$(GOLANGCI_LINT) run ./...
 	$(GOLANGCI_LINT) run --build-tags $(LINT_TAGS) ./...
-	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 -run '^TestDocLintRules$$' ./internal/architecture
+	SQLWARDEN_GOLANGCI_LINT='$(GOLANGCI_LINT)' go test -count=1 -run '^Test(Doc|FuncLength)LintRules$$' ./internal/architecture
 
-## lint/go/preview: run stricter Go lint rules that still have a backlog (fails on any finding)
+## lint/go/preview: run Go lint rules that are not mandatory yet (none at present)
 .PHONY: lint/go/preview
 lint/go/preview:
 	@status=0; \

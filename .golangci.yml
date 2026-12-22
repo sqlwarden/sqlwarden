@@ -1,12 +1,14 @@
 # Mandatory Go lint rules, run by `make lint/go` locally and in CI.
 # Formatting (gofmt) and `go vet` run directly from the Makefile target, so
-# neither is enabled here. Stricter rules live in .golangci.preview.yml.
+# neither is enabled here. Rules with a backlog go in
+# .golangci.preview.yml first.
 version: "2"
 
 linters:
   default: none
   enable:
     - errcheck
+    - funlen
     - ineffassign
     - nolintlint
     - revive
@@ -21,6 +23,14 @@ linters:
         # an early return has no error that the caller can act on. Code that
         # checks Rows.Err therefore loses nothing here.
         - (*database/sql.Rows).Close
+    funlen:
+      # Applies to tests and methods too. The tool counts the lines inside the
+      # body: blank lines count, comments do not. It reports only the statement
+      # limit when a function exceeds both. An exception needs its own
+      # `//nolint:funlen // reason` on the function.
+      lines: 80
+      statements: 50
+      ignore-comments: true
     nolintlint:
       allow-unused: false
       require-explanation: true

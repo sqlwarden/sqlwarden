@@ -12,6 +12,7 @@ This file gives AI coding agents working guidance for this repository. For archi
 - Keep `frontend/src/routeTree.gen.ts` generated; do not hand-edit it.
 - Use Conventional Commits when committing.
 - Every exported Go identifier needs a doc comment that starts with its name and states its contract (behavior, errors, side effects, ownership or concurrency), not just the name in other words. For a method that satisfies an interface, `Name implements [pkg.Interface].` is enough unless it adds behavior. `make lint/go` and `internal/architecture` enforce this.
+- A Go function body has at most 80 lines (comments excluded) and 50 statements, tests included. Split a longer one by responsibility. Use `//nolint:funlen // reason` on the function only when a split would make the code harder to follow, such as a declarative test table.
 - Write code comments only for context that lives in the code itself (non-obvious rationale, invariants, gotchas a future reader needs). Never write comments that narrate the change, the conversation, or the decision history — a maintainer reading the file has none of that context. If a comment only makes sense to someone who saw the original request or PR discussion, omit it or let the code speak for itself.
 
 ## Current Architecture Summary
