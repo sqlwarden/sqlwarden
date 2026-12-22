@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -379,12 +378,12 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 			} else {
 				driver = connectErr.Driver
 			}
-			app.logWarn(r, "database session open failed", slog.Int64("connection_id", ids.ConnectionID), slog.String("driver", driver), slog.String("error_category", connectionTestErrorCategory(err)))
+			app.logWarn(r, "database session open failed", slog.Int64("connection_id", ids.ConnectionID), slog.String("driver", driver), slog.String("error_category", catalog.ConnectFailureCategory(err)))
 			message := "Connection failed."
 			if redacted, redactErr := app.services.ConnectErrors.RedactConnectError(r.Context(), principal, connectionRef(r), err.Error()); redactErr == nil {
 				message = redacted
 			} else {
-				app.logWarn(r, "connect error redaction unavailable", slog.Int64("connection_id", ids.ConnectionID), slog.String("error_category", connectionTestErrorCategory(redactErr)))
+				app.logWarn(r, "connect error redaction unavailable", slog.Int64("connection_id", ids.ConnectionID), slog.String("error_category", catalog.ConnectFailureCategory(redactErr)))
 			}
 			app.errorMessage(w, r, http.StatusUnprocessableEntity, message, nil)
 			return
@@ -400,21 +399,6 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 	})
 	if err != nil {
 		app.serverError(w, r, err)
-	}
-}
-
-func connectionTestErrorCategory(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	case errors.Is(err, context.Canceled):
-		return "cancelled"
-	case isTargetPolicyDenial(err):
-		return "policy_denied"
-	case strings.Contains(err.Error(), "unknown driver"):
-		return "unsupported_driver"
-	default:
-		return "target_unreachable"
 	}
 }
 

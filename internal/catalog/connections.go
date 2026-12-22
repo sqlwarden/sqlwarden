@@ -164,7 +164,9 @@ const (
 	TestStageConnect    = "connect"
 )
 
-func testErrorCategory(err error) string {
+// ConnectFailureCategory names why a connection attempt failed, for logs that
+// must not carry the error text: drivers echo hosts, DSNs and secrets in it.
+func ConnectFailureCategory(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
@@ -172,7 +174,7 @@ func testErrorCategory(err error) string {
 		return "cancelled"
 	case errors.Is(err, settings.ErrTargetDenied):
 		return "policy_denied"
-	case strings.Contains(err.Error(), "unknown driver"):
+	case errors.Is(err, engine.ErrUnknownEngine):
 		return "unsupported_driver"
 	default:
 		return "target_unreachable"
@@ -901,6 +903,8 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (
 	return status, nil
 }
 
+// Test probes the connection settings in the input without saving them. A
+// failure to reach the target is reported in the result, not as an error.
 func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (TestResult, error) {
 	ws, err := s.authorizeCreate(ctx, p, in.OrgID, in.WorkspaceID, in.AuthorizationEnvironmentID)
 	if err != nil {
@@ -911,18 +915,14 @@ func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (T
 			return TestResult{}, err
 		}
 	}
-	var (
-		storedRef  *ConnRef
-		storedConn database.Connection
-		storedWS   access.Workspace
-	)
+	var stored *storedTestConnection
 	if in.ConnectionID != nil {
 		ref := ConnRef{OrgID: in.OrgID, WorkspaceID: in.WorkspaceID, EnvironmentID: in.EnvironmentID, ConnectionID: *in.ConnectionID}
 		conn, ws, err := s.loadConnection(ctx, p, ref, access.PermConnRead)
 		if err != nil {
 			return TestResult{}, err
 		}
-		storedRef, storedConn, storedWS = &ref, conn, ws
+		stored = &storedTestConnection{ref: ref, conn: conn, ownerType: ws.OwnerType}
 		if in.Driver == "" {
 			in.Driver = conn.Driver
 		}
@@ -930,90 +930,110 @@ func (s *Service) Test(ctx context.Context, p access.Principal, in TestInput) (T
 	if driver := strings.TrimSpace(in.Driver); driver != "" {
 		if _, found := s.deps.SpecLookup(driver); !found {
 			if _, initErr := engine.New(driver); initErr != nil {
-				return TestResult{Stage: TestStageDriverInit, ErrorCategory: "unsupported_driver", Error: initErr.Error()}, nil
+				return TestResult{Stage: TestStageDriverInit, ErrorCategory: ConnectFailureCategory(initErr), Error: initErr.Error()}, nil
 			}
 		}
 	}
-	params, spec, err := s.validateParams(in.Driver, in.Params)
+	creds, plainSecrets, err := s.testCredentials(ctx, p, in, stored)
 	if err != nil {
 		return TestResult{}, err
-	}
-	plainSecrets, err := inputSecretValues(in.Secrets)
-	if err != nil {
-		return TestResult{}, err
-	}
-	if storedRef != nil {
-		gate := &revealGate{service: s, principal: p, ref: *storedRef, ownerType: storedWS.OwnerType}
-		if err := s.fillStoredSecretsForTest(ctx, *storedRef, storedConn, in, params, spec, plainSecrets, gate); err != nil {
-			return TestResult{}, err
-		}
-	}
-	if err := validateTLS(in.Driver, in.TLSConfig, plainSecrets); err != nil {
-		return TestResult{}, err
-	}
-	if err := validateSSH(in.Driver, in.SSHConfig, plainSecrets); err != nil {
-		return TestResult{}, err
-	}
-	dsn, err := spec.BuildDSN(params, engine.Secrets(plainSecrets))
-	if err != nil {
-		return TestResult{}, validationError("params", "Connection parameters are invalid.")
-	}
-	if s.deps.TargetPolicy != nil {
-		if err := s.deps.TargetPolicy.Check(ctx, in.Driver, dsn); err != nil {
-			return TestResult{}, err
-		}
 	}
 	if s.deps.Prober == nil {
 		return TestResult{}, errors.New("catalog: connection prober is not configured")
 	}
-
 	var limits execution.Limits
 	if s.deps.ProbeLimits != nil {
 		if limits, err = s.deps.ProbeLimits.ForWorkspace(ctx, ws); err != nil {
 			return TestResult{}, err
 		}
 	}
+	scope := execution.Scope{OrgID: strconv.FormatInt(in.OrgID, 10), WorkspaceID: strconv.FormatInt(in.WorkspaceID, 10), AccountID: strconv.FormatInt(p.Subject.ID, 10)}
+	return s.probe(ctx, scope, creds, limits, in.ParentScope, plainSecrets)
+}
 
-	testCtx, cancel := context.WithTimeout(ctx, connectionTestTimeout)
+// storedTestConnection is the saved connection a test may reuse secrets from.
+type storedTestConnection struct {
+	ref       ConnRef
+	conn      database.Connection
+	ownerType string
+}
+
+// testCredentials validates the tested settings against the engine spec and
+// the target policy. It also returns the plain secret values, which the caller
+// needs to redact errors.
+func (s *Service) testCredentials(ctx context.Context, p access.Principal, in TestInput, stored *storedTestConnection) (credentials.Credentials, map[string]string, error) {
+	params, spec, err := s.validateParams(in.Driver, in.Params)
+	if err != nil {
+		return credentials.Credentials{}, nil, err
+	}
+	plainSecrets, err := inputSecretValues(in.Secrets)
+	if err != nil {
+		return credentials.Credentials{}, nil, err
+	}
+	if stored != nil {
+		gate := &revealGate{service: s, principal: p, ref: stored.ref, ownerType: stored.ownerType}
+		if err := s.fillStoredSecretsForTest(ctx, stored.ref, stored.conn, in, params, spec, plainSecrets, gate); err != nil {
+			return credentials.Credentials{}, nil, err
+		}
+	}
+	if err := validateTLS(in.Driver, in.TLSConfig, plainSecrets); err != nil {
+		return credentials.Credentials{}, nil, err
+	}
+	if err := validateSSH(in.Driver, in.SSHConfig, plainSecrets); err != nil {
+		return credentials.Credentials{}, nil, err
+	}
+	dsn, err := spec.BuildDSN(params, engine.Secrets(plainSecrets))
+	if err != nil {
+		return credentials.Credentials{}, nil, validationError("params", "Connection parameters are invalid.")
+	}
+	if s.deps.TargetPolicy != nil {
+		if err := s.deps.TargetPolicy.Check(ctx, in.Driver, dsn); err != nil {
+			return credentials.Credentials{}, nil, err
+		}
+	}
+	return credentials.Credentials{Driver: in.Driver, DSN: dsn, TLS: tlsToEngine(in.TLSConfig, plainSecrets), SSH: sshToEngine(in.SSHConfig, plainSecrets)}, plainSecrets, nil
+}
+
+// probe opens the target once and lists its scopes. Error text in the result
+// has the DSN and secrets removed.
+func (s *Service) probe(ctx context.Context, scope execution.Scope, creds credentials.Credentials, limits execution.Limits, parent metadata.ScopePath, secrets map[string]string) (TestResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectionTestTimeout)
 	defer cancel()
 	start := time.Now()
-	creds := credentials.Credentials{Driver: in.Driver, DSN: dsn, TLS: tlsToEngine(in.TLSConfig, plainSecrets), SSH: sshToEngine(in.SSHConfig, plainSecrets)}
-	scope := execution.Scope{OrgID: strconv.FormatInt(in.OrgID, 10), WorkspaceID: strconv.FormatInt(in.WorkspaceID, 10), AccountID: strconv.FormatInt(p.Subject.ID, 10)}
 	result := TestResult{OK: true}
-	err = s.deps.Prober.Probe(testCtx, scope, creds, limits, func(inspector metadata.SchemaInspector) error {
+	err := s.deps.Prober.Probe(ctx, scope, creds, limits, func(inspector metadata.SchemaInspector) error {
 		result.LatencyMS = time.Since(start).Milliseconds()
-		discovery, discoveryErr := schemaapp.DiscoverScopes(testCtx, inspector.Tree(), schemaapp.LiveFromInspector(inspector), in.ParentScope)
+		discovery, discoveryErr := schemaapp.DiscoverScopes(ctx, inspector.Tree(), schemaapp.LiveFromInspector(inspector), parent)
 		if discoveryErr != nil {
-			result.ScopeDiscoveryError = redactSecrets(discoveryErr.Error(), dsn, plainSecrets)
+			result.ScopeDiscoveryError = redactSecrets(discoveryErr.Error(), creds.DSN, secrets)
 		} else {
 			result.ScopeDiscovery = &discovery
 		}
 		return nil
 	})
-	if errors.Is(err, execution.ErrSchemaUnsupported) {
-		result.LatencyMS = time.Since(start).Milliseconds()
-		err = nil
-	}
-	if err != nil {
-		result.OK = false
-		result.LatencyMS = time.Since(start).Milliseconds()
-		var (
-			connectErr *execution.ConnectError
-			tunnelErr  *execution.TunnelError
-		)
-		switch {
-		case errors.As(err, &tunnelErr):
-			result.Stage = TestStageSSHTunnel
-			result.ErrorCategory = testErrorCategory(tunnelErr.Err)
-			result.Error = "SSH tunnel: " + redactSecrets(tunnelErr.Err.Error(), dsn, plainSecrets)
-		case errors.As(err, &connectErr):
-			result.Stage = TestStageConnect
-			result.ErrorCategory = testErrorCategory(err)
-			result.Error = redactSecrets(err.Error(), dsn, plainSecrets)
-		default:
-			return TestResult{}, err
-		}
+	if err == nil {
 		return result, nil
+	}
+	result.LatencyMS = time.Since(start).Milliseconds()
+	if errors.Is(err, execution.ErrSchemaUnsupported) {
+		return result, nil
+	}
+	result.OK = false
+	var (
+		connectErr *execution.ConnectError
+		tunnelErr  *execution.TunnelError
+	)
+	switch {
+	case errors.As(err, &tunnelErr):
+		result.Stage = TestStageSSHTunnel
+		result.ErrorCategory = ConnectFailureCategory(tunnelErr.Err)
+		result.Error = "SSH tunnel: " + redactSecrets(tunnelErr.Err.Error(), creds.DSN, secrets)
+	case errors.As(err, &connectErr):
+		result.Stage = TestStageConnect
+		result.ErrorCategory = ConnectFailureCategory(err)
+		result.Error = redactSecrets(err.Error(), creds.DSN, secrets)
+	default:
+		return TestResult{}, err
 	}
 	return result, nil
 }
