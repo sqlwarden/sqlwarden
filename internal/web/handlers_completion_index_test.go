@@ -8,8 +8,8 @@ import (
 	"github.com/sqlwarden/internal/assert"
 )
 
-func completionIndexURL(org string, wsID, envID, connID int64) string {
-	return orgConnectionURL(org, wsID, envID, strconv.FormatInt(connID, 10)) + "/schema/completion-index"
+func completionIndexURL(org string, wsID, connID int64) string {
+	return orgConnectionURL(org, wsID, strconv.FormatInt(connID, 10)) + "/schema/completion-index"
 }
 
 func completionIndexObjects(body map[string]any) []map[string]any {
@@ -74,7 +74,7 @@ func TestCompletionIndexIgnoresForeignSession(t *testing.T) {
 	disableSchemaSnapshots(t, app, target.ID)
 	session := openSchemaSession(t, app, owner.ID, other.ID, schemaFakeDriver{})
 
-	req := newAuthRequest(t, http.MethodGet, completionIndexURL(org.Slug, ws.ID, envID, target.ID), nil, token)
+	req := newAuthRequest(t, http.MethodGet, completionIndexURL(org.Slug, ws.ID, target.ID), nil, token)
 	req.Header.Set("X-Warden-Session", session.ID)
 	res := send(t, req, app.routes())
 

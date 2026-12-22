@@ -45,7 +45,7 @@ type Directory interface {
 }
 
 // ConnRef identifies a connection and the routed hierarchy used to reach it.
-// EnvironmentID is optional for workspace-level connection routes.
+// When EnvironmentID is set, the connection must also sit in that environment.
 type ConnRef struct {
 	OrgID         int64
 	WorkspaceID   int64

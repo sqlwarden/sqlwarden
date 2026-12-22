@@ -79,7 +79,7 @@ func TestGenerateConnectionStatement(t *testing.T) {
 		"kind":  "table",
 		"name":  "widgets",
 	}
-	endpoint := orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10)) + "/schema/statements"
+	endpoint := orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10)) + "/schema/statements"
 
 	for _, test := range []struct {
 		operation string
@@ -127,7 +127,7 @@ func TestApplyConnectionDDL(t *testing.T) {
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "main"})
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations",
 		map[string]any{"operation": "create_table", "scope": scope, "name": "events", "columns": []map[string]any{{"name": "id", "data_type": "integer", "primary_key": true}}}, tok)
 	req.Header.Set("X-Warden-Session", sess.ID)
 	res := send(t, req, app.routes())
@@ -153,7 +153,7 @@ func TestApplyConnectionDDLRejectsInvalidInput(t *testing.T) {
 	sess := openSchemaSession(t, app, owner.ID, conn.ID, driver)
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations",
 		map[string]any{"operation": "create_table", "scope": metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "main"}), "name": "events", "columns": []map[string]any{{"name": "id", "data_type": "text); DROP TABLE users"}}}, tok)
 	req.Header.Set("X-Warden-Session", sess.ID)
 	res := send(t, req, app.routes())
@@ -228,7 +228,7 @@ func TestApplyConnectionTableEditPayloads(t *testing.T) {
 		{"operation": "alter_column", "ref": ref, "name": "count", "changes": map[string]any{"nullable": true}},
 		{"operation": "create_index", "ref": ref, "name": "ix_events", "unique": true, "index_columns": []map[string]any{{"name": "count", "descending": true}, {"name": "id"}}},
 	} {
-		req := newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations", payload, tok)
+		req := newAuthRequest(t, http.MethodPost, orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/schema/mutations", payload, tok)
 		req.Header.Set("X-Warden-Session", session.ID)
 		res := send(t, req, app.routes())
 		if res.StatusCode != http.StatusOK {

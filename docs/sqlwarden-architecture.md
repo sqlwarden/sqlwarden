@@ -646,7 +646,7 @@ Org and workspace policy grants validate, authorize, and run the hold-to-grant c
 
 ## Personal Spaces
 
-Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs of deleted personal-space files are not deleted: they stay under `objects/<workspace_id>/` in the file store, and the operator can remove directories whose workspace id no longer exists. `GET /api/v1/me` still returns the current account. Desktop uses the seeded local organization and normal org routes.
+Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs of deleted personal-space files are not deleted: they stay under `objects/<workspace_id>/` in the file store, and the operator can remove directories whose workspace id no longer exists. `GET /api/v1/account` returns the current account; `GET /api/v1/me` was removed. Desktop uses the seeded local organization and normal org routes.
 
 ## Workspace Membership
 
@@ -901,7 +901,7 @@ Connection create writes the row, its hierarchy row, the structured settings, an
 
 ### Reveal
 
-`POST .../connections/{conn_id}/secrets/{name}/reveal` returns `{ "value": "..." }` for one stored secret. The route exists under both the environment and workspace connection paths and always sets `Cache-Control: no-store`. The service applies these gates in order:
+`POST .../connections/{conn_id}/secrets/{name}/reveal` returns `{ "value": "..." }` for one stored secret. The route always sets `Cache-Control: no-store`. The service applies these gates in order:
 
 1. The caller holds `conn:read` on the connection.
 2. The secret name is supported, and the secret is set with `source: stored`. Reference-sourced and unset secrets return 409 `secret_not_revealable`.

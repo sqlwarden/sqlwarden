@@ -22,7 +22,7 @@ func TestCompleteConnectionSQLKeywordOnlyWithoutEphemeralSession(t *testing.T) {
 	}
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/completion",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/completion",
 		map[string]any{"sql": "SEL", "cursor_offset": 3}, token)
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
@@ -33,7 +33,7 @@ func TestCompleteConnectionSQLKeywordOnlyWithoutEphemeralSession(t *testing.T) {
 	}
 
 	automatic := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/completion",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/completion",
 		map[string]any{
 			"sql": "SELECT ", "cursor_offset": 7,
 			"trigger_kind": "automatic", "trigger_character": " ",
@@ -58,14 +58,14 @@ func TestCompleteConnectionSQLRejectsInvalidOffsetsAndSupportsSQLite(t *testing.
 
 	for _, offset := range []int{-1, 1, 99} {
 		req := newAuthRequest(t, http.MethodPost,
-			orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(pg.ID, 10))+"/completion",
+			orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(pg.ID, 10))+"/completion",
 			map[string]any{"sql": "😀", "cursor_offset": offset}, token)
 		res := send(t, req, app.routes())
 		assert.Equal(t, res.StatusCode, http.StatusBadRequest)
 	}
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(sqlite.ID, 10))+"/completion",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(sqlite.ID, 10))+"/completion",
 		map[string]any{"sql": "SEL", "cursor_offset": 3}, token)
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
@@ -86,7 +86,7 @@ func TestCompleteConnectionSQLIgnoresSessionFromAnotherConnection(t *testing.T) 
 	session := openSchemaSession(t, app, owner.ID, other.ID, schemaFakeDriver{})
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(target.ID, 10))+"/completion",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(target.ID, 10))+"/completion",
 		map[string]any{"sql": "SEL", "cursor_offset": 3}, token)
 	req.Header.Set("X-Warden-Session", session.ID)
 	res := send(t, req, app.routes())

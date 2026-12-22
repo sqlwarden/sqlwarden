@@ -238,7 +238,7 @@ func newNavFixture(t *testing.T, driver string) navFixture {
 	ws := seedWorkspaceForAccount(t, app, org, owner, "Nav WS", "")
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, driver, "Nav Conn", "open")
-	return navFixture{app: app, tok: tok, conn: conn, acct: owner, orgID: org.ID, wsID: ws.ID, base: orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))}
+	return navFixture{app: app, tok: tok, conn: conn, acct: owner, orgID: org.ID, wsID: ws.ID, base: orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))}
 }
 
 func (f navFixture) attach(t *testing.T, drv engine.Driver) string {

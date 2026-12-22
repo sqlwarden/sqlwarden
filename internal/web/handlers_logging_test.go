@@ -47,7 +47,7 @@ func TestSchemaSessionFailuresLogWarnings(t *testing.T) {
 	ws := seedWorkspaceForAccount(t, app, org, owner, "Schema Log WS", "")
 	envID := defaultEnvironmentID(t, app, ws.ID)
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, navTestEngine, "Schema Log Conn", "open")
-	base := orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))
+	base := orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))
 
 	missing := send(t, newAuthRequest(t, http.MethodPost, base+"/schema/refresh", map[string]any{"path": []any{}}, tok), app.routes())
 	assert.Equal(t, missing.StatusCode, http.StatusConflict)
@@ -86,7 +86,7 @@ func TestConnectFailureLogsDriverWithoutSecrets(t *testing.T) {
 	connID := createPostgresConnectionWithPassword(t, app, org.Slug, ws.ID, envID, tok, password)
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, connID)+"/connect", nil, tok), app.routes())
+		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, tok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusUnprocessableEntity)
 
 	rec := findLog(logRecords(t, &logs), "database session open failed")
@@ -109,7 +109,7 @@ func TestCompleteConnectionSQLOversizedBodyIsBadRequest(t *testing.T) {
 	conn := seedConnection(t, app, ws.ID, &envID, org.ID, "postgres", "Completion DB", "open")
 
 	req := newAuthRequest(t, http.MethodPost,
-		orgConnectionURL(org.Slug, ws.ID, envID, strconv.FormatInt(conn.ID, 10))+"/completion",
+		orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(conn.ID, 10))+"/completion",
 		map[string]any{"sql": strings.Repeat("a", 1<<20+1), "cursor_offset": 0}, tok)
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusBadRequest)

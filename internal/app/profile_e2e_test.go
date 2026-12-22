@@ -60,7 +60,7 @@ func TestDesktopProfileEndToEnd(t *testing.T) {
 		t.Fatalf("setup body = %s", setup.Body)
 	}
 
-	if rec := do(http.MethodGet, "/api/v1/me", "", body.AccessToken); rec.Code != http.StatusOK {
+	if rec := do(http.MethodGet, "/api/v1/account", "", body.AccessToken); rec.Code != http.StatusOK {
 		t.Fatalf("me = %d %s", rec.Code, rec.Body)
 	}
 	if rec := do(http.MethodPost, "/api/v1/auth/login", `{"email":"x@example.com","password":"y"}`, ""); rec.Code != http.StatusNotFound {

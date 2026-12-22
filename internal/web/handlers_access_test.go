@@ -1193,6 +1193,51 @@ func TestEnvScopedRoleGrantsConnectionListAndConnect(t *testing.T) {
 	assert.Equal(t, connectBRes.StatusCode, http.StatusForbidden)
 }
 
+// TestEnvScopedCreateRoleUsesEnvironmentRoutes covers why the environment form
+// of create and test exists: conn:create held only on an environment does not
+// authorize the workspace form.
+func TestEnvScopedCreateRoleUsesEnvironmentRoutes(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	ownerTok, memberTok, orgSlug, wsID, memberIDInt := setupPolicyTest(t, app, "env-conn-create")
+	baseURL := "/api/v1/orgs/" + orgSlug + "/workspaces/" + wsID
+	org, workspaceID := policyScope(t, app, orgSlug, wsID)
+	envAID := createWorkspaceEnvironment(t, app, ownerTok, orgSlug, wsID, "env-a")
+	envBID := createWorkspaceEnvironment(t, app, ownerTok, orgSlug, wsID, "env-b")
+
+	roleID := createRoleForTest(t, app, org.ID, nil, "environment", "conn:create", "conn:read")
+	grantRes := grantWorkspacePolicyRole(t, app, ownerTok, orgSlug, wsID, roleID, "account", memberIDInt, "environment", envAID)
+	assert.Equal(t, grantRes.StatusCode, http.StatusNoContent)
+
+	envAURL := orgEnvConnectionsURL(orgSlug, workspaceID, envAID)
+	envBURL := orgEnvConnectionsURL(orgSlug, workspaceID, envBID)
+	for _, tc := range []struct {
+		name       string
+		url        string
+		wantCreate int
+		wantTest   int
+	}{
+		{"own environment", envAURL, http.StatusCreated, http.StatusOK},
+		{"other environment", envBURL, http.StatusForbidden, http.StatusForbidden},
+		{"workspace", baseURL + "/connections", http.StatusForbidden, http.StatusForbidden},
+	} {
+		body := map[string]any{"name": tc.name, "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}
+		if res := send(t, newAuthRequest(t, http.MethodPost, tc.url, body, memberTok), app.routes()); res.StatusCode != tc.wantCreate {
+			t.Errorf("create through %s: status = %d, want %d: %s", tc.name, res.StatusCode, tc.wantCreate, res.BodyBytes)
+		}
+		if res := send(t, newAuthRequest(t, http.MethodPost, tc.url+"/test", body, memberTok), app.routes()); res.StatusCode != tc.wantTest {
+			t.Errorf("test through %s: status = %d, want %d: %s", tc.name, res.StatusCode, tc.wantTest, res.BodyBytes)
+		}
+	}
+
+	// Testing a stored connection through another environment is refused even
+	// for an owner who can reach it.
+	connBID := createWorkspaceConnection(t, app, ownerTok, orgSlug, wsID, "conn-b", &envBID)
+	stored := map[string]any{"driver": "sqlite", "params": map[string]any{"path": ":memory:"}, "connection_id": connBID}
+	assert.Equal(t, send(t, newAuthRequest(t, http.MethodPost, envBURL+"/test", stored, ownerTok), app.routes()).StatusCode, http.StatusOK)
+	assert.Equal(t, send(t, newAuthRequest(t, http.MethodPost, envAURL+"/test", stored, ownerTok), app.routes()).StatusCode, http.StatusNotFound)
+}
+
 // TestEnvScopedRoleFiltersEnvironmentList verifies that listEnvironments returns only
 // the environments the member has a binding on (env-A-only binding hides env B).
 func TestEnvScopedRoleFiltersEnvironmentList(t *testing.T) {

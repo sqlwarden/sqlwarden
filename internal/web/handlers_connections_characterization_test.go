@@ -4,23 +4,21 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"testing"
 
 	"github.com/sqlwarden/internal/database"
 )
 
 type connectionCharacterizationFixture struct {
-	app             *application
-	ownerToken      string
-	memberToken     string
-	nonMemberToken  string
-	org             database.Organization
-	foreignOrg      database.Organization
-	workspace       database.Workspace
-	environmentID   int64
-	environmentConn database.Connection
-	workspaceConn   database.Connection
+	app            *application
+	ownerToken     string
+	memberToken    string
+	nonMemberToken string
+	org            database.Organization
+	foreignOrg     database.Organization
+	workspace      database.Workspace
+	environmentID  int64
+	workspaceConn  database.Connection
 }
 
 type connectionCharacterizationRoute struct {
@@ -47,29 +45,12 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 		wantAllowedStatus: http.StatusCreated, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
-		name: "organization environment get", method: http.MethodGet,
-		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections/{conn_id}",
-		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return orgConnectionURL(orgSlug, f.workspace.ID, f.environmentID, strconv.FormatInt(f.environmentConn.ID, 10))
-		},
-		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusNotFound, wantMemberErrorCode: apiErrorNotFound,
-	},
-	{
 		name: "organization environment list", method: http.MethodGet,
 		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections",
 		path: func(f connectionCharacterizationFixture, orgSlug string) string {
 			return orgEnvConnectionsURL(orgSlug, f.workspace.ID, f.environmentID)
 		},
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusOK,
-	},
-	{
-		name: "organization environment update", method: http.MethodPatch,
-		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections/{conn_id}",
-		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return orgConnectionURL(orgSlug, f.workspace.ID, f.environmentID, strconv.FormatInt(f.environmentConn.ID, 10))
-		},
-		body:              map[string]any{"name": "Environment Updated"},
-		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
 		name: "organization environment test", method: http.MethodPost,
@@ -79,22 +60,6 @@ var connectionCharacterizationRoutes = []connectionCharacterizationRoute{
 		},
 		body:              map[string]any{"driver": "sqlite", "params": map[string]any{"path": ":memory:"}},
 		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
-	},
-	{
-		name: "organization environment connect", method: http.MethodPost,
-		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections/{conn_id}/connect",
-		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return orgConnectionURL(orgSlug, f.workspace.ID, f.environmentID, strconv.FormatInt(f.environmentConn.ID, 10)) + "/connect"
-		},
-		wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
-	},
-	{
-		name: "organization environment delete", method: http.MethodDelete,
-		template: "/api/v1/orgs/{org_slug}/workspaces/{ws_id}/environments/{env_id}/connections/{conn_id}",
-		path: func(f connectionCharacterizationFixture, orgSlug string) string {
-			return orgConnectionURL(orgSlug, f.workspace.ID, f.environmentID, strconv.FormatInt(f.environmentConn.ID, 10))
-		},
-		wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberErrorCode: apiErrorNotPermitted,
 	},
 	{
 		name: "workspace-level create", method: http.MethodPost,
@@ -210,12 +175,11 @@ func newConnectionCharacterizationFixture(t *testing.T) connectionCharacterizati
 	environmentID := defaultEnvironmentID(t, app, workspace.ID)
 	foreignOrg := seedOrganizationForAccount(t, app, owner, "Foreign Characterization Organization")
 
-	environmentConn := insertStructuredConnection(t, app, workspace.ID, &environmentID, "Environment Characterization", "sqlite", map[string]any{"path": ":memory:"})
 	workspaceConn := insertStructuredConnection(t, app, workspace.ID, nil, "Workspace Characterization", "sqlite", map[string]any{"path": ":memory:"})
 
 	return connectionCharacterizationFixture{
 		app: app, ownerToken: ownerToken, memberToken: memberToken, nonMemberToken: nonMemberToken,
 		org: org, foreignOrg: foreignOrg, workspace: workspace, environmentID: environmentID,
-		environmentConn: environmentConn, workspaceConn: workspaceConn,
+		workspaceConn: workspaceConn,
 	}
 }

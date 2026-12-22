@@ -189,12 +189,6 @@ export const queryKeys = {
       : (['org-environments', slug, id(workspaceId)] as const),
   orgEnvironments: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgEnvironmentsScope(slug, workspaceId), query ?? {}] as const,
-  orgConnections: (
-    slug: string,
-    workspaceId: string | number,
-    environmentId: string | number,
-    query?: ListQuery,
-  ) => ['org-connections', slug, id(workspaceId), id(environmentId), query ?? {}] as const,
   orgWorkspaceConnectionsScope: (slug: string, workspaceId: string | number) =>
     ['org-workspace-connections', slug, id(workspaceId)] as const,
   orgWorkspaceConnections: (slug: string, workspaceId: string | number, query?: ListQuery) =>

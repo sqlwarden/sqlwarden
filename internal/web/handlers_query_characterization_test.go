@@ -288,8 +288,8 @@ func newQueryCharacterizationFixture(t *testing.T) queryCharacterizationFixture 
 		t.Fatalf("grant status = %d, want %d", grant.StatusCode, http.StatusNoContent)
 	}
 
-	targetURL := orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(target.ID, 10))
-	differentURL := orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(differentConn.ID, 10))
+	targetURL := orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(target.ID, 10))
+	differentURL := orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(differentConn.ID, 10))
 	ownerSessionID := connectCharacterizationSession(t, app, targetURL, ownerToken)
 	differentSessionID := connectCharacterizationSession(t, app, differentURL, differentToken)
 
@@ -324,7 +324,7 @@ func newQueryCharacterizationFixture(t *testing.T) queryCharacterizationFixture 
 		app: app, ownerToken: ownerToken, memberToken: memberToken, nonMemberToken: nonMemberToken, differentConnToken: differentToken,
 		differentAccountID: different.ID,
 		org:                org, workspace: workspace, targetURL: targetURL,
-		foreignConnectionURL: orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(foreignConn.ID, 10)),
+		foreignConnectionURL: orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(foreignConn.ID, 10)),
 		ownerSessionID:       ownerSessionID, differentConnSessionID: differentSessionID,
 		queryCursorID: fmt.Sprintf("%v", cursorRes.BodyFields["query_cursor_id"]),
 		historyID:     fmt.Sprintf("%v", historyRes.BodyFields["id"]), favoriteID: fmt.Sprintf("%v", favoriteRes.BodyFields["id"]),

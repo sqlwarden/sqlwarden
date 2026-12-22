@@ -764,8 +764,8 @@ func orgEnvConnectionsURL(orgSlug string, workspaceID, environmentID int64) stri
 	return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/environments/%d/connections", orgSlug, workspaceID, environmentID)
 }
 
-func orgConnectionURL(orgSlug string, workspaceID, environmentID int64, connectionID string) string {
-	return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/environments/%d/connections/%s", orgSlug, workspaceID, environmentID, connectionID)
+func orgConnectionURL(orgSlug string, workspaceID int64, connectionID string) string {
+	return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/connections/%s", orgSlug, workspaceID, connectionID)
 }
 
 func newOrgJSONRequest(t *testing.T, method, path, body, token string) *http.Request {

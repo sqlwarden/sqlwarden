@@ -99,12 +99,12 @@ func newExportsCharacterizationFixture(t *testing.T) exportsCharacterizationFixt
 		t.Fatalf("grant status = %d", grant.StatusCode)
 	}
 
-	targetURL := orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(target.ID, 10))
-	differentURL := orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(differentConn.ID, 10))
+	targetURL := orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(target.ID, 10))
+	differentURL := orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(differentConn.ID, 10))
 	return exportsCharacterizationFixture{
 		app: app, ownerToken: ownerToken, memberToken: memberToken, nonMemberToken: nonMemberToken, differentConnToken: differentToken,
 		targetURL:              targetURL,
-		foreignConnectionURL:   orgConnectionURL(org.Slug, workspace.ID, environmentID, strconv.FormatInt(foreignConn.ID, 10)),
+		foreignConnectionURL:   orgConnectionURL(org.Slug, workspace.ID, strconv.FormatInt(foreignConn.ID, 10)),
 		ownerSessionID:         connectCharacterizationSession(t, app, targetURL, ownerToken),
 		differentConnSessionID: connectCharacterizationSession(t, app, differentURL, differentToken),
 	}

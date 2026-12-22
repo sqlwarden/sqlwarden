@@ -440,7 +440,7 @@ func revokeTestSession(t *testing.T, app *application, sessionID string) {
 func TestAuthenticateRejectsUnclaimedCredential(t *testing.T) {
 	app := newTestApplication(t)
 	for _, header := range []string{"Basic abc", "Bearer", "Bearer a b"} {
-		res := sendWithAuthorization(t, app, "/api/v1/me", header)
+		res := sendWithAuthorization(t, app, "/api/v1/account", header)
 		assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
 		assert.Equal(t, res.ErrorCode(), "invalid_authentication_token")
 	}
@@ -450,7 +450,7 @@ func TestAuthenticateRevokedSessionReturnsReason(t *testing.T) {
 	app := newTestApplication(t)
 	token, sessionID := newTestSessionToken(t, app)
 	revokeTestSession(t, app, sessionID)
-	res := sendWithAuthorization(t, app, "/api/v1/me", "Bearer "+token)
+	res := sendWithAuthorization(t, app, "/api/v1/account", "Bearer "+token)
 	assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
 	assert.Equal(t, res.ErrorReason(), "auth_session_revoked")
 }

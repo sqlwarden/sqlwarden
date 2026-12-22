@@ -47,7 +47,7 @@ v0.9.5 stored each connection as a DSN string. This release stores structured pa
 Personal spaces are gone. Every workspace now belongs to an organization.
 
 - Migration 000047 deletes every personal-space workspace with its environments, connections, saved files, query history, favorites, roles, and jobs. Move anything you need into an organization workspace while still on v0.9.5.
-- The `/api/v1/me/workspaces` routes are removed. `GET /api/v1/me` remains.
+- The `/api/v1/me/workspaces` routes and `GET /api/v1/me` are removed. Use `GET /api/v1/account`, which returns the same account object.
 - File content blobs of deleted personal-space files are not removed. They are stored under `objects/<workspace_id>/` in the file storage root. Before upgrading, record the personal-space workspace ids with `SELECT id FROM workspaces WHERE owner_type = 'space'`; after the upgrade, a directory under `objects/` whose workspace id no longer exists in `workspaces` is a leftover and can be removed once you confirm nothing there is needed. Workspace ids are never reused.
 
 ## API Changes
@@ -57,6 +57,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - Create and update bodies take `params`, `tls_config`, `ssh_config`, and `secrets` instead of `dsn`. They also accept `access_mode`, `default_scope`, `show_system_schemas`, and `show_all_databases`; update also accepts `schema_snapshot_policy` and `force`.
 - `GET /api/v1/engines/{driver}/connection-fields` describes the parameters and secrets each driver accepts.
 - The `/dsn`, `/tls`, and `/ssh` connection sub-routes are removed.
+- Routes for one connection exist only under `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}`. The duplicates under `.../environments/{env_id}/connections/{conn_id}` are removed. Listing, creating, and testing connections still work under both paths.
 - `POST .../secrets/{name}/reveal` returns one stored secret value. Reveal is authorized and audited.
 - An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while database sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
 

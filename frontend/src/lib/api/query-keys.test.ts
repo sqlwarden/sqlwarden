@@ -31,9 +31,6 @@ describe('queryKeys', () => {
     expect(queryKeys.connectionDetail('acme', '7', '9')).toEqual(
       queryKeys.connectionDetail('acme', 7, 9),
     )
-    expect(queryKeys.orgConnections('acme', '7', '2')).toEqual(
-      queryKeys.orgConnections('acme', 7, 2),
-    )
     expect(queryKeys.orgWorkspaceRole('acme', '7', '4')).toEqual(
       queryKeys.orgWorkspaceRole('acme', 7, 4),
     )

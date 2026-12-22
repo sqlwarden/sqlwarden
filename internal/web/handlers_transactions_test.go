@@ -29,7 +29,7 @@ func setUpTransactionTestConnection(t *testing.T, emailPrefix string) (app *appl
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
-	connURL = orgConnectionURL(slug, wsIDInt, envID, connID)
+	connURL = orgConnectionURL(slug, wsIDInt, connID)
 	return app, tok, connURL
 }
 
@@ -191,13 +191,13 @@ func TestTransactionEndpoints_RejectSessionFromDifferentConnection(t *testing.T)
 		orgEnvConnectionsURL(slug, wsIDInt, envID),
 		map[string]any{"name": "ConnOne", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createOne.StatusCode, http.StatusCreated)
-	connOneURL := orgConnectionURL(slug, wsIDInt, envID, fmt.Sprintf("%v", createOne.BodyFields["id"]))
+	connOneURL := orgConnectionURL(slug, wsIDInt, fmt.Sprintf("%v", createOne.BodyFields["id"]))
 
 	createTwo := send(t, newAuthRequest(t, http.MethodPost,
 		orgEnvConnectionsURL(slug, wsIDInt, envID),
 		map[string]any{"name": "ConnTwo", "driver": "sqlite", "params": map[string]any{"path": ":memory:"}}, tok), app.routes())
 	assert.Equal(t, createTwo.StatusCode, http.StatusCreated)
-	connTwoURL := orgConnectionURL(slug, wsIDInt, envID, fmt.Sprintf("%v", createTwo.BodyFields["id"]))
+	connTwoURL := orgConnectionURL(slug, wsIDInt, fmt.Sprintf("%v", createTwo.BodyFields["id"]))
 
 	connectOne := send(t, newAuthRequest(t, http.MethodPost, connOneURL+"/connect", nil, tok), app.routes())
 	assert.Equal(t, connectOne.StatusCode, http.StatusOK)
