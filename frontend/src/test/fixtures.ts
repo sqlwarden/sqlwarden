@@ -1,5 +1,6 @@
 import type {
   Account,
+  Connection,
   ConnectionDetail,
   ConnectionFieldSpec,
   EditionCapabilities,
@@ -37,9 +38,7 @@ export function connectionFieldSpecFixture(): ConnectionFieldSpec[] {
   ]
 }
 
-export function connectionDetailFixture(
-  overrides: Partial<ConnectionDetail> = {},
-): ConnectionDetail {
+export function connectionFixture(overrides: Partial<Connection> = {}): Connection {
   return {
     id: 7,
     workspace_id: 3,
@@ -52,6 +51,15 @@ export function connectionDetailFixture(
     needs_reentry: false,
     created_at: now,
     updated_at: now,
+    ...overrides,
+  }
+}
+
+export function connectionDetailFixture(
+  overrides: Partial<ConnectionDetail> = {},
+): ConnectionDetail {
+  return {
+    ...connectionFixture(),
     params: { host: 'db.example.test', port: '5432', database: 'analytics', username: 'reader' },
     secrets: { password: { set: true, source: 'stored', revealable: true } },
     ...overrides,

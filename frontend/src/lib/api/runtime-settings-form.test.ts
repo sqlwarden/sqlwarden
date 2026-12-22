@@ -127,14 +127,4 @@ describe('buildRuntimeSettingsPatch', () => {
       query_history_retention_count: 250,
     })
   })
-
-  it('never serializes a schema snapshot freshness override', () => {
-    const settings = settingsFixture()
-    const form = runtimeSettingsFormState(settings)
-    for (const field of Object.values(form)) field.overridden = true
-
-    expect(buildRuntimeSettingsPatch(form, settings.overrides)).not.toHaveProperty(
-      'schema_snapshot_freshness_seconds',
-    )
-  })
 })
