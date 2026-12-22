@@ -64,10 +64,7 @@ func TestPolicyEvaluatorIsCalledOnlyThroughTheRequirer(t *testing.T) {
 // envelopes for access.ErrForbidden and access.ErrNotFound in one place.
 // Domain mappers fall back to serviceError instead of matching them again.
 func TestAccessErrorsAreMappedOnlyBySharedServiceError(t *testing.T) {
-	walkProductionGo(t, func(_ string, rel string, file *ast.File, fset *token.FileSet) {
-		if !strings.HasPrefix(rel, "internal/web/") {
-			return
-		}
+	walkWebProductionGo(t, func(rel string, file *ast.File, fset *token.FileSet) {
 		accessName := importName(file, "github.com/sqlwarden/internal/access", "access")
 		if accessName == "" {
 			return
@@ -96,10 +93,7 @@ func TestAccessErrorsAreMappedOnlyBySharedServiceError(t *testing.T) {
 // the request body or list query, so an unauthenticated caller never learns
 // whether its input was well formed.
 func TestHandlersResolveThePrincipalBeforeDecoding(t *testing.T) {
-	walkProductionGo(t, func(_ string, rel string, file *ast.File, fset *token.FileSet) {
-		if !strings.HasPrefix(rel, "internal/web/") {
-			return
-		}
+	walkWebProductionGo(t, func(rel string, file *ast.File, fset *token.FileSet) {
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || fn.Recv == nil {

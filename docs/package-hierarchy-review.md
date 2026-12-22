@@ -2,12 +2,43 @@
 
 ## Approval state
 
-**All decisions are made. The maintainer approved every row on 2026-12-22, and no SQLW-260 question is open.** No code has moved yet.
+**All decisions are made and all approved moves have landed.** The maintainer approved every row on 2026-12-22. SQLW-268 to SQLW-272 made the changes, SQLW-273 and SQLW-274 recorded no change, and SQLW-275 checked the result (see [Landed state](#landed-state)).
 
 - **Rows 1 to 9, 11, 12 and 14 (moves and deletions):** "for 260, i agree with all the proposed moves". This answered a summary of the recommendations below, not the original tree in the ticket.
 - **Rows 10, 13 and 15 to 19 (no change), the Go SDK and guards G1 to G3:** "sqlwarden does not offer go sdk. yes leave other packages where they are. report final package structure in kaneo. yes add the three import guards."
 
-Base: `main` at `55c6969b`, which includes SQLW-249 / PR #88. Module path: `github.com/sqlwarden`. No production or test code was changed.
+The review was made at `main` commit `55c6969b`, which includes SQLW-249 / PR #88. Module path: `github.com/sqlwarden`. The approval table, main findings, evidence and "Not verified" sections describe that commit, so "current path" and "today" mean the paths before the moves.
+
+## Landed state
+
+SQLW-275 compared the tree below with `go list ./...` for the Community, `enterprise` and `integration` builds. They match.
+
+| | Community | `enterprise` |
+|---|---|---|
+| Packages at `55c6969b` | 94 | 96 |
+| Deleted (rows 1 and 2) | -4 | -4 |
+| Added later by SQLW-266: `internal/database/databasetest` | +1 | +1 |
+| Packages now | 91 | 93 |
+
+The moves do not change the count. The `integration` tag adds no package.
+
+| Rows | Result | Ticket |
+|---|---|---|
+| 1, 2 | `cache`, `env`, `cookies` and `funcs` deleted | SQLW-268 |
+| 3 | `pkg/result` → `internal/engine/result`; `pkg/` is gone | SQLW-269 |
+| 4, 5 | `request`, `response` and `clientip` → `internal/web/*`; guards G1 and G2 added | SQLW-270 |
+| 6 to 9 | `encrypt`, `smtp` and `version` → `internal/platform/*`; `community` → `internal/edition/community`; guard G3 added | SQLW-271 |
+| 11, 12, 14 | `exports` → `internal/execution/resultstream`; `exportjob` → `internal/exports`; `filestore` → `internal/files/filestore` | SQLW-272 |
+| 10, 13, 15 to 18 | no change | SQLW-271 to SQLW-274 |
+| 19 | no change; `pagination` is now guarded as neutral | SQLW-275 |
+
+### Compatibility effects
+
+- **Go imports:** all old paths are gone, without forwarding packages. SQLWarden offers no Go SDK. `docs/upgrading.md` records the removal of `pkg/result`, the only moved package outside `internal/`.
+- **`internal/exports` changed meaning.** It was the CSV stream and is now the authorized export workflow. A branch from before the moves can merge without a conflict and still use the wrong package.
+- **Custom builds:** a build script with its own `-X` linker flags must use `github.com/sqlwarden/internal/platform/version`. The old path does not fail the build; `--version` then prints `(devel)`.
+- **Internal error text:** export errors in logs start with `exports:` instead of `exportjob:`.
+- **Unchanged by the moves:** routes, JSON, stored job types, encrypted data and configuration.
 
 ## Approval table
 
@@ -35,11 +66,11 @@ Base: `main` at `55c6969b`, which includes SQLW-249 / PR #88. Module path: `gith
 | 18 | `keyrotation` → `instance` | key rotation | Prod: `app`, `services`, `web` | **NO CHANGE** | It is one workflow with 3 internal imports (`access`, `audit`, `credentials`) and 3 stage ports. Instance account, admin and session methods use identity's stores. Instance settings belong to `settings`. A merged service would combine unrelated dependencies. | None. | PK4E / SQLW-274 | no change accepted 2026-12-22 |
 | 19 | All other packages | as named today | `access`, `app`, `architecture`, `audit`, `catalog`, `config`, `credentials`, `database`, `edition`, `engine/**`, `execution`, `files`, `identity`, `jobs`, `orgs`, `pagination`, `platform/{invalidate,observability}`, `profile/**`, `query`, `query/completion`, `schema`, `services`, `settings`, `validator`, `web`, `ee`, `assets` | **NO CHANGE** | `pagination` is used by 8 packages (stores, services and `response`), so it must stay neutral. `validator` is used by `config` and services as well as web. SQLW-249 paths are correct. Create no empty `oidc`, `oauth` or `mcp` packages. | None. | PK5 / SQLW-275 | no change accepted 2026-12-22 |
 
-## Approved final package structure
+## Final package structure
 
-**This is the approved target. No code has moved yet.** The maintainer approved it on 2026-12-22. It replaces the proposed tree in the SQLW-260 and SQLW-254 descriptions. The moves and deletions belong to SQLW-268 to SQLW-272.
+**This is the landed tree.** The maintainer approved it on 2026-12-22. It replaces the proposed tree in the SQLW-260 and SQLW-254 descriptions.
 
-The tree is built from the packages at `55c6969b`. `MOVED from` shows the current path.
+`MOVED from` shows the path before the move. `ADDED by` marks a package that is newer than the approval.
 
 ```text
 assets/                       embedded frontend, email templates, migrations
@@ -64,6 +95,7 @@ internal/                     (directory only)
   credentials/                target secrets
     credentialstest/          test support
   database/                   metadata persistence
+    databasetest/             test support  <- ADDED by SQLW-266
   edition/                    edition extension boundary
     community/                Community edition  <- MOVED from internal/community
     editiontest/              test support
@@ -131,30 +163,28 @@ internal/                     (directory only)
     response/                 JSON responses  <- MOVED from internal/response
 ```
 
-**Check:** the tree was compared with `go list ./...` at `55c6969b`, after applying the approved moves and deletions. Every package is present. Community goes from 94 to 90 packages, and enterprise from 96 to 92. The `integration` tag adds no package.
-
 ### Deleted packages (SQLW-268)
 
 - `internal/cache`
 - `internal/env`
 - `internal/cookies`
-- `internal/funcs`; its `now` and `uppercase` helpers move into the mailer package
+- `internal/funcs`; its `now` and `uppercase` helpers are now private to `internal/platform/smtp`
 
-The top-level `pkg/` directory also goes away when `pkg/result` moves (SQLW-269).
+The top-level `pkg/` directory is also gone, because `pkg/result` moved (SQLW-269).
 
 ### Proposed moves that were NOT adopted
 
-Do not follow the ticket's original tree for these. They stay at their current paths.
+Do not follow the ticket's original tree for these. They stay at their current paths. The approval table has the full reasons.
 
-| Stays at | Rejected path |
-|---|---|
-| `internal/assert` | `internal/testutil/assert` |
-| `internal/connection` | `internal/execution/connection` |
-| `internal/revocation` | `internal/execution/revocation` |
-| `internal/password` | `internal/identity/password` |
-| `internal/token` | `internal/identity/token` |
-| `internal/rbac` | `internal/access/rbac` |
-| `internal/keyrotation` | `internal/instance` |
+| Stays at | Rejected path | Reason |
+|---|---|---|
+| `internal/assert` | `internal/testutil/assert` | `testutil` would hold one package; other test support sits beside its owner (row 10) |
+| `internal/connection` | `internal/execution/connection` | `credentials` imports it, and `execution` imports `credentials` (row 13) |
+| `internal/revocation` | `internal/execution/revocation` | `orgs` and `rbac` would import the `execution` tree for a neutral contract (row 15) |
+| `internal/password` | `internal/identity/password` | `orgs` uses it, and `identity` imports `orgs` (row 16) |
+| `internal/token` | `internal/identity/token` | same as `password` (row 16) |
+| `internal/rbac` | `internal/access/rbac` | the guards would treat it as `access` and stop checking it (row 17) |
+| `internal/keyrotation` | `internal/instance` | it is one workflow; a merge would join unrelated dependencies (row 18) |
 
 The original tree also listed `identity/oidc`, `identity/oauth` and `mcp`. They do not exist and are not part of this work.
 
@@ -168,17 +198,23 @@ The original tree also listed `identity/oidc`, `identity/oauth` and `mcp`. They 
 
 ## New guards (approved 2026-12-22)
 
-**G1 and G2 are added by the PK4A PR (SQLW-270). G3 is added by the PK4B-3 PR (SQLW-271).** PK5 (SQLW-275) checks all three.
+**All three guards are in `internal/architecture`.** SQLW-270 added G1 and G2, SQLW-271 added G3, and SQLW-275 checked them with rejected sample imports.
 
-- **G1 (row 4, SQLW-270): outside the `internal/web` tree, only `internal/app` may import `internal/web` or its subpackages in production.** Today only listed owners are banned. Probe imports of web from `execution` and `edition` were not caught at baseline.
-- **G2 (rows 4 and 5, SQLW-270): allow-list the imports of web subpackages.** `TestWebImportsAreAllowListed` parses only the top directory. After the move, `web/response` could import `orgs` or `platform/encrypt` unnoticed. Suggested limits: `request` and `clientip` use only the standard library; `response` may add `pagination`.
+- **G1 (row 4, SQLW-270): outside the `internal/web` tree, only `internal/app` may import `internal/web` or its subpackages in production.** Before, only listed owners were banned. Probe imports of web from `execution` and `edition` were not caught at baseline.
+- **G2 (rows 4 and 5, SQLW-270): allow-list the imports of web subpackages.** `TestWebImportsAreAllowListed` parses only the top directory, so `web/response` could otherwise import `orgs` or `platform/encrypt` unnoticed. `request` and `clientip` use only the standard library; `response` may add `pagination`.
 - **G3 (row 10, SQLW-271): production code must not import `internal/assert` or the `*test` support packages**, except support packages importing each other. A probe import of `assert` from `query` was not caught at baseline.
 
-Each guard needs a rejected sample import, as PK5 requires.
+### Guard changes in SQLW-275
+
+- `TestImportViolations` keeps a rejected sample for each rule in `importViolations`. Every package named in a sample must exist, so a later move fails the test instead of silently disabling a rule (main finding 2).
+- The `.db` ratchet and the `services.Infra` check cover every package below `internal/web`, not only the top directory. The `services.Infra` check also finds a renamed import.
+- `pagination`, `password`, `revocation`, `token` and `validator` may not import anything from this module. This keeps the packages from rows 15, 16 and 19 neutral.
+- The web allow-list, the web bundle checks and the service method contract also read files that compile only with a build tag. Before, a file with the `enterprise` tag was skipped, in both editions.
+- `cmd/` lost its exception from the `slog.Default()` rule, because no command used it.
 
 ## PR order and dependencies
 
-Almost every PR edits `imports_test.go` or `bundle_test.go`, so merge them one at a time even where the tickets are independent.
+This was the plan. The changes landed as commits per ticket, with row 14 before rows 4 and 5.
 
 | Order | PR | Rows | Depends on |
 |---|---|---|---|
@@ -206,6 +242,8 @@ Each PR updates its own paths in `CLAUDE.md`, `README.md` and `docs/sqlwarden-ar
 
 ## Evidence and commands
 
+These are the review results at `55c6969b`, before any move. Each ticket's handoff in Kaneo has the results for its change.
+
 | Check | Result |
 |---|---|
 | `go list -deps -test ./...`, Community and `enterprise` | pass (94 and 96 packages from `go list ./...`) |
@@ -222,6 +260,8 @@ To reproduce a probe: move the directory, rewrite its import paths outside `inte
 Other places checked: there are no `go:generate` directives and no `go.work`. `scripts/` contains no package paths. `ci.yml` names the Oracle engine and completion paths, which stay, and `pkg/**` (row 3). Embedded files are in `assets` and `ee/assets`, and neither moves. `ee` imports only `audit`, `edition` and `ee/assets` in production.
 
 ## Not verified
+
+These were open when the review was written. The full test suite has since run after the moves (SQLW-275).
 
 - The full test suite was not run, at baseline or on the scratch copy. The `web` and `database` suites were compiled with `go vet` only.
 - Oracle integration tests were compiled, not run.

@@ -70,6 +70,7 @@ sqlwarden/
 │   └── experimental/helm/            # experimental Helm chart (not published, no CI)
 ├── docs/
 │   └── sqlwarden-architecture.md     # canonical committed architecture doc
+├── ee/                               # enterprise edition (enterprise build tag only)
 ├── frontend/
 │   ├── components.json               # shadcn/ui registry config
 │   ├── bun.lock
@@ -84,10 +85,16 @@ sqlwarden/
 └── internal/
     ├── access/                       # custom RBAC enforcer and permissions catalog
     ├── app/                          # composition root and process kinds (only cmd/* imports it)
+    ├── architecture/                 # executable package boundary and contract checks (tests only)
+    ├── assert/                       # generic test assertions (tests only)
+    ├── audit/                        # audit events and the denial recorder
     ├── catalog/                      # connection, workspace, environment, and workspace member services
+    ├── config/                       # process configuration loading and validation
     ├── connection/                   # live target DB sessions (internal to execution)
     ├── credentials/                  # connection secret ports and the encrypted-column provider
     ├── database/                     # Bun models and query helpers
+    ├── edition/                      # edition extension boundary
+    │   └── community/                # Community edition
     ├── engine/                       # external data-system engines and capabilities
     ├── execution/                    # runtime contract for live target DB execution
     │   └── resultstream/             # CSV row streaming behind Runtime.Stream (no authorization)
@@ -98,15 +105,20 @@ sqlwarden/
     ├── jobs/                         # job runner, supervisor, scheduler, and user-facing job service
     ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
     ├── orgs/                         # organizations, members, teams, invitations
+    ├── pagination/                   # neutral page type shared by stores, services, and web
     ├── password/                     # bcrypt hashing
     ├── platform/                     # cross-cutting infrastructure (encrypt, invalidate, observability, smtp, version)
+    ├── profile/                      # product profiles (server, desktop)
     ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
+    │   └── completion/               # connectionless completion coordinator over engine packages
     ├── rbac/                         # roles, policy bindings, permission catalog
+    ├── revocation/                   # neutral session revocation contract
+    ├── schema/                       # schema navigation and cache
     ├── services/                     # service graph composition (Build, Deps)
     ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
     ├── token/                        # JWT helpers
     ├── validator/                    # validation helpers
-    └── web/                          # config, app wiring, routes, middleware, handlers
+    └── web/                          # HTTP app, routes, middleware, handlers
         ├── clientip/                 # client IP resolution over trusted proxies
         ├── request/                  # JSON decoding helpers
         └── response/                 # JSON, pagination, API error envelopes
@@ -115,6 +127,15 @@ sqlwarden/
 `cmd/sqlwarden` should remain thin. New reusable HTTP behavior belongs in `internal/web`, not in `cmd/sqlwarden`, so future `cmd/desktop` can embed or start the same web application.
 
 `internal/app` is the composition root. Only `cmd/*` imports it.
+
+The tree above omits engine subpackages and test support packages. A test support package sits beside its owner and its name ends in `test` (`access/accesstest`, `database/databasetest`); `internal/assert` is the one generic exception.
+
+Before you add a package:
+
+- Name its one responsibility and its owner. Put it below the owner when only that owner uses it, for example `files/filestore` or `web/response`.
+- Add a top-level package only for a responsibility that no existing package has. State which packages it must not import and add that rule, with a rejected sample, to `internal/architecture`.
+- `pagination`, `password`, `revocation`, `token`, and `validator` are shared by several domains and stay top-level because they import nothing from this module. A package that needs a domain type does not belong in this group.
+- Many rules use the first directory below `internal/`. Moving a package into another tree can therefore change which rules cover it. [package-hierarchy-review.md](package-hierarchy-review.md) records the moves that were rejected and why.
 
 ## Process Kinds And Runtime
 
@@ -510,7 +531,7 @@ Evaluation flow:
 - If `owner_type` is not `org`, grant nothing. No API route reaches resources with any other owner type.
 - Resolve principals for the account: direct account principal, org teams, `org_members` when applicable, and `workspace_members` when applicable.
 - Resolve ancestry for the target resource from `resource_hierarchy`: target resource, parent resources, and the owning org.
-- Load org policy from the process-local cache.
+- Load org policy (every role permission and role binding of the organization) from the metadata database, or from the optional memory cache when it is on (see [Caching](#caching)).
 - Match role bindings at the target resource and ancestors.
 - Ignore bindings whose `expires_at` is at or before the current time.
 - Allow if any matching role contains the requested permission and the permission is valid for that role/resource relationship.
@@ -610,7 +631,7 @@ Invalid role scope/resource combinations should be ignored defensively by discov
 
 The discovery queries intentionally check only permissions that make sense for the level being discovered. For example, connection discovery checks `conn:*` only. Workspace discovery can consider child-level environment/connection permissions because a user may need to see a workspace as navigation context to reach a permitted child.
 
-Lists honor the same limits as the open path. Discovery skips bindings whose `expires_at` is at or before the current time and counts only permissions the principal's `Ceiling` admits (an empty ceiling lists nothing without querying), using the `access.DiscoveryScope` from `Requirer.DiscoveryScope`. `GetWorkspace` and `GetEnvironment` use the same scoped existence queries. When the composed policy evaluator is `access.Restricting` (edition policy decorators are installed), `catalog.ListConnections` rechecks each discovered connection for `conn:read` through `access.FilterDiscovered`; with the plain enforcer the recheck is skipped.
+Lists honor the same limits as the open path. Discovery skips bindings whose `expires_at` is at or before the current time and counts only permissions the principal's `Ceiling` admits (an empty ceiling lists nothing without querying), using the `access.DiscoveryScope` from `Requirer.DiscoveryScope`. `GetWorkspace` and `GetEnvironment` use the same scoped existence queries. When the composed policy evaluator is `access.Restricting` (edition policy decorators are installed), `catalog.ListConnections` rechecks each discovered connection for any of `access.ListableConnectionPermissions` through `access.FilterDiscovered`; with the plain enforcer the recheck is skipped.
 
 ### Caching
 
@@ -1191,13 +1212,15 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/files/*_test.go` and `internal/files/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exports, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
 - `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
+- `internal/architecture/imports_test.go` (`TestImportViolations`): the import boundary rules live in `importViolations`. This table holds imports each rule must reject and nearby imports it must allow, and every package it names must exist. Add samples with each new rule.
+- `internal/architecture/imports_test.go`: `internal/pagination`, `internal/password`, `internal/revocation`, `internal/token`, and `internal/validator` (`sharedLeafPackages`) import nothing from this module. `internal/platform` packages and `internal/config` import no other `internal` package, except `internal/platform/version` and `internal/validator` respectively.
 - `internal/architecture/imports_test.go`: outside the `internal/web` tree, only `internal/app` may import `internal/web` or its subpackages in production code. This covers `cmd` and `ee` too.
 - `internal/architecture/imports_test.go` (`TestProductionDoesNotImportTestSupport`): production code, in `cmd` and `ee` too, never imports `internal/assert` or a package in a directory whose name ends in `test` (for example `accesstest` or `databasetest`). Test support packages may import each other. Give a new test support package this suffix so that the rule covers it.
 - `internal/architecture/bundle_test.go` (`TestWebImportsAreAllowListed`): production `internal/web` code may import only the packages in `webAllowedImports`, each with a reason. The test is strict in both directions: an unlisted import fails, a stale entry fails, and an entry that is on the deny-list fails.
 - `internal/architecture/bundle_test.go` (`TestWebSubpackageImportsAreAllowListed`): every package below `internal/web` is listed in `webSubpackageAllowedImports` with the module packages it may import. `internal/web/request` and `internal/web/clientip` use only the standard library; `internal/web/response` may also import `internal/pagination`. No subpackage may import a third-party package or `database/sql`. An unlisted subpackage and a stale entry both fail.
-- `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each; production web never names `services.Infra`.
-- `internal/architecture/webdb_test.go`: any `.db` selector, on any receiver, in production `internal/web` code is ratcheted at an exact ceiling of 0: handlers reach metadata only through services.
-- `internal/architecture/logger_test.go`: production code outside `cmd/` and contract suites never calls `slog.Default()`; components use their injected logger or a discard logger.
+- `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each.
+- `internal/architecture/webdb_test.go`: in production code of `internal/web` and every package below it, any `.db` selector, on any receiver, is ratcheted at an exact ceiling of 0, and `services.Infra` is never named: handlers reach metadata only through services.
+- `internal/architecture/logger_test.go`: production code, in `cmd` too, never calls `slog.Default()`; components use their injected logger or a discard logger. The only exception is the `credentialstest` contract suite, and a stale exception fails.
 - `internal/architecture/conformance_test.go`: authorization services and `internal/services` never import `internal/web/response`; outside `internal/access`, `internal/edition` itself, and its `editiontest` contract suite, `Can` is called only on the `Requirer`; in production web code only `sharedServiceError` matches `access.ErrForbidden` and `access.ErrNotFound`; a web handler that takes a principal calls `requestPrincipal` before `request.DecodeJSON` or `readListQuery`.
 
 Database tests use testcontainers where needed; Docker must be available locally.

@@ -187,17 +187,23 @@ make hooks/install
 assets/                       Embedded migrations, email templates, and frontend build output
 cmd/sqlwarden/                Server entrypoint
 docs/                         Architecture and operator documentation
+ee/                           Enterprise edition (`enterprise` build tag only)
 frontend/                     React application
 internal/access/              RBAC permissions, roles, policies, and enforcer
+internal/app/                 Composition root and process kinds
+internal/architecture/        Executable package boundary checks
 internal/connection/          Live target database sessions
 internal/database/            Bun models and database setup
 internal/engine/              Target database engine integrations and capabilities
+internal/exports/             Export downloads and background export jobs
 internal/files/               Workspace file service
 internal/files/filestore/     File content storage backend
-internal/web/                 HTTP app, config, routes, middleware, handlers
+internal/query/               Authorized query, schema, and completion operations
+internal/services/            Service graph composition
+internal/web/                 HTTP app, routes, middleware, handlers
 ```
 
-`cmd/sqlwarden` is intentionally thin. Reusable HTTP behavior belongs in `internal/web` so future entrypoints, including desktop packaging, can wrap the same application.
+`cmd/sqlwarden` is intentionally thin. Reusable HTTP behavior belongs in `internal/web` so future entrypoints, including desktop packaging, can wrap the same application. The full tree and the rules for new packages are in the [architecture reference](docs/sqlwarden-architecture.md#repository-layout).
 
 ## API and Architecture
 

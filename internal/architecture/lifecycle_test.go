@@ -123,6 +123,17 @@ func walkProductionGo(t *testing.T, visit func(path, rel string, file *ast.File,
 	}
 }
 
+// walkWebProductionGo visits the production files of internal/web and every
+// package below it.
+func walkWebProductionGo(t *testing.T, visit func(rel string, file *ast.File, fset *token.FileSet)) {
+	t.Helper()
+	walkProductionGo(t, func(_ string, rel string, file *ast.File, fset *token.FileSet) {
+		if strings.HasPrefix(rel, "internal/web/") {
+			visit(rel, file, fset)
+		}
+	})
+}
+
 func receiverName(expression ast.Expr) string {
 	switch receiver := expression.(type) {
 	case *ast.Ident:
