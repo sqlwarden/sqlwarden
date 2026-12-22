@@ -50,7 +50,7 @@ func (c *fakeCursor) Fetch(context.Context, cursor.ScanOptions) (*result.ResultS
 	return page, cursor.QueryCursorState{RowsReturned: len(page.Rows), BytesReturned: page.BytesReturned, Exhausted: c.index >= len(c.pages)}, nil
 }
 
-func TestServiceStreamsCursorPages(t *testing.T) {
+func TestStreamWritesCursorPages(t *testing.T) {
 	driver := &fakeDriver{pages: []*result.ResultSet{
 		{
 			Columns: []result.Column{{Name: "id"}, {Name: "name"}},
@@ -66,7 +66,7 @@ func TestServiceStreamsCursorPages(t *testing.T) {
 		},
 	}}
 	var buf bytes.Buffer
-	got, err := NewService().Stream(context.Background(), driver, &buf, StreamOptions{Format: FormatCSV, SQL: "select * from users", PageSize: 1})
+	got, err := Stream(context.Background(), driver, &buf, StreamOptions{Format: FormatCSV, SQL: "select * from users", PageSize: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,12 +78,12 @@ func TestServiceStreamsCursorPages(t *testing.T) {
 	}
 }
 
-func TestServiceEnforcesByteLimit(t *testing.T) {
+func TestStreamEnforcesByteLimit(t *testing.T) {
 	driver := &fakeDriver{pages: []*result.ResultSet{{
 		Columns: []result.Column{{Name: "name"}},
 		Rows:    []result.Row{{{Type: result.ValueTypeText, Text: "long value"}}},
 	}}}
-	_, err := NewService().Stream(context.Background(), driver, io.Discard, StreamOptions{Format: FormatCSV, SQL: "select name", MaxBytes: 5})
+	_, err := Stream(context.Background(), driver, io.Discard, StreamOptions{Format: FormatCSV, SQL: "select name", MaxBytes: 5})
 	if !errors.Is(err, ErrByteLimitExceeded) {
 		t.Fatalf("err = %v, want ErrByteLimitExceeded", err)
 	}
