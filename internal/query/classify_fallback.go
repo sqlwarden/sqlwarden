@@ -21,7 +21,7 @@ type unclassified struct{}
 
 // Classify implements [classifier.Classifier].
 func (unclassified) Classify(context.Context, classifier.Request) (classifier.Result, error) {
-	return classifier.Result{Kind: classifier.KindUnknown, Source: "none"}, nil
+	return classifier.Result{Kind: classifier.KindUnknown, Source: sourceNone}, nil
 }
 
 type unchecked struct{}
@@ -31,6 +31,6 @@ func (unchecked) Check(_ context.Context, req safety.Request) (safety.Result, er
 	return safety.Result{
 		Unsafe:     true,
 		Statements: []safety.UnsafeStatement{{Kind: safety.KindUnsafeMissingWhere, EndOffset: len(req.SQL)}},
-		Source:     "none",
+		Source:     sourceNone,
 	}, nil
 }

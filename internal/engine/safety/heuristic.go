@@ -7,11 +7,10 @@ import (
 
 type heuristic struct{}
 
-// NewHeuristic returns the dialect-agnostic WHERE-clause checker that the
-// sqlite engine uses for SQL its parser rejects, and that engine_onboarding
-// development builds use for an engine without a Checker. Best-effort, not
-// exact: a WHERE keyword inside a subquery in the SET clause of an UPDATE is
-// misread as satisfying the check.
+// NewHeuristic returns the dialect-agnostic WHERE-clause checker that
+// engine_onboarding development builds use for an engine without a Checker.
+// Best-effort, not exact: a WHERE keyword inside a subquery in the SET clause
+// of an UPDATE is misread as satisfying the check.
 func NewHeuristic() Checker { return heuristic{} }
 
 // Check implements [Checker]. It recognizes statements by their first keyword.

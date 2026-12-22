@@ -95,8 +95,13 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 	}
 	// Plain EXPLAIN only plans the statement and never runs it, so the
 	// no-WHERE confirmation gate, which exists to stop real mutations, does
-	// not apply. EXPLAIN ANALYZE runs the statement and stays gated.
-	if classification.Kind == classifier.KindDML && !in.ConfirmUnsafe && explainMode != explain.ModePlain {
+	// not apply. EXPLAIN ANALYZE runs the statement and stays gated. An unknown
+	// script can contain DML, because one statement that the parser rejects, or a
+	// mix of classes, makes the whole script unknown. Without a classifier even
+	// a read is unknown, so that alone is no reason to ask.
+	mayContainDML := classification.Kind == classifier.KindDML ||
+		classification.Kind == classifier.KindUnknown && classification.Source != sourceNone
+	if mayContainDML && !in.ConfirmUnsafe && explainMode != explain.ModePlain {
 		if err := s.refuseUnsafe(ctx, conn.Driver, in.SQL, logAttrs); err != nil {
 			return ExecuteOutput{}, err
 		}

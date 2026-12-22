@@ -504,6 +504,14 @@ func TestExecuteUnsafeConfirmationGate(t *testing.T) {
 	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "CREATE TABLE ALL ROWS"})); err != nil || h.analyzers.safetyCalls != 0 {
 		t.Fatalf("err = %v, safety calls = %d, want DDL ungated", err, h.analyzers.safetyCalls)
 	}
+
+	h = newRuntimeHarness()
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "VACUUM; " + unsafeSQL})); !errors.As(err, &unsafe) || h.runtime.execute != nil {
+		t.Fatalf("err = %v, execute = %v, want an unknown script with an unsafe statement refused", err, h.runtime.execute)
+	}
+	if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: ownerSID, SQL: "VACUUM"})); err != nil {
+		t.Fatalf("err = %v, want an unknown script without an unsafe statement to run", err)
+	}
 }
 
 func TestCursorPageSizeClamp(t *testing.T) {
