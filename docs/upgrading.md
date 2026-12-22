@@ -62,7 +62,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 
 ### Workspace Files
 
-- The shared, private, recent, and search file list responses return the list under `items` instead of `files`.
+- The shared, private, and recent file list responses return the list under `items` instead of `files`. File search still returns its matches under `results`.
 
 ### Other Routes
 
