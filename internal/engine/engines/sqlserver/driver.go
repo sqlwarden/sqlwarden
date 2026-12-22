@@ -68,7 +68,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 
 	db := sql.OpenDB(connector)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("sqlserver: ping: %w", err)
 	}
 	d.db = db

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func TestCommunityCommandDependencyGraphExcludesEnterprise(t *testing.T) {
@@ -36,7 +38,7 @@ func TestEveryEnterpriseGoFileHasBuildConstraint(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer file.Close()
+		defer assert.Close(t, file)
 		scanner := bufio.NewScanner(file)
 		found := false
 		for line := 0; line < 5 && scanner.Scan(); line++ {

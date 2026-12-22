@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/cursor"
@@ -24,7 +25,7 @@ func TestSQLiteDriver(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: "file:introspect_schema?mode=memory&cache=shared", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if err := d.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
@@ -78,7 +79,7 @@ func TestInspectObjects(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `PRAGMA foreign_keys = ON`); err != nil {
 		t.Fatalf("foreign_keys pragma: %v", err)
@@ -146,7 +147,7 @@ func TestSQLiteStartQueryCursor(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE cursor_users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 		t.Fatalf("create cursor_users: %v", err)
@@ -159,7 +160,7 @@ func TestSQLiteStartQueryCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cur.Close()
+	defer assert.Close(t, cur)
 
 	first, state, err := cur.Fetch(ctx, cursor.ScanOptions{MaxRows: 2, MaxBytes: 1024})
 	if err != nil {
@@ -185,7 +186,7 @@ func TestSQLiteQueryCursorCancelledFetchCanBeRetried(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE cursor_retry_users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)`); err != nil {
 		t.Fatalf("create cursor_retry_users: %v", err)
@@ -198,7 +199,7 @@ func TestSQLiteQueryCursorCancelledFetchCanBeRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cur.Close()
+	defer assert.Close(t, cur)
 
 	cancelledCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -311,7 +312,7 @@ func TestSQLiteObjectDefinitions(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE defs_t (id INTEGER PRIMARY KEY, n TEXT)`); err != nil {
 		t.Fatalf("create table: %v", err)
@@ -345,7 +346,7 @@ func TestSQLiteInspectRelationships(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE rel_parent (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
@@ -458,7 +459,7 @@ func TestSQLiteQueryCursorDoesNotMaterializeLargeResultSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartQuery: %v", err)
 	}
-	defer qc.Close()
+	defer assert.Close(t, qc)
 
 	rs, state, err := qc.Fetch(ctx, cursor.ScanOptions{MaxRows: pageSize})
 	if err != nil {

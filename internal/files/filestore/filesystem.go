@@ -62,7 +62,7 @@ func (s *Filesystem) Root() string {
 	return s.root
 }
 
-func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (StoredObject, error) {
+func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (_ StoredObject, err error) {
 	clean, parts, err := validKey(key)
 	if err != nil {
 		return StoredObject{}, err
@@ -71,7 +71,7 @@ func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (Stor
 	if err != nil {
 		return StoredObject{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err = ensureWritePath(root, clean, parts); err != nil {
 		return StoredObject{}, err
 	}
@@ -80,16 +80,24 @@ func (s *Filesystem) Put(_ context.Context, key string, content io.Reader) (Stor
 	if err != nil {
 		return StoredObject{}, err
 	}
-	defer root.Remove(tempName)
+	defer func() {
+		if err == nil {
+			return
+		}
+		// The rename may already have moved the temporary file.
+		if removeErr := root.Remove(tempName); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
+	}()
 
 	hash := sha256.New()
 	size, copyErr := io.Copy(io.MultiWriter(temp, hash), content)
 	if copyErr != nil {
-		temp.Close()
+		_ = temp.Close()
 		return StoredObject{}, copyErr
 	}
 	if err = temp.Chmod(0o640); err != nil {
-		temp.Close()
+		_ = temp.Close()
 		return StoredObject{}, err
 	}
 	closeErr := temp.Close()
@@ -121,7 +129,7 @@ func (s *Filesystem) Get(_ context.Context, key string) (io.ReadCloser, StoredOb
 	if err != nil {
 		return nil, StoredObject{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err = rejectSymlinkComponents(root, parts); err != nil {
 		return nil, StoredObject{}, err
 	}
@@ -133,16 +141,16 @@ func (s *Filesystem) Get(_ context.Context, key string) (io.ReadCloser, StoredOb
 	hash := sha256.New()
 	size, err := io.Copy(hash, file)
 	if err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, StoredObject{}, err
 	}
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, StoredObject{}, err
 	}
 	info, err := file.Stat()
 	if err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, StoredObject{}, err
 	}
 	return file, StoredObject{
@@ -162,7 +170,7 @@ func (s *Filesystem) Delete(_ context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	if err = rejectSymlinkComponents(root, parts); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -185,7 +193,7 @@ func (s *Filesystem) PruneEmptyDirectories(_ context.Context, key string) error 
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for dir != "." {
 		err = root.Remove(dir)
 		switch {

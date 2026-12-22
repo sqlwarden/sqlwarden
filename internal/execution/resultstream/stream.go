@@ -61,7 +61,7 @@ func Stream(ctx context.Context, driver engine.Driver, writer io.Writer, opts St
 	if err != nil {
 		return StreamResult{}, err
 	}
-	defer queryCursor.Close()
+	defer func() { _ = queryCursor.Close() }()
 
 	var result StreamResult
 	for {

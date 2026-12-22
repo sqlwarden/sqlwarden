@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 )
 
@@ -13,7 +14,7 @@ func TestSQLiteTransactionCommitAndRollback(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: "file:tx_test?mode=memory&cache=shared", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE tx_test (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatalf("create table: %v", err)
@@ -52,7 +53,7 @@ func TestSQLiteSavepointRollback(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: "file:tx_sp_test?mode=memory&cache=shared", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE tx_sp_test (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatalf("create table: %v", err)
@@ -61,7 +62,11 @@ func TestSQLiteSavepointRollback(t *testing.T) {
 	if err := d.BeginTx(ctx); err != nil {
 		t.Fatalf("BeginTx: %v", err)
 	}
-	defer d.Rollback(ctx)
+	defer func() {
+		if err := d.Rollback(ctx); err != nil {
+			t.Errorf("Rollback: %v", err)
+		}
+	}()
 
 	if _, err := d.Execute(ctx, `INSERT INTO tx_sp_test (id) VALUES (1)`); err != nil {
 		t.Fatalf("first insert: %v", err)

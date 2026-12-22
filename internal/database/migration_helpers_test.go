@@ -11,6 +11,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/sqlwarden/assets"
+	"github.com/sqlwarden/internal/assert"
 )
 
 // newTestDBAtVersion opens an otherwise empty database migrated only to version.
@@ -31,7 +32,7 @@ func newTestDBAtVersion(t *testing.T, driver string, version uint) *DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { assert.Close(t, db) })
 	return db
 }
 

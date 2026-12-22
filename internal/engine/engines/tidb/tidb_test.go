@@ -13,6 +13,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -68,11 +69,11 @@ func TestMain(m *testing.M) {
 	}
 	if _, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS testdb"); err != nil {
 		fmt.Fprintf(os.Stderr, "create testdb: %v\n", err)
-		db.Close()
+		_ = db.Close()
 		_ = container.Terminate(ctx)
 		os.Exit(1)
 	}
-	db.Close()
+	_ = db.Close()
 
 	testDSN = fmt.Sprintf("root@tcp(%s:%s)/testdb", host, mapped.Port())
 
@@ -216,7 +217,7 @@ func TestConnectionContract(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "tidb"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	if err := d.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
 	}

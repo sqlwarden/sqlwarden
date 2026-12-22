@@ -38,12 +38,12 @@ func (d *sqliteDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig)
 		return fmt.Errorf("sqlite: open: %w", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("sqlite: ping: %w", err)
 	}
 	// Enable WAL mode for better concurrency.
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("sqlite: WAL mode: %w", err)
 	}
 	d.db = db

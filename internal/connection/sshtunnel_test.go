@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 // --- test harness: an SSH server that honours direct-tcpip and an echo target ---
@@ -189,7 +191,7 @@ func TestOpenTunnelPasswordAuthDialsThrough(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialContext: %v", err)
 	}
-	defer conn.Close()
+	defer assert.Close(t, conn)
 	if _, err := conn.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
 	}

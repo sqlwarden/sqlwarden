@@ -283,10 +283,10 @@ func (app *application) spaHandler(staticFS fs.FS) http.HandlerFunc {
 				http.Error(w, "index.html not found", http.StatusNotFound)
 				return
 			}
-			defer indexFile.Close()
+			defer func() { _ = indexFile.Close() }()
 
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			io.Copy(w, indexFile)
+			_, _ = io.Copy(w, indexFile)
 			return
 		}
 

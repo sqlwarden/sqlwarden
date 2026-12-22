@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -95,7 +96,7 @@ func TestConnect(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "neon"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if err := d.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
@@ -121,7 +122,7 @@ func TestConnectInheritsSchemaSelection(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "neon"}); err != nil {
 		t.Fatal(err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE SCHEMA IF NOT EXISTS neon_scope`); err != nil {
 		t.Fatal(err)
@@ -135,7 +136,7 @@ func TestConnectInheritsSchemaSelection(t *testing.T) {
 	if err := scoped.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "neon", DefaultScope: scope}); err != nil {
 		t.Fatal(err)
 	}
-	defer scoped.Close()
+	defer assert.Close(t, scoped)
 
 	rs, err := scoped.Query(ctx, `SELECT current_schema()`)
 	if err != nil {

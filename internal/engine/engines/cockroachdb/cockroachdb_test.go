@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -215,7 +216,7 @@ func TestConnectionContract(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "cockroachdb"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 	if err := d.Ping(ctx); err != nil {
 		t.Fatalf("Ping: %v", err)
 	}

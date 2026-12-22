@@ -55,7 +55,6 @@ type OrgPolicy struct {
 	roleScopeTypes map[int64]string
 	// roleBindings[(type,id)] = []binding
 	roleBindings map[resourceKey][]cachedRoleBinding
-	loadedAt     time.Time
 }
 
 type resourceKey struct {

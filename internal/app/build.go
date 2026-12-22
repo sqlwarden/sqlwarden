@@ -182,9 +182,8 @@ func (b *builder) openDatabase() error {
 	}
 	openDatabases.Add(1)
 	b.app.resources.push("database", func(context.Context) error {
-		db.Close()
 		openDatabases.Add(-1)
-		return nil
+		return db.Close()
 	})
 	b.app.readiness = append(b.app.readiness, readinessCheck{name: "metadata database", check: db.PingContext})
 	b.db = db

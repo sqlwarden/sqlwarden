@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -17,7 +18,7 @@ func connectedSQLite(t *testing.T, ddl ...string) *sqliteDriver {
 	if err := d.Connect(context.Background(), engine.ConnectionConfig{DSN: ":memory:", Driver: "sqlite"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	t.Cleanup(func() { d.Close() })
+	t.Cleanup(func() { assert.Close(t, d) })
 	for _, s := range ddl {
 		if _, err := d.Execute(context.Background(), s); err != nil {
 			t.Fatalf("Execute %q: %v", s, err)

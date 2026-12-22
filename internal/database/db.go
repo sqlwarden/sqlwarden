@@ -66,12 +66,12 @@ func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 
 		_, err = db.ExecContext(ctx, "PRAGMA foreign_keys = ON")
 		if err != nil {
-			sqldb.Close()
+			_ = sqldb.Close()
 			return nil, err
 		}
 		_, err = db.ExecContext(ctx, "PRAGMA busy_timeout = 5000")
 		if err != nil {
-			sqldb.Close()
+			_ = sqldb.Close()
 			return nil, err
 		}
 
@@ -95,7 +95,7 @@ func New(driver, dsn string, logger *slog.Logger) (*DB, error) {
 
 	err = db.PingContext(ctx)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 
@@ -139,11 +139,9 @@ func (db *DB) MigrateStream(files fs.FS, postgresPath, sqlitePath, historyTable 
 	if !validMigrationTable(historyTable) {
 		return fmt.Errorf("invalid migration history table %q", historyTable)
 	}
-	migrationPath := "migrations_postgres"
+	migrationPath := postgresPath
 	if db.driver == "sqlite" {
 		migrationPath = sqlitePath
-	} else {
-		migrationPath = postgresPath
 	}
 
 	iofsDriver, err := iofs.New(files, migrationPath)

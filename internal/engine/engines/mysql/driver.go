@@ -188,7 +188,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		return fmt.Errorf("mysql: open: %w", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("mysql: ping: %w", err)
 	}
 	d.db = db

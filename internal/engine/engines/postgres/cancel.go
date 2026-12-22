@@ -99,7 +99,7 @@ func sendCancelRequest(ctx context.Context, dial pgconn.DialFunc, host string, p
 	if err != nil {
 		return fmt.Errorf("postgres: dial cancel request: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sqlwarden/internal/assert"
 )
 
 func genTestCA(t *testing.T) (caPEM, certPEM, keyPEM string) {
@@ -258,7 +260,7 @@ func handshake(t *testing.T, addr string, tc *TLSConfig) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer assert.Close(t, raw)
 	client := tls.Client(raw, cfg)
 	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
 	if err := client.Handshake(); err != nil {

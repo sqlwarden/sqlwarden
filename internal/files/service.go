@@ -795,7 +795,7 @@ func (s *Service) WriteContent(ctx context.Context, p access.Principal, in Write
 		if err != nil {
 			return database.WorkspaceFileContent{}, err
 		}
-		reader.Close()
+		_ = reader.Close()
 		expectedHash = strings.Trim(strings.TrimSpace(expectedHash), "\"")
 		if expectedHash == "" {
 			return database.WorkspaceFileContent{}, ErrPreconditionRequired
@@ -1252,7 +1252,7 @@ func (s *Service) stageRelocations(ctx context.Context, relocations []relocation
 		}
 		existing, _, err := store.Get(ctx, relocations[i].newKey)
 		if err == nil {
-			existing.Close()
+			_ = existing.Close()
 			s.rollbackRelocations(ctx, relocations[:i])
 			return ErrStorageDestinationExists
 		}
@@ -1269,7 +1269,7 @@ func (s *Service) stageRelocations(ctx context.Context, relocations []relocation
 			return err
 		}
 		_, err = store.Put(ctx, relocations[i].newKey, reader)
-		reader.Close()
+		_ = reader.Close()
 		if err != nil {
 			s.rollbackRelocations(ctx, relocations[:i])
 			return err

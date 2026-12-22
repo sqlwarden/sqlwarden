@@ -110,7 +110,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 	}
 	db := stdlib.OpenDB(*config)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return fmt.Errorf("postgres: ping: %w", err)
 	}
 	d.db = db

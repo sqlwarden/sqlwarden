@@ -83,7 +83,7 @@ func TestMain(m *testing.M) {
 	}
 	if err := templateDB.MigrateUp(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to migrate template db: %v\n", err)
-		templateDB.Close()
+		_ = templateDB.Close()
 		_ = pgAdminDB.Close()
 		_ = pgContainer.Terminate(ctx)
 		os.Exit(1)
@@ -92,14 +92,14 @@ func TestMain(m *testing.M) {
 		account, err := templateDB.InsertAccount(ctx, user.email, user.email, &user.hashedPassword)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to seed template account %s: %v\n", user.email, err)
-			templateDB.Close()
+			_ = templateDB.Close()
 			_ = pgAdminDB.Close()
 			_ = pgContainer.Terminate(ctx)
 			os.Exit(1)
 		}
 		user.id = account.ID
 	}
-	templateDB.Close()
+	_ = templateDB.Close()
 
 	if _, err := pgAdminDB.ExecContext(ctx,
 		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
@@ -129,7 +129,7 @@ func TestMain(m *testing.M) {
 	}
 	if err := sqliteDB.MigrateUp(); err != nil {
 		fmt.Fprintf(os.Stderr, "failed to migrate sqlite template db: %v\n", err)
-		sqliteDB.Close()
+		_ = sqliteDB.Close()
 		_ = os.Remove(sqliteTemplateDB)
 		_ = pgAdminDB.Close()
 		_ = pgContainer.Terminate(ctx)
@@ -139,7 +139,7 @@ func TestMain(m *testing.M) {
 		account, err := sqliteDB.InsertAccount(ctx, user.email, user.email, &user.hashedPassword)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "failed to seed sqlite template account %s: %v\n", user.email, err)
-			sqliteDB.Close()
+			_ = sqliteDB.Close()
 			_ = os.Remove(sqliteTemplateDB)
 			_ = pgAdminDB.Close()
 			_ = pgContainer.Terminate(ctx)
@@ -147,7 +147,13 @@ func TestMain(m *testing.M) {
 		}
 		user.id = account.ID
 	}
-	sqliteDB.Close()
+	if err := sqliteDB.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to close sqlite template db: %v\n", err)
+		_ = os.Remove(sqliteTemplateDB)
+		_ = pgAdminDB.Close()
+		_ = pgContainer.Terminate(ctx)
+		os.Exit(1)
+	}
 
 	code := m.Run()
 

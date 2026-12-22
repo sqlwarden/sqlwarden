@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/database"
 )
 
@@ -34,7 +35,7 @@ func newTestDB(t *testing.T) *database.DB {
 	db.SetMaxIdleConns(1)
 
 	t.Cleanup(func() {
-		db.Close()
+		assert.Close(t, db)
 		pgTemplateCloneMu.Lock()
 		defer pgTemplateCloneMu.Unlock()
 		_, _ = pgAdminDB.ExecContext(context.Background(),

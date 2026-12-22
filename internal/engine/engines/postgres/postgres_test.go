@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/cursor"
@@ -156,7 +157,7 @@ func TestQueryCursorDoesNotMaterializeLargeResultSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartQuery: %v", err)
 	}
-	defer qc.Close()
+	defer assert.Close(t, qc)
 
 	rs, state, err := qc.Fetch(ctx, cursor.ScanOptions{MaxRows: pageSize})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
 )
 
@@ -13,12 +14,16 @@ func TestMySQLTransactionCommitAndRollback(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "mysql"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE IF NOT EXISTS tx_test (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	defer d.Execute(ctx, `DROP TABLE tx_test`)
+	defer func() {
+		if _, err := d.Execute(ctx, `DROP TABLE tx_test`); err != nil {
+			t.Errorf("drop table: %v", err)
+		}
+	}()
 
 	if d.InTransaction() {
 		t.Fatal("InTransaction() = true before BeginTx")
@@ -53,17 +58,25 @@ func TestMySQLSavepointRollback(t *testing.T) {
 	if err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, Driver: "mysql"}); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer d.Close()
+	defer assert.Close(t, d)
 
 	if _, err := d.Execute(ctx, `CREATE TABLE IF NOT EXISTS tx_sp_test (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
-	defer d.Execute(ctx, `DROP TABLE tx_sp_test`)
+	defer func() {
+		if _, err := d.Execute(ctx, `DROP TABLE tx_sp_test`); err != nil {
+			t.Errorf("drop table: %v", err)
+		}
+	}()
 
 	if err := d.BeginTx(ctx); err != nil {
 		t.Fatalf("BeginTx: %v", err)
 	}
-	defer d.Rollback(ctx)
+	defer func() {
+		if err := d.Rollback(ctx); err != nil {
+			t.Errorf("Rollback: %v", err)
+		}
+	}()
 
 	if _, err := d.Execute(ctx, `INSERT INTO tx_sp_test (id) VALUES (1)`); err != nil {
 		t.Fatalf("first insert: %v", err)

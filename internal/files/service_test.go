@@ -14,6 +14,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/access/accesstest"
+	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/database/databasetest"
 	"github.com/sqlwarden/internal/files/filestore"
@@ -428,7 +429,7 @@ func readServiceContent(t *testing.T, service *Service, ctx context.Context, pri
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer result.Reader.Close()
+	defer assert.Close(t, result.Reader)
 	content, err := io.ReadAll(result.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -565,7 +566,7 @@ func TestObjectStoreVersionsTextFilesAndKeepsKeysStableOnRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer result.Reader.Close()
+	defer assert.Close(t, result.Reader)
 	body, err := io.ReadAll(result.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -636,7 +637,7 @@ func TestObjectStoreRevisionRetentionPrunesOldMetadataAndObjects(t *testing.T) {
 		if reader, _, err := f.store.Get(f.ctx, version.StorageKey); err != nil {
 			t.Fatalf("retained version %d object missing: %v", version.Version, err)
 		} else {
-			reader.Close()
+			assert.Close(t, reader)
 		}
 	}
 	for _, version := range []database.WorkspaceFileContent{versions[0], versions[1]} {
@@ -727,7 +728,7 @@ func TestContentReadsUseSavedBackendAndWritesUseActiveBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstBody, err := io.ReadAll(readFirst.Reader)
-	readFirst.Reader.Close()
+	assert.Close(t, readFirst.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +749,7 @@ func TestContentReadsUseSavedBackendAndWritesUseActiveBackend(t *testing.T) {
 	if reader, _, err := archive.Get(f.ctx, second.StorageKey); err != nil {
 		t.Fatalf("second content missing from archive: %v", err)
 	} else {
-		reader.Close()
+		assert.Close(t, reader)
 	}
 }
 
@@ -847,7 +848,7 @@ func TestWorkspaceDirectoryRelocatesContentAndPrunesOldPath(t *testing.T) {
 	if reader, _, err := f.store.Get(f.ctx, first.StorageKey); err != nil {
 		t.Fatalf("stored visible file missing before rename: %v", err)
 	} else {
-		reader.Close()
+		assert.Close(t, reader)
 	}
 
 	renamedFolder := "renamed-reports"
