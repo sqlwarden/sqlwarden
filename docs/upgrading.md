@@ -31,6 +31,8 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | 000047 | Delete personal spaces and all of their data. |
 | 000048 | Reword the descriptions of the built-in Owner and Workspace Admin roles. Access does not change, and custom roles are not touched. |
 
+After the migrations, a server on SQLite checks the metadata database for rows that reference a missing record. Earlier versions could leave such rows behind, because SQLite stopped enforcing foreign keys after a cancelled query. The server logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It does not repair or delete them, and it starts normally.
+
 ## Connections
 
 v0.9.5 stored each connection as a DSN string. This release stores structured parameters and separate encrypted secrets.

@@ -181,6 +181,10 @@ DB_DRIVER=sqlite
 DB_DSN=~/.sqlwarden/sqlwarden.db
 ```
 
+SQLWarden enforces foreign keys on every connection to its SQLite application database, whatever the DSN says. A statement waits up to 5 seconds for a lock held by another process. To change that time, add `?_pragma=busy_timeout(<milliseconds>)` to the DSN; `0` selects the default.
+
+At startup, the server checks this database for rows that reference a missing record. If it finds any, it logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It changes nothing and starts normally. The check delays startup. In a test it took one to two seconds for a 1 GB database; slow storage takes longer.
+
 Use PostgreSQL for larger deployments, environments with multiple server replicas, or environments where operational policy requires a managed database.
 
 ## Secrets And Sessions
