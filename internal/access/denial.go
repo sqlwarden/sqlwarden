@@ -29,5 +29,7 @@ type Denial struct {
 // best-effort: it cannot change the decision, so implementations report their
 // own failures instead of returning them.
 type DenialRecorder interface {
+	// RecordDenial records one refused operation. It cannot report a failure,
+	// because recording must never change the outcome of the check.
 	RecordDenial(ctx context.Context, d Denial)
 }

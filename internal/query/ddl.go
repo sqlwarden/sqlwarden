@@ -10,6 +10,8 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+// Values of SchemaEditError.Code. Invalid means that the request was refused,
+// Failed that the target rejected the change.
 const (
 	SchemaEditInvalid = "invalid_schema_edit"
 	SchemaEditFailed  = "schema_edit_failed"
@@ -35,6 +37,8 @@ type DDLResult struct {
 	RefreshFailed bool
 }
 
+// ObjectDDLInput is a structured schema change to preview or apply in a
+// session.
 type ObjectDDLInput struct {
 	Ref   access.ConnRef
 	ID    execution.SessionID

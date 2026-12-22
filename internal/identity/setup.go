@@ -6,6 +6,7 @@ import (
 	"github.com/sqlwarden/internal/orgs"
 )
 
+// Sign-in methods recorded in a session.
 const (
 	MethodPassword = "password"
 	MethodLocal    = "local"
@@ -44,10 +45,14 @@ type SetupPlan struct {
 
 // SetupStrategy turns setup input into a plan or field errors.
 type SetupStrategy interface {
+	// RequiresInput reports whether setup needs a form filled in by the user.
 	RequiresInput() bool
+	// Plan returns what setup should create, or messages keyed by input field
+	// when the input is invalid.
 	Plan(SetupInput) (SetupPlan, map[string]string)
 }
 
+// The setup strategies of the built-in profiles.
 var (
 	FormSetup  SetupStrategy = formSetup{}
 	LocalSetup SetupStrategy = localSetup{}
@@ -55,8 +60,11 @@ var (
 
 type formSetup struct{}
 
+// RequiresInput implements [SetupStrategy].
 func (formSetup) RequiresInput() bool { return true }
 
+// Plan implements [SetupStrategy]. It derives a missing organization slug from
+// the name.
 func (formSetup) Plan(in SetupInput) (SetupPlan, map[string]string) {
 	errs := map[string]string{}
 	name := strings.TrimSpace(in.Name)
@@ -99,8 +107,11 @@ func (formSetup) Plan(in SetupInput) (SetupPlan, map[string]string) {
 
 type localSetup struct{}
 
+// RequiresInput implements [SetupStrategy].
 func (localSetup) RequiresInput() bool { return false }
 
+// Plan implements [SetupStrategy]. It ignores the input and plans the fixed
+// local account, which has no password.
 func (localSetup) Plan(SetupInput) (SetupPlan, map[string]string) {
 	return SetupPlan{
 		AccountName: LocalAccountName, AccountEmail: LocalAccountEmail,

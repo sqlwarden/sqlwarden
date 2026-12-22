@@ -19,10 +19,15 @@ const databaseFileName = "sqlwarden.db"
 
 type desktopProfile struct{}
 
+// New returns the profile of the desktop application: one local account on a
+// SQLite database.
 func New() profile.Profile { return desktopProfile{} }
 
+// Name implements [profile.Profile].
 func (desktopProfile) Name() string { return config.ProfileDesktop }
 
+// Defaults implements [profile.Profile]. It moves a default database path into
+// the application directory.
 func (desktopProfile) Defaults(cfg *config.Config) {
 	if cfg.Desktop.AppDir != "" && usesDefaultDSN(cfg.DB.DSN) {
 		cfg.DB.DSN = filepath.Join(cfg.Desktop.AppDir, databaseFileName)
@@ -43,6 +48,8 @@ func usesDefaultDSN(dsn string) bool {
 	return dsn == def.DB.DSN
 }
 
+// Validate implements [profile.Profile]. It requires SQLite with automatic
+// migration and all process kinds in one process.
 func (desktopProfile) Validate(cfg config.Config) error {
 	if cfg.DB.Driver != "sqlite" {
 		return errors.New("profile desktop requires db.driver sqlite")
@@ -56,16 +63,24 @@ func (desktopProfile) Validate(cfg config.Config) error {
 	return nil
 }
 
-func (desktopProfile) Setup() identity.SetupStrategy          { return identity.LocalSetup }
-func (desktopProfile) Invitations() orgs.InvitationPolicy     { return orgs.InvitationsDisabled }
+// Setup implements [profile.Profile].
+func (desktopProfile) Setup() identity.SetupStrategy { return identity.LocalSetup }
+
+// Invitations implements [profile.Profile].
+func (desktopProfile) Invitations() orgs.InvitationPolicy { return orgs.InvitationsDisabled }
+
+// RevealPolicy implements [profile.Profile].
 func (desktopProfile) RevealPolicy() credentials.RevealPolicy { return desktopRevealPolicy{} }
 
+// SignIn implements [profile.Profile].
 func (desktopProfile) SignIn(identity.AccountLookup) identity.SignInStrategy {
 	return identity.SignInUnavailable
 }
 
 type desktopRevealPolicy struct{}
 
+// Allowed implements [credentials.RevealPolicy]. The local user may always
+// reveal secrets.
 func (desktopRevealPolicy) Allowed(context.Context, credentials.OrgRef, access.Principal) (bool, error) {
 	return true, nil
 }

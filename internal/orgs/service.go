@@ -17,6 +17,7 @@ import (
 // Org is an organization as the service returns it.
 type Org = database.Organization
 
+// Audit actions of organization, member and team management.
 const (
 	ActionOrgCreated        = "org.created"
 	ActionOrgUpdated        = "org.updated"
@@ -27,6 +28,7 @@ const (
 	ActionTeamMemberRemoved = "org.team_member_removed"
 )
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Store    Store
 	Teams    TeamStore
@@ -67,6 +69,7 @@ type Service struct {
 	purgeObservers []func(connectionID int64)
 }
 
+// New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
 	if deps.Audit == nil {
 		deps.Audit = audit.Discard
@@ -98,6 +101,7 @@ func (s *Service) OnSchemaCachePurged(fn func(connectionID int64)) {
 	s.purgeObservers = append(s.purgeObservers, fn)
 }
 
+// CreateOrgInput describes a new organization, whose creator becomes its owner.
 type CreateOrgInput struct {
 	Name string
 	// Slug is derived from Name when empty.
@@ -150,6 +154,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateOrgIn
 	return org, nil
 }
 
+// GetInput names an organization.
 type GetInput struct {
 	OrgID int64
 }
@@ -164,12 +169,15 @@ func (s *Service) Get(ctx context.Context, p access.Principal, in GetInput) (Org
 	return s.loadOrg(ctx, orgID)
 }
 
+// UpdateOrgInput holds the editable settings of an organization. Nil fields
+// keep their value.
 type UpdateOrgInput struct {
 	Name                        *string
 	SchemaSnapshotsEnabled      *bool
 	AllowConnectionSecretReveal *bool
 }
 
+// UpdateInput changes the settings of an organization.
 type UpdateInput struct {
 	OrgID int64
 	UpdateOrgInput
@@ -220,6 +228,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	return updated, nil
 }
 
+// DeleteInput names an organization to delete with everything it owns.
 type DeleteInput struct {
 	OrgID int64
 }

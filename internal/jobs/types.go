@@ -10,6 +10,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Job types, and the values of the job and event columns. Workers claim higher
+// priorities first.
 const (
 	TypeFileContentReap = "file_content_reap"
 	TypeExportQueryCSV  = "export_query_csv"
@@ -34,6 +36,7 @@ const (
 	PriorityCritical = 1000
 )
 
+// Errors of the job queue for callers to match with errors.Is.
 var (
 	ErrUnknownType            = errors.New("unknown job type")
 	ErrNotFound               = access.ErrNotFound
@@ -114,6 +117,8 @@ type EventInput struct {
 	Details any
 }
 
+// EventPage is a batch of events, oldest first. Passing NextAfterID as the next
+// position continues after it; it is empty when the batch is.
 type EventPage struct {
 	Items       []Event `json:"items"`
 	NextAfterID string  `json:"next_after_id,omitempty"`
@@ -122,11 +127,16 @@ type EventPage struct {
 // EventWriter records user-facing job progress. Implementations may be
 // best-effort; handlers should treat events as progress UX, not job state.
 type EventWriter interface {
+	// Info records normal progress.
 	Info(ctx context.Context, code, message string, details any)
+	// Warn records a problem that does not stop the job.
 	Warn(ctx context.Context, code, message string, details any)
+	// Error records why the job cannot succeed.
 	Error(ctx context.Context, code, message string, details any)
 }
 
+// Runtime is what a handler receives for one attempt: the claimed job and a
+// writer for its events.
 type Runtime struct {
 	Job    Record
 	Events EventWriter
@@ -135,15 +145,22 @@ type Runtime struct {
 // Handler executes one claimed job. It must honor ctx cancellation for
 // cooperative shutdown and user-requested cancellation.
 type Handler interface {
+	// Handle runs one attempt. The output is stored as JSON. An error made by
+	// Retryable is tried again while attempts are left.
 	Handle(ctx context.Context, runtime Runtime) (any, error)
 }
 
+// HandlerFunc adapts a function to [Handler].
 type HandlerFunc func(context.Context, Runtime) (any, error)
 
+// Handle implements [Handler].
 func (fn HandlerFunc) Handle(ctx context.Context, runtime Runtime) (any, error) {
 	return fn(ctx, runtime)
 }
 
+// Definition says how jobs of one type run. MaxAttempts below 1 means one
+// attempt, a nil Backoff waits a minute between attempts, and a Timeout of zero
+// sets no limit.
 type Definition struct {
 	Type        string
 	Handler     Handler
@@ -152,14 +169,19 @@ type Definition struct {
 	Timeout     time.Duration
 }
 
+// Registry maps job types to their definitions. Register everything before a
+// Runner starts, because it has no locking.
 type Registry struct {
 	defs map[string]Definition
 }
 
+// NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
 	return &Registry{defs: map[string]Definition{}}
 }
 
+// Register adds def with its defaults filled in and replaces an earlier
+// definition of the same type.
 func (r *Registry) Register(def Definition) {
 	if def.MaxAttempts <= 0 {
 		def.MaxAttempts = 1
@@ -170,6 +192,8 @@ func (r *Registry) Register(def Definition) {
 	r.defs[def.Type] = def
 }
 
+// Definition returns the definition of a job type, or false when none is
+// registered. It accepts a nil registry.
 func (r *Registry) Definition(jobType string) (Definition, bool) {
 	if r == nil {
 		return Definition{}, false
@@ -178,6 +202,8 @@ func (r *Registry) Definition(jobType string) (Definition, bool) {
 	return def, ok
 }
 
+// CodedError is a job failure with a stable code. Code and Message are shown to
+// the job's owner and must not contain secrets or SQL text.
 type CodedError struct {
 	Code      string
 	Message   string
@@ -194,10 +220,13 @@ func (e CodedError) Error() string {
 	return "job failed"
 }
 
+// Retryable returns a failure that is tried again while the job has attempts
+// left.
 func Retryable(code, message string) error {
 	return CodedError{Code: code, Message: message, Retryable: true}
 }
 
+// Permanent returns a failure that ends the job at once.
 func Permanent(code, message string) error {
 	return CodedError{Code: code, Message: message}
 }

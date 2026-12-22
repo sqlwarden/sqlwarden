@@ -18,6 +18,7 @@ type PermissionCatalog struct {
 	ScopeMap          map[string][]string                      `json:"scope_map"`
 }
 
+// ListPermissionsInput names the organization whose permission catalog is read.
 type ListPermissionsInput struct {
 	OrgID int64
 }

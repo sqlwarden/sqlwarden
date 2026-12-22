@@ -16,6 +16,8 @@ const (
 	OutcomeDenied  = "denied"
 )
 
+// Stable action names for instance setup and sign-in events. Recorded events
+// keep them, so renaming one splits the trail.
 const (
 	ActionSetupCompleted = "instance.setup"
 	ActionSignIn         = "auth.sign_in"
@@ -89,6 +91,7 @@ func (e Event) Validate() error {
 // when durability cannot be established; optional exports must not weaken the
 // durability guarantee of the wrapped core writer.
 type Writer interface {
+	// Write records event and returns nil only once it is durable.
 	Write(ctx context.Context, event Event) error
 }
 

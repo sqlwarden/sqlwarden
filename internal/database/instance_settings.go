@@ -9,6 +9,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Defaults of the instance settings, used until an administrator changes them.
+// A background export limit of zero means no limit.
 const (
 	DefaultJWTAccessTokenTTLSeconds      int64 = 86400
 	DefaultQueryMaxResultRows                  = 10000
@@ -26,6 +28,8 @@ const (
 	DefaultQueryHistoryRetentionCountMax       = 5000
 )
 
+// InstanceSettings is the single row of settings that administrators change at
+// run time.
 type InstanceSettings struct {
 	ID                            int64     `bun:",pk" json:"-"`
 	InstanceName                  string    `json:"instance_name"`
@@ -65,6 +69,8 @@ type InstanceSettings struct {
 	UpdatedAt                     time.Time `bun:",notnull" json:"updated_at"`
 }
 
+// OrganizationRuntimeSettings holds an organization's overrides of the instance
+// settings. A nil field inherits the instance value.
 type OrganizationRuntimeSettings struct {
 	bun.BaseModel `bun:"table:organization_runtime_settings"`
 
@@ -82,6 +88,8 @@ type OrganizationRuntimeSettings struct {
 	UpdatedAt                  time.Time `bun:",notnull" json:"updated_at"`
 }
 
+// DefaultInstanceSettings returns the settings of an instance that has stored
+// none.
 func DefaultInstanceSettings() InstanceSettings {
 	return InstanceSettings{
 		ID:                            1,
@@ -109,6 +117,8 @@ func DefaultInstanceSettings() InstanceSettings {
 	}
 }
 
+// GetInstanceSettings returns the stored settings, or false when none have been
+// saved.
 func (db *DB) GetInstanceSettings(ctx context.Context) (InstanceSettings, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -128,6 +138,8 @@ func getInstanceSettings(ctx context.Context, idb bun.IDB) (InstanceSettings, bo
 	return settings, true, nil
 }
 
+// UpsertInstanceSettings replaces the stored settings and returns the saved
+// row.
 func (db *DB) UpsertInstanceSettings(ctx context.Context, settings InstanceSettings) (InstanceSettings, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -252,6 +264,8 @@ func (db *DB) InitializeInstanceBaseURL(ctx context.Context, baseURL string) (In
 	return settings, nil
 }
 
+// GetOrganizationRuntimeSettings returns the overrides of the organization, or
+// false when it has none.
 func (db *DB) GetOrganizationRuntimeSettings(ctx context.Context, orgID int64) (OrganizationRuntimeSettings, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -271,6 +285,8 @@ func getOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, orgID int6
 	return settings, true, nil
 }
 
+// UpsertOrganizationRuntimeSettings replaces the overrides of the organization
+// and returns the saved row.
 func (db *DB) UpsertOrganizationRuntimeSettings(ctx context.Context, settings OrganizationRuntimeSettings) (OrganizationRuntimeSettings, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

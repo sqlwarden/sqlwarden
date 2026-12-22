@@ -50,6 +50,8 @@ func newCachedInstanceAdmins(next InstanceAdminLookup, inv invalidate.Invalidato
 	return c
 }
 
+// IsInstanceAdmin implements [InstanceAdminLookup]. A result loaded while the
+// cache was invalidated is returned but not stored.
 func (c *cachedInstanceAdmins) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
 	c.mu.Lock()
 	entry, ok := c.entries[accountID]

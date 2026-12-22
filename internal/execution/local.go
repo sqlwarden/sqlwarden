@@ -50,6 +50,8 @@ var (
 	_ Runtime      = (*LocalRuntime)(nil)
 )
 
+// NewLocal returns a runtime with no open sessions. A nil Logger, Manager or
+// Cursors in cfg gets a default.
 func NewLocal(cfg LocalConfig) *LocalRuntime {
 	logger := cfg.Logger
 	if logger == nil {
@@ -143,6 +145,7 @@ func infoOf(sess *connection.Session, reused bool) SessionInfo {
 	}
 }
 
+// Open implements [Sessions].
 func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, error) {
 	scope := req.Scope
 	if !scope.Valid() {
@@ -242,6 +245,7 @@ func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credential
 	return d, tunnel, teardown, nil
 }
 
+// Get implements [Sessions].
 func (r *LocalRuntime) Get(ctx context.Context, scope Scope, id SessionID) (SessionInfo, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -299,6 +303,7 @@ func (r *LocalRuntime) Close(ctx context.Context, scope Scope, id SessionID) err
 	return nil
 }
 
+// CountForConnection implements [Revoker].
 func (r *LocalRuntime) CountForConnection(ctx context.Context, connID string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -306,6 +311,7 @@ func (r *LocalRuntime) CountForConnection(ctx context.Context, connID string) (i
 	return r.manager.CountForConnection(connID), nil
 }
 
+// RevokeConnection implements [Revoker].
 func (r *LocalRuntime) RevokeConnection(ctx context.Context, connID string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -313,6 +319,7 @@ func (r *LocalRuntime) RevokeConnection(ctx context.Context, connID string) (int
 	return r.manager.RemoveForConnection(connID), nil
 }
 
+// RevokeWorkspaceAccount implements [Revoker].
 func (r *LocalRuntime) RevokeWorkspaceAccount(ctx context.Context, wsID, accountID string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -320,6 +327,7 @@ func (r *LocalRuntime) RevokeWorkspaceAccount(ctx context.Context, wsID, account
 	return r.manager.RemoveForWorkspaceAccount(wsID, accountID), nil
 }
 
+// RevokeOrgAccount implements [Revoker].
 func (r *LocalRuntime) RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err

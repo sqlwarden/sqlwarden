@@ -7,6 +7,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 )
 
+// Errors the service returns for callers to match with errors.Is.
 var (
 	ErrForbidden      = access.ErrForbidden
 	ErrNotFound       = access.ErrNotFound
@@ -20,6 +21,8 @@ var (
 	ErrEnvironmentHasConnections = database.ErrEnvironmentHasConnections
 )
 
+// Values of ErrReveal.Code. NotRevealable means that no stored value can be
+// read back, Disabled that the reveal policy forbids it.
 const (
 	RevealCodeNotRevealable = "secret_not_revealable"
 	RevealCodeDisabled      = "reveal_disabled"

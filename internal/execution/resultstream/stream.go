@@ -10,19 +10,27 @@ import (
 	"github.com/sqlwarden/internal/engine/cursor"
 )
 
+// FormatCSV is the only supported format. DefaultPageSize is the number of rows
+// fetched at a time when the caller sets none.
 const (
 	FormatCSV       = "csv"
 	DefaultPageSize = 1000
 )
 
+// Errors that stop a stream. Output may already have been written when
+// ErrByteLimitExceeded is returned.
 var (
 	ErrUnsupportedFormat = errors.New("unsupported export format")
 	ErrCursorUnsupported = errors.New("export requires cursor support")
 	ErrByteLimitExceeded = errors.New("export byte limit exceeded")
 )
 
+// ProgressFunc receives the running totals of a stream. It runs on the
+// streaming goroutine, so it must not block.
 type ProgressFunc func(rows int64, bytes int64)
 
+// StreamOptions selects what a stream reads and how it is written. A MaxBytes
+// of zero means no limit.
 type StreamOptions struct {
 	Format     string
 	SQL        string
@@ -31,6 +39,7 @@ type StreamOptions struct {
 	OnProgress ProgressFunc
 }
 
+// StreamResult holds the totals of a finished stream.
 type StreamResult struct {
 	Rows  int64 `json:"row_count"`
 	Bytes int64 `json:"byte_count"`

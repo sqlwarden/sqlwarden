@@ -10,6 +10,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// ConnectionSecret is one secret of a connection. Source says where the value
+// comes from, and KeyID identifies the key that encrypted a stored value.
 type ConnectionSecret struct {
 	bun.BaseModel `bun:"table:connection_secrets"`
 
@@ -57,6 +59,7 @@ func loadConnectionCredentials(ctx context.Context, idb bun.IDB, orgID, workspac
 	return conn.Driver, string(conn.DefaultScope), conn.Params, conn.TLSConfig, conn.SSHConfig, conn.HasLegacyColumns(), true, nil
 }
 
+// ListConnectionSecrets returns the encrypted secrets of a connection.
 func (db *DB) ListConnectionSecrets(ctx context.Context, connID int64) ([]ConnectionSecret, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -97,6 +100,8 @@ func secretValueMaps(secrets []ConnectionSecret) (sources, ciphertexts map[strin
 	return sources, ciphertexts
 }
 
+// UpsertConnectionSecret stores a secret, replacing the one with the same name.
+// It sets UpdatedAt itself.
 func (db *DB) UpsertConnectionSecret(ctx context.Context, secret ConnectionSecret) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -128,6 +133,7 @@ func (db *DB) UpsertConnectionSecretValue(ctx context.Context, connID int64, nam
 	})
 }
 
+// DeleteConnectionSecret removes a secret. A missing secret is not an error.
 func (db *DB) DeleteConnectionSecret(ctx context.Context, connID int64, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

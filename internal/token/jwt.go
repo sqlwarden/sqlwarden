@@ -7,6 +7,8 @@ import (
 	"github.com/pascaldekloe/jwt"
 )
 
+// DefaultAccessTokenTTL is how long an access token is valid when its issuer
+// sets no lifetime.
 const DefaultAccessTokenTTL = 24 * time.Hour
 
 // Claims holds the parsed fields from an access token.

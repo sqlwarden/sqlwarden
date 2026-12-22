@@ -11,12 +11,17 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Values of OrganizationInvitation.LastDeliveryStatus. Disabled means that no
+// email was attempted.
 const (
 	InvitationDeliverySent     = "sent"
 	InvitationDeliveryFailed   = "failed"
 	InvitationDeliveryDisabled = "disabled"
 )
 
+// OrganizationInvitation invites an email address to an organization. Only a
+// hash of its token is stored, so the link cannot be shown again. It is open
+// until it is accepted, revoked or expired.
 type OrganizationInvitation struct {
 	bun.BaseModel `bun:"table:organization_invitations"`
 
@@ -36,12 +41,16 @@ type OrganizationInvitation struct {
 	UpdatedAt             time.Time  `bun:",notnull" json:"updated_at"`
 }
 
+// OrganizationInvitationListItem is an open invitation with its inviter's name
+// and derived status.
 type OrganizationInvitationListItem struct {
 	OrganizationInvitation
 	InviterName string `bun:"inviter_name" json:"inviter_name,omitempty"`
 	Status      string `bun:"-" json:"status"`
 }
 
+// ListOrganizationInvitationsParams filters and pages the open invitations of
+// an organization. Search matches part of the email.
 type ListOrganizationInvitationsParams struct {
 	OrgID    int64
 	Search   string
@@ -49,10 +58,14 @@ type ListOrganizationInvitationsParams struct {
 	PageSize int
 }
 
+// NormalizeInvitationEmail returns the form in which invited emails are
+// compared: trimmed and in lower case.
 func NormalizeInvitationEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// InsertOrganizationInvitation creates an open invitation whose delivery status
+// is disabled until a delivery is recorded.
 func (db *DB) InsertOrganizationInvitation(ctx context.Context, orgID int64, email, tokenHash string, invitedBy int64, expiresAt time.Time) (OrganizationInvitation, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -74,6 +87,8 @@ func (db *DB) InsertOrganizationInvitation(ctx context.Context, orgID int64, ema
 	return invitation, err
 }
 
+// GetOrganizationInvitation returns an invitation of the organization in any
+// state, or false when it does not exist.
 func (db *DB) GetOrganizationInvitation(ctx context.Context, orgID int64, id string) (OrganizationInvitation, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -85,6 +100,8 @@ func (db *DB) GetOrganizationInvitation(ctx context.Context, orgID int64, id str
 	return invitation, err == nil, err
 }
 
+// GetOrganizationInvitationByTokenHash returns the invitation in any state, so
+// callers must check that it is still open.
 func (db *DB) GetOrganizationInvitationByTokenHash(ctx context.Context, tokenHash string) (OrganizationInvitation, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -96,6 +113,8 @@ func (db *DB) GetOrganizationInvitationByTokenHash(ctx context.Context, tokenHas
 	return invitation, err == nil, err
 }
 
+// ListOrganizationInvitationsPage returns one page of the invitations that are
+// neither accepted nor revoked. Expired ones are included.
 func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOrganizationInvitationsParams) (pagination.Page[OrganizationInvitationListItem], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -142,6 +161,9 @@ func (db *DB) ListOrganizationInvitationsPage(ctx context.Context, params ListOr
 	return pagination.Page[OrganizationInvitationListItem]{Items: invitations, Page: params.Page, PageSize: params.PageSize, Total: total}, nil
 }
 
+// RotateOrganizationInvitation replaces the token and expiry, which invalidates
+// the previous link. It returns false when the invitation is accepted, revoked
+// or missing.
 func (db *DB) RotateOrganizationInvitation(ctx context.Context, orgID int64, id, tokenHash string, expiresAt time.Time) (OrganizationInvitation, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -158,6 +180,8 @@ func (db *DB) RotateOrganizationInvitation(ctx context.Context, orgID int64, id,
 	return invitation, err == nil, err
 }
 
+// UpdateOrganizationInvitationDelivery records the outcome of a delivery
+// attempt made now.
 func (db *DB) UpdateOrganizationInvitationDelivery(ctx context.Context, id, status string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -170,6 +194,8 @@ func (db *DB) UpdateOrganizationInvitationDelivery(ctx context.Context, id, stat
 	return err
 }
 
+// RevokeOrganizationInvitation revokes the invitation. It returns false when
+// the invitation is accepted, already revoked or missing.
 func (db *DB) RevokeOrganizationInvitation(ctx context.Context, orgID int64, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -185,6 +211,9 @@ func (db *DB) RevokeOrganizationInvitation(ctx context.Context, orgID int64, id 
 	return count == 1, err
 }
 
+// MarkOrganizationInvitationAcceptedWithExecutor claims an open, unexpired
+// invitation for the account. Of several concurrent calls only one returns
+// true. Run it in the transaction that adds the member.
 func (db *DB) MarkOrganizationInvitationAcceptedWithExecutor(ctx context.Context, exec bun.IDB, id string, accountID int64) (bool, error) {
 	now := time.Now()
 	result, err := exec.NewUpdate().Model((*OrganizationInvitation)(nil)).

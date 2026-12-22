@@ -29,6 +29,9 @@ var errChainConflict = errors.New("audit chain head changed during append")
 // errNotSealed reports an event that is durable but not yet sealed.
 var errNotSealed = errors.New("audit event is not sealed yet")
 
+// Seal is the tamper-evidence record of one audit event. Hash covers the event,
+// its Index and PreviousHash, so changing or removing an earlier event breaks
+// every later link of the chain.
 type Seal struct {
 	Index        int64
 	PreviousHash string
@@ -38,20 +41,38 @@ type Seal struct {
 	RetainUntil  *time.Time
 }
 
+// Signer signs event hashes with a key held outside the metadata database.
 type Signer interface {
+	// Sign returns the signature of the given event hash and the id of the key
+	// that produced it, so verification still works after a key rotation.
 	Sign(context.Context, string) (signature, keyID string, err error)
 }
+
+// Exporter delivers sealed audit events to an external system. Deliveries run
+// in event order and never hold up sealing.
 type Exporter interface {
+	// Name returns the stable name that identifies the exporter's delivery
+	// cursor.
 	Name() string
+	// Export delivers one event with its seal. An event whose delivery returns
+	// an error is offered again later, so implementations must tolerate
+	// duplicates.
 	Export(context.Context, audit.Event, Seal) error
 }
 
+// AuditOptions configures an AuditWriter. A nil Signer leaves seals unsigned, a
+// nil Exporter disables export, and a DefaultRetention of zero or less uses 365
+// days.
 type AuditOptions struct {
 	Signer           Signer
 	Exporter         Exporter
 	DefaultRetention time.Duration
 }
 
+// AuditWriter adds a hash chain, optional signatures and optional export to a
+// core audit writer. The core write decides whether Write succeeds: when only
+// sealing or export fails, the event stays durable and a later Write settles
+// it. It is safe for concurrent use.
 type AuditWriter struct {
 	core    audit.Writer
 	events  audit.Reader
@@ -66,6 +87,9 @@ type AuditWriter struct {
 	exportMu sync.Mutex
 }
 
+// NewAuditWriter wraps core with tamper evidence stored through deps.SQL. It
+// reads events back through deps.AuditEvents and defaults a missing logger or
+// clock.
 func NewAuditWriter(core audit.Writer, deps edition.Dependencies, options AuditOptions) *AuditWriter {
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.DiscardHandler)
@@ -354,6 +378,10 @@ func (w *AuditWriter) record(ctx context.Context, eventID string) (Seal, error) 
 	return Seal{Index: record.Index, PreviousHash: record.PreviousHash, Hash: record.Hash, Signature: record.Signature, SigningKeyID: record.SigningKeyID, RetainUntil: record.RetainUntil}, err
 }
 
+// VerifyAuditChain checks that every durable event is covered by the seal
+// chain, that no sealed event is missing or altered, and that the chain head
+// matches the last record. It returns an error for the first mismatch and
+// changes nothing.
 func VerifyAuditChain(ctx context.Context, events audit.Reader, db bun.IDB) error {
 	durable, err := events.Events(ctx, 0)
 	if err != nil {

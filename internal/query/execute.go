@@ -31,6 +31,8 @@ type ExecuteInput struct {
 	ConfirmUnsafe bool
 }
 
+// ExecuteOutput is the result of a statement with the transaction state after
+// it.
 type ExecuteOutput struct {
 	Result      *result.ResultSet
 	Transaction execution.TxStatus

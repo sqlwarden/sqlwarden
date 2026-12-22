@@ -32,6 +32,7 @@ func ValidMemberRole(role string) bool {
 	}
 }
 
+// ListMembersInput selects a page of an organization's members.
 type ListMembersInput struct {
 	OrgID  int64
 	Params ListMembersParams
@@ -53,6 +54,7 @@ func (s *Service) ListMembers(ctx context.Context, p access.Principal, in ListMe
 	return s.store.ListOrgMembersPage(ctx, params)
 }
 
+// GetMemberInput names a member of an organization.
 type GetMemberInput struct {
 	OrgID     int64
 	AccountID int64
@@ -77,6 +79,7 @@ func (s *Service) GetMember(ctx context.Context, p access.Principal, in GetMembe
 	return member, nil
 }
 
+// ListMemberTeamsInput selects a page of the teams a member belongs to.
 type ListMemberTeamsInput struct {
 	OrgID     int64
 	AccountID int64
@@ -100,6 +103,8 @@ func (s *Service) ListMemberTeams(ctx context.Context, p access.Principal, in Li
 	return s.store.ListAccountTeamsPage(ctx, params, accountID)
 }
 
+// RemoveMemberInput names a member to remove from an organization with all its
+// access.
 type RemoveMemberInput struct {
 	OrgID     int64
 	AccountID int64
@@ -126,6 +131,7 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	return status, nil
 }
 
+// UpdateMemberRoleInput sets the builtin organization role of a member.
 type UpdateMemberRoleInput struct {
 	OrgID     int64
 	AccountID int64

@@ -10,8 +10,11 @@ import (
 // SessionRevoker closes live target sessions. Implementations return the
 // number of sessions they closed.
 type SessionRevoker interface {
+	// RevokeConnection closes every session on the connection.
 	RevokeConnection(ctx context.Context, connectionID string) (int, error)
+	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error)
+	// RevokeOrgAccount closes the account's sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
 }
 

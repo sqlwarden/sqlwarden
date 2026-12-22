@@ -9,6 +9,7 @@ import (
 	"github.com/sqlwarden/internal/pagination"
 )
 
+// ListInstanceSessionsInput selects a page of any account's auth sessions.
 type ListInstanceSessionsInput struct {
 	AccountID int64
 	Page      Page
@@ -29,6 +30,7 @@ func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, 
 	return s.listSessions(ctx, accountID, page)
 }
 
+// RevokeInstanceSessionInput names one auth session of an account.
 type RevokeInstanceSessionInput struct {
 	AccountID int64
 	SessionID string
@@ -46,6 +48,7 @@ func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal,
 	return s.revokeSession(ctx, accountID, sessionID, p.Subject.ID, "instance_admin_revoked")
 }
 
+// RevokeInstanceSessionsInput names an account whose auth sessions all end.
 type RevokeInstanceSessionsInput struct {
 	AccountID int64
 }
@@ -68,6 +71,8 @@ func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal
 	return nil
 }
 
+// ListOrgMemberAccessSessionsInput selects a page of a member's access sessions
+// in one organization.
 type ListOrgMemberAccessSessionsInput struct {
 	OrgID     int64
 	AccountID int64
@@ -94,6 +99,7 @@ func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Prin
 	return s.store.ListOrgAccessSessionsPage(ctx, orgID, accountID, page.Page, page.PageSize)
 }
 
+// RevokeOrgMemberAccessSessionInput names one access session of a member.
 type RevokeOrgMemberAccessSessionInput struct {
 	OrgID     int64
 	AccountID int64

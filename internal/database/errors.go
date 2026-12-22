@@ -7,6 +7,8 @@ import (
 	"github.com/uptrace/bun/driver/pgdriver"
 )
 
+// ErrEnvironmentHasConnections reports that an environment cannot be deleted
+// because connections still use it.
 var ErrEnvironmentHasConnections = errors.New("environment has connections")
 
 // IsUniqueViolation reports whether err is a unique-constraint violation from

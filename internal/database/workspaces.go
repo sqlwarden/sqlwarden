@@ -13,6 +13,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Workspace is a container for environments, connections and files. The counts
+// are not stored; only list reads and PopulateWorkspaceCounts fill them.
 type Workspace struct {
 	ID               int64     `bun:",pk,autoincrement" json:"id"`
 	OrgID            *int64    `bun:",nullzero"         json:"org_id,omitempty"`
@@ -26,6 +28,9 @@ type Workspace struct {
 	UpdatedAt        time.Time `bun:",notnull"          json:"updated_at"`
 }
 
+// ListWorkspacesParams filters, sorts and pages the workspaces of an owner.
+// Search matches part of the name and Name all of it. Unknown Sort or Order
+// values fall back to name order.
 type ListWorkspacesParams struct {
 	OwnerType string
 	OwnerID   int64
@@ -37,6 +42,9 @@ type ListWorkspacesParams struct {
 	PageSize  int
 }
 
+// InsertWorkspace creates a workspace with an environment named "Default" and
+// their resource hierarchy rows in one transaction. It does not seed the
+// builtin workspace roles.
 func (db *DB) InsertWorkspace(ctx context.Context, orgID *int64, ownerType string, ownerID int64, name, description string) (Workspace, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -94,6 +102,8 @@ func (db *DB) InsertWorkspaceWithExecutor(ctx context.Context, exec bun.IDB, org
 	return ws, nil
 }
 
+// GetWorkspace returns the workspace with the given id, or false when it does
+// not exist. Its counts are zero.
 func (db *DB) GetWorkspace(ctx context.Context, id int64) (Workspace, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -109,6 +119,8 @@ func (db *DB) GetWorkspace(ctx context.Context, id int64) (Workspace, bool, erro
 	return ws, true, nil
 }
 
+// ListWorkspacesPage returns one page of the workspaces that match params, with
+// their counts. It applies no permission filter.
 func (db *DB) ListWorkspacesPage(ctx context.Context, params ListWorkspacesParams) (pagination.Page[Workspace], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -256,6 +268,8 @@ SELECT EXISTS (
 	return ok, err
 }
 
+// UpdateWorkspace replaces the name and description. A missing workspace is not
+// an error.
 func (db *DB) UpdateWorkspace(ctx context.Context, id int64, name, description string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -269,6 +283,9 @@ func (db *DB) UpdateWorkspace(ctx context.Context, id int64, name, description s
 	return err
 }
 
+// DeleteWorkspace deletes the workspace with everything in it, including the
+// role bindings on it and its children, in one transaction. Callers must
+// invalidate the cached ancestry and revoke live sessions.
 func (db *DB) DeleteWorkspace(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

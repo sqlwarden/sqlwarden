@@ -17,10 +17,13 @@ type CSVWriter struct {
 	wroteHeader bool
 }
 
+// NewCSVWriter returns a writer that buffers its output to w. The caller must
+// call Flush when it is done and still owns w.
 func NewCSVWriter(w io.Writer) *CSVWriter {
 	return &CSVWriter{writer: csv.NewWriter(w)}
 }
 
+// WritePage appends the rows of page. A nil page is ignored.
 func (w *CSVWriter) WritePage(page *result.ResultSet) error {
 	if page == nil {
 		return nil
@@ -48,6 +51,7 @@ func (w *CSVWriter) WritePage(page *result.ResultSet) error {
 	return w.writer.Error()
 }
 
+// Flush writes buffered rows and returns any earlier write error.
 func (w *CSVWriter) Flush() error {
 	w.writer.Flush()
 	return w.writer.Error()

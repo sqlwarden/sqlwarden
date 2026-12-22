@@ -36,6 +36,8 @@ type Limits struct {
 	MaxBytes int64
 }
 
+// OpenRequest asks for a session on the connection in Scope. An Ephemeral
+// session is private to the caller, who must close it.
 type OpenRequest struct {
 	Scope     Scope
 	Ephemeral bool
@@ -44,6 +46,9 @@ type OpenRequest struct {
 	Limits Limits
 }
 
+// SessionInfo describes a live session. A nil TunnelHealthy means that the
+// health of an SSH tunnel is not known or that there is none. Reused reports
+// that Open returned an existing session.
 type SessionInfo struct {
 	ID            SessionID
 	Scope         Scope
@@ -65,11 +70,14 @@ type SessionFilter struct {
 // TxMode is "auto" or "manual".
 type TxMode string
 
+// The transaction modes of a session.
 const (
 	TxModeAuto   TxMode = "auto"
 	TxModeManual TxMode = "manual"
 )
 
+// TxStatus is a snapshot of a session's transaction. Statements holds a short
+// label for each pending statement.
 type TxStatus struct {
 	Mode              TxMode
 	Open              bool
@@ -77,6 +85,9 @@ type TxStatus struct {
 	Statements        []string
 }
 
+// QueryRequest is a read statement to run on a session. UseCursor returns one
+// page and keeps the rest available to Fetch. Explain, when set, runs instead
+// of SQL.
 type QueryRequest struct {
 	SessionID SessionID
 	SQL       string
@@ -90,6 +101,7 @@ type QueryRequest struct {
 	Explain       *explain.Plan
 }
 
+// FetchRequest asks for the next page of a cursor.
 type FetchRequest struct {
 	// SessionID may be empty: the cursor ID alone then addresses the cursor,
 	// which must still belong to a session within the caller's scope.
@@ -99,6 +111,8 @@ type FetchRequest struct {
 	Limits    Limits
 }
 
+// QueryResult is one page of a result. CursorID is empty when nothing is left
+// to fetch.
 type QueryResult struct {
 	Result      *result.ResultSet
 	CursorID    CursorID
@@ -106,6 +120,8 @@ type QueryResult struct {
 	Transaction TxStatus
 }
 
+// ExecuteRequest is a statement to run for its effect. Explain, when set, runs
+// instead of SQL. DDL must be nil because structured DDL goes through ApplyDDL.
 type ExecuteRequest struct {
 	SessionID SessionID
 	SQL       string
@@ -115,11 +131,15 @@ type ExecuteRequest struct {
 	DDL       *ddl.Request
 }
 
+// ExecuteResult is the outcome of an executed statement and the transaction
+// state after it.
 type ExecuteResult struct {
 	Result      *result.ResultSet
 	Transaction TxStatus
 }
 
+// StreamRequest is a read statement whose whole result is written out in
+// Format.
 type StreamRequest struct {
 	SQL        string
 	Format     string
@@ -127,6 +147,8 @@ type StreamRequest struct {
 	OnProgress func(rows, bytes int64)
 }
 
+// ChildrenRequest names one navigator folder of a batch of parents. All parents
+// are of NodeKind and in Database.
 type ChildrenRequest struct {
 	NodeKind   string
 	FolderKind string

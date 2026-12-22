@@ -8,6 +8,8 @@ import (
 	"github.com/sqlwarden/internal/database"
 )
 
+// FavoriteInput holds the fields of a favorite. A nil ConnectionID saves it
+// without a connection.
 type FavoriteInput struct {
 	Name         string
 	SQL          string
@@ -50,12 +52,15 @@ func (s *Service) requireBackendFavorites(ctx context.Context, ws access.Workspa
 	return nil
 }
 
+// ListFavoritesInput asks for the caller's favorites in a workspace. A
+// non-empty Search matches part of the name or SQL.
 type ListFavoritesInput struct {
 	OrgID       int64
 	WorkspaceID int64
 	Search      string
 }
 
+// ListFavorites returns the caller's own favorites by name.
 func (s *Service) ListFavorites(ctx context.Context, p access.Principal, in ListFavoritesInput) ([]database.QueryFavorite, error) {
 	orgID := in.OrgID
 	wsID := in.WorkspaceID
@@ -68,12 +73,15 @@ func (s *Service) ListFavorites(ctx context.Context, p access.Principal, in List
 	return s.deps.Store.ListQueryFavorites(ctx, ws.ID, s.accountID(p), search)
 }
 
+// CreateFavoriteInput describes a favorite to save in a workspace.
 type CreateFavoriteInput struct {
 	OrgID       int64
 	WorkspaceID int64
 	FavoriteInput
 }
 
+// CreateFavorite saves a favorite for the caller. It returns a DisabledError
+// when settings do not store favorites on the server.
 func (s *Service) CreateFavorite(ctx context.Context, p access.Principal, in CreateFavoriteInput) (database.QueryFavorite, error) {
 	orgID := in.OrgID
 	wsID := in.WorkspaceID
@@ -137,12 +145,15 @@ func (s *Service) UpdateFavorite(ctx context.Context, p access.Principal, in Upd
 	return updated, nil
 }
 
+// DeleteFavoriteInput names a favorite of the caller.
 type DeleteFavoriteInput struct {
 	OrgID       int64
 	WorkspaceID int64
 	ID          int64
 }
 
+// DeleteFavorite deletes a favorite of the caller, or returns ErrNotFound for
+// any other.
 func (s *Service) DeleteFavorite(ctx context.Context, p access.Principal, in DeleteFavoriteInput) error {
 	orgID := in.OrgID
 	wsID := in.WorkspaceID

@@ -10,6 +10,8 @@ import (
 	"github.com/sqlwarden/internal/pagination"
 )
 
+// QueryHistoryEntry records one statement an account ran on a connection. SQL
+// is the full statement text and must not be logged.
 type QueryHistoryEntry struct {
 	bun.BaseModel `bun:"table:query_history" json:"-"`
 
@@ -58,6 +60,9 @@ func (db *DB) InsertQueryHistoryEntry(ctx context.Context, entry QueryHistoryEnt
 	return entry, nil
 }
 
+// ListQueryHistory returns one page of the account's history on the connection,
+// newest first. A non-empty search matches part of the SQL. The page and
+// pageSize must be at least 1.
 func (db *DB) ListQueryHistory(ctx context.Context, connectionID, accountID int64, search string, page, pageSize int) (pagination.Page[QueryHistoryEntry], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -137,6 +142,8 @@ func (db *DB) ListQueryHistoryForWorkspace(ctx context.Context, workspaceID, acc
 	}, nil
 }
 
+// DeleteQueryHistoryEntry deletes an entry. It returns false unless the entry
+// belongs to the account and connection.
 func (db *DB) DeleteQueryHistoryEntry(ctx context.Context, id, connectionID, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -154,6 +161,8 @@ func (db *DB) DeleteQueryHistoryEntry(ctx context.Context, id, connectionID, acc
 	return affected > 0, nil
 }
 
+// ClearQueryHistoryForConnection deletes the account's history on the
+// connection and leaves that of other accounts.
 func (db *DB) ClearQueryHistoryForConnection(ctx context.Context, connectionID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -164,6 +173,8 @@ func (db *DB) ClearQueryHistoryForConnection(ctx context.Context, connectionID, 
 	return err
 }
 
+// ClearQueryHistoryForOrg deletes the history of every account on the
+// organization's connections.
 func (db *DB) ClearQueryHistoryForOrg(ctx context.Context, orgID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -178,6 +189,8 @@ func (db *DB) ClearQueryHistoryForOrg(ctx context.Context, orgID int64) error {
 	return err
 }
 
+// QueryHistoryHasRowsForOrg reports whether any history exists on the
+// organization's connections.
 func (db *DB) QueryHistoryHasRowsForOrg(ctx context.Context, orgID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

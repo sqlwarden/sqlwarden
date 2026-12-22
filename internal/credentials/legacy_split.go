@@ -25,6 +25,8 @@ func legacyParseError(connectionID int64) error {
 // SchemaChecker reports whether the structured connection migration has been
 // applied.
 type SchemaChecker interface {
+	// StructuredConnectionSchemaPresent reports whether the structured columns
+	// exist.
 	StructuredConnectionSchemaPresent(ctx context.Context) (bool, error)
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/sqlwarden/internal/files/filestore"
 )
 
+// The storage modes and revision policies a Config accepts.
 const (
 	StorageModeFile         = "file"
 	StorageModeObject       = "object"
@@ -27,6 +28,7 @@ const (
 	RevisionPolicyVersioned = "versioned"
 )
 
+// Errors the service returns for callers to match with errors.Is.
 var (
 	ErrForbidden                 = access.ErrForbidden
 	ErrNotFound                  = access.ErrNotFound
@@ -78,7 +80,10 @@ type Config struct {
 
 // StoreResolver resolves configured storage backends by their stable backend ID.
 type StoreResolver interface {
+	// ActiveBackendID returns the backend that new content is written to.
 	ActiveBackendID() string
+	// Store returns the backend with the given id, or an error that matches
+	// ErrStorageBackendUnavailable when it is not configured.
 	Store(ctx context.Context, backendID string) (filestore.Store, error)
 }
 
@@ -87,6 +92,7 @@ type singleStoreResolver struct {
 	store     filestore.Store
 }
 
+// ActiveBackendID implements [StoreResolver].
 func (r singleStoreResolver) ActiveBackendID() string {
 	if r.backendID == "" {
 		return database.DefaultFileStorageBackendID
@@ -94,6 +100,7 @@ func (r singleStoreResolver) ActiveBackendID() string {
 	return r.backendID
 }
 
+// Store implements [StoreResolver]. An empty id selects the active backend.
 func (r singleStoreResolver) Store(_ context.Context, backendID string) (filestore.Store, error) {
 	if backendID == "" {
 		backendID = r.ActiveBackendID()
@@ -181,6 +188,7 @@ type Revisions struct {
 // RevisionSource resolves the effective content-revision policy of a
 // workspace, which organization settings can override.
 type RevisionSource interface {
+	// WorkspaceRevisions returns the policy in effect now for ws.
 	WorkspaceRevisions(ctx context.Context, ws access.Workspace) (Revisions, error)
 }
 
@@ -268,6 +276,7 @@ func (s *Service) resolve(ctx context.Context, p access.Principal, scope Scope) 
 	return tree, nil
 }
 
+// ListInput names a folder to list. A nil ParentID lists the root of the tree.
 type ListInput struct {
 	Scope    Scope
 	ParentID *int64
@@ -301,6 +310,8 @@ func (s *Service) List(ctx context.Context, p access.Principal, in ListInput) ([
 	return files, nil
 }
 
+// BrowserInput names a file or folder to open in the browser. A nil FileID
+// opens the root of the tree.
 type BrowserInput struct {
 	Scope  Scope
 	FileID *int64
@@ -338,6 +349,7 @@ func (s *Service) Browser(ctx context.Context, p access.Principal, in BrowserInp
 	return BrowserResult{File: &file, Path: path, Children: children}, nil
 }
 
+// RecentInput asks for the most recently updated files of a tree.
 type RecentInput struct {
 	Scope Scope
 	Limit int
@@ -418,6 +430,7 @@ func (s *Service) Create(ctx context.Context, p access.Principal, in CreateInput
 	return file, nil
 }
 
+// GetInput names a file or folder of a tree.
 type GetInput struct {
 	Scope  Scope
 	FileID int64
@@ -643,6 +656,7 @@ func (s *Service) Duplicate(ctx context.Context, p access.Principal, in Duplicat
 	return duplicate, nil
 }
 
+// DeleteInput names a file, or a folder to delete with everything in it.
 type DeleteInput struct {
 	Scope  Scope
 	FileID int64
@@ -713,6 +727,7 @@ func (s *Service) auditDeleted(ctx context.Context, p access.Principal, scope tr
 	}
 }
 
+// ReadContentInput names a file whose content is read.
 type ReadContentInput struct {
 	Scope  Scope
 	FileID int64
@@ -752,6 +767,9 @@ func (s *Service) ReadContent(ctx context.Context, p access.Principal, in ReadCo
 	return ReadContentResult{File: file, Object: object, Reader: reader}, nil
 }
 
+// WriteContentInput replaces the content of a file. ExpectedHash is the hash of
+// the content the caller edited, and a mismatch is refused with
+// ErrStaleContent.
 type WriteContentInput struct {
 	Scope        Scope
 	FileID       int64

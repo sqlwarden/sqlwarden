@@ -9,6 +9,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// InstanceAdmin marks an account as an administrator of the instance. Account
+// is loaded only by list queries.
 type InstanceAdmin struct {
 	bun.BaseModel `bun:"table:instance_admins"`
 
@@ -17,8 +19,12 @@ type InstanceAdmin struct {
 	Account   *Account  `bun:"rel:belongs-to,join:account_id=id" json:"account,omitempty"`
 }
 
+// ErrLastInstanceAdmin reports that a removal would leave the instance without
+// an administrator.
 var ErrLastInstanceAdmin = errors.New("cannot remove the last instance admin")
 
+// ListInstanceAdminsParams filters, sorts and pages instance admins. Search
+// matches part of the name or email.
 type ListInstanceAdminsParams struct {
 	Search   string
 	Sort     string
@@ -27,6 +33,7 @@ type ListInstanceAdminsParams struct {
 	PageSize int
 }
 
+// IsInstanceAdmin reports whether the account administers the instance.
 func (db *DB) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -37,6 +44,7 @@ func (db *DB) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error
 	return exists, err
 }
 
+// InsertInstanceAdmin makes the account an instance admin.
 func (db *DB) InsertInstanceAdmin(ctx context.Context, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -92,6 +100,8 @@ func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, e
 	return removed, err
 }
 
+// ListInstanceAdminsPage returns one page of the instance admins that match
+// params, with their accounts.
 func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdminsParams) (pagination.Page[InstanceAdmin], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -113,6 +123,7 @@ func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdm
 	return pagination.PaginateItems(admins, params.Page, params.PageSize), nil
 }
 
+// CountInstanceAdmins returns the number of instance admins.
 func (db *DB) CountInstanceAdmins(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -120,6 +131,8 @@ func (db *DB) CountInstanceAdmins(ctx context.Context) (int, error) {
 	return db.NewSelect().Model((*InstanceAdmin)(nil)).Count(ctx)
 }
 
+// HasAnyInstanceAdmin reports whether an instance admin exists, which is what
+// marks the instance as set up.
 func (db *DB) HasAnyInstanceAdmin(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

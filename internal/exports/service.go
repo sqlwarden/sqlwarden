@@ -34,33 +34,43 @@ type Policy struct {
 
 // Settings resolves the effective Policy for a workspace.
 type Settings interface {
+	// ForWorkspace returns the policy in effect now for ws.
 	ForWorkspace(ctx context.Context, ws access.Workspace) (Policy, error)
 }
 
 // Runtime is the subset of the execution runtime exports drive.
 type Runtime interface {
+	// Open opens a target session and connects when it is new.
 	Open(ctx context.Context, req execution.OpenRequest) (execution.SessionInfo, error)
+	// Get describes a live session of the scope.
 	Get(ctx context.Context, scope execution.Scope, id execution.SessionID) (execution.SessionInfo, error)
+	// Close ends a session. Closing an unknown session is not an error.
 	Close(ctx context.Context, scope execution.Scope, id execution.SessionID) error
+	// Stream writes the whole result of one read statement to w.
 	Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (resultstream.StreamResult, error)
 }
 
 // FileWriter is the workspace-file surface an export file is written through.
 // It authorizes each call and applies the workspace's current file policy.
 type FileWriter interface {
+	// List returns the direct children of a folder.
 	List(ctx context.Context, p access.Principal, in files.ListInput) ([]database.WorkspaceFile, error)
+	// Create creates an empty file or a folder.
 	Create(ctx context.Context, p access.Principal, in files.CreateInput) (database.WorkspaceFile, error)
+	// WriteContent stores the content of a file.
 	WriteContent(ctx context.Context, p access.Principal, in files.WriteContentInput) (database.WorkspaceFileContent, error)
 }
 
 // Queue persists background jobs.
 type Queue interface {
+	// Enqueue stores a job to run in the background and returns before it runs.
 	Enqueue(ctx context.Context, input jobs.EnqueueInput) (jobs.Record, error)
 }
 
 // ClassifierLookup resolves the classifier a driver registered itself.
 type ClassifierLookup func(driver string) (classifier.Classifier, bool)
 
+// Deps are the ports of a Service.
 type Deps struct {
 	Requirer *access.Requirer
 	Queue    Queue
@@ -74,10 +84,14 @@ type Deps struct {
 	Now        func() time.Time
 }
 
+// Service implements exports of query results, as direct downloads and as
+// background jobs that write a workspace file.
 type Service struct {
 	deps Deps
 }
 
+// New returns a Service and fills in the Logger, Classifier and Now when they
+// are nil.
 func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -215,6 +229,9 @@ func (s *Service) Request(ctx context.Context, p access.Principal, in RequestInp
 	return job, nil
 }
 
+// DownloadInput exports a query of a live session straight to W. OnStart runs
+// once before the first byte is written, so a transport can still send its
+// headers.
 type DownloadInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID

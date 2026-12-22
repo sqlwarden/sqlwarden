@@ -54,7 +54,10 @@ func completionInputError(message string) error { return &CompletionInputError{m
 
 // Completer runs connectionless SQL completion against loaded metadata.
 type Completer interface {
+	// CompleteWithMetadata completes req and loads the metadata it lacks
+	// through loader, within a time budget.
 	CompleteWithMetadata(ctx context.Context, driver string, req enginecompletion.Request, loader querycompletion.Loader) (enginecompletion.Result, querycompletion.Outcome, error)
+	// Vocabulary returns the keywords and functions of the driver's dialect.
 	Vocabulary(driver string) (enginecompletion.Vocabulary, error)
 }
 
@@ -80,6 +83,8 @@ type Completion struct {
 	Context           string                        `json:"context,omitempty"`
 }
 
+// CompletionIndexObject is a table or other object an editor can suggest. A
+// higher Score ranks earlier.
 type CompletionIndexObject struct {
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
@@ -87,6 +92,7 @@ type CompletionIndexObject struct {
 	Score  int    `json:"score"`
 }
 
+// CompletionIndexColumn is a column an editor can suggest for a table.
 type CompletionIndexColumn struct {
 	Schema   string `json:"schema"`
 	Table    string `json:"table"`
@@ -226,6 +232,7 @@ func completerRequest(ref access.ConnRef, in CompleteInput) (enginecompletion.Re
 	}, nil
 }
 
+// CompletionIndexInput asks for the cached metadata of a session's connection.
 type CompletionIndexInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
@@ -274,6 +281,7 @@ func (s *Service) CompletionIndex(ctx context.Context, p access.Principal, in Co
 	return out, nil
 }
 
+// CompletionVocabularyInput names the engine whose vocabulary is read.
 type CompletionVocabularyInput struct {
 	EngineID string
 }
@@ -311,6 +319,7 @@ type navigatorCompletionLoader struct {
 	live      schema.Live
 }
 
+// View implements [querycompletion.Loader].
 func (l navigatorCompletionLoader) View(ctx context.Context) (*metadata.CompletionView, error) {
 	view, err := l.navigator.CompletionView(ctx, l.conn, l.tree, l.live)
 	if err != nil {
@@ -323,8 +332,11 @@ func (l navigatorCompletionLoader) View(ctx context.Context) (*metadata.Completi
 	return view, err
 }
 
+// Live implements [querycompletion.Loader].
 func (l navigatorCompletionLoader) Live() bool { return l.live != nil }
 
+// Ensure implements [querycompletion.Loader]. Failed loads are logged and
+// counted, not returned.
 func (l navigatorCompletionLoader) Ensure(ctx context.Context, demands []metadata.Demand) querycompletion.LoadReport {
 	report := l.navigator.EnsureForCompletion(ctx, l.conn, l.tree, l.live, demands)
 	if report.Failed > 0 {
@@ -339,10 +351,15 @@ func (l navigatorCompletionLoader) Ensure(ctx context.Context, demands []metadat
 
 type staticCompletionLoader struct{ view *metadata.CompletionView }
 
+// View implements [querycompletion.Loader].
 func (l staticCompletionLoader) View(context.Context) (*metadata.CompletionView, error) {
 	return l.view, nil
 }
+
+// Live implements [querycompletion.Loader].
 func (staticCompletionLoader) Live() bool { return false }
+
+// Ensure implements [querycompletion.Loader]. It loads nothing.
 func (staticCompletionLoader) Ensure(context.Context, []metadata.Demand) querycompletion.LoadReport {
 	return querycompletion.LoadReport{}
 }

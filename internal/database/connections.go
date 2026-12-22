@@ -16,6 +16,9 @@ import (
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
+// Connection is a target database connection of a workspace. Params, TLSConfig
+// and SSHConfig hold settings without secrets, which live in ConnectionSecret
+// rows. The Encrypted columns belong to legacy rows only.
 type Connection struct {
 	ID                   int64              `bun:",pk,autoincrement" json:"id"`
 	WorkspaceID          int64              `bun:",notnull"          json:"workspace_id"`
@@ -54,11 +57,16 @@ func (c Connection) HasLegacyColumns() bool {
 	return c.DSNEncrypted != "" || c.TLSConfigEncrypted != "" || c.SSHConfigEncrypted != ""
 }
 
+// Values of Connection.SchemaSnapshotPolicy. Inherit follows the organization
+// setting.
 const (
 	SchemaSnapshotPolicyInherit  = "inherit"
 	SchemaSnapshotPolicyDisabled = "disabled"
 )
 
+// ListConnectionsParams filters, sorts and pages the connections of a
+// workspace. Empty filters match everything. Unknown Sort or Order values fall
+// back to newest first.
 type ListConnectionsParams struct {
 	WorkspaceID   int64
 	Search        string
@@ -71,10 +79,15 @@ type ListConnectionsParams struct {
 	PageSize      int
 }
 
+// InsertConnection creates a connection with default navigator settings and its
+// resource hierarchy row. A nil envID selects the workspace's default
+// environment.
 func (db *DB) InsertConnection(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string) (Connection, error) {
 	return db.InsertConnectionWithScope(ctx, workspaceID, envID, name, driver, accessMode, "", false, false)
 }
 
+// InsertConnectionWithScope is InsertConnection with explicit navigator
+// settings.
 func (db *DB) InsertConnectionWithScope(ctx context.Context, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -97,6 +110,9 @@ func (db *DB) InsertConnectionWithExecutor(ctx context.Context, exec bun.IDB, wo
 	return db.InsertConnectionWithScopeAndExecutor(ctx, exec, workspaceID, envID, name, driver, accessMode, "", false, false)
 }
 
+// InsertConnectionWithScopeAndExecutor is InsertConnectionWithScope on exec,
+// which must be a transaction because the connection and its resource hierarchy
+// row belong together.
 func (db *DB) InsertConnectionWithScopeAndExecutor(ctx context.Context, exec bun.IDB, workspaceID int64, envID *int64, name, driver, accessMode string, defaultScope metadata.ScopePath, showSystemSchemas, showAllDatabases bool) (Connection, error) {
 	resolvedEnvID := int64(0)
 	if envID == nil {
@@ -149,6 +165,8 @@ func (db *DB) InsertConnectionWithScopeAndExecutor(ctx context.Context, exec bun
 	return conn, nil
 }
 
+// GetConnection returns the connection with the given id, or false when it does
+// not exist.
 func (db *DB) GetConnection(ctx context.Context, id int64) (Connection, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -235,6 +253,8 @@ func (db *DB) GetNavigatorSettings(ctx context.Context, connectionID int64) (Nav
 	}, true, nil
 }
 
+// ListOrgConnections returns the connections in every workspace of the
+// organization, ordered by id.
 func (db *DB) ListOrgConnections(ctx context.Context, orgID int64) ([]Connection, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -262,6 +282,8 @@ func (db *DB) ListConnectionIDsInWorkspace(ctx context.Context, workspaceID int6
 	return ids, err
 }
 
+// UpdateConnectionStructured replaces the connection's parameters and its TLS
+// and SSH configuration. A missing connection is not an error.
 func (db *DB) UpdateConnectionStructured(ctx context.Context, id int64, params, tlsConfig, sshConfig json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -306,6 +328,8 @@ func clearLegacyConnectionColumns(ctx context.Context, idb bun.IDB, id int64) er
 	return err
 }
 
+// ListConnectionsPage returns one page of the connections that match params. It
+// applies no permission filter.
 func (db *DB) ListConnectionsPage(ctx context.Context, params ListConnectionsParams) (pagination.Page[Connection], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -400,6 +424,8 @@ func (db *DB) ListConnectionIDsByEnvironment(ctx context.Context, envID int64) (
 	return ids, nil
 }
 
+// DeleteConnection deletes the connection and its resource hierarchy row in one
+// transaction. Callers must invalidate the cached ancestry.
 func (db *DB) DeleteConnection(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

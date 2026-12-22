@@ -9,6 +9,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Values of the Visibility, ObjectType and storage backend columns of workspace
+// files.
 const (
 	FileVisibilityPrivate       = "private"
 	FileVisibilityShared        = "shared"
@@ -22,6 +24,9 @@ var (
 	ErrWorkspaceFileMoveCycle     = errors.New("workspace file cannot be moved into itself or its descendant")
 )
 
+// WorkspaceFile is a file or folder in a workspace. A private one is visible to
+// OwnerAccountID only. DeletedAt marks a soft delete. The content hash, version
+// and size are derived from the current content on read.
 type WorkspaceFile struct {
 	bun.BaseModel    `bun:"table:workspace_files"`
 	ID               int64      `bun:",pk,autoincrement" json:"id"`
@@ -44,6 +49,8 @@ type WorkspaceFile struct {
 	SizeBytes        int64      `bun:"-" json:"size_bytes,omitempty"`
 }
 
+// WorkspaceFileContent is one immutable revision of a file. The bytes are in
+// the storage backend named by StorageBackendID, under StorageKey.
 type WorkspaceFileContent struct {
 	bun.BaseModel        `bun:"table:workspace_file_contents"`
 	ID                   int64      `bun:",pk,autoincrement" json:"id"`
@@ -60,6 +67,8 @@ type WorkspaceFileContent struct {
 	CreatedAt            time.Time  `bun:",notnull" json:"created_at"`
 }
 
+// WorkspaceFileContentDeletion queues stored content for removal from its
+// backend, with the retry state of failed attempts.
 type WorkspaceFileContentDeletion struct {
 	bun.BaseModel    `bun:"table:workspace_file_content_deletions"`
 	ID               int64     `bun:",pk,autoincrement"`

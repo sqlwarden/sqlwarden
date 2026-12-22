@@ -61,15 +61,20 @@ func Run(t *testing.T, candidate edition.Edition, deps edition.Dependencies) {
 
 type fixedPolicy struct{ allow bool }
 
+// Can implements [access.PolicyEvaluator].
 func (p fixedPolicy) Can(context.Context, int64, int64, string, string, int64, string) bool {
 	return p.allow
 }
+
+// EffectivePermissions implements [access.PolicyEvaluator]. It reports no
+// permissions.
 func (p fixedPolicy) EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error) {
 	return nil, nil
 }
 
 type authenticatorFunc func(context.Context, identity.Presented) (identity.Authenticated, bool, error)
 
+// Authenticate implements [identity.Authenticator].
 func (f authenticatorFunc) Authenticate(ctx context.Context, presented identity.Presented) (identity.Authenticated, bool, error) {
 	return f(ctx, presented)
 }

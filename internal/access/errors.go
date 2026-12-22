@@ -2,6 +2,8 @@ package access
 
 import "errors"
 
+// Errors that authorization and role management return. Transport code maps
+// them to responses, so callers must keep them reachable for errors.Is.
 var (
 	ErrForbidden = errors.New("forbidden")
 	ErrNotFound  = errors.New("not found")
@@ -16,6 +18,8 @@ var (
 	ErrInvalidScopePermission = errors.New("permission is not valid for scope")
 )
 
+// RoleInUseError is the ErrRoleInUse that also reports how many bindings still
+// use the role.
 type RoleInUseError struct {
 	BindingCount int
 }

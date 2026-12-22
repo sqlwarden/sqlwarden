@@ -49,6 +49,7 @@ func (s *Service) Connect(ctx context.Context, p access.Principal, ref access.Co
 	return s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: scope(p, ref), Limits: limits(policy)})
 }
 
+// DisconnectInput names a session of the caller to close.
 type DisconnectInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
@@ -71,6 +72,8 @@ func (s *Service) Disconnect(ctx context.Context, p access.Principal, in Disconn
 	return s.deps.Runtime.Close(ctx, scope(p, ref), id)
 }
 
+// CancelStatementInput names a session of the caller whose running statement
+// must stop.
 type CancelStatementInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
@@ -93,6 +96,8 @@ func (s *Service) CancelStatement(ctx context.Context, p access.Principal, in Ca
 	return s.deps.Runtime.Cancel(ctx, scope(p, ref), id)
 }
 
+// ListWorkspaceSessionsInput names the workspace whose live sessions are
+// listed.
 type ListWorkspaceSessionsInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -127,6 +132,7 @@ func (s *Service) ListWorkspaceSessions(ctx context.Context, p access.Principal,
 	return out, nil
 }
 
+// RevokeSessionInput names a session in a workspace to close, whoever owns it.
 type RevokeSessionInput struct {
 	OrgID       int64
 	WorkspaceID int64

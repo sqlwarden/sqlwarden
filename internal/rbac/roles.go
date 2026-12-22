@@ -66,6 +66,7 @@ func (s *Service) ListRoles(ctx context.Context, p access.Principal, in ListRole
 	})
 }
 
+// CreateRoleInput describes a custom organization role.
 type CreateRoleInput struct {
 	OrgID       int64
 	Name        string
@@ -129,6 +130,7 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateR
 	return role, nil
 }
 
+// GetRoleInput names a role of an organization.
 type GetRoleInput struct {
 	OrgID  int64
 	RoleID int64
@@ -145,6 +147,8 @@ func (s *Service) GetRole(ctx context.Context, p access.Principal, in GetRoleInp
 	return s.loadRole(ctx, orgID, roleID)
 }
 
+// UpdateRoleInput replaces the name, description and permissions of a custom
+// role.
 type UpdateRoleInput struct {
 	OrgID       int64
 	RoleID      int64
@@ -217,6 +221,8 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 	return nil
 }
 
+// DeleteRoleInput names a custom role. A role with bindings is refused with
+// ErrRoleInUse.
 type DeleteRoleInput struct {
 	OrgID  int64
 	RoleID int64

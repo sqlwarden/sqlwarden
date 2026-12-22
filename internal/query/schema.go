@@ -13,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/schema"
 )
 
+// Errors of schema reads for callers to match with errors.Is.
 var (
 	ErrSchemaNavigatorUnsupported = errors.New("query: schema navigator is not supported by this driver")
 	ErrSchemaFolderRequired       = errors.New("query: schema folder is required")
@@ -39,20 +40,34 @@ func (e *SchemaReadError) Unwrap() error { return e.Err }
 // accept and return. Transports name them through this package so they need not
 // depend on the engine packages.
 type (
-	ScopePath          = metadata.ScopePath
-	ScopeSegment       = metadata.ScopeSegment
-	ObjectRef          = metadata.ObjectRef
-	SchemaObject       = metadata.Object
-	ObjectDescriptor   = metadata.Descriptor
-	RelationshipGraph  = metadata.RelationshipGraph
-	Tree               = metadata.Tree
-	DDLRequest         = ddl.Request
-	DDLSpec            = ddl.Spec
+	// ScopePath addresses a database, schema or other scope in a connection.
+	ScopePath = metadata.ScopePath
+	// ScopeSegment is one level of a ScopePath.
+	ScopeSegment = metadata.ScopeSegment
+	// ObjectRef names a schema object.
+	ObjectRef = metadata.ObjectRef
+	// SchemaObject is a schema object with its details.
+	SchemaObject = metadata.Object
+	// ObjectDescriptor is the definition of a schema object.
+	ObjectDescriptor = metadata.Descriptor
+	// RelationshipGraph holds the foreign key relationships of a scope.
+	RelationshipGraph = metadata.RelationshipGraph
+	// Tree is the navigator grammar of a driver.
+	Tree = metadata.Tree
+	// DDLRequest is a structured schema change.
+	DDLRequest = ddl.Request
+	// DDLSpec describes the schema changes a driver supports.
+	DDLSpec = ddl.Spec
+	// StatementOperation selects the kind of statement to generate.
 	StatementOperation = statement.Operation
-	StatementSpec      = statement.Spec
-	ResultSet          = result.ResultSet
-	ResultColumn       = result.Column
-	ResultRow          = result.Row
+	// StatementSpec describes the statements a driver can generate.
+	StatementSpec = statement.Spec
+	// ResultSet is the rows and columns a statement returned.
+	ResultSet = result.ResultSet
+	// ResultColumn describes a column of a ResultSet.
+	ResultColumn = result.Column
+	// ResultRow is a row of a ResultSet.
+	ResultRow = result.Row
 )
 
 // SchemaTreeSpec is the navigator tree of a driver together with the editor
@@ -181,6 +196,8 @@ func (s *Service) SchemaTree(ctx context.Context, p access.Principal, ref access
 	return SchemaTreeSpec{Tree: *set.Tree, Editor: set.DDL, Statements: set.Statements}, nil
 }
 
+// SchemaNodeInput names a navigator folder of the node Parent. ID may be empty,
+// and the read is then served from the cache only.
 type SchemaNodeInput struct {
 	Ref    access.ConnRef
 	ID     execution.SessionID
@@ -220,6 +237,7 @@ func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaN
 	return listing, nil
 }
 
+// RefreshSchemaInput asks to reload the cached metadata at Root and below it.
 type RefreshSchemaInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -258,6 +276,8 @@ func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, in Refr
 	return listings, nil
 }
 
+// SchemaObjectsInput asks for the details of several objects. ID may be empty,
+// and the read is then served from the cache only.
 type SchemaObjectsInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -296,6 +316,7 @@ func (s *Service) schemaObjects(ctx context.Context, req *schemaRequest, refs []
 	return objects, nil
 }
 
+// ObjectDefinitionInput asks a live session for the definition of an object.
 type ObjectDefinitionInput struct {
 	Ref    access.ConnRef
 	ID     execution.SessionID
@@ -329,6 +350,8 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 	return descriptor, nil
 }
 
+// SchemaRelationshipsInput asks for the relationships in the scope Path. ID may
+// be empty, and the read is then served from the cache only.
 type SchemaRelationshipsInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID

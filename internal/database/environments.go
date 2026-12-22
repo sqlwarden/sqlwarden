@@ -13,6 +13,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Environment groups connections inside a workspace.
 type Environment struct {
 	ID          int64     `bun:",pk,autoincrement" json:"id"`
 	WorkspaceID int64     `bun:",notnull"          json:"workspace_id"`
@@ -22,6 +23,9 @@ type Environment struct {
 	UpdatedAt   time.Time `bun:",notnull"          json:"updated_at"`
 }
 
+// ListEnvironmentsParams filters, sorts and pages the environments of a
+// workspace. Search matches part of the name and Name all of it. Unknown Sort
+// or Order values fall back to oldest first.
 type ListEnvironmentsParams struct {
 	WorkspaceID int64
 	Search      string
@@ -32,6 +36,8 @@ type ListEnvironmentsParams struct {
 	PageSize    int
 }
 
+// InsertEnvironment creates an environment and its resource hierarchy row in
+// one transaction.
 func (db *DB) InsertEnvironment(ctx context.Context, workspaceID int64, name, description string) (Environment, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -81,6 +87,9 @@ func (db *DB) insertEnvironmentWithExecutor(ctx context.Context, exec bun.IDB, w
 	return env, nil
 }
 
+// DefaultEnvironmentID returns the id of the workspace's environment named
+// "Default", which connections use when they name none. It returns
+// sql.ErrNoRows when that environment was renamed or deleted.
 func (db *DB) DefaultEnvironmentID(ctx context.Context, workspaceID int64) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -100,6 +109,8 @@ func (db *DB) defaultEnvironmentIDWithExecutor(ctx context.Context, exec bun.IDB
 	return env.ID, nil
 }
 
+// GetEnvironment returns the environment with the given id, or false when it
+// does not exist.
 func (db *DB) GetEnvironment(ctx context.Context, id int64) (Environment, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -115,6 +126,8 @@ func (db *DB) GetEnvironment(ctx context.Context, id int64) (Environment, bool, 
 	return env, true, nil
 }
 
+// ListEnvironmentsPage returns one page of the environments that match params.
+// It applies no permission filter.
 func (db *DB) ListEnvironmentsPage(ctx context.Context, params ListEnvironmentsParams) (pagination.Page[Environment], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -195,6 +208,8 @@ SELECT EXISTS (
 	return ok, err
 }
 
+// UpdateEnvironment replaces the name and description. A missing environment is
+// not an error.
 func (db *DB) UpdateEnvironment(ctx context.Context, id int64, name, description string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -208,6 +223,9 @@ func (db *DB) UpdateEnvironment(ctx context.Context, id int64, name, description
 	return err
 }
 
+// DeleteEnvironment deletes the environment and its resource hierarchy row in
+// one transaction. It returns ErrEnvironmentHasConnections while connections
+// use it. Callers must invalidate the cached ancestry.
 func (db *DB) DeleteEnvironment(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

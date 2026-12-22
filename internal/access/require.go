@@ -37,10 +37,16 @@ type Connection struct {
 
 // Directory resolves the resources a Requirer authorizes against.
 type Directory interface {
+	// GetOrg returns the organization, or false when it does not exist.
 	GetOrg(ctx context.Context, id int64) (Org, bool, error)
+	// IsOrgMember reports whether the account belongs to the organization.
 	IsOrgMember(ctx context.Context, orgID, accountID int64) (bool, error)
+	// IsEffectiveWorkspaceMember reports whether the account belongs to the
+	// workspace directly or through a team.
 	IsEffectiveWorkspaceMember(ctx context.Context, orgID, workspaceID, accountID int64) (bool, error)
+	// GetWorkspace returns the workspace, or false when it does not exist.
 	GetWorkspace(ctx context.Context, id int64) (Workspace, bool, error)
+	// GetConnection returns the connection, or false when it does not exist.
 	GetConnection(ctx context.Context, id int64) (Connection, bool, error)
 }
 
@@ -79,6 +85,8 @@ func WithDenialRecorder(rec DenialRecorder) RequirerOption {
 	return func(r *Requirer) { r.denials = rec }
 }
 
+// NewRequirer returns a Requirer that resolves resources through dir and
+// evaluates permissions through policy. Without options it records no denials.
 func NewRequirer(dir Directory, policy PolicyEvaluator, opts ...RequirerOption) *Requirer {
 	r := &Requirer{dir: dir, policy: policy}
 	for _, opt := range opts {
@@ -319,6 +327,7 @@ func (r *Requirer) EffectivePermissions(ctx context.Context, p Principal, orgID 
 // FilterDiscovered rechecks their results through such an evaluator.
 type Restricting interface {
 	PolicyEvaluator
+	// RestrictsRoleBindings marks the implementation; it does nothing.
 	RestrictsRoleBindings()
 }
 

@@ -25,7 +25,12 @@ type Enforcer struct {
 // PolicyEvaluator is the read-only authorization contract exposed to edition
 // decorators and application services. Role management remains on Enforcer.
 type PolicyEvaluator interface {
+	// Can reports whether an account holds a permission on a resource. The
+	// arguments are the account id, organization id, owner type, resource type,
+	// resource id and permission. A failed lookup denies.
 	Can(context.Context, int64, int64, string, string, int64, string) bool
+	// EffectivePermissions returns every permission an account holds on a
+	// resource. The arguments are those of Can without the permission.
 	EffectivePermissions(context.Context, int64, int64, string, string, int64) ([]string, error)
 }
 

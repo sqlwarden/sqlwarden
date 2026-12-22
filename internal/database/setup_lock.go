@@ -48,6 +48,7 @@ func (db *DB) LockFirstRunSetup(ctx context.Context, tx bun.Tx) error {
 // always-present singleton row to lock with SELECT ... FOR UPDATE instead.
 type postgresSetupLock struct{}
 
+// Acquire implements [SetupLock].
 func (postgresSetupLock) Acquire(ctx context.Context, tx bun.Tx) error {
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(?)", setupLockID); err != nil {
 		return fmt.Errorf("acquire setup lock: %w", err)
@@ -61,4 +62,5 @@ func (postgresSetupLock) Acquire(ctx context.Context, tx bun.Tx) error {
 // to busy_timeout and then fails rather than interleaving its writes.
 type sqliteSetupLock struct{}
 
+// Acquire implements [SetupLock].
 func (sqliteSetupLock) Acquire(context.Context, bun.Tx) error { return nil }

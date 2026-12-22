@@ -57,6 +57,7 @@ func (s *Service) ListWorkspaceRoles(ctx context.Context, p access.Principal, in
 	})
 }
 
+// CreateWorkspaceRoleInput describes a custom role of a workspace.
 type CreateWorkspaceRoleInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -117,6 +118,7 @@ func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, i
 	return role, nil
 }
 
+// GetWorkspaceRoleInput names a role of a workspace.
 type GetWorkspaceRoleInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -136,6 +138,8 @@ func (s *Service) GetWorkspaceRole(ctx context.Context, p access.Principal, in G
 	return s.loadWorkspaceRole(ctx, orgID, workspaceID, roleID)
 }
 
+// UpdateWorkspaceRoleInput replaces the name, description and permissions of a
+// custom workspace role.
 type UpdateWorkspaceRoleInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -188,6 +192,8 @@ func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, i
 	return role, status, err
 }
 
+// DeleteWorkspaceRoleInput names a custom workspace role. A role with bindings
+// is refused with ErrRoleInUse.
 type DeleteWorkspaceRoleInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -229,6 +235,8 @@ type WorkspacePermissionCatalog struct {
 	Permissions       []string                      `json:"permissions"`
 }
 
+// ListWorkspacePermissionsInput names the workspace whose assignable
+// permissions are read.
 type ListWorkspacePermissionsInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -249,6 +257,8 @@ func (s *Service) ListWorkspacePermissions(ctx context.Context, p access.Princip
 	}, nil
 }
 
+// ListWorkspacePoliciesInput selects a page of the bindings on a workspace and
+// the resources in it.
 type ListWorkspacePoliciesInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -271,6 +281,7 @@ func (s *Service) ListWorkspacePolicies(ctx context.Context, p access.Principal,
 	return s.store.ListWorkspacePoliciesPage(ctx, params)
 }
 
+// GetWorkspacePolicyInput names a binding on a workspace or a resource in it.
 type GetWorkspacePolicyInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -294,6 +305,8 @@ func (s *Service) GetWorkspacePolicy(ctx context.Context, p access.Principal, in
 	return s.store.GetPolicyBindingItem(ctx, orgID, binding)
 }
 
+// GrantWorkspacePolicyInput binds a role to a subject on a workspace or a
+// resource in it.
 type GrantWorkspacePolicyInput struct {
 	OrgID       int64
 	WorkspaceID int64
@@ -399,6 +412,8 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 	return resourceID, nil
 }
 
+// RevokeWorkspacePolicyInput names a binding on a workspace or a resource in it
+// to remove.
 type RevokeWorkspacePolicyInput struct {
 	OrgID       int64
 	WorkspaceID int64

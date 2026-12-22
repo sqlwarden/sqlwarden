@@ -47,6 +47,7 @@ type Options struct {
 // Command selects what the process does after Build.
 type Command int
 
+// The subcommands an application can be built for.
 const (
 	CommandServe Command = iota
 	CommandMigrate

@@ -11,6 +11,7 @@ import (
 	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 )
 
+// ErrUnsupported reports a driver without a completion engine or vocabulary.
 var ErrUnsupported = errors.New("SQL completion is not supported for this driver")
 
 // Coordinator reuses one connectionless engine per dialect.
@@ -21,6 +22,7 @@ type Coordinator struct {
 	maxRounds int
 }
 
+// NewCoordinator returns a coordinator that creates engines on first use.
 func NewCoordinator() *Coordinator {
 	return &Coordinator{
 		engines:   make(map[string]enginecompletion.Completer),
@@ -29,6 +31,7 @@ func NewCoordinator() *Coordinator {
 	}
 }
 
+// Complete completes req with the metadata it already carries.
 func (c *Coordinator) Complete(ctx context.Context, driver string, req enginecompletion.Request) (enginecompletion.Result, error) {
 	engine, err := c.engine(driver)
 	if err != nil {
@@ -37,6 +40,8 @@ func (c *Coordinator) Complete(ctx context.Context, driver string, req enginecom
 	return engine.Complete(ctx, req)
 }
 
+// Vocabulary returns the keywords and functions of the driver's dialect, or
+// ErrUnsupported.
 func (c *Coordinator) Vocabulary(driver string) (enginecompletion.Vocabulary, error) {
 	engine, err := c.engine(driver)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 
 // Encrypter seals values with the application keyring.
 type Encrypter interface {
+	// Encrypt seals plaintext with the primary key.
 	Encrypt(plaintext string) (string, error)
 }
 

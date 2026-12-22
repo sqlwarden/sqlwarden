@@ -19,7 +19,8 @@ var (
 	ErrClassifierUnavailable = errors.New("exports: sql classification is unavailable for this driver")
 	// ErrSessionRequired reports a synchronous download without a session id.
 	ErrSessionRequired = errors.New("exports: session id is required")
-	ErrValidation      = errors.New("exports: validation failed")
+	// ErrValidation is the error every ValidationError matches.
+	ErrValidation = errors.New("exports: validation failed")
 )
 
 var (

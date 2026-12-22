@@ -12,6 +12,8 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// Account is a user account. A nil Password means that the account has no
+// password credential.
 type Account struct {
 	ID        int64     `bun:",pk,autoincrement"      json:"id"`
 	Email     string    `bun:",notnull,unique"        json:"email"`
@@ -22,6 +24,9 @@ type Account struct {
 	UpdatedAt time.Time `bun:",notnull"               json:"updated_at"`
 }
 
+// ListAccountsParams filters, sorts and pages an account list. A positive
+// ExcludeOrgID leaves out members of that organization, and Search matches part
+// of the name or email. Unknown Sort or Order values fall back to newest first.
 type ListAccountsParams struct {
 	ExcludeOrgID int64
 	Search       string
@@ -31,6 +36,8 @@ type ListAccountsParams struct {
 	PageSize     int
 }
 
+// InsertAccount creates an active account. The password must already be hashed;
+// nil creates an account that cannot sign in with a password.
 func (db *DB) InsertAccount(ctx context.Context, email, name string, password *string) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -56,6 +63,8 @@ func (db *DB) InsertAccountWithExecutor(ctx context.Context, exec bun.IDB, email
 	return account, nil
 }
 
+// GetAccount returns the account with the given id, or false when it does not
+// exist.
 func (db *DB) GetAccount(ctx context.Context, id int64) (Account, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -71,6 +80,8 @@ func (db *DB) GetAccount(ctx context.Context, id int64) (Account, bool, error) {
 	return account, true, nil
 }
 
+// GetAccountByEmail returns the account with the given email, compared without
+// regard to case, or false when none matches.
 func (db *DB) GetAccountByEmail(ctx context.Context, email string) (Account, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -86,6 +97,7 @@ func (db *DB) GetAccountByEmail(ctx context.Context, email string) (Account, boo
 	return account, true, nil
 }
 
+// ListAccountsPage returns one page of the accounts that match params.
 func (db *DB) ListAccountsPage(ctx context.Context, params ListAccountsParams) (pagination.Page[Account], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -114,6 +126,8 @@ NOT EXISTS (
 	return pagination.PaginateItems(accounts, params.Page, params.PageSize), nil
 }
 
+// UpdateAccountPassword stores a hashed password. It leaves existing sessions
+// alone; ChangeAccountPassword also ends them.
 func (db *DB) UpdateAccountPassword(ctx context.Context, id int64, hashedPassword string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -127,6 +141,8 @@ func (db *DB) UpdateAccountPassword(ctx context.Context, id int64, hashedPasswor
 	return err
 }
 
+// UpdateAccountName renames the account and returns the updated row. A missing
+// account is reported as sql.ErrNoRows.
 func (db *DB) UpdateAccountName(ctx context.Context, id int64, name string) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -145,6 +161,9 @@ func (db *DB) UpdateAccountName(ctx context.Context, id int64, name string) (Acc
 	return account, nil
 }
 
+// DeactivateAccount marks the account inactive and revokes its auth sessions
+// and refresh tokens in one transaction. The account and its memberships
+// remain.
 func (db *DB) DeactivateAccount(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

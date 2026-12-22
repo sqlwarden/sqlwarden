@@ -16,6 +16,7 @@ import (
 	"github.com/sqlwarden/internal/validator"
 )
 
+// Audit actions of instance administration.
 const (
 	ActionInstanceAdminAdded   = "instance_admin.added"
 	ActionInstanceAdminRemoved = "instance_admin.removed"
@@ -53,6 +54,8 @@ func (s *Service) ListInstanceAdmins(ctx context.Context, p access.Principal, q 
 	})
 }
 
+// ListOrganizationsInput selects a page of all organizations. A non-empty Slug
+// keeps only the exact match.
 type ListOrganizationsInput struct {
 	Query ListQuery
 	Slug  string
@@ -83,6 +86,8 @@ func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, 
 	})
 }
 
+// CreateAccountInput describes an account that an instance admin creates.
+// Password is plaintext and must not be logged.
 type CreateAccountInput struct {
 	Name     string
 	Email    string
@@ -129,6 +134,7 @@ func (s *Service) CreateInstanceAccount(ctx context.Context, p access.Principal,
 	return account, nil
 }
 
+// AddInstanceAdminInput names the account to promote by email.
 type AddInstanceAdminInput struct {
 	Email string
 }
@@ -159,6 +165,7 @@ func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in A
 	return account, nil
 }
 
+// RemoveInstanceAdminInput names the instance admin to demote.
 type RemoveInstanceAdminInput struct {
 	AccountID int64
 }

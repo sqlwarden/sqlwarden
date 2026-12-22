@@ -29,6 +29,7 @@ type SSHConfig = connection.SSHConfig
 // SSHAuthMethod selects how the tunnel authenticates to the bastion.
 type SSHAuthMethod = connection.SSHAuthMethod
 
+// The supported bastion authentication methods.
 const (
 	SSHAuthPassword   = connection.SSHAuthPassword
 	SSHAuthPrivateKey = connection.SSHAuthPrivateKey
@@ -72,6 +73,8 @@ func (c Credentials) LogValue() slog.Value { return slog.StringValue(c.String())
 // Resolver resolves the credentials for a connection. Runtimes need only this
 // narrower surface.
 type Resolver interface {
+	// Resolve returns the credentials with plaintext secrets, which callers
+	// must not log. It returns ErrNotFound when ref does not name a connection.
 	Resolve(ctx context.Context, ref ConnectionRef) (Credentials, error)
 }
 
@@ -79,7 +82,11 @@ type Resolver interface {
 // reveal operations.
 type Provider interface {
 	Resolver
+	// Reveal returns the plaintext of one secret, or ErrNotRevealable when the
+	// provider cannot return it. Callers authorize and audit the reveal.
 	Reveal(ctx context.Context, ref ConnectionRef, name SecretName) (string, error)
+	// Describe returns the state of the connection's secrets without their
+	// values.
 	Describe(ctx context.Context, ref ConnectionRef) (map[SecretName]SecretState, error)
 }
 
@@ -91,5 +98,7 @@ type OrgRef struct {
 // RevealPolicy decides whether the product profile permits revealing stored
 // connection secrets. Authorization remains the caller's responsibility.
 type RevealPolicy interface {
+	// Allowed reports whether principal may reveal stored secrets in org.
+	// Callers must treat an error as a refusal.
 	Allowed(ctx context.Context, org OrgRef, principal access.Principal) (bool, error)
 }

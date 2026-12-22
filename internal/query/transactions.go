@@ -7,6 +7,7 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+// TransactionStatusInput names a session of the caller.
 type TransactionStatusInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
@@ -23,6 +24,8 @@ func (s *Service) TransactionStatus(ctx context.Context, p access.Principal, in 
 	return s.deps.Runtime.Status(ctx, scope(p, ref), id)
 }
 
+// SetTransactionModeInput switches a session of the caller to Mode, which is
+// "auto" or "manual".
 type SetTransactionModeInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -49,6 +52,7 @@ func (s *Service) SetTransactionMode(ctx context.Context, p access.Principal, in
 	return s.deps.Runtime.SetMode(ctx, sc, id, execution.TxMode(mode))
 }
 
+// CommitInput names a session whose open transaction is committed.
 type CommitInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
@@ -65,6 +69,7 @@ func (s *Service) Commit(ctx context.Context, p access.Principal, in CommitInput
 	return s.deps.Runtime.Commit(ctx, scope(p, ref), id)
 }
 
+// RollbackInput names a session whose open transaction is discarded.
 type RollbackInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID

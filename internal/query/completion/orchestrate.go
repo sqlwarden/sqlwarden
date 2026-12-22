@@ -8,6 +8,7 @@ import (
 	metadata "github.com/sqlwarden/internal/engine/metadata"
 )
 
+// Values of Outcome.Status, from complete metadata to none at all.
 const (
 	MetadataReady       = "ready"
 	MetadataPartial     = "partial"
@@ -20,11 +21,16 @@ const (
 // receives deduplicated demands and reports in Capped how many it dropped
 // from the tail without attempting them.
 type Loader interface {
+	// View returns the cached metadata without querying the target.
 	View(ctx context.Context) (*metadata.CompletionView, error)
+	// Live reports whether a session is available to load missing metadata.
 	Live() bool
+	// Ensure loads the demanded metadata into the cache and returns when it is
+	// done or ctx ends.
 	Ensure(ctx context.Context, demands []metadata.Demand) LoadReport
 }
 
+// LoadReport counts how the demands of a completion were met.
 type LoadReport struct {
 	Started   int
 	Joined    int
@@ -43,6 +49,8 @@ func (r *LoadReport) add(other LoadReport) {
 	r.Capped += other.Capped
 }
 
+// Outcome describes how much metadata a completion had to work with.
+// BudgetExhausted means that loading stopped because time ran out.
 type Outcome struct {
 	Status          string
 	Available       bool

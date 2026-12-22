@@ -11,9 +11,14 @@ import (
 // Analyzers resolves the stateless per-driver SQL capabilities the query use
 // cases depend on.
 type Analyzers interface {
+	// Classifier returns the driver's classifier.
 	Classifier(driver string) classifier.Classifier
+	// SafetyChecker returns the driver's checker for statements that affect
+	// every row.
 	SafetyChecker(driver string) safety.Checker
+	// Explainer returns false when the driver cannot explain statements.
 	Explainer(driver string) (explain.Explainer, bool)
+	// ErrorCodes returns false when the driver does not expose error codes.
 	ErrorCodes(driver string) (errcode.Extractor, bool)
 }
 

@@ -6,6 +6,7 @@ import (
 	"github.com/sqlwarden/internal/connection"
 )
 
+// Status implements [Transactions].
 func (r *LocalRuntime) Status(ctx context.Context, scope Scope, id SessionID) (TxStatus, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -14,6 +15,7 @@ func (r *LocalRuntime) Status(ctx context.Context, scope Scope, id SessionID) (T
 	return txSnapshot(sess), nil
 }
 
+// SetMode implements [Transactions].
 func (r *LocalRuntime) SetMode(ctx context.Context, scope Scope, id SessionID, mode TxMode) (TxStatus, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -28,6 +30,7 @@ func (r *LocalRuntime) SetMode(ctx context.Context, scope Scope, id SessionID, m
 	return txSnapshot(sess), nil
 }
 
+// Commit implements [Transactions].
 func (r *LocalRuntime) Commit(ctx context.Context, scope Scope, id SessionID) (TxStatus, error) {
 	sess, err := r.txSession(scope, id)
 	if err != nil {
@@ -45,6 +48,7 @@ func (r *LocalRuntime) Commit(ctx context.Context, scope Scope, id SessionID) (T
 	return txSnapshot(sess), nil
 }
 
+// Rollback implements [Transactions].
 func (r *LocalRuntime) Rollback(ctx context.Context, scope Scope, id SessionID) (TxStatus, error) {
 	sess, err := r.txSession(scope, id)
 	if err != nil {

@@ -21,6 +21,8 @@ func NewLive(md Metadata, scope Scope, id SessionID, tree metadata.Tree) schema.
 	return &live{md: md, scope: scope, id: id, tree: tree}
 }
 
+// LoadChildren lists one folder for a batch of parents, which must all have the
+// same node kind.
 func (l *live) LoadChildren(ctx context.Context, database string, folder metadata.Folder, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
 	if len(parents) == 0 {
 		return map[metadata.ScopePath][]metadata.Child{}, nil
@@ -34,14 +36,18 @@ func (l *live) LoadChildren(ctx context.Context, database string, folder metadat
 	})
 }
 
+// InspectObjects returns the details of the objects named by refs.
 func (l *live) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	return l.md.InspectObjects(ctx, l.scope, l.id, refs)
 }
 
+// InspectRelationships returns the relationships of the objects in scope.
 func (l *live) InspectRelationships(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	return l.md.InspectRelationships(ctx, l.scope, l.id, scope)
 }
 
+// CurrentScope returns the scope in which the session resolves unqualified
+// names.
 func (l *live) CurrentScope(ctx context.Context) (metadata.ScopePath, error) {
 	return l.md.CurrentScope(ctx, l.scope, l.id)
 }

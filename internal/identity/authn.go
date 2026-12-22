@@ -36,16 +36,23 @@ type Authenticated struct {
 // Authenticator returns ok=false when the credential is not in its format,
 // and a non-nil error when the credential is its format but not valid.
 type Authenticator interface {
+	// Authenticate verifies the credential in p. It returns false with a nil
+	// error to leave p to the next authenticator, and a CredentialError when
+	// the credential is recognized but rejected.
 	Authenticate(ctx context.Context, p Presented) (Authenticated, bool, error)
 }
 
 // PostureProvider collects request posture signals after authentication.
 type PostureProvider interface {
+	// Collect adds what it learns about the request to s. An error fails
+	// authentication.
 	Collect(ctx context.Context, p Presented, s *access.Signals) error
 }
 
 // RequestPolicy evaluates an authenticated request principal.
 type RequestPolicy interface {
+	// Evaluate decides whether p may make the request. Anything but an allow
+	// decision rejects it.
 	Evaluate(ctx context.Context, p access.Principal) access.Decision
 }
 
@@ -66,6 +73,8 @@ var ErrNoAuthenticator = &CredentialError{Reason: "credential_unrecognized"}
 
 // InstanceAdminLookup reports whether an account administers the instance.
 type InstanceAdminLookup interface {
+	// IsInstanceAdmin reports whether the account administers the instance. An
+	// error fails authentication.
 	IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error)
 }
 
