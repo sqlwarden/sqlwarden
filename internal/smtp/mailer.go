@@ -3,10 +3,10 @@ package smtp
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/sqlwarden/assets"
-	"github.com/sqlwarden/internal/funcs"
 
 	"github.com/wneessen/go-mail"
 
@@ -17,6 +17,12 @@ import (
 const defaultTimeout = 10 * time.Second
 
 var ErrDisabled = errors.New("smtp is disabled")
+
+// templateFuncs are the helpers available to the embedded email templates.
+var templateFuncs = map[string]any{
+	"now":       time.Now,
+	"uppercase": strings.ToUpper,
+}
 
 type Mailer struct {
 	client *mail.Client
@@ -83,7 +89,7 @@ func (m *Mailer) send(attempts int, recipient string, data any, patterns ...stri
 		return err
 	}
 
-	ts, err := textTemplate.New("").Funcs(funcs.TemplateFuncs).ParseFS(assets.EmbeddedFiles, patterns...)
+	ts, err := textTemplate.New("").Funcs(templateFuncs).ParseFS(assets.EmbeddedFiles, patterns...)
 	if err != nil {
 		return err
 	}
@@ -105,7 +111,7 @@ func (m *Mailer) send(attempts int, recipient string, data any, patterns ...stri
 	msg.SetBodyString(mail.TypeTextPlain, plainBody.String())
 
 	if ts.Lookup("htmlBody") != nil {
-		ts, err := htmlTemplate.New("").Funcs(funcs.TemplateFuncs).ParseFS(assets.EmbeddedFiles, patterns...)
+		ts, err := htmlTemplate.New("").Funcs(templateFuncs).ParseFS(assets.EmbeddedFiles, patterns...)
 		if err != nil {
 			return err
 		}
