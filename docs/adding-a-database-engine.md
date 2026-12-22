@@ -206,22 +206,27 @@ Run `make frontend/format`, `make frontend/lint`, `make frontend/typecheck`,
 
 ## 10. TLS (custom CA / mTLS / verification) — SQLW-114
 
-Connections currently persist one opaque DSN with no structured TLS material.
-The planned feature adds:
+A connection stores structured settings, not a DSN: engine parameters in
+`params`, TLS mode, server name, CA PEM, and client certificate PEM in
+`tls_config`, and each connection secret encrypted in its own
+`connection_secrets` row. The TLS client key is a connection secret
+(`tls_client_key`). The engine's `ConnectionSpec.BuildDSN` assembles the DSN
+when it is needed; see *Connection Credentials* in
+`docs/sqlwarden-architecture.md`.
 
-- A per-engine `TLSSpec` capability declaring supported knobs (verification
-  modes, CA-bundle, client-cert pair, SNI override, wallet path).
-- Encrypted-at-rest CA PEM / client cert PEM / client key PEM on the
-  connection (same secret path as the DSN password; redacted in API responses;
-  never logged).
-- `Connect` builds a `*tls.Config` from that material and hands it to the
-  library: pgx `config.TLSConfig`; mysql `RegisterTLSConfig(uniqueName, cfg)` +
-  `?tls=<name>` with `DeregisterTLSConfig` on `Close`; go-ora
-  `OracleConnector.WithTLSConfig(cfg)`.
+To support TLS, an engine:
+
+- Implements `engine.TLSCapable`. `TLSSpec()` declares the accepted modes and
+  whether the engine takes a CA bundle, a client certificate, and a server name.
+- Calls `cfg.TLS.Build()` in `Connect` and hands the `*tls.Config` to the
+  library: pgx `config.TLSConfig`; mysql `RegisterTLSConfig(uniqueName, cfg)`
+  with `DeregisterTLSConfig` on `Close`; go-ora
+  `OracleConnector.WithTLSConfig(cfg)`; go-mssqldb `params.TLSConfig`.
+- Ignores any native TLS mode in `BuildDSN`. The structured settings are the
+  only source of TLS configuration.
 
 A new engine's driver **should be chosen for a programmatic `*tls.Config`
-hook** so it can participate. Until SQLW-114 lands, expose at least an SSL
-on/off / verify-mode select in the connection form.
+hook** so it can participate.
 
 ## 11. SSH tunnelling — SQLW-115
 
@@ -235,7 +240,7 @@ engine only needs to pass the dialer to its library:
 - go-ora: `SessionInfo.RegisterDial(fn)` / connector `Dialer`.
 
 A new engine's driver **should be chosen for a custom context-dialer hook**.
-The stored DSN keeps the real target host:port; the dialer routes it through
+The assembled DSN keeps the real target host:port; the dialer routes it through
 the bastion. Host-key verification is mandatory (no default
 `ssh.InsecureIgnoreHostKey`).
 

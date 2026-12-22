@@ -457,7 +457,7 @@ function WorkspacePoliciesPage() {
                           <span className="font-medium text-foreground">
                             {subjectType === 'org_members'
                               ? 'all organization users'
-                              : 'all direct workspace users'}
+                              : 'all workspace members, including members added through a team'}
                           </span>
                           .
                         </p>

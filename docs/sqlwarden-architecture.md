@@ -680,7 +680,14 @@ Implemented target drivers:
 - PostgreSQL
 - MySQL
 - SQLite
+- SQL Server
 - Oracle
+- MariaDB
+- TiDB
+- CockroachDB
+- YugabyteDB
+- Neon
+- Supabase
 
 Bringing a new engine to capability parity is a fixed checklist; see
 `docs/adding-a-database-engine.md`.
