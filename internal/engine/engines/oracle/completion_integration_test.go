@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"time"
 
 	enginecompletion "github.com/sqlwarden/internal/engine/completion"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -41,8 +42,30 @@ func hasCompletionLabel(result enginecompletion.Result, label string) bool {
 	return false
 }
 
+// completeLoaded completes req again while the loading budget runs out, as the
+// next keystroke does in the editor: a load that started goes on without the
+// request. A new Oracle server can need longer than the budget for its first
+// catalog queries. Report.Started of the outcome counts the loads of all rounds.
+func completeLoaded(t *testing.T, svc *querycompletion.Coordinator, req enginecompletion.Request, loader completionTestLoader) (enginecompletion.Result, querycompletion.Outcome) {
+	t.Helper()
+	started := 0
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		result, outcome, err := svc.CompleteWithMetadata(context.Background(), "oracle", req, loader)
+		if err != nil {
+			t.Fatalf("%q: %v", req.SQL, err)
+		}
+		started += outcome.Report.Started
+		outcome.Report.Started = started
+		if !outcome.BudgetExhausted {
+			return result, outcome
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%q: metadata still loading (outcome %+v)", req.SQL, outcome)
+		}
+	}
+}
+
 func TestCompletionFetchesNeverExpandedObjects(t *testing.T) {
-	ctx := context.Background()
 	d := newConnectedDriver(t)
 	dropQuietly(d, `DROP TABLE COMPLETION_ORDERS`)
 	t.Cleanup(func() { dropQuietly(d, `DROP TABLE COMPLETION_ORDERS`) })
@@ -64,11 +87,8 @@ func TestCompletionFetchesNeverExpandedObjects(t *testing.T) {
 		if cursor == 0 {
 			cursor = len(tc.sql)
 		}
-		result, outcome, err := svc.CompleteWithMetadata(ctx, "oracle", enginecompletion.Request{SQL: tc.sql, CursorOffset: cursor}, loader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !outcome.Loaded || !hasCompletionLabel(result, tc.want) {
+		result, outcome := completeLoaded(t, svc, enginecompletion.Request{SQL: tc.sql, CursorOffset: cursor}, loader)
+		if outcome.Report.Started == 0 || !hasCompletionLabel(result, tc.want) {
 			t.Fatalf("%q: missing %q (outcome %+v, suggestions %+v)", tc.sql, tc.want, outcome, result.Suggestions)
 		}
 	}
@@ -100,11 +120,7 @@ func TestCompletionStaysInCurrentSchemaUnlessAllSchemasShown(t *testing.T) {
 
 	complete := func(t *testing.T, loader completionTestLoader, sql string) (enginecompletion.Result, querycompletion.Outcome) {
 		t.Helper()
-		result, outcome, err := querycompletion.NewCoordinator().CompleteWithMetadata(ctx, "oracle", enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
-		if err != nil {
-			t.Fatalf("%q: %v", sql, err)
-		}
-		return result, outcome
+		return completeLoaded(t, querycompletion.NewCoordinator(), enginecompletion.Request{SQL: sql, CursorOffset: len(sql)}, loader)
 	}
 	loaderFor := func(scope metadata.ScopePath, showAll bool) completionTestLoader {
 		return completionTestLoader{
