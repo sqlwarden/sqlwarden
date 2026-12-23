@@ -109,7 +109,7 @@ type CreateOrgInput struct {
 }
 
 // Create creates an organization owned by the calling account. Only instance
-// admins may create organizations.
+// administrators may create organizations.
 func (s *Service) Create(ctx context.Context, p access.Principal, in CreateOrgInput) (Org, error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {
 		return Org{}, err
@@ -234,7 +234,7 @@ type DeleteInput struct {
 }
 
 // Delete deletes the organization and everything it owns, and closes the
-// live sessions on its connections.
+// database sessions on its connections.
 func (s *Service) Delete(ctx context.Context, p access.Principal, in DeleteInput) (revocation.Status, error) {
 	orgID := in.OrgID
 
@@ -242,7 +242,7 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, in DeleteInput
 		return revocation.Status{}, err
 	}
 	// The connections are listed first because deleting the organization
-	// deletes them; their live sessions outlive the rows.
+	// deletes them; their database sessions outlive the rows.
 	connections, err := s.store.ListOrgConnections(ctx, orgID)
 	if err != nil {
 		return revocation.Status{}, err

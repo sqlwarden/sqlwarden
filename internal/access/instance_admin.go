@@ -1,7 +1,7 @@
 package access
 
 // IsInstanceAdmin reports whether p is an account the authentication chain
-// flagged as an instance admin.
+// flagged as an instance administrator.
 func IsInstanceAdmin(p Principal) bool {
 	return p.Subject.Kind == SubjectAccount && p.Subject.ID != 0 && p.InstanceAdmin
 }

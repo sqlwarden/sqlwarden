@@ -58,7 +58,7 @@ func (app *application) setTransactionMode(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// Mode is decoded untyped so a wrongly typed value reaches the service,
-	// which validates it only after authorizing the session.
+	// which validates it only after authorizing the database session.
 	var input struct {
 		Mode any `json:"mode"`
 	}

@@ -27,13 +27,14 @@ type Driver interface {
 	// Execute runs a statement for its effect and returns the affected row
 	// count. Rows that the statement returns are discarded.
 	Execute(ctx context.Context, sql string, args ...any) (*result.ResultSet, error)
-	// Dialect returns the dialect, which is also the name the driver is
-	// registered under.
+	// Dialect returns the SQL dialect of the engine. Compatible engines share one:
+	// Neon reports the PostgreSQL dialect.
 	Dialect() Dialect
 }
 
-// Dialect identifies the SQL dialect of an engine. It is also the canonical
-// engine name used as the registry key.
+// Dialect identifies the SQL grammar and quoting of an engine. It is not the
+// registry key, which is the EngineID: Neon and Supabase both use
+// DialectPostgres.
 type Dialect string
 
 // The dialects SQLWarden ships engines for.

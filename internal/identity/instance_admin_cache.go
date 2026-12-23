@@ -14,8 +14,8 @@ import (
 const instanceAdminCacheTTL = 15 * time.Second
 
 // InstanceAdminKey is the key published on invalidate.TopicInstanceAdmin for
-// an account whose instance admin status changed. A subscriber that cannot
-// parse a key drops every cached flag.
+// an account whose instance administrator status changed. A subscriber that
+// cannot parse a key drops every cached flag.
 func InstanceAdminKey(accountID int64) string {
 	return strconv.FormatInt(accountID, 10)
 }
@@ -25,8 +25,8 @@ type cachedAdminFlag struct {
 	expires time.Time
 }
 
-// cachedInstanceAdmins memoizes the per-request instance admin lookup. Lookup
-// errors are never cached, so a failed read still fails authentication.
+// cachedInstanceAdmins memoizes the per-request instance administrator lookup.
+// Lookup errors are never cached, so a failed read still fails authentication.
 type cachedInstanceAdmins struct {
 	next InstanceAdminLookup
 	now  func() time.Time

@@ -9,7 +9,7 @@ import (
 
 // DiscoverScopes lists the non-system scope nodes (databases, schemas, ...)
 // directly under parent for the connection form's default-scope pickers. When
-// the driver flags a current scope, discovery descends one level into it so a
+// the engine flags a current scope, discovery descends one level into it so a
 // single test connection yields both database and schema choices.
 func DiscoverScopes(ctx context.Context, tree metadata.Tree, live Live, parent metadata.ScopePath) (metadata.ScopeDiscovery, error) {
 	discovery := metadata.ScopeDiscovery{Current: parent, Scopes: []metadata.ScopePath{}}

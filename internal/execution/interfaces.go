@@ -27,8 +27,8 @@ type Prober interface {
 
 // Sessions manages the lifetime of target database sessions.
 type Sessions interface {
-	// Open returns a session for the scope, reusing the account's live one
-	// unless the request is ephemeral. It resolves credentials and checks the
+	// Open returns a database session for the scope, reusing the account's live
+	// one unless the request is ephemeral. It resolves credentials and checks the
 	// target policy every time.
 	Open(ctx context.Context, req OpenRequest) (SessionInfo, error)
 	// Get describes a session, or returns ErrSessionNotFound.
@@ -40,9 +40,9 @@ type Sessions interface {
 	Close(ctx context.Context, scope Scope, id SessionID) error
 }
 
-// Queries runs statements on a session. A session runs one statement at a time,
-// so concurrent calls wait for each other. Callers authorize and classify the
-// SQL.
+// Queries runs statements on a database session. A session runs one statement
+// at a time, so concurrent calls wait for each other. Callers authorize and
+// classify the SQL.
 type Queries interface {
 	// Query runs a read statement and returns its first page.
 	Query(ctx context.Context, scope Scope, req QueryRequest) (QueryResult, error)
@@ -66,11 +66,12 @@ type Queries interface {
 	Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (resultstream.StreamResult, error)
 }
 
-// Transactions controls the transaction mode and open transaction of a session.
+// Transactions controls the transaction mode and open transaction of a database
+// session.
 type Transactions interface {
 	// Status returns the transaction state.
 	Status(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
-	// SetMode switches between automatic and manual commit. It returns
+	// SetMode switches between auto-commit and manual commit mode. It returns
 	// ErrTransactionOpen when auto is requested while a transaction is open.
 	SetMode(ctx context.Context, scope Scope, id SessionID, mode TxMode) (TxStatus, error)
 	// Commit commits the open transaction, or returns ErrNoOpenTransaction. It
@@ -82,8 +83,9 @@ type Transactions interface {
 	Rollback(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
 }
 
-// Metadata inspects the target's schema through a session. An operation the
-// driver lacks returns an error that matches one of the unsupported errors.
+// Metadata inspects the target's schema through a database session. An
+// operation the engine lacks returns an error that matches one of the
+// unsupported errors.
 type Metadata interface {
 	// LoadChildren lists one navigator folder of every requested parent.
 	LoadChildren(ctx context.Context, scope Scope, id SessionID, req ChildrenRequest) (map[metadata.ScopePath][]metadata.Child, error)
@@ -94,30 +96,32 @@ type Metadata interface {
 	// InspectDefinition returns the definition of one object.
 	InspectDefinition(ctx context.Context, scope Scope, id SessionID, ref metadata.ObjectRef) (*metadata.Descriptor, error)
 	// CurrentScope returns where unqualified names resolve, or an empty path
-	// when the driver cannot tell.
+	// when the engine cannot tell.
 	CurrentScope(ctx context.Context, scope Scope, id SessionID) (metadata.ScopePath, error)
 }
 
-// Capabilities reports what a session's driver supports and applies structured
-// DDL.
+// Capabilities reports what a database session's engine supports and applies
+// structured DDL.
 type Capabilities interface {
-	// Capabilities returns the capabilities of the session's driver.
+	// Capabilities returns the capabilities of the session's engine.
 	Capabilities(ctx context.Context, scope Scope, id SessionID) (SessionCapabilities, error)
-	// ApplyDDL validates req against the driver's DDL support and runs it. An
+	// ApplyDDL validates req against the engine's DDL support and runs it. An
 	// invalid request matches ErrInvalidDDL.
 	ApplyDDL(ctx context.Context, scope Scope, id SessionID, req ddl.Request) (TxStatus, error)
 }
 
-// Revoker closes sessions when access to them is withdrawn and reports how
-// many were affected.
+// Revoker closes database sessions when access to them is withdrawn and reports
+// how many were affected.
 type Revoker interface {
-	// CountForConnection returns the number of live sessions on the connection.
+	// CountForConnection returns the number of database sessions on the
+	// connection.
 	CountForConnection(ctx context.Context, connID string) (int, error)
-	// RevokeConnection closes every session on the connection.
+	// RevokeConnection closes every database session on the connection.
 	RevokeConnection(ctx context.Context, connID string) (int, error)
-	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
+	// RevokeWorkspaceAccount closes the account's database sessions in the
+	// workspace.
 	RevokeWorkspaceAccount(ctx context.Context, wsID, accountID string) (int, error)
-	// RevokeOrgAccount closes the account's sessions in the organization.
+	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
 }
 

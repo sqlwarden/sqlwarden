@@ -67,8 +67,9 @@ type PermissionDefinition struct {
 }
 
 // ListableConnectionPermissions are the connection permissions that each make a
-// connection discoverable: the right to read its metadata or to open a session
-// on it. Discovery queries and the restricting recheck both use this set.
+// connection discoverable: the right to read its metadata or to open a database
+// session on it. Discovery queries and the restricting recheck both use this
+// set.
 var ListableConnectionPermissions = []string{
 	PermConnRead,
 	PermConnExecute,
@@ -78,7 +79,7 @@ var ListableConnectionPermissions = []string{
 }
 
 // RuntimeConnectionPermissions are the connection permissions that each grant
-// the use of a live session.
+// the use of a database session.
 var RuntimeConnectionPermissions = []string{
 	PermConnExecute,
 	PermConnDQL,
@@ -185,8 +186,8 @@ var ResourcePermissions = map[string][]string{
 }
 
 // OrgBuiltinRoles are seeded once per org by SeedOrg.
-// owner and admin are bound at the org resource; they gain full access to all workspaces
-// via the ancestry traversal (org → workspace → connection).
+// Owner and Administrator are bound at the org resource; they gain full access to all
+// workspaces via the ancestry traversal (org → workspace → connection).
 var OrgBuiltinRoles = map[string][]string{
 	BuiltinOrgOwnerRole: ScopePermissions["org"],
 	BuiltinOrgAdminRole: {

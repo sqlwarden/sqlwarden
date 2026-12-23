@@ -93,7 +93,7 @@ func isOperator(p access.Principal) bool {
 }
 
 // Rotate re-encrypts every value not sealed with the primary key. Instance
-// admins and the operator command may run it.
+// administrators and the operator command may run it.
 //
 // Rotation is idempotent. Each connection, file, and settings row commits on
 // its own, so a failure leaves earlier items rotated. A failing stage stops the

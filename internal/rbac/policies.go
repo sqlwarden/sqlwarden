@@ -12,7 +12,7 @@ import (
 	"github.com/sqlwarden/internal/revocation"
 )
 
-// PolicyItem is a policy binding as lists and lookups return it.
+// PolicyItem is a role binding as lists and lookups return it.
 type PolicyItem = database.WorkspacePolicyListItem
 
 // Binding is a stored role binding.
@@ -48,7 +48,7 @@ type ListPoliciesInput struct {
 	Params ListPoliciesParams
 }
 
-// ListPolicies returns a page of the organization-level policy bindings.
+// ListPolicies returns a page of the organization-level role bindings.
 // params.OrgID is set from orgID.
 func (s *Service) ListPolicies(ctx context.Context, p access.Principal, in ListPoliciesInput) (pagination.Page[PolicyItem], error) {
 	orgID := in.OrgID
@@ -166,7 +166,7 @@ type RevokePolicyInput struct {
 // RevokePolicy removes an organization-level binding and returns it. Revoking
 // a role with owner-level permissions requires the caller to hold each of
 // them, and the organization's last owner binding cannot be revoked. The
-// live sessions the binding may have allowed are closed.
+// database sessions the binding may have allowed are closed.
 func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in RevokePolicyInput) (Binding, revocation.Status, error) {
 	orgID := in.OrgID
 	bindingID := in.BindingID

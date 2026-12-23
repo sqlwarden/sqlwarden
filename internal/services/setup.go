@@ -10,7 +10,8 @@ import (
 )
 
 // firstRunStore writes first-run setup in one transaction, so a failure at any
-// step leaves no account, admin, organization, or session behind.
+// step leaves no account, instance administrator, organization, or sign-in
+// session behind.
 type firstRunStore struct {
 	db       *database.DB
 	enforcer *access.Enforcer
@@ -22,7 +23,7 @@ func (s firstRunStore) CreateFirstRun(ctx context.Context, in identity.FirstRun)
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		// The service checked before hashing the password. Re-checking under
 		// the setup lock makes concurrent setups serialize, so exactly one of
-		// them finds no instance admin.
+		// them finds no instance administrator.
 		if err := s.db.LockFirstRunSetup(ctx, tx); err != nil {
 			return err
 		}

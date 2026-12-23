@@ -30,7 +30,7 @@ import (
 	"github.com/sqlwarden/internal/web"
 )
 
-// sessionIdleTimeout bounds how long an idle target session survives before
+// sessionIdleTimeout bounds how long an idle database session survives before
 // its reaper closes it.
 const sessionIdleTimeout = 30 * time.Minute
 

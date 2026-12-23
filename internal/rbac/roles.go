@@ -229,7 +229,7 @@ type DeleteRoleInput struct {
 }
 
 // DeleteRole deletes a custom role. Builtin roles report ErrBuiltinRole and
-// roles that policy bindings still reference report an
+// roles that role bindings still reference report an
 // access.RoleInUseError, so deleting a role never silently revokes access.
 func (s *Service) DeleteRole(ctx context.Context, p access.Principal, in DeleteRoleInput) error {
 	orgID := in.OrgID

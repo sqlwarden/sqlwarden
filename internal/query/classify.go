@@ -8,21 +8,21 @@ import (
 	"github.com/sqlwarden/internal/engine/safety"
 )
 
-// sourceNone marks a result for a driver that has no analyzer of its own.
+// sourceNone marks a result for an engine that has no analyzer of its own.
 const sourceNone = "none"
 
-// Analyzers resolves the stateless per-driver SQL capabilities the query use
-// cases depend on.
+// Analyzers resolves the stateless per-engine SQL capabilities the query use
+// cases depend on. Each driver argument is the engine's registered name.
 type Analyzers interface {
-	// Classifier returns the driver's classifier. It is never nil: SQL of a
-	// driver without one must be classified as unknown, not as a read.
+	// Classifier returns the engine's classifier. It is never nil: SQL of an
+	// engine without one must be classified as unknown, not as a read.
 	Classifier(driver string) classifier.Classifier
-	// SafetyChecker returns the driver's checker for statements that affect
+	// SafetyChecker returns the engine's checker for statements that affect
 	// every row.
 	SafetyChecker(driver string) safety.Checker
-	// Explainer returns false when the driver cannot explain statements.
+	// Explainer returns false when the engine cannot explain statements.
 	Explainer(driver string) (explain.Explainer, bool)
-	// ErrorCodes returns false when the driver does not expose error codes.
+	// ErrorCodes returns false when the engine does not expose error codes.
 	ErrorCodes(driver string) (errcode.Extractor, bool)
 }
 

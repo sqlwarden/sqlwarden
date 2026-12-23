@@ -40,11 +40,11 @@ type Settings interface {
 
 // Runtime is the subset of the execution runtime exports drive.
 type Runtime interface {
-	// Open opens a target session and connects when it is new.
+	// Open opens a database session and connects when it is new.
 	Open(ctx context.Context, req execution.OpenRequest) (execution.SessionInfo, error)
-	// Get describes a live session of the scope.
+	// Get describes a database session of the scope.
 	Get(ctx context.Context, scope execution.Scope, id execution.SessionID) (execution.SessionInfo, error)
-	// Close ends a session. Closing an unknown session is not an error.
+	// Close ends a database session. Closing an unknown one is not an error.
 	Close(ctx context.Context, scope execution.Scope, id execution.SessionID) error
 	// Stream writes the whole result of one read statement to w.
 	Stream(ctx context.Context, scope execution.Scope, id execution.SessionID, req execution.StreamRequest, w io.Writer) (resultstream.StreamResult, error)
@@ -67,7 +67,8 @@ type Queue interface {
 	Enqueue(ctx context.Context, input jobs.EnqueueInput) (jobs.Record, error)
 }
 
-// ClassifierLookup resolves the classifier a driver registered itself.
+// ClassifierLookup resolves the classifier of the engine registered under
+// driver.
 type ClassifierLookup func(driver string) (classifier.Classifier, bool)
 
 // Deps are the ports of a Service.
@@ -154,7 +155,7 @@ func (s *Service) normalize(in RequestInput) (RequestInput, error) {
 	return in, nil
 }
 
-// classify proves sql is a single read query for the driver.
+// classify proves sql is a single read query for the engine.
 func (s *Service) classify(ctx context.Context, driver, sql string) error {
 	c, ok := s.deps.Classifier(driver)
 	if !ok {
@@ -229,8 +230,8 @@ func (s *Service) Request(ctx context.Context, p access.Principal, in RequestInp
 	return job, nil
 }
 
-// DownloadInput exports a query of a live session straight to W. OnStart runs
-// once before the first byte is written, so a transport can still send its
+// DownloadInput exports a query of a database session straight to W. OnStart
+// runs once before the first byte is written, so a transport can still send its
 // headers.
 type DownloadInput struct {
 	Ref access.ConnRef
@@ -240,8 +241,8 @@ type DownloadInput struct {
 	OnStart func(filename string)
 }
 
-// Download streams the export into w through the principal's live session id;
-// an empty id yields ErrSessionRequired. onStart receives the
+// Download streams the export into w through the principal's database session
+// id; an empty id yields ErrSessionRequired. onStart receives the
 // download filename after authorization and session ownership succeed and
 // before the first byte is written, so a caller sets response headers only for
 // requests that will stream. Errors returned before onStart runs have written

@@ -68,12 +68,13 @@ func (e *CursorStoppedError) Error() string {
 // Is matches ErrCursorLost.
 func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorLost }
 
-// Errors a runtime returns for callers to match with errors.Is. A session
-// outside the caller's scope is reported as ErrSessionNotFound. An interrupted
-// statement's error also matches ErrStopUnconfirmed when the target is not
-// known to have stopped it, so it may still be running there. ErrNotStarted
-// means that a statement or commit was cancelled while it waited for a cursor
-// to end: it changed nothing, and the session and its transaction are kept.
+// Errors a runtime returns for callers to match with errors.Is. A database
+// session outside the caller's scope is reported as ErrSessionNotFound. An
+// interrupted statement's error also matches ErrStopUnconfirmed when the target
+// is not known to have stopped it, so it may still be running there.
+// ErrNotStarted means that a statement or commit was cancelled while it waited
+// for a cursor to end: it changed nothing, and the session and its transaction
+// are kept.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")

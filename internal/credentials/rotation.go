@@ -87,7 +87,7 @@ type Rotator struct {
 }
 
 // NewRotator returns a Rotator. The specs split a legacy DSN into the
-// parameters of its driver.
+// parameters of its engine.
 func NewRotator(store RotationStore, keyring RotationKeyring, specs SpecLookup) *Rotator {
 	return &Rotator{store: store, keyring: keyring, specs: specs}
 }

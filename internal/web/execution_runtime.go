@@ -25,11 +25,11 @@ func isRequestCanceled(r *http.Request, err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || r.Context().Err() != nil
 }
 
-// executionError writes the response for a runtime error. Lost sessions and
-// transactions answer 410 because the client must reconnect; a cancelled or
-// interrupted statement answers 499; an error the target itself returned
-// answers 422 with the target's message. Anything unclassified is internal
-// and answers 500 without echoing its text.
+// executionError writes the response for a runtime error. Lost database
+// sessions and transactions answer 410 because the client must reconnect; a
+// cancelled or interrupted statement answers 499; an error the target itself
+// returned answers 422 with the target's message. Anything unclassified is
+// internal and answers 500 without echoing its text.
 func (app *application) executionError(w http.ResponseWriter, r *http.Request, err error) {
 	var failure *execution.Failure
 	if errors.As(err, &failure) {

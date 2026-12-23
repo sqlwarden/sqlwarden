@@ -21,7 +21,7 @@ type Factory func(t testing.TB) execution.Runtime
 // Fixture describes what the runtime under test has been seeded with.
 type Fixture struct {
 	// Scope resolves to a connection to a fresh, empty, writable database
-	// that supports cursors, manual transactions, and metadata listing.
+	// that supports cursors, manual commit mode, and metadata listing.
 	// ConnectionID and AccountID are free-form: the suite derives isolated
 	// databases by varying ConnectionID and further principals by varying
 	// AccountID, so every derived connection must resolve to its own empty

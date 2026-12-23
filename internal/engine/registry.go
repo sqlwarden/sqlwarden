@@ -10,8 +10,8 @@ import (
 
 // Registration declares one engine: its identity plus a factory that returns a
 // fresh, non-connected driver. The driver is the unit — call Connect on it for
-// a live session, or assert capability interfaces directly for connectionless
-// features (classification, parsing, …).
+// a database session, or assert capability interfaces directly for
+// connectionless features (classification, parsing, …).
 type Registration struct {
 	ID          EngineID
 	DisplayName string
@@ -42,7 +42,7 @@ func Register(reg Registration) {
 
 // New returns a fresh, non-connected driver for the engine registered under
 // name (alias-normalized: "postgresql" -> "postgres", etc.). Call Connect for a
-// live session; assert capability interfaces for connectionless features.
+// database session; assert capability interfaces for connectionless features.
 func New(name string) (Driver, error) {
 	registryMu.RLock()
 	reg, ok := registry[EngineID(NormalizeName(name))]

@@ -16,7 +16,8 @@ var (
 	ErrValidation = errors.New("query: validation failed")
 	ErrDisabled   = errors.New("query: feature disabled")
 
-	// ErrSessionRequired reports a runtime operation that names no session.
+	// ErrSessionRequired reports a runtime operation that names no database
+	// session.
 	ErrSessionRequired = errors.New("query: session id is required")
 
 	ErrExplainUnsupported        = errors.New("query: explain is not supported by this connection")

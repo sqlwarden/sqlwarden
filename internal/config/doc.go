@@ -1,12 +1,12 @@
 // Package config owns SQLWarden bootstrap configuration: the deployment-managed
-// inputs a process needs before it can open its application database.
+// inputs a process needs before it can open its metadata database.
 //
 // Configuration is grouped into three categories:
 //
 //   - Bootstrap: listen address, process kinds, database driver and DSN
 //     reference, migration policy, TLS, file-storage topology.
 //   - Runtime: database-backed settings administrators change without a restart.
-//     Runtime settings are owned by the application database, not this package;
+//     Runtime settings are owned by the metadata database, not this package;
 //     they appear here only as vocabulary (for example log levels).
 //   - Secrets: encryption keys, signing keys, and credentials.
 //

@@ -7,14 +7,15 @@ import (
 	"fmt"
 )
 
-// SessionRevoker closes live target sessions. Implementations return the
+// SessionRevoker closes database sessions. Implementations return the
 // number of sessions they closed.
 type SessionRevoker interface {
-	// RevokeConnection closes every session on the connection.
+	// RevokeConnection closes every database session on the connection.
 	RevokeConnection(ctx context.Context, connectionID string) (int, error)
-	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
+	// RevokeWorkspaceAccount closes the account's database sessions in the
+	// workspace.
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error)
-	// RevokeOrgAccount closes the account's sessions in the organization.
+	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
 }
 

@@ -1,5 +1,5 @@
 // Package cancel defines the optional engine capability for interrupting the
-// statement a session is running without giving up the session's connection
+// statement a database session is running without giving up its connection
 // or its open transaction. It follows the same optional-capability pattern as
 // internal/engine/transaction and internal/engine/cursor.
 package cancel
@@ -14,12 +14,13 @@ import (
 // running statement is done, interrupt only that statement on the target and
 // leave the connection and any open transaction usable (subject to the
 // engine's own rules about what a failed statement does to a transaction; the
-// session layer wraps manual-mode statements in savepoints for that reason).
+// session layer wraps statements in savepoints in manual commit mode for that
+// reason).
 //
 // A driver without this capability reacts to a done context in a
 // driver-specific way that may close the physical connection or leave the
-// statement running on the target, so callers must treat such a session's
-// state as unknown after a cancellation.
+// statement running on the target, so callers must treat such a database
+// session's state as unknown after a cancellation.
 type StatementCanceler interface {
 	// StatementContext derives the context one statement must run under from
 	// ctx. Cancelling ctx interrupts the statement, also while its rows are

@@ -1386,8 +1386,8 @@ func sameNullableID(left, right *int64) bool {
 	return *left == *right
 }
 
-// nameConflict marks a unique-constraint violation from the metadata store as
-// ErrNameConflict and returns any other error unchanged.
+// nameConflict marks a unique-constraint violation from the metadata database
+// as ErrNameConflict and returns any other error unchanged.
 func nameConflict(err error) error {
 	if database.IsUniqueViolation(err) {
 		return fmt.Errorf("%w: %w", ErrNameConflict, err)

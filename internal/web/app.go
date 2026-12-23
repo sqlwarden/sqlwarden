@@ -25,7 +25,7 @@ type Dependencies struct {
 	Config config.Config
 	Logger *slog.Logger
 	// Services is the transport half of the service graph; every handler
-	// reaches metadata, secrets, and sessions through it.
+	// reaches metadata, secrets, and database sessions through it.
 	Services *services.Services
 	// AccessLogsEnabled reports, per request, whether the access log is
 	// written. The instance settings applier owns the value; nil never logs.
@@ -91,8 +91,8 @@ func NewApplication(deps Dependencies) (*App, error) {
 }
 
 // Close marks the end of the web application's lifecycle. The application
-// owns no background work: sessions, cursors, the settings watcher, the job
-// runner, and the database belong to the caller that created them.
+// owns no background work: database sessions, cursors, the settings watcher,
+// the job runner, and the database belong to the caller that created them.
 func (app *application) Close() {
 	app.logger.Info("web application stopped")
 }

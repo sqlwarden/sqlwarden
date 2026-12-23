@@ -136,7 +136,7 @@ type CreateInput struct {
 }
 
 // UpdateInput changes the fields that are not nil. Force applies a change of
-// the target although live sessions use it, and closes them.
+// the target although database sessions use it, and closes them.
 //
 // ExpectedVersion is the ConnectionView.Version the caller edited. When it is
 // set and the connection has changed since, the update is refused with
@@ -287,8 +287,8 @@ type ConnectionAuthorizer interface {
 	Connection(ctx context.Context, p access.Principal, ref access.ConnRef, anyOf ...string) (access.Connection, access.Workspace, error)
 }
 
-// connectErrorPermissions are the permissions that open a session, matching
-// the query service's connect gate.
+// connectErrorPermissions are the permissions that open a database session,
+// matching the query service's connect gate.
 var connectErrorPermissions = []string{access.PermConnExecute, access.PermConnDQL, access.PermConnDML, access.PermConnDDL}
 
 // NewConnectErrorRedactor returns the redactor that authorizes through
@@ -372,11 +372,12 @@ type TargetPolicy interface {
 	Check(ctx context.Context, driver, dsn string) error
 }
 
-// SessionRevoker closes live sessions after access to them changed.
+// SessionRevoker closes database sessions after access to them changed.
 // Implementations queue a retry when revocation fails.
 type SessionRevoker interface {
 	revocation.Revoker
-	// CountForConnection returns the number of live sessions on the connection.
+	// CountForConnection returns the number of database sessions on the
+	// connection.
 	CountForConnection(ctx context.Context, connectionID string) (int, error)
 }
 
@@ -574,15 +575,16 @@ var errConnectionMoved = errors.New("catalog: connection changed while the updat
 
 // UpdateResult is the outcome of Update. Connection is the connection as saved,
 // with the version a next update can expect, or nil when the principal may
-// update the connection but not read it. Revocation reports the sessions the
-// update closed.
+// update the connection but not read it. Revocation reports the database
+// sessions the update closed.
 type UpdateResult struct {
 	Connection *ConnectionView
 	Revocation revocation.Status
 }
 
 // Update changes the connection's settings. A change that moves the target or
-// its scope while sessions are live requires in.Force, and then closes them.
+// its scope while database sessions are open requires in.Force, and then closes
+// them.
 //
 // The update is planned from a snapshot of the row and its secrets, because
 // planning consults authorization, the credential provider and the session
@@ -752,7 +754,7 @@ type connectionUpdate struct {
 }
 
 // planUpdate validates in against conn and decides what the update writes and
-// which sessions it invalidates. It writes nothing.
+// which database sessions it invalidates. It writes nothing.
 func (s *Service) planUpdate(ctx context.Context, gate *revealGate, conn database.Connection, in UpdateInput) (connectionUpdate, error) {
 	var none connectionUpdate
 	target, err := s.planTarget(ctx, gate, conn, in)
@@ -785,7 +787,7 @@ func (s *Service) planUpdate(ctx context.Context, gate *revealGate, conn databas
 }
 
 // targetUpdate is the target configuration an update leaves the connection
-// with. changed reports whether live sessions no longer match it.
+// with. changed reports whether database sessions no longer match it.
 type targetUpdate struct {
 	params  engine.Params
 	tls     *TLSConfig
@@ -852,8 +854,8 @@ func (s *Service) planTarget(ctx context.Context, gate *revealGate, conn databas
 		}
 	}
 	paramsChanged := in.Params != nil && !equalParams(currentTarget.Params, nextTarget.Params)
-	// A rotated TLS or SSH secret changes how sessions reach the target even
-	// when the stored configuration is identical, so it is gated like a move.
+	// A rotated TLS or SSH secret changes how database sessions reach the target
+	// even when the stored configuration is identical, so it is gated like a move.
 	next.changed = paramsChanged || currentTarget.TLS != nextTarget.TLS || currentTarget.SSH != nextTarget.SSH ||
 		secretChanged(in.Secrets, credentials.SecretPassword) || tlsSecretChanged(in.Secrets) || sshSecretChanged(in.Secrets)
 	return next, nil
@@ -916,8 +918,8 @@ func planSettings(conn database.Connection, in UpdateInput) connectionUpdate {
 
 	plan.scopeChanged = plan.defaultScope != conn.DefaultScope
 	// Restricting an open connection withdraws access from every workspace
-	// member who is not a connection member, so its sessions are closed and
-	// members reconnect.
+	// member who is not a connection member, so its database sessions are closed
+	// and members reconnect.
 	plan.restricted = conn.AccessMode != "restricted" && plan.accessMode == "restricted"
 	plan.snapshotsDisabled = conn.SchemaSnapshotPolicy != database.SchemaSnapshotPolicyDisabled && plan.snapshotPolicy == database.SchemaSnapshotPolicyDisabled
 	return plan
@@ -1022,7 +1024,7 @@ func (s *Service) purgeSchema(ctx context.Context, connectionID int64) error {
 	return err
 }
 
-// Delete deletes the connection and closes its live sessions; the returned
+// Delete deletes the connection and closes its database sessions; the returned
 // status reports that revocation.
 func (s *Service) Delete(ctx context.Context, p access.Principal, ref ConnRef) (revocation.Status, error) {
 	conn, _, err := s.loadConnection(ctx, p, ref, access.PermConnDelete)

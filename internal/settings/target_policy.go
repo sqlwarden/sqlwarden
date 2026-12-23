@@ -46,8 +46,8 @@ type InstanceSettingsStore interface {
 }
 
 // TargetPolicy enforces the server-side policy for user-supplied database
-// targets. Driver registration alone is not enough because some registered
-// drivers, such as SQLite, may expose host-local resources.
+// targets. Engine registration alone is not enough because some registered
+// engines, such as SQLite, may expose host-local resources.
 type TargetPolicy struct {
 	store InstanceSettingsStore
 }

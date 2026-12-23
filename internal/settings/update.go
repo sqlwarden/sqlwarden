@@ -153,7 +153,7 @@ type OrgUpdate struct {
 	FavoritesRowsRemain bool
 }
 
-// GetInstance returns the instance settings to an instance admin.
+// GetInstance returns the instance settings to an instance administrator.
 func (s *Service) GetInstance(ctx context.Context, p access.Principal) (Instance, error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {
 		return Instance{}, err
@@ -161,7 +161,7 @@ func (s *Service) GetInstance(ctx context.Context, p access.Principal) (Instance
 	return s.Instance(ctx)
 }
 
-// UpdateInstance validates and stores an instance admin's changes, then
+// UpdateInstance validates and stores an instance administrator's changes, then
 // publishes the change on the instance settings topic.
 func (s *Service) UpdateInstance(ctx context.Context, p access.Principal, in UpdateInstanceInput) (Instance, error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {

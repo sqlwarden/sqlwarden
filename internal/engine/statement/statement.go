@@ -21,7 +21,7 @@ const (
 	OperationDelete Operation = "delete"
 )
 
-// ErrUnsupported reports an operation that the driver does not offer for the
+// ErrUnsupported reports an operation that the engine does not offer for the
 // object.
 var ErrUnsupported = errors.New("statement generation is not supported")
 

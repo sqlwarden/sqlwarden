@@ -89,7 +89,7 @@ type Sealer interface {
 	Open(ciphertext string) (string, error)
 }
 
-// SpecLookup resolves a driver's connection capability without coupling the
+// SpecLookup resolves an engine's connection capability without coupling the
 // provider to a registry implementation.
 type SpecLookup func(driver string) (engine.ConnectionSpec, bool)
 

@@ -18,7 +18,7 @@ type CursorInput struct {
 }
 
 // FetchInput continues a cursor. SessionID may be empty: the cursor id alone
-// addresses the cursor, which must still belong to a session in the
+// addresses the cursor, which must still belong to a database session in the
 // principal's scope.
 type FetchInput struct {
 	SessionID execution.SessionID
@@ -110,7 +110,7 @@ type FetchCursorInput struct {
 }
 
 // FetchCursor returns the next page of a cursor. The runtime binds a cursor
-// to the session that opened it, so the statement permission is not
+// to the database session that opened it, so the statement permission is not
 // re-checked: it was authorized when the cursor started. The session-use gate
 // still applies, so a principal whose access was revoked cannot keep paging.
 func (s *Service) FetchCursor(ctx context.Context, p access.Principal, in FetchCursorInput) (CursorPage, error) {

@@ -6,9 +6,9 @@ import (
 	metadata "github.com/sqlwarden/internal/engine/metadata"
 )
 
-// Live is the caller's live session as the navigator sees it. The navigator
+// Live is the caller's database session as the navigator sees it. The navigator
 // never opens connections or holds driver handles; every read of the target
-// goes through this interface. A nil Live means there is no live session.
+// goes through this interface. A nil Live means there is no database session.
 type Live interface {
 	// LoadChildren lists one folder of every parent. All parents have the same
 	// node kind and are in database.
@@ -22,12 +22,12 @@ type Live interface {
 	CurrentScope(ctx context.Context) (metadata.ScopePath, error)
 }
 
-// SessionKeyed is implemented by a Live that can name whose session it is.
-// The key must differ between sessions and between the accounts using them,
+// SessionKeyed is implemented by a Live that can name whose database session it
+// is. The key must differ between sessions and between the accounts using them,
 // because state memoized under it, such as the session's current scope, is
 // served back only to the same key.
 type SessionKeyed interface {
-	// SessionKey returns the key of the session and account.
+	// SessionKey returns the key of the database session and account.
 	SessionKey() string
 }
 

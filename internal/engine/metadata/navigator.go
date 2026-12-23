@@ -82,7 +82,7 @@ func (n Node) MarshalJSON() ([]byte, error) {
 	return json.Marshal(sorted)
 }
 
-// Tree is a driver's static navigator grammar. It must not touch the target
+// Tree is an engine's static navigator grammar. It must not touch the target
 // database.
 type Tree struct {
 	Root          Node            `json:"root"`
@@ -107,7 +107,7 @@ var KnownIcons = map[string]bool{
 	"extended_property": true,
 }
 
-// Node returns the node kind, or false when the driver does not define it. An
+// Node returns the node kind, or false when the engine does not define it. An
 // empty kind is the root.
 func (t Tree) Node(kind string) (Node, bool) {
 	if kind == "" {
@@ -117,7 +117,7 @@ func (t Tree) Node(kind string) (Node, bool) {
 	return node, ok
 }
 
-// Folder returns a folder of a node kind, or false when the driver does not
+// Folder returns a folder of a node kind, or false when the engine does not
 // define it.
 func (t Tree) Folder(nodeKind, folderKind string) (Folder, bool) {
 	node, ok := t.Node(nodeKind)

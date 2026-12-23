@@ -38,15 +38,15 @@ type DDLResult struct {
 }
 
 // ObjectDDLInput is a structured schema change to preview or apply in a
-// session.
+// database session.
 type ObjectDDLInput struct {
 	Ref   access.ConnRef
 	ID    execution.SessionID
 	Input ddl.Request
 }
 
-// ObjectDDL applies a structured DDL request on the principal's session and
-// reloads the navigator listings under the edited scope.
+// ObjectDDL applies a structured DDL request on the principal's database
+// session and reloads the navigator listings under the edited scope.
 func (s *Service) ObjectDDL(ctx context.Context, p access.Principal, in ObjectDDLInput) (DDLResult, error) {
 	ref := in.Ref
 	id := in.ID

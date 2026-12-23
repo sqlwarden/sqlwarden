@@ -17,7 +17,7 @@ import (
 	"github.com/sqlwarden/internal/validator"
 )
 
-// RefreshTokenTTL is the lifetime of an auth session and each refresh token
+// RefreshTokenTTL is the lifetime of a sign-in session and each refresh token
 // issued for it.
 const RefreshTokenTTL = 7 * 24 * time.Hour
 
@@ -31,7 +31,7 @@ var (
 	ErrSetupIncomplete = errors.New("identity: instance setup is not complete")
 	// ErrSignInUnavailable reports that the profile offers no sign-in.
 	ErrSignInUnavailable = errors.New("identity: sign-in is unavailable")
-	// ErrInvalidRefreshToken rejects a refresh or its auth session. Callers
+	// ErrInvalidRefreshToken rejects a refresh or its sign-in session. Callers
 	// see one error whatever the cause; RefreshRejection carries the cause.
 	ErrInvalidRefreshToken = errors.New("identity: invalid refresh token")
 )
@@ -72,7 +72,7 @@ type Deps struct {
 	Tokens   TokenPolicy
 	// Secret signs access tokens.
 	Secret string
-	// Invalidator receives instance admin changes. Nil skips publishing.
+	// Invalidator receives instance administrator changes. Nil skips publishing.
 	Invalidator invalidate.Invalidator
 	// Audit defaults to audit.Discard, Logger to a discarding logger and Now
 	// to time.Now.
@@ -81,7 +81,7 @@ type Deps struct {
 	Now    func() time.Time
 }
 
-// Service owns accounts, sign-in, authentication sessions, instance
+// Service owns accounts, sign-in, sign-in sessions, instance
 // administration, and first-run setup. Methods that take a principal authorize
 // it themselves; Register, Login, Refresh, Logout, SignInEnabled,
 // StartSession, Setup and SetupStatus are entry points that run before a
@@ -134,8 +134,8 @@ func New(deps Deps) *Service {
 	}
 }
 
-// Issued is a newly started session: the access token, and the raw refresh
-// token the caller hands to the client as a cookie for RefreshTTL.
+// Issued is a newly started sign-in session: the access token, and the raw
+// refresh token the caller hands to the client as a cookie for RefreshTTL.
 type Issued struct {
 	AccountID     int64
 	AuthSessionID string
@@ -207,9 +207,9 @@ type LoginInput struct {
 }
 
 // Login verifies credentials through the sign-in strategy and starts a
-// session. A rejected sign-in returns a *CredentialError whose reason does not
-// reveal whether the account exists. Every attempt past input validation
-// records exactly one sign-in audit event.
+// sign-in session. A rejected sign-in returns a *CredentialError whose reason
+// does not reveal whether the account exists. Every attempt past input
+// validation records exactly one sign-in audit event.
 func (s *Service) Login(ctx context.Context, in LoginInput, attrs access.RequestAttributes) (Issued, error) {
 	if !s.signIn.Enabled() {
 		return Issued{}, ErrSignInUnavailable
@@ -264,8 +264,8 @@ func (s *Service) Login(ctx context.Context, in LoginInput, attrs access.Request
 	return issued, nil
 }
 
-// StartSession starts a session for an account another service has already
-// verified, such as the account that just accepted an invitation.
+// StartSession starts a sign-in session for an account another service has
+// already verified, such as the account that just accepted an invitation.
 func (s *Service) StartSession(ctx context.Context, account database.Account, auth database.SessionAuth, attrs access.RequestAttributes) (Issued, error) {
 	return s.issue(ctx, account, auth, attrs)
 }
@@ -306,7 +306,7 @@ type RefreshInput struct {
 	RefreshToken string
 }
 
-// Refresh rotates a refresh token and issues a new access token for its auth
+// Refresh rotates a refresh token and issues a new access token for its sign-in
 // session. Presenting an expired token revokes its whole family. Every
 // rejection unwraps to ErrInvalidRefreshToken.
 func (s *Service) Refresh(ctx context.Context, in RefreshInput, attrs access.RequestAttributes) (Issued, error) {
@@ -376,21 +376,21 @@ func (s *Service) Refresh(ctx context.Context, in RefreshInput, attrs access.Req
 	}, nil
 }
 
-// LogoutInput carries the raw refresh token whose session ends.
+// LogoutInput carries the raw refresh token whose sign-in session ends.
 type LogoutInput struct {
 	RefreshToken string
 }
 
-// LoggedOut identifies the auth session a logout ended. AuthSessionID is
+// LoggedOut identifies the sign-in session a logout ended. AuthSessionID is
 // empty when the refresh token named no session.
 type LoggedOut struct {
 	AccountID     int64
 	AuthSessionID string
 }
 
-// Logout revokes the refresh token and its auth session. The refresh token is
-// the credential, so an unknown or empty token ends nothing and is not an
-// error. Revoking the auth session is what ends access, so it is attempted
+// Logout revokes the refresh token and its sign-in session. The refresh token
+// is the credential, so an unknown or empty token ends nothing and is not an
+// error. Revoking the sign-in session is what ends access, so it is attempted
 // even when revoking the refresh token fails; both failures are returned.
 func (s *Service) Logout(ctx context.Context, in LogoutInput) (LoggedOut, error) {
 	if in.RefreshToken == "" {

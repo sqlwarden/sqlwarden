@@ -17,9 +17,8 @@ import (
 )
 
 // Driver is the MySQL engine.Driver implementation. Fields are unexported;
-// compatible engines (e.g. a future MariaDB/TiDB/Vitess/PlanetScale package)
-// embed Driver by value and reach the live connection through DB(), never
-// through the field directly.
+// compatible engines (e.g. MariaDB and TiDB) embed Driver by value and reach
+// the live connection through DB(), never through the field directly.
 type Driver struct {
 	db           *sql.DB
 	currentTx    *sql.Tx

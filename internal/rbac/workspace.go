@@ -428,7 +428,7 @@ type RevokeWorkspacePolicyInput struct {
 }
 
 // RevokeWorkspacePolicy removes a binding on the workspace or on a resource
-// inside it and returns it, closing the live sessions it may have allowed.
+// inside it and returns it, closing the database sessions it may have allowed.
 // Other bindings are reported as ErrNotFound.
 func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal, in RevokeWorkspacePolicyInput) (Binding, revocation.Status, error) {
 	orgID := in.OrgID

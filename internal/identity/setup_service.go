@@ -39,11 +39,11 @@ type FirstRunRecords struct {
 	AuthSession database.AuthSession
 }
 
-// FirstRunStore writes the first account, makes it an instance admin, creates
-// the organization it owns with seeded roles, and starts its auth session, all
-// in one transaction. It returns ErrAlreadyConfigured when an instance admin
-// already exists inside that transaction, and it serializes concurrent calls so
-// at most one of them configures the instance.
+// FirstRunStore writes the first account, makes it an instance administrator,
+// creates the organization it owns with seeded roles, and starts its sign-in
+// session, all in one transaction. It returns ErrAlreadyConfigured when an
+// instance administrator already exists inside that transaction, and it
+// serializes concurrent calls so at most one of them configures the instance.
 type FirstRunStore interface {
 	// CreateFirstRun writes all records of in, or none of them.
 	CreateFirstRun(ctx context.Context, in FirstRun) (FirstRunRecords, error)
@@ -73,8 +73,8 @@ func (s *Service) SetupStatus(ctx context.Context) (SetupState, error) {
 	return SetupState{Configured: configured, RequiresInput: s.setup.RequiresInput()}, nil
 }
 
-// SetupResult is the outcome of first-run setup: the admin account, its
-// organization, and a signed-in session.
+// SetupResult is the outcome of first-run setup: the instance administrator's
+// account, its organization, and a sign-in session.
 type SetupResult struct {
 	Account       database.Account
 	Org           database.Organization
@@ -84,10 +84,10 @@ type SetupResult struct {
 }
 
 // Setup bootstraps an unconfigured instance through the profile's setup
-// strategy: it creates the first account, makes it the instance admin, and
-// creates the organization it owns. It runs before any account exists, so it
-// takes no principal, and it fails with ErrAlreadyConfigured once any
-// instance admin exists.
+// strategy: it creates the first account, makes it the instance administrator,
+// and creates the organization it owns. It runs before any account exists, so
+// it takes no principal, and it fails with ErrAlreadyConfigured once any
+// instance administrator exists.
 func (s *Service) Setup(ctx context.Context, in SetupInput, attrs access.RequestAttributes) (SetupResult, error) {
 	if s.firstRun == nil {
 		return SetupResult{}, errors.New("identity: first-run store is not configured")

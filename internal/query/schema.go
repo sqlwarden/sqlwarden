@@ -19,10 +19,10 @@ var (
 	ErrSchemaFolderRequired       = errors.New("query: schema folder is required")
 	ErrSchemaUnknownFolder        = errors.New("query: schema folder is not defined for this node")
 	// ErrSchemaSessionRequired reports a read the cache cannot answer without
-	// a live session.
+	// a database session.
 	ErrSchemaSessionRequired = errors.New("query: schema read requires a live session")
-	// ErrSchemaSessionExpired reports a read that named a session which is not
-	// live in the caller's scope.
+	// ErrSchemaSessionExpired reports a read that named a database session which
+	// is not open in the caller's scope.
 	ErrSchemaSessionExpired = errors.New("query: schema session has expired or does not exist")
 	ErrSchemaObjectNotFound = errors.New("query: schema object was not found")
 )
@@ -52,15 +52,15 @@ type (
 	ObjectDescriptor = metadata.Descriptor
 	// RelationshipGraph holds the foreign key relationships of a scope.
 	RelationshipGraph = metadata.RelationshipGraph
-	// Tree is the navigator grammar of a driver.
+	// Tree is the navigator grammar of an engine.
 	Tree = metadata.Tree
 	// DDLRequest is a structured schema change.
 	DDLRequest = ddl.Request
-	// DDLSpec describes the schema changes a driver supports.
+	// DDLSpec describes the schema changes an engine supports.
 	DDLSpec = ddl.Spec
 	// StatementOperation selects the kind of statement to generate.
 	StatementOperation = statement.Operation
-	// StatementSpec describes the statements a driver can generate.
+	// StatementSpec describes the statements an engine can generate.
 	StatementSpec = statement.Spec
 	// ResultSet is the rows and columns a statement returned.
 	ResultSet = result.ResultSet
@@ -70,7 +70,7 @@ type (
 	ResultRow = result.Row
 )
 
-// SchemaTreeSpec is the navigator tree of a driver together with the editor
+// SchemaTreeSpec is the navigator tree of an engine together with the editor
 // and statement specs that accompany it.
 type SchemaTreeSpec struct {
 	Tree       metadata.Tree
@@ -78,14 +78,14 @@ type SchemaTreeSpec struct {
 	Statements *statement.Spec
 }
 
-// schemaSession is a live session together with what its driver supports.
+// schemaSession is a database session together with what its engine supports.
 type schemaSession struct {
 	id   execution.SessionID
 	caps execution.SessionCapabilities
 }
 
 // schemaRequest is an authorized schema read on one connection. session is
-// nil when the caller named no session or one that is not live.
+// nil when the caller named no database session or one that is not open.
 type schemaRequest struct {
 	conn      access.Connection
 	scope     execution.Scope
@@ -93,7 +93,7 @@ type schemaRequest struct {
 	session   *schemaSession
 }
 
-// authorizeSchema checks that the principal may use a live session on the
+// authorizeSchema checks that the principal may use a database session on the
 // connection, which is also what reading its schema requires.
 func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (*schemaRequest, error) {
 	conn, _, err := s.runtimeConnection(ctx, p, ref)
@@ -122,7 +122,7 @@ func (s *Service) resolveSession(ctx context.Context, req *schemaRequest) error 
 	return nil
 }
 
-// sessionLive binds the session to the navigator. A driver without a
+// sessionLive binds the session to the navigator. An engine without a
 // navigator tree still serves object and relationship reads.
 func (s *Service) sessionLive(req *schemaRequest) schema.Live {
 	if req.session == nil {
@@ -136,7 +136,7 @@ func (s *Service) sessionLive(req *schemaRequest) schema.Live {
 	return schema.WithSessionKey(live, req.scope.AccountID+"/"+string(req.session.id))
 }
 
-// navigatorLive binds the session only when its driver has a navigator tree.
+// navigatorLive binds the session only when its engine has a navigator tree.
 func (s *Service) navigatorLive(req *schemaRequest) schema.Live {
 	if req.session == nil || req.session.caps.Schema == nil {
 		return nil
@@ -144,8 +144,8 @@ func (s *Service) navigatorLive(req *schemaRequest) schema.Live {
 	return s.sessionLive(req)
 }
 
-// inspectsSchema rejects a live session whose driver cannot inspect objects.
-// Without a session the read falls back to cached metadata.
+// inspectsSchema rejects a database session whose engine cannot inspect
+// objects. Without a session the read falls back to cached metadata.
 func (req *schemaRequest) inspectsSchema() error {
 	if req.session == nil || req.session.caps.Objects {
 		return nil
@@ -182,8 +182,8 @@ func (s *Service) navigatorTree(driver string) (metadata.Tree, bool) {
 	return *set.Tree, true
 }
 
-// SchemaTree returns the connection driver's navigator tree. It reads no
-// session because the tree is static per driver.
+// SchemaTree returns the navigator tree of the connection's engine. It needs no
+// database session because the tree is static per engine.
 func (s *Service) SchemaTree(ctx context.Context, p access.Principal, ref access.ConnRef) (SchemaTreeSpec, error) {
 	conn, _, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
@@ -205,7 +205,8 @@ type SchemaNodeInput struct {
 	Folder string
 }
 
-// SchemaNode lists one folder under parent, from the cache or the session.
+// SchemaNode lists one folder under parent, from the cache or the database
+// session.
 func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaNodeInput) (Listing, error) {
 	ref := in.Ref
 	id := in.ID
@@ -244,7 +245,8 @@ type RefreshSchemaInput struct {
 	Root metadata.ScopePath
 }
 
-// RefreshSchema reloads every cached listing under root from the session.
+// RefreshSchema reloads every cached listing under root from the database
+// session.
 func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, in RefreshSchemaInput) ([]Listing, error) {
 	ref := in.Ref
 	id := in.ID
@@ -285,7 +287,7 @@ type SchemaObjectsInput struct {
 }
 
 // SchemaObjects describes the referenced objects, from the cache or the
-// session.
+// database session.
 func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, in SchemaObjectsInput) ([]metadata.Object, error) {
 	ref := in.Ref
 	id := in.ID
@@ -316,15 +318,16 @@ func (s *Service) schemaObjects(ctx context.Context, req *schemaRequest, refs []
 	return objects, nil
 }
 
-// ObjectDefinitionInput asks a live session for the definition of an object.
+// ObjectDefinitionInput asks a database session for the definition of an
+// object.
 type ObjectDefinitionInput struct {
 	Ref    access.ConnRef
 	ID     execution.SessionID
 	Object metadata.ObjectRef
 }
 
-// ObjectDefinition loads an object's definition from the session. It needs a
-// live session because definitions are never cached.
+// ObjectDefinition loads an object's definition from the database session.
+// Definitions are never cached, so a session is required.
 func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in ObjectDefinitionInput) (*metadata.Descriptor, error) {
 	ref := in.Ref
 	id := in.ID
@@ -359,7 +362,7 @@ type SchemaRelationshipsInput struct {
 }
 
 // SchemaRelationships returns the relationship graph of one scope, from the
-// cache or the session.
+// cache or the database session.
 func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, in SchemaRelationshipsInput) (*metadata.RelationshipGraph, error) {
 	ref := in.Ref
 	id := in.ID

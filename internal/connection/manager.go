@@ -28,7 +28,8 @@ var ErrQueryCursorsUnsupported = errors.New("driver does not support query curso
 // rolled back (manual).
 type TxMode string
 
-// The transaction modes of a Session. A new session starts in TxModeAuto.
+// The transaction modes of a Session. A new database session starts in
+// TxModeAuto.
 const (
 	TxModeAuto   TxMode = "auto"
 	TxModeManual TxMode = "manual"
@@ -63,14 +64,14 @@ func newULID() string {
 	return ulid.MustNew(ulid.Timestamp(time.Now()), entropySource).String()
 }
 
-// Session is an open live connection to a target database.
+// Session is a database session: an open link to a target database.
 type Session struct {
 	ID                string // ULID
 	AccountID         string
 	ConnectionID      string
 	OrgID             string
 	WorkspaceID       string
-	Driver            string                       // registered driver name the session was opened with
+	Driver            string                       // registered name of the engine the session was opened with
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
 	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
@@ -91,7 +92,7 @@ type Session struct {
 	running   map[*statement]struct{}
 }
 
-// SessionMetadata labels a session with the owner and driver it is opened for.
+// SessionMetadata labels a session with the owner and engine it is opened for.
 type SessionMetadata struct {
 	OrgID       string
 	WorkspaceID string
@@ -221,7 +222,7 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 }
 
 // runInTransaction lazily begins a transaction on the first statement after
-// a switch to manual mode (or after the last commit/rollback), wraps the
+// a switch to manual commit mode (or after the last commit/rollback), wraps the
 // statement in a savepoint when the driver supports one, and records
 // description in pendingStatements. Must be called with s.mu held.
 //
@@ -233,12 +234,12 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // beginStatement. A cursor passes true and manages its own statement, which
 // must outlive this call.
 //
-// In manual mode every cursor still open on this session is stopped first: an
-// unexhausted cursor pins the transaction's single physical connection, so a
-// following statement on that same transaction would contend with it or fail.
-// What a stopped SELECT changed through a function is undone. Callers must
-// expect an open cursor to die when another statement runs in manual mode, the
-// same way cursors die on commit/rollback.
+// In manual commit mode every cursor still open on this session is stopped
+// first: an unexhausted cursor pins the transaction's single physical
+// connection, so a following statement on that same transaction would contend
+// with it or fail. What a stopped SELECT changed through a function is undone.
+// Callers must expect an open cursor to die when another statement runs in
+// manual commit mode, the same way cursors die on commit/rollback.
 func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
 	// The request may have ended while it waited for the session lock.
 	if err := ctx.Err(); err != nil {
@@ -256,15 +257,16 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	}
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok {
-		// Driver has no transaction support at all; manual mode behaves like auto.
+		// Driver has no transaction support at all; manual commit mode behaves like
+		// auto.
 		return run()
 	}
 	if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 		return err
 	}
 	if !controller.InTransaction() {
-		// A manual-mode transaction is meant to outlive the request that opens
-		// it — later statements arrive on separate HTTP requests until the
+		// A transaction in manual commit mode is meant to outlive the request that
+		// opens it — later statements arrive on separate HTTP requests until the
 		// user commits or rolls back. database/sql ties a BeginTx-created
 		// transaction's lifetime to the context passed here, silently rolling
 		// it back once that context is done; detach it from the triggering
@@ -328,8 +330,8 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 	}
 }
 
-// SetTransactionMode switches between auto-commit and manual-commit.
-// Switching to manual always succeeds. Switching to auto while a
+// SetTransactionMode switches between auto-commit and manual commit mode.
+// Switching to manual commit mode always succeeds. Switching to auto while a
 // transaction is open returns ErrTransactionOpen; the caller must commit
 // or roll back first.
 func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
@@ -364,12 +366,11 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 	}
 	err := controller.Commit(ctx)
 	// database/sql consumes a *sql.Tx on Commit/Rollback regardless of outcome
-	// (see Tx.Commit godoc) — every engine here (postgres/mysql/sqlite) mirrors
-	// that by unsetting its own currentTx even on error, so the driver already
-	// considers the transaction gone. Clear local bookkeeping to match, or a
-	// commit that fails because the connection died leaves the session
-	// reporting a stale pending-statement count with no way to commit or roll
-	// back it away.
+	// (see Tx.Commit godoc) — every engine mirrors that by unsetting its own
+	// transaction even on error, so the driver already considers the transaction
+	// gone. Clear local bookkeeping to match, or a commit that fails because the
+	// connection died leaves the session reporting a stale pending-statement count
+	// with no way to commit or roll back it away.
 	s.pendingStatements = nil
 	s.touch()
 	return err
@@ -459,9 +460,9 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 
 // Stream runs fn as one statement on the session: it holds the session mutex
 // for fn's whole duration, so other statements, commit and rollback wait for
-// it; it can be stopped by CancelStatement; and in manual mode it runs inside
-// the session's transaction like Query. description is recorded the same way
-// as a Query's SQL.
+// it; it can be stopped by CancelStatement; and in manual commit mode it runs
+// inside the session's transaction like Query. description is recorded the same
+// way as a Query's SQL.
 func (s *Session) Stream(ctx context.Context, description string, fn func(ctx context.Context, driver engine.Driver) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -622,7 +623,7 @@ func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	})
 }
 
-// Manager maintains in-memory live sessions with TTL reaping.
+// Manager maintains in-memory database sessions with TTL reaping.
 type Manager struct {
 	mu                sync.RWMutex
 	byKey             map[string]*Session // key: "accountID:connID"
@@ -634,8 +635,9 @@ type Manager struct {
 	onConnectionEmpty func(string)
 }
 
-// SetOnConnectionEmpty registers a lifecycle hook invoked after the final live
-// session for a connection is removed. The hook always runs without m.mu held.
+// SetOnConnectionEmpty registers a lifecycle hook invoked after the final
+// database session for a connection is removed. The hook always runs without
+// m.mu held.
 func (m *Manager) SetOnConnectionEmpty(hook func(connectionID string)) {
 	m.mu.Lock()
 	m.onConnectionEmpty = hook
@@ -662,7 +664,7 @@ func (m *Manager) GetOrCreate(accountID, connID string, open func() (engine.Driv
 }
 
 // GetOrCreateWithMetadata returns an existing session or creates one with
-// resource metadata used for workspace-scoped admin visibility and revocation.
+// resource metadata used for workspace-scoped listing and revocation.
 func (m *Manager) GetOrCreateWithMetadata(accountID, connID string, metadata SessionMetadata, open func() (engine.Driver, func(), error)) (*Session, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -741,7 +743,7 @@ func (m *Manager) unlinkLocked(sess *Session) {
 	delete(m.byID, sess.ID)
 }
 
-// SessionRef is a lightweight summary of an active session returned by AllForAccount.
+// SessionRef is a lightweight summary of an active session.
 type SessionRef struct {
 	SessionID    string
 	AccountID    string
@@ -860,8 +862,8 @@ func (m *Manager) CountForConnection(connID string) int {
 	return count
 }
 
-// RemoveForConnection closes and removes all live sessions for the given connection ID.
-// Returns the number of removed sessions.
+// RemoveForConnection closes and removes all database sessions for the given connection
+// ID. Returns the number of removed sessions.
 func (m *Manager) RemoveForConnection(connID string) int {
 	m.mu.Lock()
 	removed := 0
@@ -880,7 +882,7 @@ func (m *Manager) RemoveForConnection(connID string) int {
 	return removed
 }
 
-// RemoveForAccount closes and removes all live sessions owned by accountID.
+// RemoveForAccount closes and removes all database sessions owned by accountID.
 func (m *Manager) RemoveForAccount(accountID string) int {
 	m.mu.Lock()
 	connectionIDs := make(map[string]struct{})
@@ -899,8 +901,8 @@ func (m *Manager) RemoveForAccount(accountID string) int {
 	return removed
 }
 
-// RemoveForWorkspaceAccount closes and removes all live sessions for an account
-// inside one workspace.
+// RemoveForWorkspaceAccount closes and removes all database sessions for an
+// account inside one workspace.
 func (m *Manager) RemoveForWorkspaceAccount(workspaceID, accountID string) int {
 	m.mu.Lock()
 	connectionIDs := make(map[string]struct{})
@@ -919,8 +921,8 @@ func (m *Manager) RemoveForWorkspaceAccount(workspaceID, accountID string) int {
 	return removed
 }
 
-// RemoveForOrgAccount closes and removes all live sessions for an account in
-// an organization.
+// RemoveForOrgAccount closes and removes all database sessions for an account
+// in an organization.
 func (m *Manager) RemoveForOrgAccount(orgID, accountID string) int {
 	m.mu.Lock()
 	connectionIDs := make(map[string]struct{})

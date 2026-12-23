@@ -14,7 +14,7 @@ const (
 )
 
 // OrgSession is the state of the organization access session bound to one
-// auth session.
+// sign-in session.
 type OrgSession struct {
 	RevokedAt *time.Time
 	ExpiresAt time.Time
@@ -32,11 +32,11 @@ func OrgSessionRejection(s OrgSession, now time.Time) string {
 	return ""
 }
 
-// OrgSessions looks up the organization access session a session credential
+// OrgSessions looks up the organization access session that a sign-in session
 // holds for an organization. Enforced reports whether session revocation is
 // on; when it is off no organization access session is checked.
 type OrgSessions interface {
-	// OrgSession returns the organization access session that the given auth
+	// OrgSession returns the organization access session that the given sign-in
 	// session holds for the account. Found is false when there is none; s is
 	// then the zero value.
 	OrgSession(ctx context.Context, authSessionID string, orgID, accountID int64) (s OrgSession, found, enforced bool, err error)

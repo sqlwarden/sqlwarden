@@ -18,12 +18,13 @@ type SchemaStore interface {
 	GetNavigatorSettings(ctx context.Context, connectionID int64) (database.NavigatorSettings, bool, error)
 }
 
-// SchemaEngines resolves the static schema capabilities of a driver.
+// SchemaEngines resolves the static schema capabilities of an engine. Each
+// driver argument is the engine's registered name.
 type SchemaEngines interface {
-	// Describe returns the static capabilities of the driver, or false when it
+	// Describe returns the static capabilities of the engine, or false when it
 	// is not registered.
 	Describe(driver string) (engine.CapabilitySet, bool)
-	// StatementGenerator returns false when the driver cannot generate
+	// StatementGenerator returns false when the engine cannot generate
 	// statements.
 	StatementGenerator(driver string) (statement.Generator, bool)
 }

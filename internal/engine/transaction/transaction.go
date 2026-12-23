@@ -15,7 +15,7 @@ var ErrNoOpenTransaction = errors.New("no open transaction")
 
 // Controller is implemented by drivers that support manual-commit
 // transactions. A driver without SavepointController still supports manual
-// mode; it just loses per-statement failure isolation.
+// commit mode; it just loses per-statement failure isolation.
 type Controller interface {
 	// BeginTx starts a transaction that later statements on the driver join.
 	BeginTx(ctx context.Context) error
@@ -30,8 +30,7 @@ type Controller interface {
 
 // SavepointController is implemented by drivers that additionally support
 // SAVEPOINT / ROLLBACK TO SAVEPOINT for per-statement failure isolation
-// inside an open transaction. All three current engines (postgres, mysql,
-// sqlite) implement it.
+// inside an open transaction.
 type SavepointController interface {
 	Controller
 	// Savepoint sets a savepoint in the open transaction. The driver quotes

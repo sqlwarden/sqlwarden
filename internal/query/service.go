@@ -97,7 +97,7 @@ type Deps struct {
 	Logger     *slog.Logger
 }
 
-// Service implements the query use cases on live target sessions. Every method
+// Service implements the query use cases on database sessions. Every method
 // authorizes the principal itself.
 type Service struct {
 	deps Deps

@@ -7,7 +7,7 @@ import (
 )
 
 // ParameterizedColumnType describes a closed numeric type grammar. Names and
-// suffixes come from the driver; only range-checked integers come from input.
+// suffixes come from the engine; only range-checked integers come from input.
 type ParameterizedColumnType struct {
 	Name       string                `json:"name"`
 	Suffix     string                `json:"suffix,omitempty"`
@@ -23,8 +23,8 @@ type ColumnTypeParameter struct {
 	Optional bool   `json:"optional,omitempty"`
 }
 
-// CanonicalColumnType returns the driver's spelling of a column type, or false
-// when the driver does not allow it. Only an accepted value is safe to place in
+// CanonicalColumnType returns the engine's spelling of a column type, or false
+// when the engine does not allow it. Only an accepted value is safe to place in
 // a statement, because types cannot be quoted.
 func (s Spec) CanonicalColumnType(value string) (string, bool) {
 	if canonical, ok := CanonicalColumnType(value, s.ColumnTypes); ok {
@@ -113,7 +113,7 @@ var customColumnTypePattern = regexp.MustCompile(
 const maxCustomColumnTypeLength = 128
 
 // ValidCustomColumnTypeSyntax reports whether value is safe to pass through
-// to the database as a column type when a driver's Spec.AllowCustomColumnTypes
+// to the database as a column type when an engine's Spec.AllowCustomColumnTypes
 // is set. It checks only syntax; the database decides whether the type exists.
 func ValidCustomColumnTypeSyntax(value string) bool {
 	return value != "" && len(value) <= maxCustomColumnTypeLength && customColumnTypePattern.MatchString(value)

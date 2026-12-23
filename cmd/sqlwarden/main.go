@@ -132,7 +132,7 @@ func run(args []string) error {
 // It runs at infrastructure trust level: anyone who can run the binary with
 // the deployment's config and database already holds the keys, so no
 // application authorization applies. It is the CLI equivalent of the
-// instance-admin rotate endpoint.
+// instance administrator rotate endpoint.
 func rotateKeys(ctx context.Context, built *app.Application, logger *slog.Logger) error {
 	report, err := built.RotateEncryptionKeys(ctx)
 	if err != nil {

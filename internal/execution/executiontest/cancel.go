@@ -121,7 +121,7 @@ func testIdleCursorSurvives(t *testing.T, s cancelSession, fx Fixture) {
 }
 
 // cancelSession is a session whose statements a test interrupts. In manual
-// mode it holds an open transaction with one insert.
+// commit mode it holds an open transaction with one insert.
 type cancelSession struct {
 	rt     execution.Runtime
 	fx     Fixture

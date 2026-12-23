@@ -36,8 +36,8 @@ type Store interface {
 	// in the organization.
 	ListAccountTeamsPage(ctx context.Context, params database.ListTeamsParams, accountID int64) (pagination.Page[database.Team], error)
 	// RemoveOrgMemberAccess removes the member with its memberships, direct
-	// bindings and access sessions in one transaction. It returns
-	// database.ErrLastOrgOwner instead of removing the last owner.
+	// role bindings and organization access sessions in one transaction. It
+	// returns database.ErrLastOrgOwner instead of removing the last owner.
 	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error
 
 	// ListOrgRoles returns roles without their permissions; GetRole loads them.
@@ -73,13 +73,13 @@ type TeamStore interface {
 	// RemoveTeamMember removes the account and reports whether it was a member.
 	RemoveTeamMember(ctx context.Context, teamID, accountID int64) (bool, error)
 	// GetTeamAccessScope returns where the team grants access, which bounds the
-	// sessions to revoke.
+	// database sessions to revoke.
 	GetTeamAccessScope(ctx context.Context, orgID, teamID int64) (database.TeamAccessScope, error)
 	// ListTeamMemberAccountIDs returns the accounts in the team.
 	ListTeamMemberAccountIDs(ctx context.Context, teamID int64) ([]int64, error)
 }
 
-// SessionRevoker closes live sessions after access changed. Implementations
+// SessionRevoker closes database sessions after access changed. Implementations
 // queue a retry when revocation fails.
 type SessionRevoker = revocation.Revoker
 
