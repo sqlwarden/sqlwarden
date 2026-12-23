@@ -534,10 +534,27 @@ Query permissions:
 - `conn:ddl` for schema mutation queries.
 - `conn:execute` allows all query classes.
 
-PostgreSQL and MySQL use strict Omni parsing and fail-closed AST classification.
-SQLite implements strict parsing via `github.com/rqlite/sql` and fail-closed AST
-classification. Only proven read-only statements receive `conn:dql`; ambiguous
-constructs require `conn:execute`. Every engine must have
+PostgreSQL, MySQL, SQL Server, and Oracle use strict Omni parsing and fail-closed AST
+classification. SQLite implements strict parsing via `github.com/rqlite/sql` and
+fail-closed AST classification. Only proven read-only statements receive `conn:dql`;
+ambiguous constructs require `conn:execute`.
+
+A statement that only looks like a read gets the class of what it does:
+
+- `SELECT ... INTO` a table is `ddl` on PostgreSQL and SQL Server, also for a temporary
+  table.
+- `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
+  unknown.
+- A read that contains an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
+  MySQL, MariaDB, and TiDB is unknown, because the server's product and version decide
+  whether the comment runs.
+
+The parser must split SQL into words like the server does. The SQL Server parser
+therefore treats a no-break space and other Unicode spaces as spaces. A classifier cannot
+see what a called function does, so a `SELECT` that calls a data-changing function is
+still a read.
+
+Every engine must have
 its own classifier and safety checker; a test over the registered engines enforces
 it. If one is missing anyway, the server does not guess: without a classifier every
 statement requires `conn:execute` and SQL export is unavailable, and without a safety
