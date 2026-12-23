@@ -66,16 +66,16 @@ describe('sizeToBytes', () => {
 
 describe('formatDuration', () => {
   it('renders a human-friendly label', () => {
-    expect(formatDuration(1)).toBe('1 second')
-    expect(formatDuration(120)).toBe('2 minutes')
-    expect(formatDuration(86_400)).toBe('1 day')
+    expect(formatDuration(1)).toBe(`${(1).toLocaleString()} second`)
+    expect(formatDuration(120)).toBe(`${(2).toLocaleString()} minutes`)
+    expect(formatDuration(86_400)).toBe(`${(1).toLocaleString()} day`)
   })
 })
 
 describe('formatBytesValue', () => {
   it('renders a human-friendly label', () => {
-    expect(formatBytesValue(1_024)).toBe('1 KB')
-    expect(formatBytesValue(5 * 1_024 ** 2)).toBe('5 MB')
+    expect(formatBytesValue(1_024)).toBe(`${(1).toLocaleString()} KB`)
+    expect(formatBytesValue(5 * 1_024 ** 2)).toBe(`${(5).toLocaleString()} MB`)
   })
 })
 
