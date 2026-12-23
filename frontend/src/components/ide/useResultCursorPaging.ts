@@ -1,6 +1,8 @@
 import { useRef } from 'react'
+import { ApiError } from '#/lib/api/errors'
 import { fetchConnectionCursorPage } from '#/lib/api/query'
 import { applyCursorPageError, mergeCursorPage } from './cursorPaging'
+import { useRefreshTransactionState } from './transactionState'
 import { useIde, type QueryResult } from './useIdeStore'
 
 type SuccessfulQueryResult = Extract<QueryResult, { status: 'ok' }>
@@ -26,6 +28,7 @@ export function useResultCursorPaging({
 }: ResultCursorPagingOptions) {
   const fetchingRef = useRef(false)
   const setRunStatementResult = useIde((state) => state.setRunStatementResult)
+  const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
   const cursorId = result.data.query_cursor_id
   const canFetchMore = Boolean(
     activeTabId &&
@@ -58,6 +61,7 @@ export function useResultCursorPaging({
       setRunStatementResult(activeTabId, runId, index, mergeCursorPage(result, page, cursorId))
     } catch (error) {
       setRunStatementResult(activeTabId, runId, index, applyCursorPageError(result, error))
+      if (error instanceof ApiError) void refreshTransactionState(connectionId)
     } finally {
       fetchingRef.current = false
     }

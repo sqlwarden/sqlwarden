@@ -135,4 +135,33 @@ describe('useResultCursorPaging', () => {
     expect(stored.cursorMessage).toBe('Cursor expired. Run the query again.')
     expect(stored.data.query_cursor_id).toBeUndefined()
   })
+
+  // A failed read can cost the transaction, for example on SQL Server while
+  // XACT_ABORT is on.
+  it('reads the transaction from the server after a failed page', async () => {
+    store.getState().setSession(7, 'session-1')
+    store.getState().setTransactionState(7, {
+      mode: 'manual',
+      open: true,
+      pendingStatements: 1,
+      statements: ['UPDATE prices SET amount = 1'],
+    })
+    server.use(
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/7/query-cursors/cursor-1/fetch', () =>
+        HttpResponse.json(
+          { error: { code: 'query_cancelled', message: 'Query was cancelled.' } },
+          { status: 499 },
+        ),
+      ),
+      http.get('/api/v1/orgs/acme/workspaces/3/connections/7/transaction', () =>
+        HttpResponse.json({ mode: 'manual', open: false, pending_statements: 0, statements: [] }),
+      ),
+    )
+    const { result } = renderPaging()
+
+    await act(() => result.current.fetchNextPage())
+
+    await waitFor(() => expect(store.getState().transactions[7]?.open).toBe(false))
+    expect(store.getState().transactions[7]?.mode).toBe('manual')
+  })
 })
