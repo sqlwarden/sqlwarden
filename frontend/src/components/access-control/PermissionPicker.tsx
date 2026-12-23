@@ -125,17 +125,27 @@ export function PermissionPicker({
                           }
                         />
                         <span className="flex flex-col gap-0.5">
-                          <span className="text-sm font-medium text-foreground">
+                          <span
+                            className={cn(
+                              'text-sm font-medium',
+                              isLocked ? 'text-muted-foreground' : 'text-foreground',
+                            )}
+                          >
                             {permissionDisplayName(item.key, permissionDefinitions)}
                           </span>
                           {itemDescription ? (
                             <span className="text-xs text-muted-foreground">{itemDescription}</span>
                           ) : null}
                           {item.owner_only ? (
-                            <span className="text-xs text-warning">
+                            <span
+                              className={cn(
+                                'text-xs',
+                                isLocked ? 'text-muted-foreground' : 'text-warning',
+                              )}
+                            >
                               {isLocked
                                 ? 'Only the built-in Owner role can include this permission.'
-                                : 'Only the built-in Owner role can include this permission. After you remove it and save, you cannot add it again.'}
+                                : 'This role can keep this permission. After you remove it and save, you cannot add it again.'}
                             </span>
                           ) : null}
                         </span>
