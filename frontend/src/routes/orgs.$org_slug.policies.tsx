@@ -602,6 +602,7 @@ function PolicyRow({
       role="link"
       onClick={openBinding}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           openBinding()
