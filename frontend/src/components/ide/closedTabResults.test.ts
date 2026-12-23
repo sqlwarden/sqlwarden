@@ -70,6 +70,15 @@ describe('stopClosedTabResults', () => {
     expect(mocks.closeCursor).toHaveBeenCalledWith('acme', 3, 7, 'cursor of scratch:3:1')
   })
 
+  it('stops a result on the connection that ran it, after the tab switched to another', async () => {
+    openTab('scratch:3:1')
+    watch()
+    store.getState().setTabConnection('scratch:3:1', 8, 'postgres')
+    store.getState().closeTab('scratch:3:1')
+    await vi.waitFor(() => expect(mocks.closeCursor).toHaveBeenCalledOnce())
+    expect(mocks.closeCursor).toHaveBeenCalledWith('acme', 3, 7, 'cursor of scratch:3:1')
+  })
+
   it('waits for the last pane that shows the tab', async () => {
     openTab('scratch:3:1')
     watch()

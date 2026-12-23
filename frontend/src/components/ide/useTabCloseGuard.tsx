@@ -1,24 +1,31 @@
 import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { allOrgWorkspaceConnectionsQueryOptions } from '#/lib/api/query'
-import { transactionsLosingLastTab } from './openTransactions'
+import { closesInEveryWindow, transactionsLosingLastTab } from './openTransactions'
 import { useOtherWindowTabs } from './otherWindows'
-import { TransactionGuardDialog } from './TransactionGuardDialog'
+import { TransactionGuardDialog, type TransactionGuardReason } from './TransactionGuardDialog'
 import { useIde, useIdeStoreApi } from './useIdeStore'
 import { useTransactionMode } from './useTransactionMode'
 
-type Question = { connectionId: number; answer: (resolved: boolean) => void }
+type LeaveReason = Extract<TransactionGuardReason, 'close-tab' | 'switch-connection'>
+
+type Question = {
+  connectionId: number
+  reason: LeaveReason
+  answer: (resolved: boolean) => void
+}
 
 /**
- * Guards the open transactions of tabs that are about to close. Closing the
- * last editor tab of a connection, in any pane or window, would leave its
- * transaction without a place to commit or roll it back, so `guardTabClose` asks
- * first, once per connection.
+ * Guards the open transactions of tabs that are about to close or to switch to
+ * another connection. When the last editor tab of a connection, in any pane or
+ * window, leaves it, its transaction has no place left to commit or roll it
+ * back, so the guard asks first, once per connection.
  *
  * `guardTabClose(tabIds, close)` calls `close` with the tabs that may close, or
  * not at all when none may: the tabs of a connection stay open when the user
  * cancels or when the commit or rollback fails. It calls `close` synchronously
- * when there is nothing to ask. The caller renders `tabCloseDialog`.
+ * when there is nothing to ask. `guardConnectionSwitch(tabId, switchConnection)`
+ * does the same for a tab that switches. The caller renders `tabCloseDialog`.
  */
 export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
   const store = useIdeStoreApi()
@@ -33,10 +40,11 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
   )
   const transaction = useTransactionMode(orgSlug, workspaceId, connectionId, sessionId)
 
-  function ask(id: number): Promise<boolean> {
+  function ask(id: number, reason: LeaveReason): Promise<boolean> {
     return new Promise((resolve) => {
       setQuestion({
         connectionId: id,
+        reason,
         answer: (resolved) => {
           setQuestion(null)
           resolve(resolved)
@@ -45,30 +53,46 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
     })
   }
 
-  async function guardAsync(closing: Set<string>, close: (tabIds: string[]) => void) {
+  async function guardAsync(
+    leaving: Set<string>,
+    reason: LeaveReason,
+    leave: (tabIds: string[]) => void,
+  ) {
     asking.current = true
     try {
-      const others = await otherWindowTabs()
-      for (const id of transactionsLosingLastTab(store.getState(), closing, others)) {
-        if (await ask(id)) continue
+      // A console closes in every window, but switches only in this one.
+      const remaining = (await otherWindowTabs()).filter(
+        (tab) =>
+          reason === 'switch-connection' || !leaving.has(tab.id) || !closesInEveryWindow(tab.id),
+      )
+      for (const id of transactionsLosingLastTab(store.getState(), leaving, remaining)) {
+        if (await ask(id, reason)) continue
         for (const tab of store.getState().tabs) {
-          if (tab.connectionId === id) closing.delete(tab.id)
+          if (tab.connectionId === id) leaving.delete(tab.id)
         }
       }
     } finally {
       asking.current = false
     }
-    if (closing.size > 0) close([...closing])
+    if (leaving.size > 0) leave([...leaving])
+  }
+
+  function guard(tabIds: string[], reason: LeaveReason, leave: (tabIds: string[]) => void) {
+    if (asking.current || tabIds.length === 0) return
+    const leaving = new Set(tabIds)
+    if (transactionsLosingLastTab(store.getState(), leaving, []).length === 0) {
+      leave(tabIds)
+      return
+    }
+    void guardAsync(leaving, reason, leave)
   }
 
   function guardTabClose(tabIds: string[], close: (tabIds: string[]) => void) {
-    if (asking.current || tabIds.length === 0) return
-    const closing = new Set(tabIds)
-    if (transactionsLosingLastTab(store.getState(), closing, []).length === 0) {
-      close(tabIds)
-      return
-    }
-    void guardAsync(closing, close)
+    guard(tabIds, 'close-tab', close)
+  }
+
+  function guardConnectionSwitch(tabId: string, switchConnection: () => void) {
+    guard([tabId], 'switch-connection', switchConnection)
   }
 
   /** useTransactionMode has already reported a failure. */
@@ -90,7 +114,7 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
     <TransactionGuardDialog
       key={question.connectionId}
       open
-      reason="close-tab"
+      reason={question.reason}
       connectionName={connectionName}
       pendingStatements={transaction.state.pendingStatements}
       pending={transaction.pending}
@@ -103,5 +127,5 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
     />
   )
 
-  return { guardTabClose, tabCloseDialog }
+  return { guardTabClose, guardConnectionSwitch, tabCloseDialog }
 }

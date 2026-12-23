@@ -10,7 +10,8 @@ import {
   AlertDialogTitle,
 } from '#/components/ui/alert-dialog'
 
-export type TransactionGuardReason = 'switch-to-auto' | 'close-connection' | 'close-tab'
+export type TransactionGuardReason =
+  'switch-to-auto' | 'close-connection' | 'close-tab' | 'switch-connection'
 
 const REASON_COPY: Record<
   TransactionGuardReason,
@@ -30,6 +31,11 @@ const REASON_COPY: Record<
     title: 'Commit or roll back before closing this tab?',
     description: (connection) =>
       `This is the last editor tab on ${connection}, which has an open transaction. The tab closes once the transaction is committed or rolled back.`,
+  },
+  'switch-connection': {
+    title: 'Commit or roll back before switching the connection?',
+    description: (connection) =>
+      `This is the last editor tab on ${connection}, which has an open transaction. The tab switches once the transaction is committed or rolled back.`,
   },
 }
 

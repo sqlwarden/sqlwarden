@@ -77,7 +77,10 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
     activeTabId ? s.pendingConfirmations[activeTabId] : undefined,
   )
 
-  const { guardTabClose, tabCloseDialog } = useTabCloseGuard(orgSlug, workspace.id)
+  const { guardTabClose, guardConnectionSwitch, tabCloseDialog } = useTabCloseGuard(
+    orgSlug,
+    workspace.id,
+  )
   const saveEditorTab = useSaveEditorTab(orgSlug, workspace.id)
   const activeTab = tabs.find((t) => t.id === activeTabId)
 
@@ -171,7 +174,8 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
   })
 
   function selectConnection(conn: Connection) {
-    if (activeTabId) setTabConnection(activeTabId, conn.id, conn.driver)
+    if (!activeTab || conn.id === activeTab.connectionId) return
+    guardConnectionSwitch(activeTab.id, () => setTabConnection(activeTab.id, conn.id, conn.driver))
   }
 
   function toggleMaximize() {

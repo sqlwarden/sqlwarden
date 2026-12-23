@@ -18,20 +18,20 @@ export function closesInEveryWindow(tabId: string): boolean {
 }
 
 /** The connections with an open transaction whose last editor tab, in any pane
- *  or window, is among the tabs that are about to close. */
+ *  or window, is among the tabs that are about to leave it, by closing or by
+ *  switching to another connection. `otherWindowTabs` are the tabs that stay
+ *  open in other windows. */
 export function transactionsLosingLastTab(
   state: TransactionView & Pick<IdeState, 'tabs'>,
-  closing: ReadonlySet<string>,
+  leaving: ReadonlySet<string>,
   otherWindowTabs: WindowTab[],
 ): number[] {
   const affected = new Set(
-    state.tabs.filter((tab) => closing.has(tab.id)).map((tab) => tab.connectionId),
+    state.tabs.filter((tab) => leaving.has(tab.id)).map((tab) => tab.connectionId),
   )
   const remaining = new Set([
-    ...state.tabs.filter((tab) => !closing.has(tab.id)).map((tab) => tab.connectionId),
-    ...otherWindowTabs
-      .filter((tab) => !(closing.has(tab.id) && closesInEveryWindow(tab.id)))
-      .map((tab) => tab.connectionId),
+    ...state.tabs.filter((tab) => !leaving.has(tab.id)).map((tab) => tab.connectionId),
+    ...otherWindowTabs.map((tab) => tab.connectionId),
   ])
   return openTransactionConnections(state).filter((id) => affected.has(id) && !remaining.has(id))
 }
