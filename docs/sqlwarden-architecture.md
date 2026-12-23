@@ -805,7 +805,7 @@ PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future w
 
 The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. Every other permission, including `conn:reveal_secret`, `conn:execute`, `ws:delete`, and `policy:modify` itself, can be granted by any actor holding `policy:modify` at the scope, whether or not the actor holds it. Within its scope, `policy:modify` is therefore equivalent to every non-owner permission: assign it only to principals trusted with all of them.
 
-Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
+Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A grant of a role with owner-level permissions takes the `OrgOwners` lock (`FOR UPDATE` on the organization row) instead of `FOR KEY SHARE`, and checks the caller again; see [Taking Owner-Level Permissions](#taking-owner-level-permissions). Other grants do not take that lock, so they do not wait for each other. A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
 
 #### Taking Owner-Level Permissions
 
@@ -821,7 +821,20 @@ The same rule applies in the other direction: nobody can take `org:delete` or `o
 
 Expired bindings count for nothing in the last four rows. The rule does not apply to what you take from yourself: leaving the organization or a team, or lowering your own role, needs the same permission as before. The last-owner rule still applies.
 
-For the last four changes, the application database decides inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. It locks and reads each affected role, so a grant, a revoke, or a role update in progress is seen. The caller must hold each permission twice: by its role bindings at that moment, and by the `Requirer`, which also applies the credential ceiling and edition decorators. A refusal changes nothing, closes no database sessions, records `access.denied`, and answers `403` with `rbac.ErrPrivilegedPolicy`.
+The first row is stricter, because it acts on the role assignment or the role itself: it needs the permission also when the role assignment has expired or is your own. You hold what your own role assignment grants until it is gone, so an owner can revoke it while another owner remains.
+
+The application database makes the decision inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. This covers every change in the table and every change that gives an owner-level permission: granting a role, making a member an owner, creating a custom role, and adding the permission to one. For example, Ana revokes Sam's Owner role at the moment when Sam revokes hers. The change that gets the lock second is refused, although its caller was still an owner when the request arrived. `rbac.Service` also checks the caller before the transaction, so most refusals never take the lock.
+
+The transaction locks and reads each affected role, so a grant, a revoke, or a role update in progress is seen. The caller must hold each permission twice: by its role bindings at that moment, and by the `Requirer`, which also applies the credential ceiling and edition decorators. A refusal changes nothing, closes no database sessions, records `access.denied`, and answers `403`: `rbac.ErrPrivilegedPolicy`, or `access.ErrForbidden` for making a member an owner.
+
+All these transactions take their locks in one order, so that they cannot deadlock on PostgreSQL:
+
+1. The organization row. A change of owner-level permissions, any revoke, and deleting the organization take it `FOR UPDATE`, so only one of them runs at a time in an organization. Ordinary grants and role creation take it `FOR KEY SHARE`.
+2. The rows that the change is about: the membership, team, workspace, or role binding.
+3. The role rows.
+4. Unique keys, such as a role name.
+
+An ordinary role update starts at step 3 and must never need the organization row. It therefore writes the role row only once: PostgreSQL checks the foreign keys of a row again when one transaction updates it twice, and that check waits for step 1.
 
 ## Personal Spaces
 
