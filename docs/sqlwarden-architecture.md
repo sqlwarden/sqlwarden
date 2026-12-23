@@ -631,7 +631,7 @@ The backend permissions catalog is the source of truth for:
 - role scope maps
 - resource applicability maps
 
-The catalog response includes permission details, scope maps/details, and resource maps/details. The frontend may keep stable permission string constants for checks, but labels, descriptions, role-authoring scope maps, and resource applicability maps must come from the catalog API.
+The catalog response includes permission details, scope maps/details, and resource maps/details. A permission with `owner_only: true` cannot be added to a custom role; see [Owner-Level Permissions In Custom Roles](#owner-level-permissions-in-custom-roles). The frontend may keep stable permission string constants for checks, but labels, descriptions, role-authoring scope maps, and resource applicability maps must come from the catalog API.
 
 ### Role Bindings
 
@@ -689,7 +689,7 @@ Inheritance is additive. Parent bindings can grant access to children. There are
 
 Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
 
-`rbac.Service` in `internal/rbac` owns organization roles, organization role bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, updating a custom role (organization or workspace) to add or remove either permission requires the actor to hold that permission (permissions the role keeps are not re-checked; refusal is the same 403 as the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
+`rbac.Service` in `internal/rbac` owns organization roles, organization role bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, no custom role can gain either permission, removing one from a custom role requires the actor to hold it (permissions the role keeps are not re-checked; refusal is a 403 like on the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
 
 ### Effective Permissions
 
@@ -807,6 +807,30 @@ The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. E
 
 Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A grant of a role with owner-level permissions takes the `OrgOwners` lock (`FOR UPDATE` on the organization row) instead of `FOR KEY SHARE`, and checks the caller again; see [Taking Owner-Level Permissions](#taking-owner-level-permissions). Other grants do not take that lock, so they do not wait for each other. A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
 
+#### Owner-Level Permissions In Custom Roles
+
+Only the builtin `Owner` role can give `org:delete` or `org:transfer_ownership` to someone. Whoever needs one of them is made an owner. Earlier versions let an owner put them in a custom role. Such a role keeps working, and no migration changes it.
+
+For example, Kim has the old custom role "HR helper" with `org:transfer_ownership`. She keeps the permission. Ana, an owner, can no longer give that role to Ben.
+
+| Change | Answer, also for an owner |
+| --- | --- |
+| Create a custom role with one of them, or add one to a custom role | `422` on `permissions` |
+| Assign a custom role that has one, to an account, a team, or all members | `422` on `role_id`. A caller who does not hold the permission gets `403`, as before |
+| Grant a role binding that exists and has not expired again | Success without effect. It gives nobody anything new, and its expiry stays as it is |
+| Grant an expired role binding again | `422` on `role_id`, because it would give the permission back |
+| Add someone to a team that has such a role | `422` on `account_id`. Adding someone who is already in the team succeeds without effect |
+| Edit the name, the description, or other permissions of such a role | Allowed, as before |
+| Remove the permission, revoke a role binding, delete the role | Allowed for a holder of the permission, as before. A role without bindings can be deleted by any holder of `policy:modify` |
+
+One way remains for someone new to get such a permission: when an old role is bound to `org_members`, everyone who joins the organization gets it.
+
+`access.OwnerLevelPermissions` is the single list, built from the catalog entries marked `OwnerOnly`. A role in an API response has `is_assignable: false` when it is such a custom role.
+
+`GrantRoleChecked` decides about a grant in its write transaction, under the `OrgOwners` lock, so a binding that is revoked at the same moment does not count as existing. A role update is decided before the transaction. It is safe because the transaction writes only if the role still has the permissions that the decision was based on, and answers `409` otherwise. `AddTeamMember` checks the team's roles in its transaction without a lock: no concurrent change can give a team such a role, or such a permission to its role.
+
+At each `serve` start, `reportOwnerLevelCustomRoles` in `internal/app` logs one warning with the id, name, and organization of each such role. It changes nothing, and a failed check does not stop the start.
+
 #### Taking Owner-Level Permissions
 
 The same rule applies in the other direction: nobody can take `org:delete` or `org:transfer_ownership` from someone else without holding it. For example, an Administrator cannot remove an Owner from the organization. The rule covers:
@@ -823,7 +847,7 @@ Expired bindings count for nothing in the last four rows. The rule does not appl
 
 The first row is stricter, because it acts on the role assignment or the role itself: it needs the permission also when the role assignment has expired or is your own. You hold what your own role assignment grants until it is gone, so an owner can revoke it while another owner remains.
 
-The application database makes the decision inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. This covers every change in the table and every change that gives an owner-level permission: granting a role, making a member an owner, creating a custom role, and adding the permission to one. For example, Ana revokes Sam's Owner role at the moment when Sam revokes hers. The change that gets the lock second is refused, although its caller was still an owner when the request arrived. `rbac.Service` also checks the caller before the transaction, so most refusals never take the lock.
+The application database makes the decision inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. This covers every change in the table and every change that gives an owner-level permission: granting a role and making a member an owner. For example, Ana revokes Sam's Owner role at the moment when Sam revokes hers. The change that gets the lock second is refused, although its caller was still an owner when the request arrived. `rbac.Service` also checks the caller before the transaction, so most refusals never take the lock.
 
 The transaction locks and reads each affected role, so a grant, a revoke, or a role update in progress is seen. The caller must hold each permission twice: by its role bindings at that moment, and by the `Requirer`, which also applies the credential ceiling and edition decorators. A refusal changes nothing, closes no database sessions, records `access.denied`, and answers `403`: `rbac.ErrPrivilegedPolicy`, or `access.ErrForbidden` for making a member an owner.
 
@@ -1564,7 +1588,7 @@ Current implemented controls:
 - Org membership gate before org-scoped RBAC.
 - Service-level authorization on every request-facing method, enforced by an architecture contract test.
 - Web layer cannot reach the application database, keyring, or engines directly (import rule and `.db` ratchet at 0).
-- Guard for owner-level org permissions: nobody can grant them, or take them from someone else, without holding them.
+- Guard for owner-level org permissions: nobody can grant them, or take them from someone else, without holding them, and only the builtin `Owner` role can be granted with them.
 - Auth/session revocation.
 - Query cancellation.
 - Workspace private/shared file scoping.
@@ -1722,7 +1746,7 @@ Authorization moved from route middleware into services. Valid requests behave a
 - Workspace resolution requires `owner_type = "org"`.
 - New audit events: `org.created`, `org.updated`, `org.deleted`, `org.member_removed`, `org.member_role_changed`, `invitation.created`, `invitation.accepted`, `workspace.created`, `workspace.updated`, `workspace.deleted`, `workspace.member_added`, `workspace.member_removed`, `workspace.team_added`, `workspace.team_removed`, `environment.created`, `environment.updated`, `environment.deleted`, `role.created`, `role.updated`, `role.deleted`, `policy.granted`, `policy.revoked`, `instance_admin.added`, `instance_admin.removed`, and `instance_account.added`. `policy.granted` and `instance_admin.removed` are recorded only when a binding or admin row actually changed, so an idempotent repeat adds no event. Principal-driven events carry the request's `client_ip` in their metadata when one is known.
 - Accepting an already accepted invitation is idempotent: the invitee gets `200` with the organization and no second `invitation.accepted` event; anyone else gets `401`. `GET` on an accepted invitation reports `status: "accepted"` instead of `404`.
-- Creating a custom role that includes `org:delete` or `org:transfer_ownership` requires the actor to already hold that permission (`403`), matching role updates and policy grants.
+- Nobody can create a custom role that includes `org:delete` or `org:transfer_ownership`, or add one of them to a custom role (`422`). See [Owner-Level Permissions In Custom Roles](#owner-level-permissions-in-custom-roles).
 - Process log records carry `request.id` from the context when the record has no request group, so service-layer logs correlate with the HTTP request.
 
 ### Known Open Items

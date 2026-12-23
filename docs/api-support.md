@@ -261,6 +261,8 @@ Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authenticatio
 
 Deleting a team, or removing someone else from it, also answers 403 when the team's roles grant `org:delete` or `org:transfer_ownership` and the caller does not hold it. See [Taking Owner-Level Permissions](sqlwarden-architecture.md#taking-owner-level-permissions).
 
+Adding someone to a team answers 422 on `account_id` when a custom role gives the team one of these permissions. See [Owner-Level Permissions In Custom Roles](sqlwarden-architecture.md#owner-level-permissions-in-custom-roles).
+
 ### Organization RBAC
 
 Base path: `/api/v1/orgs/{org_slug}`. Owner: `rbac.Service`. Authentication: Bearer + org membership.
@@ -278,6 +280,13 @@ Base path: `/api/v1/orgs/{org_slug}`. Owner: `rbac.Service`. Authentication: Bea
 | POST | `/policies` | `createOrgPolicy` | internal | 204 | 204, 400, 403, 404, 422 | `handlers_access_test.go` `TestGetConnectionAccessibleViaOrgPermission`; `handlers_orgs_characterization_test.go` |
 | GET | `/policies/{binding_id}` | `orgPolicyQueryOptions` | internal | 200 PolicyBinding | 200, 403, 404 | `handlers_policy_test.go` `TestGetOrgPolicy`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/policies/{binding_id}` | `deleteOrgPolicy` | internal | 204 or 202 R | 202, 204, 403, 404, 422 | `handlers_policy_characterization_test.go` `TestOrgProtectedPolicyRevokeCharacterization`; `handlers_orgs_characterization_test.go` |
+
+Only the built-in Owner role can give `org:delete` or `org:transfer_ownership` to someone. For everyone, including owners:
+
+- Creating or updating a custom role answers 422 on `permissions` when the role would gain one of them. The permission catalog marks them with `owner_only: true`.
+- Assigning a custom role that has one from an earlier version answers 422 on `role_id`. Such a role has `is_assignable: false`; every other role has `true`. This field is also in workspace roles.
+
+See [Owner-Level Permissions In Custom Roles](sqlwarden-architecture.md#owner-level-permissions-in-custom-roles).
 
 ### Workspaces and environments
 

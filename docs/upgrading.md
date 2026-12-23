@@ -10,6 +10,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 
 - Migration 000048 is the only new migration. It rewords two built-in role descriptions.
 - A server on SQLite now enforces foreign keys on every connection to the application database, and checks for rows that reference a missing record at startup. See [Database Migrations](#database-migrations).
+- Only the built-in Owner role can have "Delete organization" and "Transfer ownership". The startup log names custom roles that have one of them. They keep working; clean them up when you can. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - `/readyz` names the application database, not the metadata database, when it cannot be reached. Check alerts that match this text.
 
 **API clients**
@@ -24,6 +25,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
 - **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints, `OPENQUERY`, and `INSERT ... EXEC` on SQL Server need `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
 - **Breaking:** an Administrator can no longer remove an Owner from the organization or from a team, or delete a team that makes its members owners. See [Authorization Responses](#authorization-responses).
+- **Breaking:** a request that puts `org:delete` or `org:transfer_ownership` in a custom role, or assigns a custom role that has one, gets `422`, also from an owner. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
 
 **Editor users**
@@ -62,6 +64,36 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | 000048 | Reword the descriptions of the built-in Owner and Workspace Admin roles. Access does not change, and custom roles are not touched. |
 
 After the migrations, a server on SQLite checks the application database for rows that reference a missing record. Earlier versions could leave such rows behind, because SQLite stopped enforcing foreign keys after a cancelled query. The server logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It does not repair or delete them, and it starts normally.
+
+## Custom Roles With Owner Permissions
+
+"Delete organization" (`org:delete`) and "Transfer ownership" (`org:transfer_ownership`) now belong to the built-in Owner role alone. Earlier versions let an owner add them to a custom role.
+
+For example, Ana owns Acme and made the custom role "HR helper" with "Transfer ownership" for Kim. After the upgrade, Kim keeps this permission. Ana can still edit the role, but she cannot assign it to Ben. If Ben needs the permission, Ana makes him an owner.
+
+The upgrade takes no permission away from anyone. These requests get `422`, also from an owner:
+
+- creating a custom role with one of these permissions, or adding one to a custom role;
+- assigning a custom role that has one. Sending an assignment that already exists again still succeeds and changes nothing. An assignment that has expired cannot be renewed;
+- adding someone to a team that has such a role.
+
+If such a role is assigned to all members, people who join the organization later still get its permissions. Clean up such a role first.
+
+**Find these roles.** Each time the server starts, it logs one warning, `custom roles can delete their organization or transfer its ownership; they keep working but cannot be assigned to anyone else`. The field `roles` lists the id, the name, and the organization's slug of each role. There is no warning when there are none. You can also ask the application database, before or after the upgrade:
+
+```sql
+SELECT DISTINCT r.id, r.name, o.slug AS organization
+FROM roles r
+JOIN organizations o ON o.id = r.org_id
+JOIN role_permissions p ON p.role_id = r.id
+WHERE NOT r.is_builtin AND p.permission IN ('org:delete', 'org:transfer_ownership');
+```
+
+**Clean them up.** An owner of the organization does this in the web app:
+
+1. Open **Role assignments** and look for the role to see who has it.
+2. Assign the built-in Owner role to everyone who needs these permissions. An owner can do everything in the organization, so do this only for people you trust with that.
+3. Open the role under **Roles**, choose **Edit**, and remove the permissions. The role can then be assigned again. To remove the role instead, revoke its role assignments and delete it.
 
 ## Connections
 
