@@ -30,11 +30,12 @@ func (d *Driver) Parse(ctx context.Context, req parser.Request) (parser.Result, 
 // asciiSpacing replaces the characters that SQL Server reads as spacing and the
 // omni lexer does not with ASCII ones. To the lexer they are part of a name, or
 // of a comment that a carriage return ends on the server, so a no-break space
-// before INTO, or a write after "-- note\r", would stay hidden. Every
+// before INTO, or a write after "-- note\r", would stay hidden. A NUL is
+// spacing too, but ends the script for the omni parser. Every
 // replacement has the same length in bytes, so offsets keep their meaning. Text
 // in quotes changes too, which is harmless because the result is only parsed.
 var asciiSpacing = func() *strings.Replacer {
-	pairs := []string{"\r", "\n"}
+	pairs := []string{"\r", "\n", "\x00", " "}
 	for _, space := range "\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007" +
 		"\u2008\u2009\u200a\u200b\u2028\u2029\u202f\u205f\u3000" {
 		pairs = append(pairs, string(space), strings.Repeat(" ", len(string(space))))

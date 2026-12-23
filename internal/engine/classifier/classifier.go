@@ -46,4 +46,9 @@ type Result struct {
 	// classifier is able to determine it. It is 0 when unknown, so callers must
 	// not treat 0 as "single statement".
 	StatementCount int `json:"statement_count,omitempty"`
+	// ReturnsRows reports that the SQL consists of queries whose rows the caller
+	// should show even when Kind is not KindDQL, such as a locking read. It says
+	// nothing about safety. A classifier that does not determine it leaves it
+	// false.
+	ReturnsRows bool `json:"returns_rows,omitempty"`
 }

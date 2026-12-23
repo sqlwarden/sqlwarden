@@ -299,9 +299,12 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 	opts := scanOptions(req.Limits.MaxRows, req.Limits)
 
 	var rs *result.ResultSet
-	if req.Explain != nil {
+	switch {
+	case req.Explain != nil:
 		rs, err = sess.ExecuteExplainPlan(ctx, *req.Explain, opts)
-	} else {
+	case req.ReturnsRows:
+		rs, err = sess.QueryWithOptions(ctx, req.SQL, opts, req.Args...)
+	default:
 		rs, err = sess.ExecuteWithOptions(ctx, req.SQL, opts, req.Args...)
 	}
 	if err != nil {

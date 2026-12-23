@@ -759,6 +759,8 @@ func TestClassifierLookupByDriver(t *testing.T) {
 		{driver: "sqlite", sql: "SELECT 1; SELECT 2", want: errMultiStatement},
 		{driver: "sqlserver", sql: "SELECT 1"},
 		{driver: "sqlserver", sql: "SELECT * INTO widgets_copy FROM widgets", want: errNotReadQuery},
+		{driver: "sqlserver", sql: "SELECT * FROM widgets WITH (UPDLOCK)", want: errNotReadQuery},
+		{driver: "sqlserver", sql: "SELECT * FROM widgets WITH (NOLOCK)"},
 		{driver: "mysql", sql: "TABLE widgets INTO OUTFILE '/tmp/widgets'", want: errNotReadQuery},
 		{driver: "driver-with-no-engine", sql: "SELECT 1", want: ErrClassifierUnavailable},
 	}

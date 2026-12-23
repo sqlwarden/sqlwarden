@@ -2,11 +2,14 @@ package sqlserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
@@ -627,5 +630,132 @@ func TestSelectIntoCreatesTableAndIsNoRead(t *testing.T) {
 		if _, err := conn.ExecContext(ctx, "DROP TABLE "+tt.table); err != nil {
 			t.Errorf("%q did not create %s: %v", tt.sql, tt.table, err)
 		}
+	}
+}
+
+// A statement that keeps others from changing the data is no read.
+func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	reader, err := d.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assert.Close(t, reader)
+	writer, err := d.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assert.Close(t, writer)
+	run := func(sql string) {
+		t.Helper()
+		if _, err := d.db.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+	}
+	run("CREATE TABLE hint_prices (id INT PRIMARY KEY, pad CHAR(4000) NOT NULL DEFAULT 'x')")
+	t.Cleanup(func() { _, _ = d.db.ExecContext(context.Background(), "DROP TABLE hint_prices") })
+	run("INSERT INTO hint_prices (id) SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) FROM sys.all_columns")
+	if _, err := writer.ExecContext(ctx, "SET LOCK_TIMEOUT 50"); err != nil {
+		t.Fatal(err)
+	}
+	blocked := func(sql string, id int) bool {
+		t.Helper()
+		_, err := writer.ExecContext(ctx, "UPDATE hint_prices SET pad = 'y' WHERE id = @p1", id)
+		var serverErr mssql.Error
+		const lockTimeout = 1222
+		if err != nil && (!errors.As(err, &serverErr) || serverErr.Number != lockTimeout) {
+			t.Fatalf("write during %q: %v", sql, err)
+		}
+		return err != nil
+	}
+	// lockedAfter reports whether a write is blocked after sql ended in an open
+	// transaction.
+	lockedAfter := func(sql string) bool {
+		t.Helper()
+		tx, err := reader.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		return blocked(sql, 1)
+	}
+	// lockedDuring reports whether a write to the last row is blocked while only
+	// the first row of sql was read. Its result must not fit in network buffers.
+	lockedDuring := func(sql string) bool {
+		t.Helper()
+		stopped, stop := context.WithCancel(ctx)
+		defer stop()
+		rows, err := reader.QueryContext(stopped, sql)
+		if err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+		defer func() { _ = rows.Close() }()
+		if !rows.Next() {
+			t.Fatalf("%q returned no row: %v", sql, rows.Err())
+		}
+		return blocked(sql, 1000)
+	}
+	for _, from := range []string{
+		"hint_prices", "hint_prices (NOLOCK)", "hint_prices WITH (READCOMMITTEDLOCK)", "hint_prices WITH (READPAST, ROWLOCK)",
+		"hint_prices WITH (PAGLOCK, INDEX(1))", "hint_prices WITH (FORCESCAN, NOWAIT)", "hint_prices WITH (KEEPIDENTITY, KEEPDEFAULTS)",
+
+		"hint_prices WITH (TABLOCKX)", "hint_prices WITH (UPDLOCK)", "hint_prices WITH (ROWLOCK XLOCK)",
+		"hint_prices WITH (HOLDLOCK)", "hint_prices WITH (SERIALIZABLE)", "hint_prices WITH (REPEATABLEREAD)",
+		"hint_prices (UPDLOCK)", "hint_prices ((XLOCK)) AS p", "hint_prices AS p (UPDLOCK)", "hint_prices ([UPDLOCK])",
+		"hint_prices\x00WITH\x00(UPDLOCK)", "(SELECT * FROM hint_prices WITH (UPDLOCK)) AS p",
+	} {
+		sql := "SELECT id, pad FROM " + from
+		classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, isRead := lockedAfter(sql), classified.Kind == classifier.KindDQL; got == isRead {
+			t.Errorf("%q: locks others out = %v, classified as %v", sql, got, classified.Kind)
+		}
+	}
+
+	// TABLOCK locks the table only until the statement ends, but a half-read
+	// result keeps the statement running.
+	const wide = "SELECT id, REPLICATE(CAST(pad AS VARCHAR(MAX)), 20) FROM hint_prices"
+	if lockedDuring(wide) {
+		t.Error("a half-read plain read blocks a write to another row")
+	}
+	if tablock := wide + " WITH (TABLOCK)"; lockedAfter(tablock) || !lockedDuring(tablock) {
+		t.Error("TABLOCK must block writes while the read runs, and only then")
+	}
+}
+
+// OPENQUERY runs its text on another server, here a link back to the same one.
+func TestOpenQueryChangesDataAndIsNoRead(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	for _, sql := range []string{
+		"CREATE TABLE master.dbo.linked_orders (id INT)",
+		"INSERT INTO master.dbo.linked_orders VALUES (1)",
+		"EXEC sp_addlinkedserver @server = 'other', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = 'localhost', @provstr = 'TrustServerCertificate=yes;Encrypt=no'",
+		"EXEC sp_addlinkedsrvlogin 'other', 'false', NULL, 'sa', 'Warden!Test123'",
+	} {
+		if _, err := d.db.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = d.db.ExecContext(context.Background(), "EXEC sp_dropserver 'other', 'droplogins'; DROP TABLE master.dbo.linked_orders")
+	})
+	sql := "SELECT * FROM OPENQUERY(other, 'SET NOCOUNT ON; DELETE FROM master.dbo.linked_orders; COMMIT; SELECT 1 AS n')"
+	classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+	if err != nil || classified.Kind != classifier.KindUnknown {
+		t.Errorf("Classify() = %+v, %v, want unknown", classified, err)
+	}
+	if rs, err := d.Query(ctx, sql); err != nil || len(rs.Rows) != 1 {
+		t.Fatalf("Query() = %+v, %v, want one row", rs, err)
+	}
+	left, err := d.Query(ctx, "SELECT id FROM master.dbo.linked_orders")
+	if err != nil || len(left.Rows) != 0 {
+		t.Fatalf("rows after OPENQUERY = %+v, %v, want none", left, err)
 	}
 }

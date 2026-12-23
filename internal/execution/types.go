@@ -142,6 +142,8 @@ type QueryResult struct {
 
 // ExecuteRequest is a statement to run for its effect. Explain, when set, runs
 // instead of SQL. DDL must be nil because structured DDL goes through ApplyDDL.
+// With ReturnsRows the result holds the rows of the statement, within Limits,
+// instead of the number of affected rows.
 type ExecuteRequest struct {
 	SessionID SessionID
 	SQL       string
@@ -149,6 +151,8 @@ type ExecuteRequest struct {
 	Limits    Limits
 	Explain   *explain.Plan
 	DDL       *ddl.Request
+
+	ReturnsRows bool
 }
 
 // ExecuteResult is the outcome of an executed statement and the transaction
