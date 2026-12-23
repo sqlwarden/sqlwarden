@@ -11,8 +11,6 @@ import { toastAccessChange } from '#/lib/toast-access-change'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
-  orgTeamMembersQueryOptions,
-  orgTeamsQueryOptions,
   orgWorkspacePolicyQueryOptions,
   orgWorkspaceRoleQueryOptions,
   deleteWorkspacePolicy,
@@ -51,6 +49,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
 import { UserAvatar } from '#/components/UserAvatar'
 import { RoutePending } from '#/components/RoutePending'
 import { Skeleton } from '#/components/ui/skeleton'
+import { useAssignedTeamMembers } from '#/components/access-control/use-assigned-team-members'
 import { InfoBlock } from '#/components/InfoBlock'
 import {
   groupPermissions,
@@ -100,18 +99,7 @@ function WorkspacePolicyContextPage() {
     enabled: !!binding.data?.role_id,
   })
 
-  // An assignment names its team by id and name, but the members are read by slug.
-  const teams = useQuery({
-    ...orgTeamsQueryOptions(orgSlug, { q: binding.data?.subject_name, page_size: 100 }),
-    enabled: binding.data?.subject_type === 'team',
-  })
-  const team = teams.data?.items.find((item) => item.id === binding.data?.subject_id)
-  const teamMembers = useQuery({
-    ...orgTeamMembersQueryOptions(orgSlug, team?.slug ?? '', { page_size: 100 }),
-    enabled: !!team,
-  })
-  const teamMembersFailed =
-    teams.isError || (!!teams.data && !teams.isFetching && !team) || teamMembers.isError
+  const teamMembers = useAssignedTeamMembers(orgSlug, binding.data)
 
   const pageTitle = binding.data
     ? `${subjectDisplayName(binding.data)} → ${binding.data.role_name ? binding.data.role_name : 'Role assignment'}`
@@ -132,7 +120,7 @@ function WorkspacePolicyContextPage() {
     mutationFn: async () => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
     onSuccess: async (removal) => {
       toastAccessChange('Role assignment revoked', removal)
-      // Leave first: this page would load the revoked assignment again and report it missing.
+      // Leave first: this page would load the revoked assignment again and get a 404.
       await navigate({
         to: '/orgs/$org_slug/workspaces/$workspace_id/policies',
         params: { org_slug: orgSlug, workspace_id: workspaceId },
@@ -317,8 +305,8 @@ function WorkspacePolicyContextPage() {
             <CardTitle>Team members</CardTitle>
           </CardHeader>
           <CardContent>
-            {teams.isLoading || teamMembers.isLoading ? <TeamMembersSkeleton /> : null}
-            {teamMembersFailed ? <ContextMessage message="Could not load team members." /> : null}
+            {teamMembers.isLoading ? <TeamMembersSkeleton /> : null}
+            {teamMembers.isError ? <ContextMessage message="Could not load team members." /> : null}
             {teamMembers.data && teamMembers.data.items.length === 0 ? (
               <ContextMessage message="This team has no members." />
             ) : null}
