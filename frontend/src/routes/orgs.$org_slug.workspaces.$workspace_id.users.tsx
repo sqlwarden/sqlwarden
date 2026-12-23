@@ -481,6 +481,7 @@ function WorkspaceUserRow({
       onMouseEnter={preload}
       onClick={open}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           open()
