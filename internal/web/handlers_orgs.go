@@ -27,6 +27,17 @@ func (app *application) orgError(w http.ResponseWriter, r *http.Request, err err
 	}
 }
 
+// privilegedRemovalRefused answers a refusal to take owner-level permissions
+// from someone with message, and reports whether err was one.
+func (app *application) privilegedRemovalRefused(w http.ResponseWriter, r *http.Request, err error, message string, attrs ...slog.Attr) bool {
+	if !errors.Is(err, orgs.ErrPrivilegedPolicy) {
+		return false
+	}
+	app.logWarn(r, "removal of owner-level permissions blocked", attrs...)
+	app.errorMessage(w, r, http.StatusForbidden, message, nil)
+	return true
+}
+
 func (app *application) getOrg(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {
@@ -221,6 +232,10 @@ func (app *application) removeOrgMember(w http.ResponseWriter, r *http.Request) 
 	revoked, err := app.services.Orgs.RemoveMember(r.Context(), principal, orgs.RemoveMemberInput{OrgID: ids.OrgID, AccountID: accountID})
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner removal blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug))
+	}
+	if app.privilegedRemovalRefused(w, r, err, "This member can delete the organization or transfer its ownership. To remove them, you need the same permissions.",
+		slog.String("operation", "remove_member"), slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID)) {
+		return
 	}
 	if err != nil {
 		app.orgError(w, r, err, "Cannot remove the last owner of an organization.")

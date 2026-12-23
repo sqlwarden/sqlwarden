@@ -83,14 +83,14 @@ func TestGrantRoleCheckedRefusesMissingSubject(t *testing.T) {
 			if err := db.AddOrgMember(ctx, orgID, bob); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.RemoveOrgMemberAccess(ctx, orgID, bob, &alice, "test"); err != nil {
+			if err := db.RemoveOrgMemberAccess(ctx, orgID, bob, AccessActor{AccountID: alice}, "test"); err != nil {
 				t.Fatal(err)
 			}
 			team, err := db.InsertTeam(ctx, orgID, "gone", "Gone")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := db.DeleteTeam(ctx, team.ID, orgID); err != nil {
+			if err := db.DeleteTeam(ctx, team.ID, orgID, AccessActor{AccountID: alice}); err != nil {
 				t.Fatal(err)
 			}
 			other := seedOwnedOrg(t, db, "grant-subject-other-"+driver, alice)
@@ -282,7 +282,7 @@ func TestGrantRoleCheckedRacingMemberRemovalLeavesNoBinding(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_ = db.RemoveOrgMemberAccess(ctx, orgID, bob, &alice, "test")
+				_ = db.RemoveOrgMemberAccess(ctx, orgID, bob, AccessActor{AccountID: alice}, "test")
 			}()
 			close(start)
 			wg.Wait()
@@ -375,10 +375,10 @@ func TestRemovalsWaitForOpenGrant(t *testing.T) {
 		remove      func(db *DB, orgID, alice, bob, teamID int64) error
 	}{
 		"org member removal": {access.SubjectTypeAccount, func(db *DB, orgID, alice, bob, _ int64) error {
-			return db.RemoveOrgMemberAccess(context.Background(), orgID, bob, &alice, "test")
+			return db.RemoveOrgMemberAccess(context.Background(), orgID, bob, AccessActor{AccountID: alice}, "test")
 		}},
-		"team delete": {access.SubjectTypeTeam, func(db *DB, orgID, _, _, teamID int64) error {
-			return db.DeleteTeam(context.Background(), teamID, orgID)
+		"team delete": {access.SubjectTypeTeam, func(db *DB, orgID, alice, _, teamID int64) error {
+			return db.DeleteTeam(context.Background(), teamID, orgID, AccessActor{AccountID: alice})
 		}},
 	}
 	for name, tc := range cases {

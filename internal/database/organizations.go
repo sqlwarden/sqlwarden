@@ -315,20 +315,21 @@ func (db *DB) AddOrgMemberWithExecutor(ctx context.Context, exec bun.IDB, orgID,
 	return err
 }
 
-// RemoveOrgMember removes the member and its access without recording who did
-// it or why. See RemoveOrgMemberAccess.
+// RemoveOrgMember removes the member and its access as if the account left by
+// itself, without recording a reason. See RemoveOrgMemberAccess.
 func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	return db.RemoveOrgMemberAccess(ctx, orgID, accountID, nil, "")
+	return db.RemoveOrgMemberAccess(ctx, orgID, accountID, AccessActor{AccountID: accountID}, "")
 }
 
 // RemoveOrgMemberAccess removes an account from an organization and atomically
 // clears derived memberships, direct account role bindings, and organization
 // access sessions. It returns ErrLastOrgOwner instead of removing the
-// organization's last owner.
-func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error {
+// organization's last owner, and a PrivilegedRemovalError instead of taking
+// owner-level permissions that actor does not hold from someone else.
+func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, actor AccessActor, reason string) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
@@ -336,8 +337,13 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 		// The membership row goes first: its row lock makes a concurrent
 		// AddOrgWorkspaceMember either finish before the derived rows below
 		// are deleted or see the membership gone.
-		if _, err := tx.NewDelete().Model((*OrgMember)(nil)).
-			Where("org_id = ? AND account_id = ?", orgID, accountID).Exec(ctx); err != nil {
+		res, err := tx.NewDelete().Model((*OrgMember)(nil)).
+			Where("org_id = ? AND account_id = ?", orgID, accountID).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		member, err := rowsChanged(res)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.NewDelete().Model((*WorkspaceMember)(nil)).
@@ -347,11 +353,24 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 			return err
 		}
 
+		// The deleted rows name the teams, because adding a team member does not
+		// wait for the owner set lock.
+		var teamIDs []int64
 		if _, err := tx.NewDelete().Model((*TeamMember)(nil)).
 			Where("account_id = ?", accountID).
 			Where("team_id IN (SELECT id FROM teams WHERE org_id = ?)", orgID).
-			Exec(ctx); err != nil {
+			Returning("team_id").
+			Exec(ctx, &teamIDs); err != nil {
 			return err
+		}
+		if actor.AccountID != accountID {
+			taken, err := db.accountPrivileged(ctx, tx, orgID, accountID, teamIDs, member)
+			if err != nil {
+				return err
+			}
+			if err := db.requirePrivileged(ctx, tx, orgID, actor, taken); err != nil {
+				return err
+			}
 		}
 
 		if _, err := tx.NewDelete().Model((*RoleBinding)(nil)).
@@ -360,10 +379,10 @@ func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64,
 			return err
 		}
 
-		_, err := tx.NewUpdate().
+		_, err = tx.NewUpdate().
 			Model((*OrgAccessSession)(nil)).
 			Set("revoked_at = ?", time.Now()).
-			Set("revoked_by_account_id = ?", revokedBy).
+			Set("revoked_by_account_id = ?", actor.AccountID).
 			Set("revocation_reason = ?", reason).
 			Where("org_id = ? AND account_id = ? AND revoked_at IS NULL", orgID, accountID).
 			Exec(ctx)

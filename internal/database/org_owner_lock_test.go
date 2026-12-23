@@ -82,7 +82,7 @@ func TestRemoveOrgMemberAccessKeepsLastOwner(t *testing.T) {
 			alice := testUsers["alice"].id
 			orgID := seedOwnedOrg(t, db, "last-owner-"+driver, alice)
 
-			err := db.RemoveOrgMemberAccess(ctx, orgID, alice, nil, "test")
+			err := db.RemoveOrgMemberAccess(ctx, orgID, alice, AccessActor{AccountID: alice}, "test")
 			if !errors.Is(err, ErrLastOrgOwner) {
 				t.Fatalf("expected ErrLastOrgOwner, got %v", err)
 			}
@@ -113,7 +113,7 @@ func TestConcurrentOwnerRemovalsKeepOneOwner(t *testing.T) {
 				go func() {
 					defer wg.Done()
 					<-start
-					errs[i] = db.RemoveOrgMemberAccess(ctx, orgID, id, nil, "test")
+					errs[i] = db.RemoveOrgMemberAccess(ctx, orgID, id, AccessActor{AccountID: id}, "test")
 				}()
 			}
 			close(start)
@@ -226,7 +226,7 @@ func TestAddOrgWorkspaceMemberRacingOrgRemovalLeavesNoOrphan(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_ = db.RemoveOrgMemberAccess(ctx, orgID, bob, &alice, "test")
+				_ = db.RemoveOrgMemberAccess(ctx, orgID, bob, AccessActor{AccountID: alice}, "test")
 			}()
 			close(start)
 			wg.Wait()
