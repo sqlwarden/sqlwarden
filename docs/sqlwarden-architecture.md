@@ -314,7 +314,7 @@ Common HTTP semantics:
 - `413`: `request_too_large`, for file content or completion SQL over its limit.
 - `422`: validation failure.
 - `428`: `precondition_required`, when existing file content is updated without `If-Match`.
-- `499`: `query_cancelled`, when the statement was cancelled or interrupted.
+- `499`: `query_cancelled`, when the statement was cancelled or interrupted, or `query_cancel_unconfirmed`, when the database did not confirm the stop. `details` says what else ended.
 - `500`: unexpected server error.
 - `501`: `not_supported`, when the database driver lacks the operation.
 - `503`: a dependency is unavailable: `settings_unavailable` or `file_storage_unavailable`.
@@ -1024,7 +1024,7 @@ manual transaction survive it.
 - Oracle does not implement the capability and uses the fallback: a cancel discards the session, and the stop is reported as not confirmed. go-ora stops a statement only until its first rows arrive. It does not pass a context to a later fetch, so a slow fetch cannot be stopped without closing its connection. `TestOracleFetchIgnoresACancel` fails when an upgrade of go-ora changes that. Because the fallback closes the session, a cancel during a fetch waits until the fetch ends.
 - `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual commit mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
 - An explain run inside a user's open transaction is wrapped in a savepoint and rolled back to it on failure or cancel, so an interrupted EXPLAIN does not abort the transaction. The plan's teardown also runs after a cancel, on a context detached from the request, because a setting such as SQL Server's `SHOWPLAN_XML` would otherwise make later statements return plans instead of running.
-- `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
+- `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session of a running statement, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
 - A cursor's statement lives until the cursor is closed and is detached from the request that opened it, so a request that simply ends does not affect later pages. While a page is read, including the first, the cursor is tied to that request and registered with the session, so an aborted request or `CancelStatement` interrupts it. An interrupted or failed read ends the cursor, and later fetches report `cursor_lost`. In manual commit mode its savepoint is rolled back. A cancel leaves a cursor that is not being read alone. Closing or revoking a session interrupts its idle cursors too.
 - Closing a cursor before its result was read to the end either interrupts its statement or reads the remaining rows first, which can take as long as the query itself. An interrupt undoes what a `SELECT` changed through a function:
 
@@ -1047,6 +1047,30 @@ manual transaction survive it.
 - The editor sends the cancel route and keeps the statement's own request open to learn the outcome. It repeats the cancel every second, because a cancel that arrives before the statement starts has no effect, and aborts the request after 8 seconds. It says "Query cancelled" only for a confirmed stop or a statement that was never sent.
 - An interrupted write maps to `execution_outcome_unknown`, which the web layer reports as HTTP 499. An interrupted read passes the context error through.
 - `POST .../connections/{id}/session/cancel` with the `X-Warden-Session` header calls `query.Service.CancelStatement`, which reaches `Runtime.Cancel` in the caller's own scope, so only the session owner can cancel its statement; another account's session id is a no-op. Like disconnect it needs no connection permission. It answers 204 and the interrupted request fails on its own. Aborting the request also cancels its statement through request context cancellation.
+
+**What else a cancel ended.** `execution.InterruptedError` wraps the error of an
+interrupted statement or fetch when more than the statement ended:
+`SessionClosed`, and `TransactionRolledBack` for a transaction from before the
+statement. A statement that began the transaction itself had nothing else to
+lose, so it reports no rollback. Both facts come from the state of the session
+before and after the statement, never from the engine's name. The 499 answer
+carries them as `details.session_closed` and `details.transaction_rolled_back`,
+which are left out when false. An aborted request has no answer, so the editor
+then compares the transaction status with the one it knew.
+
+**The question before a cancel.** On an engine without the capability a cancel
+costs the user every uncommitted change, so the editor asks first.
+
+- The transaction status has `cancel_discards_changes`. It is true when the driver has no `cancel.StatementCanceler` and the open transaction can hold changes. `connection.Session` sets it after a successful statement that the engine's classifier does not report as `dql`. A failed statement changed nothing. DDL clears it on an engine that commits on DDL (`transaction.DDLCommitter`). An unknown statement counts as a change. The user is thus asked once too often rather than not at all, and the question does not name a number: `pending_statements` also counts reads.
+- `useCancelQuestion` asks for the toolbar's Cancel, and `useTabCloseGuard` for a tab that closes with a running query. The query runs on meanwhile. When it ends first, the question closes and nothing is cancelled. A script counts as one query.
+- Nothing is asked for the Cancel of a commit or rollback, or while a statement only waits for another result, because those lose nothing. When the last tab of a connection closes, the question about the transaction comes first and usually makes this one needless.
+- Leaving the editor inside the app cannot ask, so such a query is not aborted there. A tab that another window closes stays open while its query would cost changes.
+- A statement can finish just before its cancel arrives. `Runtime.Cancel` therefore keeps an idle session on every engine.
+
+**After the session closed.** The editor forgets the session but remembers that
+it was in manual commit mode. A new session starts in auto-commit mode, so
+`ensureSession` refuses the next statement with `TransactionSessionLostError`
+until the user has connected again. The Connect button clears that memory.
 
 The `executiontest` contract suite runs against SQLite, PostgreSQL, MySQL, and SQL Server. CockroachDB reuses the PostgreSQL driver and is covered by driver-level tests that cancel a statement inside a transaction and a cursor; it does not run the runtime contract suite. It
 checks that a cancel, through the request context or through `Runtime.Cancel`,
