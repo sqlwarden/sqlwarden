@@ -9,8 +9,9 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// AccessActor is the account that takes access away from someone. An account
-// that takes access from itself is not checked against Privileged.
+// AccessActor is the account that gives access to someone or takes it away. An
+// account that removes itself from the organization or a team, or lowers its own
+// role, is not checked against Privileged.
 type AccessActor struct {
 	AccountID int64
 	// Privileged lists the owner-level permissions the actor was authorized
@@ -19,23 +20,24 @@ type AccessActor struct {
 	Privileged []string
 }
 
-// PrivilegedRemovalError reports a write that would take owner-level
-// permissions from someone while the actor does not hold them. The write
-// changed nothing.
-type PrivilegedRemovalError struct {
+// PrivilegedChangeError reports a write that would give owner-level
+// permissions to someone, or take them away, while the actor does not hold
+// them. The write changed nothing.
+type PrivilegedChangeError struct {
 	// Missing lists the permissions the actor does not hold.
 	Missing []string
 }
 
 // Error implements [error].
-func (e *PrivilegedRemovalError) Error() string {
-	return "taking owner-level permissions requires the actor to hold them"
+func (e *PrivilegedChangeError) Error() string {
+	return "changing owner-level permissions requires the actor to hold them"
 }
 
-// requirePrivileged returns a PrivilegedRemovalError unless actor holds every
-// permission in taken. Call it in the transaction that holds lockOrgOwners.
-func (db *DB) requirePrivileged(ctx context.Context, tx bun.Tx, orgID int64, actor AccessActor, taken []string) error {
-	if len(taken) == 0 {
+// requirePrivileged returns a PrivilegedChangeError unless actor holds every
+// permission in changed. Call it in the transaction that holds lockOrgOwners,
+// before a write that may take a permission from the actor itself.
+func (db *DB) requirePrivileged(ctx context.Context, tx bun.Tx, orgID int64, actor AccessActor, changed []string) error {
+	if len(changed) == 0 {
 		return nil
 	}
 	var teamIDs []int64
@@ -54,15 +56,68 @@ func (db *DB) requirePrivileged(ctx context.Context, tx bun.Tx, orgID int64, act
 		return err
 	}
 	var missing []string
-	for _, permission := range taken {
+	for _, permission := range changed {
 		if !slices.Contains(held, permission) || !slices.Contains(actor.Privileged, permission) {
 			missing = append(missing, permission)
 		}
 	}
 	if len(missing) > 0 {
-		return &PrivilegedRemovalError{Missing: missing}
+		return &PrivilegedChangeError{Missing: missing}
 	}
 	return nil
+}
+
+// PrivilegedRoleChange returns the owner-level permissions that a custom role
+// gains or loses when its permissions change from before to after.
+func PrivilegedRoleChange(before, after []string) []string {
+	had := Role{Permissions: before}.PrivilegedPermissions()
+	has := Role{Permissions: after}.PrivilegedPermissions()
+	return append(without(had, has), without(has, had)...)
+}
+
+// without returns the permissions that are not in excluded.
+func without(permissions, excluded []string) []string {
+	var out []string
+	for _, permission := range permissions {
+		if !slices.Contains(excluded, permission) {
+			out = append(out, permission)
+		}
+	}
+	return out
+}
+
+// ChangeRolePermissions runs write, which creates or updates a custom role, in
+// one transaction. before and after are the permissions of the role; before is
+// empty for a new role. When the role gains or loses an owner-level permission,
+// the transaction first takes the owner set lock, and a PrivilegedChangeError is
+// returned instead of running write unless actor holds each of them. Other role
+// changes do not take that lock.
+func (db *DB) ChangeRolePermissions(ctx context.Context, orgID int64, actor AccessActor, before, after []string, write func(ctx context.Context, tx bun.Tx) error) error {
+	privileged := PrivilegedRoleChange(before, after)
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if len(privileged) > 0 {
+			if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
+				return err
+			}
+			if err := db.requirePrivileged(ctx, tx, orgID, actor, privileged); err != nil {
+				return err
+			}
+		}
+		return write(ctx, tx)
+	})
+}
+
+// LockOrgReference takes the lock on the organization that inserting a row
+// that references it needs. Take it before the insert when the row also has a
+// unique key: a transaction that inserts first and then waits for a holder of
+// the owner set lock deadlocks when that holder writes the same key.
+func (db *DB) LockOrgReference(ctx context.Context, tx bun.Tx, orgID int64) error {
+	lock, err := db.writeLock()
+	if err != nil {
+		return err
+	}
+	_, err = lock.OrgReference(ctx, tx, orgID)
+	return err
 }
 
 // accountPrivileged returns the owner-level permissions that role bindings on

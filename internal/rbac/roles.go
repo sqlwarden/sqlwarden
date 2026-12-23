@@ -112,8 +112,12 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateR
 		return Role{}, &RefusalError{Err: ErrPrivilegedRole, Role: requested}
 	}
 
-	roleID, err := s.store.CreateRole(ctx, orgID, nil, in.Name, in.Description, in.ScopeType, in.Permissions)
+	roleID, err := s.store.CreateRole(ctx, orgID, nil, in.Name, in.Description, in.ScopeType, in.Permissions,
+		database.AccessActor{AccountID: p.Subject.ID, Privileged: PrivilegedPermissions(requested)})
 	if err != nil {
+		if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+			return Role{}, &RefusalError{Err: ErrPrivilegedRole, Role: requested}
+		}
 		if isPermissionError(err) {
 			return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 		}
@@ -177,7 +181,7 @@ func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateR
 	if err := s.checkRoleUpdate(ctx, p, orgID, current, in.Permissions); err != nil {
 		return Role{}, revocation.Status{}, err
 	}
-	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, current.Permissions, in.Permissions)
+	err = s.updateRole(ctx, p, orgID, current, in)
 	switch {
 	case err == nil:
 	case errors.Is(err, access.ErrRoleChanged):
@@ -219,6 +223,17 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 		return &RefusalError{Err: ErrPrivilegedRole, Role: current}
 	}
 	return nil
+}
+
+// updateRole writes an update that checkRoleUpdate admitted. The store checks
+// the caller's owner-level permissions again under lock.
+func (s *Service) updateRole(ctx context.Context, p access.Principal, orgID int64, current Role, in UpdateRoleInput) error {
+	actor := database.AccessActor{AccountID: p.Subject.ID, Privileged: database.PrivilegedRoleChange(current.Permissions, in.Permissions)}
+	err := s.store.UpdateRole(ctx, current.ID, orgID, in.Name, in.Description, current.Permissions, in.Permissions, actor)
+	if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+		return &RefusalError{Err: ErrPrivilegedRole, Role: current}
+	}
+	return err
 }
 
 // DeleteRoleInput names a custom role. A role with bindings is refused with

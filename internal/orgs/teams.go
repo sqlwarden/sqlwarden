@@ -7,6 +7,7 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/sqlwarden/internal/rbac"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -174,7 +175,7 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteT
 	if err != nil {
 		return Team{}, revocation.Status{}, err
 	}
-	if err := s.teams.DeleteTeam(ctx, team.ID, orgID, s.accessActor(ctx, p, orgID)); err != nil {
+	if err := s.teams.DeleteTeam(ctx, team.ID, orgID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID)); err != nil {
 		return Team{}, revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
 	s.invalidateOrgPolicy(orgID)
@@ -282,7 +283,7 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
-	removed, err := s.teams.RemoveTeamMember(ctx, orgID, team.ID, accountID, s.accessActor(ctx, p, orgID))
+	removed, err := s.teams.RemoveTeamMember(ctx, orgID, team.ID, accountID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID))
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}

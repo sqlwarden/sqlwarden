@@ -50,7 +50,8 @@ type RoleGrant struct {
 	ResourceID   int64
 	GrantedBy    int64
 	// Privileged is the role's owner-level permission set the grantor was
-	// authorized against.
+	// authorized against. When it is not empty, GrantedBy must still hold each
+	// of them when the binding is written.
 	Privileged []string
 }
 
@@ -64,6 +65,10 @@ type RoleGrant struct {
 // equal g.Privileged returns access.ErrRoleChanged. The locks keep a
 // concurrent removal of any of them from committing before the binding does,
 // so the removal also removes the binding.
+//
+// A role with owner-level permissions is granted under the owner set lock. The
+// grant returns a PrivilegedChangeError when g.GrantedBy no longer holds each of
+// them. Other grants do not take that lock.
 func (db *DB) GrantRoleChecked(ctx context.Context, g RoleGrant) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -74,10 +79,20 @@ func (db *DB) GrantRoleChecked(ctx context.Context, g RoleGrant) (bool, error) {
 	}
 	created := false
 	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Before checkGrantTargets, whose weaker lock on the organization
+		// could deadlock when it is raised to this one.
+		if len(g.Privileged) > 0 {
+			if err := lock.OrgOwners(ctx, tx, g.OrgID); err != nil {
+				return err
+			}
+		}
 		if err := checkGrantTargets(ctx, tx, lock, g); err != nil {
 			return err
 		}
 		if err := checkGrantRole(ctx, tx, lock, g); err != nil {
+			return err
+		}
+		if err := db.requirePrivileged(ctx, tx, g.OrgID, AccessActor{AccountID: g.GrantedBy, Privileged: g.Privileged}, g.Privileged); err != nil {
 			return err
 		}
 		binding := RoleBinding{

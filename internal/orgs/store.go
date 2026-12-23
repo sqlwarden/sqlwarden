@@ -38,7 +38,7 @@ type Store interface {
 	// RemoveOrgMemberAccess removes the member with its memberships, direct
 	// role bindings and organization access sessions in one transaction. It
 	// returns database.ErrLastOrgOwner instead of removing the last owner, and
-	// a database.PrivilegedRemovalError instead of taking owner-level
+	// a database.PrivilegedChangeError instead of taking owner-level
 	// permissions the actor does not hold from someone else.
 	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, actor database.AccessActor, reason string) error
 
@@ -68,7 +68,7 @@ type TeamStore interface {
 	// not exist.
 	UpdateTeam(ctx context.Context, id, orgID int64, name string) (database.Team, bool, error)
 	// DeleteTeam removes the team and every role binding granted to it. It
-	// returns a database.PrivilegedRemovalError instead of taking owner-level
+	// returns a database.PrivilegedChangeError instead of taking owner-level
 	// permissions the actor does not hold.
 	DeleteTeam(ctx context.Context, id, orgID int64, actor database.AccessActor) error
 	// ListTeamMembersPage returns a page of members with account details.

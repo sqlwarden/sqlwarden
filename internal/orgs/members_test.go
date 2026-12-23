@@ -309,3 +309,15 @@ func TestTakingOwnerLevelPermissionsHonorsTheCeiling(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPrivilegedPolicy", err)
 	}
 }
+
+// The caller loses org:delete after the check and before the store has its
+// lock. The answer is the one a caller without it always gets.
+func TestMakingAnOwnerIsRefusedWhenTheCallerLosesThePermission(t *testing.T) {
+	h := newHarness(t)
+	h.store.replaceErr = &database.PrivilegedChangeError{Missing: []string{access.PermOrgDelete}}
+	err := accesstest.Err(h.svc.UpdateMemberRole(context.Background(), account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}))
+	accesstest.AssertForbidden(t, err, "UpdateMemberRole")
+	if errors.Is(err, orgs.ErrPrivilegedPolicy) || len(h.events) != 0 {
+		t.Fatalf("err = %v, events = %v", err, h.events)
+	}
+}

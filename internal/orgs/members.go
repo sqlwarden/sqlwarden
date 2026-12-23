@@ -3,6 +3,7 @@ package orgs
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -122,7 +123,7 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return revocation.Status{}, err
 	}
-	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, s.accessActor(ctx, p, orgID), MemberRemovalReason); err != nil {
+	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID), MemberRemovalReason); err != nil {
 		return revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
 	// Dropped first: closing the sessions can take a while, in which the account
@@ -200,12 +201,19 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 		return MemberRoleUpdate{}, err
 	}
 
-	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, s.accessActor(ctx, p, orgID))
+	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, rbac.PrivilegedActor(ctx, s.requirer, p, orgID))
 	if errors.Is(err, database.ErrNotOrgMember) {
 		return MemberRoleUpdate{}, ErrNotFound
 	}
 	if err != nil {
-		return MemberRoleUpdate{}, s.removalError(ctx, p, orgID, err)
+		var refusal *database.PrivilegedChangeError
+		granting := errors.As(err, &refusal) && containsAny(rbac.PrivilegedPermissions(target), refusal.Missing)
+		err = s.removalError(ctx, p, orgID, err)
+		if granting {
+			// The answer of the check above, which the caller passed a moment ago.
+			err = ErrForbidden
+		}
+		return MemberRoleUpdate{}, err
 	}
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
@@ -285,6 +293,10 @@ func containsAll(have, want []string) bool {
 	return true
 }
 
+func containsAny(have, want []string) bool {
+	return slices.ContainsFunc(want, func(p string) bool { return slices.Contains(have, p) })
+}
+
 func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) error {
 	ok, err := s.store.IsOrgMember(ctx, orgID, accountID)
 	if err != nil {
@@ -296,26 +308,13 @@ func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) err
 	return nil
 }
 
-// accessActor returns the caller with the owner-level permissions it holds. The
-// store decides under its lock whether the change needs one, so nothing is
-// recorded as a denial here.
-func (s *Service) accessActor(ctx context.Context, p access.Principal, orgID int64) database.AccessActor {
-	actor := database.AccessActor{AccountID: p.Subject.ID}
-	for _, permission := range rbac.PrivilegedPermissions(database.Role{Permissions: access.AllPermissions()}) {
-		if s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
-			actor.Privileged = append(actor.Privileged, permission)
-		}
-	}
-	return actor
-}
-
 // removalError reports the store's refusals as ErrLastOwner and
 // ErrPrivilegedPolicy, and records the latter as a denial.
 func (s *Service) removalError(ctx context.Context, p access.Principal, orgID int64, err error) error {
 	if errors.Is(err, database.ErrLastOrgOwner) {
 		return ErrLastOwner
 	}
-	var refusal *database.PrivilegedRemovalError
+	var refusal *database.PrivilegedChangeError
 	if !errors.As(err, &refusal) {
 		return err
 	}
@@ -323,10 +322,6 @@ func (s *Service) removalError(ctx context.Context, p access.Principal, orgID in
 	// decided on current access and not on what is cached.
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, p.Subject.ID)
-	for _, permission := range refusal.Missing {
-		if s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission) != nil {
-			break
-		}
-	}
+	rbac.DenyPrivileged(ctx, s.requirer, p, orgID, err)
 	return ErrPrivilegedPolicy
 }

@@ -19,6 +19,7 @@ type ownerRemovalFixture struct {
 	org                    database.Organization
 	owner, admin, target   database.Account
 	ownerToken, adminToken string
+	targetToken            string
 	team                   database.Team
 }
 
@@ -28,7 +29,7 @@ func newOwnerRemovalFixture(t *testing.T) *ownerRemovalFixture {
 	f := &ownerRemovalFixture{app: newTestApp(t)}
 	f.owner, f.ownerToken, f.org = seedOrgOwner(t, f.app, uniqueEmail(t, "removal-owner"), "Removal Owner", "Owner Removal")
 	f.admin, f.adminToken = seedAccountWithToken(t, f.app, uniqueEmail(t, "removal-admin"), "Removal Admin")
-	f.target = seedAccount(t, f.app, uniqueEmail(t, "removal-target"), "Removal Target")
+	f.target, f.targetToken = seedAccountWithToken(t, f.app, uniqueEmail(t, "removal-target"), "Removal Target")
 	db := testDB(f.app)
 	for _, id := range []int64{f.admin.ID, f.target.ID} {
 		if err := db.AddOrgMember(ctx, f.org.ID, id); err != nil {

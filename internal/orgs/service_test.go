@@ -160,7 +160,7 @@ func refuseTaking(actor database.AccessActor, accountID int64, takesOwner bool) 
 	if len(missing) == 0 {
 		return nil
 	}
-	return &database.PrivilegedRemovalError{Missing: missing}
+	return &database.PrivilegedChangeError{Missing: missing}
 }
 
 func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, actor database.AccessActor, _ string) error {

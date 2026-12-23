@@ -136,7 +136,7 @@ func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (pagina
 
 // DeleteTeam deletes the team and its role bindings in one transaction. Nothing
 // happens unless the team belongs to the organization. It returns a
-// PrivilegedRemovalError instead of deleting a team whose roles grant
+// PrivilegedChangeError instead of deleting a team whose roles grant
 // owner-level permissions that actor does not hold.
 func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64, actor AccessActor) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
@@ -206,7 +206,7 @@ func (db *DB) AddTeamMember(ctx context.Context, teamID, accountID int64) error 
 }
 
 // RemoveTeamMember removes the account from the organization's team and reports
-// whether a membership existed. It returns a PrivilegedRemovalError instead of
+// whether a membership existed. It returns a PrivilegedChangeError instead of
 // taking owner-level permissions that actor does not hold from someone else.
 func (db *DB) RemoveTeamMember(ctx context.Context, orgID, teamID, accountID int64, actor AccessActor) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)

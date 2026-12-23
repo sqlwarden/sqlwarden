@@ -233,6 +233,10 @@ func (db *DB) DeleteOrg(ctx context.Context, id int64) error {
 	defer cancel()
 
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Before the bindings and roles, like every other holder of this lock.
+		if err := db.lockOrgOwners(ctx, tx, id); err != nil {
+			return err
+		}
 		if _, err := tx.NewDelete().TableExpr("resource_hierarchy").
 			Where("owner_type = ? AND owner_id = ?", "org", id).
 			Exec(ctx); err != nil {
@@ -327,7 +331,7 @@ func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error
 // RemoveOrgMemberAccess removes an account from an organization and atomically
 // clears derived memberships, direct account role bindings, and organization
 // access sessions. It returns ErrLastOrgOwner instead of removing the
-// organization's last owner, and a PrivilegedRemovalError instead of taking
+// organization's last owner, and a PrivilegedChangeError instead of taking
 // owner-level permissions that actor does not hold from someone else.
 func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, actor AccessActor, reason string) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

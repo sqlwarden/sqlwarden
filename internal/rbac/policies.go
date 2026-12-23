@@ -3,7 +3,6 @@ package rbac
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -142,6 +141,9 @@ func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantP
 		GrantedBy:    p.Subject.ID,
 		Privileged:   PrivilegedPermissions(role),
 	})
+	if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+		return &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
+	}
 	if err != nil {
 		return err
 	}
@@ -185,9 +187,12 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in Revok
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 	}
-	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
+	if err := s.store.UnbindRole(ctx, binding.ID, orgID, PrivilegedActor(ctx, s.requirer, p, orgID)); err != nil {
 		if errors.Is(err, database.ErrLastOrgOwner) {
 			return Binding{}, revocation.Status{}, &RefusalError{Err: ErrLastOwner, Role: role, Binding: binding}
+		}
+		if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+			return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 		}
 		return Binding{}, revocation.Status{}, err
 	}
@@ -203,9 +208,10 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in Revok
 }
 
 // grantRole writes a binding whose subject, resource, and role the caller
-// has validated. The store repeats those checks under lock, so a removal that
-// commits after the caller's checks is reported as ErrNotFound and a role
-// whose owner-level permissions changed as ErrRoleChanged.
+// has validated and the grantor was authorized for. The store repeats those
+// checks under lock, so a removal that commits after the caller's checks is
+// reported as ErrNotFound and a role whose owner-level permissions changed as
+// ErrRoleChanged.
 func (s *Service) grantRole(ctx context.Context, g database.RoleGrant) (bool, error) {
 	created, err := s.store.GrantRole(ctx, g)
 	if errors.Is(err, database.ErrGrantTargetNotFound) {
@@ -234,20 +240,7 @@ func (s *Service) holdsPrivileged(ctx context.Context, p access.Principal, orgID
 // permission that replacing role's permissions with permissions would add or
 // remove. Owner-level permissions the role keeps are not checked again.
 func (s *Service) holdsPrivilegedChange(ctx context.Context, p access.Principal, orgID int64, role Role, permissions []string) bool {
-	before := PrivilegedPermissions(role)
-	after := PrivilegedPermissions(Role{Permissions: permissions})
-	changed := make([]string, 0, len(before)+len(after))
-	for _, permission := range before {
-		if !slices.Contains(after, permission) {
-			changed = append(changed, permission)
-		}
-	}
-	for _, permission := range after {
-		if !slices.Contains(before, permission) {
-			changed = append(changed, permission)
-		}
-	}
-	return s.holdsOrgPermissions(ctx, p, orgID, changed)
+	return s.holdsOrgPermissions(ctx, p, orgID, database.PrivilegedRoleChange(role.Permissions, permissions))
 }
 
 func (s *Service) holdsOrgPermissions(ctx context.Context, p access.Principal, orgID int64, permissions []string) bool {
