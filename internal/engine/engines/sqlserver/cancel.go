@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bytebase/omni/mssql/ast"
 	mssql "github.com/microsoft/go-mssqldb"
 
 	"github.com/sqlwarden/internal/engine/cancel"
@@ -107,33 +106,10 @@ func (d *Driver) rowsCloser(ctx context.Context, query string) func(*sql.Rows) e
 	}
 }
 
-// onlyReads reports whether query changes nothing. Unlike Classify it does not
-// count SELECT INTO as a read.
+// onlyReads reports whether query changes nothing.
 func (d *Driver) onlyReads(query string) bool {
-	statements, _, err := parseSQLServer(context.Background(), query)
-	if err != nil || len(statements) == 0 {
-		return false
-	}
-	for _, statement := range statements {
-		if classifySQLServerNode(statement.AST) != classifier.KindDQL {
-			return false
-		}
-		if selected, ok := statement.AST.(*ast.SelectStmt); ok && selectsInto(selected) {
-			return false
-		}
-	}
-	return true
-}
-
-func selectsInto(statement *ast.SelectStmt) bool {
-	into := false
-	ast.Inspect(statement, func(node ast.Node) bool {
-		if nested, ok := node.(*ast.SelectStmt); ok && nested.IntoTable != nil {
-			into = true
-		}
-		return !into
-	})
-	return into
+	classified, err := d.Classify(context.Background(), classifier.Request{SQL: query})
+	return err == nil && classified.Kind == classifier.KindDQL
 }
 
 // connector opens connections whose statements give up when the server does not

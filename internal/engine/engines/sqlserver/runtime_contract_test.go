@@ -111,6 +111,16 @@ func TestLocalRuntimeContract(t *testing.T) {
 		RunningStatements: provider.runningStatements,
 	})
 	t.Run("XACT_ABORT", func(t *testing.T) { testXactAbort(t, factory(t)) })
+	t.Run("SELECT INTO rolls back", func(t *testing.T) {
+		rt := factory(t)
+		s := newContractSession(t, rt, "select-into", "")
+		s.exec(t, "SELECT id INTO widgets_copy FROM widgets")
+		if _, err := rt.Rollback(context.Background(), s.scope, s.id); err != nil {
+			t.Fatal(err)
+		}
+		s.exec(t, "SELECT 1 AS id INTO widgets_copy")
+		s.requireWidgets(t, 0)
+	})
 	t.Run("cancelled explain", func(t *testing.T) { testCancelledExplain(t, factory(t), provider) })
 }
 
