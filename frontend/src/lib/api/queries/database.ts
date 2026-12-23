@@ -158,7 +158,7 @@ export function objectRefPath(ref: ObjectRef): ScopePath {
   return [...ref.scope, { kind: ref.kind, name: ref.name }]
 }
 
-/** The driver's static navigator grammar; it never touches the target database. */
+/** The engine's static navigator grammar; it never touches the target database. */
 export function schemaTreeQueryOptions(
   slug: string,
   workspaceId: string | number,
@@ -176,7 +176,7 @@ const listingErrorSessions = new WeakMap<object, string | undefined>()
 
 /**
  * True when a listing failed in a request that did not carry `sessionId`, so
- * the failure says nothing about what that session can load. Errors that did not
+ * the failure says nothing about what that database session can load. Errors that did not
  * come from a listing request are never outdated.
  */
 export function isListingErrorOutdated(error: unknown, sessionId: string) {
@@ -189,7 +189,7 @@ export function isListingErrorOutdated(error: unknown, sessionId: string) {
 
 /**
  * One folder listing under `path`. Listings are addressed by absolute path, so
- * the key omits the session: the same listing is valid before and after
+ * the key omits the database session: the same listing is valid before and after
  * connecting. A session_required error is terminal for the session that got it;
  * useNavigatorRows reloads it when another session opens.
  */
@@ -330,7 +330,7 @@ export function connectionObjectQueryKey(
   ref: ObjectRef,
   sessionId?: string,
 ) {
-  // Keys on session presence so a response fetched without a session (served from cache or rejected with 409) is not reused once a session exists.
+  // Keys on database session presence so a response fetched without a session (served from cache or rejected with 409) is not reused once a session exists.
   const sessionKeyPart = sessionId ?? 'no-session'
   return [
     ...connectionObjectsQueryKeyPrefix(slug, workspaceId, connectionId),
@@ -392,7 +392,7 @@ export function connectionObjectsBatchQueryKey(
 }
 
 /** Fetches detail for many refs in one request. The backend already batches
- *  driver inspection internally, so this trades N single-ref round-trips for
+ *  the inspection internally, so this trades N single-ref round-trips for
  *  one call per chunk the caller passes in. */
 export function orgConnectionObjectsQueryOptions(
   slug: string,
@@ -458,11 +458,11 @@ export function connectionObjectDefinitionQueryKey(
   ] as const
 }
 
-/** Fetches one object's canonical text definition on demand. Engines that omit
- *  the definition from bulk object inspection for cost reasons (Oracle) serve it
+/** Fetches one object's canonical text definition on demand. Engines leave
+ *  most definitions out of bulk object inspection for cost reasons and serve them
  *  here; the object-detail DDL view falls back to this when no inline source
- *  descriptor is present. Persistent snapshots resolve it without a live session,
- *  so sessionId is optional. */
+ *  descriptor is present. Definitions are never cached, so without a database
+ *  session the backend answers 409 `session_required`. */
 export function orgConnectionObjectDefinitionQueryOptions(
   slug: string,
   workspaceId: string | number,
@@ -511,8 +511,8 @@ export function connectionGenerateStatementQueryKey(
 }
 
 /** Requests a SQL statement template for one object. Persistent snapshots can
- *  generate without a live session, so sessionId is optional here — unlike
- *  applyConnectionSchemaEdit, which always mutates a live connection. */
+ *  generate without a database session, so sessionId is optional here — unlike
+ *  applyConnectionSchemaEdit, which always changes the target database. */
 export function orgConnectionGenerateStatementQueryOptions(
   slug: string,
   workspaceId: string | number,
@@ -599,8 +599,8 @@ export function runConnectionQuery(
   )
 }
 
-/** Interrupts the statement running on the session; the session and any open
- *  transaction are kept. Resolves whether or not a statement was running. */
+/** Interrupts the statement running on the database session. The session and any
+ *  open transaction are kept when the engine can cancel one statement. Resolves whether or not a statement was running. */
 export function cancelConnectionStatement(
   slug: string,
   workspaceId: string | number,
@@ -676,7 +676,7 @@ export function rollbackConnectionTransaction(
 }
 
 /** Fetches the next page of an open query cursor (mirrors the result grid's
- *  paging; the cursor id authorizes the fetch, so no session header is sent). */
+ *  paging; the cursor id alone addresses the cursor, so no session header is sent). */
 export function fetchConnectionCursorPage(
   slug: string,
   workspaceId: string | number,
@@ -703,7 +703,7 @@ export function closeConnectionQueryCursor(
   )
 }
 
-/** Applies a structured schema change. Requires a live session: the backend
+/** Applies a structured schema change. Requires a database session: the backend
  *  authorizes mutations against the session's connection and rejects the
  *  request without X-Warden-Session. */
 export function applyConnectionSchemaEdit(
@@ -725,8 +725,7 @@ export function applyConnectionSchemaEdit(
  * the directory and every lazily-fetched object detail. The server drops both on
  * refresh, so expanded object nodes must refetch — not just the node listings. This
  * includes the standalone object-definition query the DDL view falls back to
- * (engines that omit source text from bulk object inspection, e.g. Oracle, and
- * any non-relational kind served through it) — without it, the DDL tab keeps
+ * (for every definition that bulk object inspection leaves out) — without it, the DDL tab keeps
  * showing pre-refresh text until a full page reload clears the whole cache.
  */
 /** Caps how many previously-expanded object rows refetch at once on

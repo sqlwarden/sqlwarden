@@ -195,7 +195,7 @@ export type IdeState = {
   /** A line/column jump requested by search, applied by the matching SqlEditor once its view is registered. */
   pendingJump: { tabId: string; line: number; column: number } | null
   tabs: EditorTab[]
-  /** Live session IDs keyed by connectionId. A session entry means the backend has an open pool connection for this account. */
+  /** Database session IDs keyed by connectionId. An entry means the backend has an open database session for this account. */
   sessions: Record<number, string>
   /** Bounded run history per tab ID — each run holds one result per statement.
    *  Fully ephemeral: never persisted to IndexedDB and reset on reload. */
@@ -215,11 +215,11 @@ export type IdeState = {
   abortControllers: Record<string, AbortController>
   /** Queries refused as unsafe pending explicit confirmation, keyed by tabId. Not persisted. */
   pendingConfirmations: Record<string, PendingUnsafeQuery>
-  /** Connection-keyed transaction mode/state, mirroring the shared-session
-   *  reality: every tab on a connection sees the same transaction. Not
+  /** Connection-keyed transaction mode/state, because every
+   *  tab on a connection shares one database session and its transaction. Not
    *  persisted — hydrated from the backend on connect/reconnect. */
   transactions: Record<number, TransactionState>
-  /** Diagram tabs explicitly opened this page session, keyed by tab id. Not persisted. */
+  /** Diagram tabs explicitly opened since the page loaded, keyed by tab id. Not persisted. */
   diagramLoadRequested: Record<string, boolean>
 }
 
@@ -285,7 +285,7 @@ export type IdeActions = {
   setSelectedConnectionId: (workspaceId: number, connectionId: number | null) => void
   setSession: (connectionId: number, sessionId: string) => void
   clearSession: (connectionId: number) => void
-  /** Reconcile the sessions map with authoritative backend data. When
+  /** Reconcile the database sessions map with authoritative backend data. When
    *  `scopeConnectionIds` is given, only those connections' entries are
    *  replaced (the backend lists sessions per workspace, and connections in
    *  other workspaces must keep their sessions); otherwise the whole map is
@@ -432,7 +432,7 @@ export function resolveConnectionState(
   return { kind: 'idle' }
 }
 
-/** Resolves a connection's display state. A live session means connected,
+/** Resolves a connection's display state. A database session means connected,
  *  regardless of any prior error; otherwise the transient status decides. */
 export function connectionState(s: IdeState, connectionId: number): ConnectionState {
   return resolveConnectionState(Boolean(s.sessions[connectionId]), s.connectionStatus[connectionId])

@@ -6,8 +6,8 @@ import { clearAuthScopedQueryCache } from '#/lib/auth/query-cache'
 
 /**
  * Signs the current account out. Local credentials and cached account data are
- * dropped even when the server request fails, so a user can always leave the
- * session in this browser.
+ * dropped even when the server request fails, so a user can always end the
+ * sign-in session in this browser.
  */
 export function useSignOut() {
   const navigate = useNavigate()

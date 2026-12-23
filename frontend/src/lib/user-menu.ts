@@ -9,8 +9,8 @@ export type UserMenuItem = {
   icon: AppIcon
 }
 
-/** The landing hub at `/` redirects single-org sessions straight into the
- *  editor, so it is only a meaningful destination when there is actually a
+/** The landing hub at `/` redirects accounts with one organization straight into
+ *  the editor, so it is only a meaningful destination when there is actually a
  *  choice to make. */
 export function canReachLandingHub(session: SessionResponse): boolean {
   return session.organizations.length !== 1

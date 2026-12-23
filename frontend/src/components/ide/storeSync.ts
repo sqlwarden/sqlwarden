@@ -25,7 +25,7 @@ export type StoreSyncChannel = {
   close: () => void
 }
 
-/** Synchronizes shared editor tabs, etags, target sessions, and their
+/** Synchronizes shared editor tabs, etags, database sessions, and their
  *  transaction state between windows. */
 export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel) {
   const previousEtags = new Map<string, string>()

@@ -63,7 +63,7 @@ export function ObjectDetailView({
     enabled: Boolean(connectionId && ref),
   })
 
-  // A 410 means the server-side session died while this tab was open — drop it
+  // A 410 means the database session ended while this tab was open — drop it
   // so the view flips to the reconnect pane instead of erroring on stale data.
   useEvictGoneSession(connectionId, [detailQuery.error])
 
@@ -281,7 +281,7 @@ function StatePane({
   if (state.kind === 'error') {
     return <Center className="text-destructive">{state.message}</Center>
   }
-  // no-session
+  // no database session
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
       <div className="flex flex-col gap-1">

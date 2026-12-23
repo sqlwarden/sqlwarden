@@ -12,9 +12,9 @@ export const CANCEL_GIVE_UP_MS = 8000
 
 /**
  * Stops a running foreground statement: asks the server to interrupt it on the
- * connection's session, which keeps the session and any open transaction. The
- * statement's own request then reports whether the database stopped it, so it
- * is not aborted right away. It is aborted, which leaves the outcome unknown,
+ * connection's database session, which keeps the session and any open
+ * transaction when the engine can cancel one statement. The statement's own request
+ * then reports whether the database stopped it, so it is not aborted right away. It is aborted, which leaves the outcome unknown,
  * when there is no session to ask, the server cannot be reached, or the request
  * does not end in time.
  *

@@ -39,7 +39,7 @@ export type BatchExecutionDependencies = {
   /** Refetches transaction status from the backend. Called after a statement
    *  fails or is cancelled — a failed statement may still have opened a
    *  transaction backend-side before erroring, and a cancellation can end the
-   *  session (rolling back any open transaction); the response envelope
+   *  database session (rolling back any open transaction); the response envelope
    *  used for the success path doesn't exist in either case, so the local
    *  store can only be brought back in sync by asking the backend. */
   refreshTransactionState: (connectionId: number) => Promise<void>
@@ -75,8 +75,8 @@ function cancelOutcome(error: unknown, sent: boolean): 'confirmed' | 'unconfirme
   return undefined
 }
 
-/** Runs every statement in `request.sqls` sequentially over one session as one
- *  run, stopping on the first error, cancel, or unconfirmed unsafe statement.
+/** Runs every statement in `request.sqls` sequentially over one database session as
+ *  one run, stopping on the first error, cancel, or unconfirmed unsafe statement.
  *  Resolves to the run's id. */
 export async function runStatementBatch(
   request: BatchExecutionRequest,

@@ -16,10 +16,10 @@ export interface ResolveInput {
   hasData: boolean
 }
 
-/** Maps the detail query's status into a single view state. A missing session
- *  always wins — even over cached data — so a dead cloud session shows the
+/** Maps the detail query's status into a single view state. A missing database
+ *  session always wins — even over cached data — so an ended session shows the
  *  reconnect pane instead of stale content with silently broken sub-queries.
- *  With a live session, cached data renders (`ready`) even while a fresh
+ *  With an open session, cached data renders (`ready`) even while a fresh
  *  refetch is in flight; 403/410/501 collapse to the matching non-data state. */
 export function resolveObjectViewState({
   hasSession,

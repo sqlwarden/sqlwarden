@@ -4,7 +4,7 @@ import { PendingStatementsDialog } from './PendingStatementsDialog'
 import { useIde } from './useIdeStore'
 
 /** Status-bar item for the active tab's connection. Renders only while a
- *  manual transaction is open on a live session; clicking it opens the
+ *  manual transaction is open on a database session; clicking it opens the
  *  pending statements dialog. */
 export function TransactionStatus({ connectionId }: { connectionId: number | undefined }) {
   const sessionId = useIde((s) => (connectionId ? s.sessions[connectionId] : undefined))

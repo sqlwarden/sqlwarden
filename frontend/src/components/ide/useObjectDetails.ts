@@ -13,14 +13,14 @@ export interface ObjectDetailEntry {
 
 export interface ObjectDetailsResult {
   byRef: Map<string, ObjectDetailEntry>
-  /** One entry per in-flight/settled chunk request, for session-eviction checks. */
+  /** One entry per in-flight/settled chunk request, for database session eviction checks. */
   errors: unknown[]
 }
 
 /** Fetches detail for many objects without firing one request per object.
  *  Refs are grouped into chunks of `chunkSize`, one POST /objects per chunk,
  *  and only `concurrency` chunks are in flight at once, bounding how many
- *  live-inspection requests hit the target driver simultaneously.
+ *  live-inspection requests hit the target database simultaneously.
  *
  *  A ref keeps the chunk it was first assigned even as `refs` grows, so
  *  earlier chunks' query keys (and their cache entries) stay stable instead

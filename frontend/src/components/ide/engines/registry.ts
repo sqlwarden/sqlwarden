@@ -44,8 +44,8 @@ export function findFrontendEngine(driver: string): FrontendEngine | undefined {
   return engineMap.get(driver)
 }
 
-/** The backend engine id that serves capability endpoints for a connection
- *  driver string. Unknown drivers pass through unchanged. */
+/** The backend engine id that serves capability endpoints for a connection's
+ *  `driver` field. Unknown names pass through unchanged. */
 export function backendEngineId(driver: string): string {
   const engine = engineMap.get(driver) ?? aliasMap.get(driver)
   return engine ? (engine.backendId ?? engine.id) : driver

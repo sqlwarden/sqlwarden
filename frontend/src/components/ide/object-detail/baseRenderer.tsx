@@ -17,7 +17,7 @@ export function isRelational(detail: ObjectDetail): boolean {
 }
 
 /** Whether the object's kind carries a reconstructable DDL/definition, per the
- *  driver grammar, so kinds an engine cannot define (e.g. Postgres type/domain)
+ *  engine grammar, so kinds an engine cannot define (e.g. MySQL triggers)
  *  do not get an empty DDL tab. Defaults to true when the grammar or the kind
  *  is unavailable. */
 function kindHasDefinition(vm: ObjectViewModel): boolean {
@@ -32,7 +32,7 @@ const ddlSection: SectionDef = {
   render: (m) => <DdlSection vm={m} />,
 }
 
-/** Common section list shared by every driver. Relational objects (tables,
+/** Common section list shared by every engine. Relational objects (tables,
  *  views) get Columns / Keys & Indexes / DDL / Data; anything else gets a
  *  generic Overview built from its non-source descriptors plus one section per
  *  inline `source` descriptor (function/procedure/trigger SQL), labeled by its

@@ -9,7 +9,7 @@ export const STATEMENT_OPERATION_ORDER: StatementOperation[] = [
 ]
 
 /** Operations advertised for a specific object kind, in display order. Empty
- *  when the driver doesn't advertise statement generation for that kind. */
+ *  when the engine doesn't advertise statement generation for that kind. */
 export function statementOperationsFor(
   spec: StatementSpec | undefined,
   kind: string,
