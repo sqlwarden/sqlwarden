@@ -21,7 +21,10 @@ vi.mock('#/lib/api/query', () => ({
   closeConnectionQueryCursor: mocks.closeCursor,
   runConnectionQuery: mocks.runQuery,
 }))
-vi.mock('./sessionErrors', () => ({ useEnsureSession: () => mocks.ensureSession }))
+vi.mock('./sessionErrors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./sessionErrors')>()),
+  useEnsureSession: () => mocks.ensureSession,
+}))
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
 vi.mock('./useHistoryRecorder', () => ({ useHistoryRecorder: () => mocks.recordHistory }))
 

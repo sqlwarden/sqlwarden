@@ -14,6 +14,7 @@ import type {
   Workspace,
   WorkspaceFile,
 } from '#/lib/api/types'
+import type { CancelEffect } from './cancelEffect'
 import { stopResult } from './cursorPaging'
 import { makeRoleGatedStorage, electPrimary, type WindowRole } from './windowRole'
 import {
@@ -64,6 +65,8 @@ export type QueryResult =
       /** Set when the database did not confirm that it stopped the statement,
        *  so it may still be running there. */
       unconfirmed?: true
+      /** What the cancel ended besides the query. */
+      effect?: CancelEffect
     }
   | { status: 'skipped'; sql: string }
 
@@ -397,6 +400,22 @@ export type TransactionState = {
   pendingStatements: number
   statements: string[]
   stoppedCursors?: StoppedCursor[]
+  /** Cancelling a statement would close the database session and roll back
+   *  uncommitted changes. */
+  cancelDiscardsChanges?: boolean
+}
+
+/** What is known about a connection's transaction once its database session has
+ *  ended. A new session starts in auto-commit mode, so the manual mode is
+ *  remembered: `ensureSession` then refuses to run a statement that the user
+ *  expects to be able to roll back. */
+export function afterSessionEnded(previous: TransactionState | undefined): TransactionState {
+  return {
+    mode: previous?.mode ?? 'auto',
+    open: false,
+    pendingStatements: 0,
+    statements: [],
+  }
 }
 
 /** Marks the results whose query the server reports as stopped. */

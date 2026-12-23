@@ -4,7 +4,10 @@ import { allOrgWorkspaceConnectionsQueryOptions } from '#/lib/api/query'
 import { closesInEveryWindow, transactionsLosingLastTab } from './openTransactions'
 import { useOtherWindowTabs } from './otherWindows'
 import { TransactionGuardDialog, type TransactionGuardReason } from './TransactionGuardDialog'
+import { cancelDiscardsChanges, runningBatch } from './runningBatches'
+import { useCancelQuestion } from './useCancelQuestion'
 import { useIde, useIdeStoreApi } from './useIdeStore'
+import { useCancelRunning } from './useStatementRunner'
 import { useTransactionMode } from './useTransactionMode'
 
 type LeaveReason = Extract<TransactionGuardReason, 'close-tab' | 'switch-connection'>
@@ -19,7 +22,8 @@ type Question = {
  * Guards the open transactions of tabs that are about to close or to switch to
  * another connection. When the last editor tab of a connection, in any pane or
  * window, leaves it, its transaction has no place left to commit or roll it
- * back, so the guard asks first, once per connection.
+ * back, so the guard asks first, once per connection. It also asks before it
+ * closes a tab whose running query cannot be cancelled without losing changes.
  *
  * `guardTabClose(tabIds, close)` calls `close` with the tabs that may close, or
  * not at all when none may: the tabs of a connection stay open when the user
@@ -33,6 +37,8 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
   const otherWindowTabs = useOtherWindowTabs()
   const [question, setQuestion] = useState<Question | null>(null)
   const asking = useRef(false)
+  const { askBeforeCancel, cancelDialog } = useCancelQuestion()
+  const cancelRunning = useCancelRunning(orgSlug, workspaceId)
 
   const connectionId = question?.connectionId
   const sessionId = useIde((s) =>
@@ -71,16 +77,36 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
           if (tab.connectionId === id) leaving.delete(tab.id)
         }
       }
+      if (reason === 'close-tab') await cancelQueries(leaving)
     } finally {
       asking.current = false
     }
     if (leaving.size > 0) leave([...leaving])
   }
 
+  /** Asks for each tab whose running query cannot be cancelled without losing
+   *  changes, and keeps the tab if the user wants it to go on. The answer about
+   *  the transaction can have made that question needless. */
+  async function cancelQueries(leaving: Set<string>) {
+    for (const tabId of [...leaving]) {
+      if (!cancelDiscardsChanges(store.getState(), tabId)) continue
+      const batch = runningBatch(store.getState(), tabId)
+      const answer = await askBeforeCancel(tabId)
+      if (answer === 'keep-running') leaving.delete(tabId)
+      if (answer !== 'cancel' || !batch) continue
+      batch.tabCloses = true
+      cancelRunning(tabId)
+      await batch.ended
+    }
+  }
+
   function guard(tabIds: string[], reason: LeaveReason, leave: (tabIds: string[]) => void) {
     if (asking.current || tabIds.length === 0) return
     const leaving = new Set(tabIds)
-    if (transactionsLosingLastTab(store.getState(), leaving, []).length === 0) {
+    const state = store.getState()
+    const cancelAsks =
+      reason === 'close-tab' && tabIds.some((tabId) => cancelDiscardsChanges(state, tabId))
+    if (!cancelAsks && transactionsLosingLastTab(state, leaving, []).length === 0) {
       leave(tabIds)
       return
     }
@@ -110,7 +136,7 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
         ?.items.find((connection) => connection.id === question.connectionId)?.name
     : undefined
 
-  const tabCloseDialog = question && (
+  const tabCloseDialog = question ? (
     <TransactionGuardDialog
       key={question.connectionId}
       open
@@ -125,6 +151,8 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
       onCommit={() => resolveWith(transaction.commit)}
       onRollback={() => resolveWith(transaction.rollback)}
     />
+  ) : (
+    cancelDialog
   )
 
   return { guardTabClose, guardConnectionSwitch, tabCloseDialog }

@@ -26,6 +26,8 @@ export function useConnectionActions(orgSlug: string, workspace: Workspace) {
     onMutate: ({ connection }) => setConnectionStatus(connection.id, 'connecting'),
     onSuccess: (data, { connection, openConsole: shouldOpenConsole }) => {
       setConnectionStatus(connection.id, null)
+      // Left over from an ended session. The new session reports its own mode.
+      clearTransactionState(connection.id)
       setSession(connection.id, data.session_id)
       void queryClient.invalidateQueries({ queryKey: sessionsQueryKey })
       void invalidateConnectionSchemaQueries(queryClient, orgSlug, workspace.id, connection.id)

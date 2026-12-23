@@ -2,7 +2,10 @@ import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError } from '#/lib/api/errors'
 import { downloadExport } from '#/lib/api/exports'
+import { cancelEffectText, databaseProduct } from '../cancelEffect'
 import { useEnsureSession } from '../sessionErrors'
+import { useRefreshTransactionState } from '../transactionState'
+import { useIdeStoreApi } from '../useIdeStore'
 import { saveBlobAs } from '../saveFile'
 import { useUnloadWarning } from '../useUnloadWarning'
 import { registerActiveDownload } from './activeDownloads'
@@ -17,7 +20,9 @@ const FILENAME_FROM_DISPOSITION = /filename="?([^";]+)"?/
 export function useDownloadNow(orgSlug: string, workspaceId: number) {
   const [state, setState] = useState<DownloadNowState>({ isDownloading: false, bytesDownloaded: 0 })
   const controllerRef = useRef<AbortController | null>(null)
+  const store = useIdeStoreApi()
   const ensureSession = useEnsureSession(orgSlug, workspaceId)
+  const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
 
   useUnloadWarning(state.isDownloading)
 
@@ -65,6 +70,10 @@ export function useDownloadNow(orgSlug: string, workspaceId: number) {
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           toast.info('Export cancelled.')
+          void refreshTransactionState(connectionId).then((effect) => {
+            const text = cancelEffectText(effect, databaseProduct(store.getState(), connectionId))
+            if (text) toast.warning(text, { duration: Infinity })
+          })
         } else if (err instanceof ApiError) {
           toast.error(err.message)
         } else {
@@ -80,7 +89,7 @@ export function useDownloadNow(orgSlug: string, workspaceId: number) {
         setState({ isDownloading: false, bytesDownloaded: 0 })
       }
     },
-    [ensureSession, orgSlug, workspaceId],
+    [ensureSession, orgSlug, refreshTransactionState, store, workspaceId],
   )
 
   const cancel = useCallback(() => {

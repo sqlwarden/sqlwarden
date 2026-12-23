@@ -255,8 +255,12 @@ export function IdeTabBar({ orgSlug, workspace, group, focused, onFocus }: IdeTa
               <Button
                 variant="destructive"
                 onClick={() => {
-                  closeTabInstance(group.id, pendingCloseTabId!)
                   setPendingCloseTabId(null)
+                  // A script can have opened a transaction since the user was
+                  // asked, so the guard decides again.
+                  const tabId = pendingCloseTab.id
+                  if (instancesOf(tabId) > 1) closeTabInstance(group.id, tabId)
+                  else guardTabClose([tabId], () => closeTabInstance(group.id, tabId))
                 }}
               >
                 Close anyway

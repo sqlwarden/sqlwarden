@@ -1,8 +1,11 @@
 import { useCallback } from 'react'
+import { toast } from 'sonner'
 import { runConnectionQuery, type ExplainMode } from '#/lib/api/query'
 import type { BatchExecutionDependencies, BatchExecutionRequest } from './runStatementBatch'
+import { cancelEffectText, databaseProduct } from './cancelEffect'
+import { runningBatch } from './runningBatches'
 import { useEnsureSession } from './sessionErrors'
-import { useRefreshTransactionState } from './transactionState'
+import { forgetSession, useRefreshTransactionState } from './transactionState'
 import { useBeginRun } from './useBeginRun'
 import { useHistoryRecorder } from './useHistoryRecorder'
 import { useIde, useIdeStoreApi, type PendingUnsafeQuery } from './useIdeStore'
@@ -31,6 +34,7 @@ export function useQueryExecution(
   const executeBatch = useCallback(
     (request: Omit<BatchExecutionRequest, 'controller'>) => {
       const actions = store.getState()
+      const product = databaseProduct(actions, request.connectionId)
       const deps: BatchExecutionDependencies = {
         ensureSession,
         runStatement: (sessionId, sql, confirmUnsafe, signal) =>
@@ -49,6 +53,14 @@ export function useQueryExecution(
         recordHistory: (entry) => recordHistory(entry, request.connectionId),
         setTransactionState: actions.setTransactionState,
         refreshTransactionState,
+        sessionClosed: (id, sessionId) => forgetSession(store, id, sessionId),
+        reportCancelEffect: (tabId, effect, shown) => {
+          const state = store.getState()
+          const closing = runningBatch(state, tabId)?.tabCloses
+          if (shown && !closing && state.tabs.some((tab) => tab.id === tabId)) return
+          const text = cancelEffectText(effect, product)
+          if (text) toast.warning(text, { duration: Infinity })
+        },
       }
       return execute(request, deps)
     },

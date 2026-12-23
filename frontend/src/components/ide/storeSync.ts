@@ -1,7 +1,11 @@
 import { closesInEveryWindow, transactionsLosingLastTab } from './openTransactions'
+import { cancelDiscardsChanges } from './runningBatches'
 import type { EditorTab, IdeActions, IdeState, TransactionState } from './useIdeStore'
 
-type StoreSyncState = Pick<IdeState, 'lastDisconnect' | 'sessions' | 'tabs' | 'transactions'> &
+type StoreSyncState = Pick<
+  IdeState,
+  'abortControllers' | 'lastDisconnect' | 'resultRuns' | 'sessions' | 'tabs' | 'transactions'
+> &
   Pick<
     IdeActions,
     | 'clearSession'
@@ -39,7 +43,9 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
 
   /** The window that closed the tab asked about an open transaction, but only
    *  for the connection the tab has there. A tab that this window moved to
-   *  another connection stays when it is the last way to that transaction. */
+   *  another connection stays when it is the last way to that transaction. So
+   *  does a tab whose query, which only this window knows, cannot be cancelled
+   *  without losing changes. */
   function closeRemotely(tabId: string, remoteConnectionId: unknown) {
     const state = store.getState()
     const tab = state.tabs.find((candidate) => candidate.id === tabId)
@@ -49,6 +55,7 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
     ) {
       return
     }
+    if (cancelDiscardsChanges(state, tabId)) return
     state.closeTab(tabId)
   }
 
