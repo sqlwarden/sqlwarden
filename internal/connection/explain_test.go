@@ -16,15 +16,33 @@ type explainMockDriver struct {
 	mockTxDriver
 	calls     []string
 	failQuery bool
+	// cancel, when set, runs before the call named cancelAt.
+	cancel   context.CancelFunc
+	cancelAt string
+}
+
+func (d *explainMockDriver) call(ctx context.Context, name string) error {
+	if d.cancel != nil && d.cancelAt == name {
+		d.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.calls = append(d.calls, name)
+	return nil
 }
 
 func (d *explainMockDriver) Execute(ctx context.Context, sql string, args ...any) (*result.ResultSet, error) {
-	d.calls = append(d.calls, "exec:"+sql)
+	if err := d.call(ctx, "exec:"+sql); err != nil {
+		return nil, err
+	}
 	return d.mockTxDriver.Execute(ctx, sql, args...)
 }
 
 func (d *explainMockDriver) Query(ctx context.Context, sql string, args ...any) (*result.ResultSet, error) {
-	d.calls = append(d.calls, "query:"+sql)
+	if err := d.call(ctx, "query:"+sql); err != nil {
+		return nil, err
+	}
 	if d.failQuery {
 		return nil, errors.New("statement failed")
 	}
@@ -92,6 +110,41 @@ func TestExecuteExplainPlan_TeardownRunsOnStatementFailure(t *testing.T) {
 	for i, c := range want {
 		if driver.calls[i] != c {
 			t.Fatalf("calls = %v, want %v", driver.calls, want)
+		}
+	}
+}
+
+// A cancelled explain keeps its session, so the toggle must be reset although
+// the request is over. A cancel can also hit Setup after the target ran it.
+func TestExecuteExplainPlan_TeardownRunsAfterCancel(t *testing.T) {
+	for _, cancelAt := range []string{"exec:SET SHOWPLAN_XML ON", "query:SELECT 1"} {
+		for _, mode := range []TxMode{TxModeAuto, TxModeManual} {
+			t.Run(string(mode)+"/"+cancelAt, func(t *testing.T) {
+				s, driver := newExplainSession()
+				if err := s.SetTransactionMode(context.Background(), mode); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Execute(context.Background(), "INSERT INTO t VALUES (1)"); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				driver.cancel, driver.cancelAt = cancel, cancelAt
+				plan := explain.Plan{
+					Setup:     []string{"SET SHOWPLAN_XML ON"},
+					Statement: "SELECT 1",
+					Teardown:  []string{"SET SHOWPLAN_XML OFF"},
+				}
+				if _, err := s.ExecuteExplainPlan(ctx, plan, cursor.ScanOptions{}); !errors.Is(err, context.Canceled) {
+					t.Fatalf("ExecuteExplainPlan = %v, want context.Canceled", err)
+				}
+				if last := driver.calls[len(driver.calls)-1]; last != "exec:SET SHOWPLAN_XML OFF" {
+					t.Fatalf("calls = %v, want the teardown last", driver.calls)
+				}
+				if open := driver.InTransaction(); open != (mode == TxModeManual) {
+					t.Fatalf("transaction open = %v", open)
+				}
+			})
 		}
 	}
 }
