@@ -293,6 +293,9 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
     label: r.name,
     sublabel: r.description,
     permissions: r.permissions ?? [],
+    disabledReason: r.is_assignable
+      ? undefined
+      : 'Cannot be assigned: it includes permissions that only the built-in Owner role can have.',
   }))
 
   return (

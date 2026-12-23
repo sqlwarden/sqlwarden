@@ -40,6 +40,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '#/components/ui/alert-dialog'
+import { Alert, AlertDescription, AlertTitle } from '#/components/ui/alert'
 import { Badge } from '#/components/ui/badge'
 import {
   Breadcrumb,
@@ -340,6 +341,7 @@ function OrganizationRoleContextPage() {
                       description="Select the permissions this role should grant."
                       idPrefix="edit-permission"
                       selectedPermissions={editPermissions}
+                      savedPermissions={role.data.permissions}
                       permissionDetails={orgScopePermissions}
                       permissionDefinitions={permissionDefinitions}
                       disabled={updateRole.isPending}
@@ -396,6 +398,15 @@ function OrganizationRoleContextPage() {
         </div>
       </div>
 
+      {role.data && !role.data.is_assignable ? (
+        <OwnerOnlyRoleWarning
+          orgSlug={orgSlug}
+          permissions={(role.data.permissions ?? [])
+            .filter((item) => permissionDefinitions.get(item)?.owner_only)
+            .map((item) => permissionDisplayName(item, permissionDefinitions))}
+        />
+      ) : null}
+
       <Card>
         {role.isError ? (
           <CardContent>
@@ -441,6 +452,41 @@ function OrganizationRoleContextPage() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+function OwnerOnlyRoleWarning({
+  orgSlug,
+  permissions,
+}: {
+  orgSlug: string
+  permissions: string[]
+}) {
+  return (
+    <Alert role="note" className="border-warning/40">
+      <AlertTitle className="text-warning">
+        This role includes permissions that only the built-in Owner role can have
+      </AlertTitle>
+      <AlertDescription className="flex flex-col gap-1.5">
+        {permissions.length > 0 ? <p>Included here: {permissions.join(', ')}.</p> : null}
+        <p>
+          The role keeps working for everyone who has it, but it cannot be assigned to anyone else,
+          and nobody can be added to a team that has it.
+        </p>
+        <p>
+          To clean it up, make everyone who needs these permissions an owner. Then edit this role
+          and remove the permissions, or revoke its{' '}
+          <Link
+            to="/orgs/$org_slug/policies"
+            params={{ org_slug: orgSlug }}
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            role assignments
+          </Link>{' '}
+          and delete it. Only someone who has these permissions can do this.
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }
 
