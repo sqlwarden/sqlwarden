@@ -56,6 +56,12 @@ type Fixture struct {
 	// It is empty for an engine without such a statement.
 	ReturningInsert string
 
+	// LockingReads are reads of the whole widgets table that lock its rows
+	// against a DELETE until the transaction ends. Two sessions cannot hold the
+	// lock of the first one at the same time. It is empty for an engine without
+	// row locks.
+	LockingReads []string
+
 	// Explain shows the plan of a short read. Defaults to EXPLAIN SELECT 1.
 	Explain explain.Plan
 
@@ -135,6 +141,12 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 	t.Run("manual transactions", func(t *testing.T) { testTransactions(t, rt, fx, fx.isolated("tx")) })
 	t.Run("cursor paging", func(t *testing.T) { testCursorPaging(t, rt, fx, fx.isolated("cursor")) })
 	t.Run("execute returns rows on request", func(t *testing.T) { testExecuteReturnsRows(t, rt, fx, fx.isolated("exec-rows")) })
+	if len(fx.LockingReads) > 0 {
+		t.Run("a locking read returns rows and keeps its lock", func(t *testing.T) {
+			testLockingReads(t, rt, fx, fx.isolated("locks"))
+		})
+		t.Run("a cancelled locking read keeps the transaction", func(t *testing.T) { testCancelLockingRead(t, rt, fx) })
+	}
 	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx.isolated("meta")) })
 	t.Run("foreign scope is indistinguishable from unknown id", func(t *testing.T) {
 		owner := fx.isolated("owner")

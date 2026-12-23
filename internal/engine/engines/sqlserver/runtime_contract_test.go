@@ -107,6 +107,10 @@ func TestLocalRuntimeContract(t *testing.T) {
 		ManyRows:   manyRowsStatement,
 		ReturningInsert: "INSERT INTO widgets(name) OUTPUT inserted.id, inserted.name " +
 			"SELECT TOP (5000) REPLICATE('x', 5000) FROM sys.all_objects a, sys.all_objects b",
+		LockingReads: []string{
+			"SELECT id, name FROM widgets WITH (UPDLOCK) ORDER BY id",
+			"SELECT id, name FROM widgets WITH (HOLDLOCK)",
+		},
 		Explain:           explainPlan(t, "SELECT 1"),
 		RunningStatements: provider.runningStatements,
 	})

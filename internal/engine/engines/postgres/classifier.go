@@ -37,7 +37,29 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 		Kind:           kind,
 		Source:         "omni",
 		StatementCount: len(statements),
+		// The server refuses a script that is run for its rows.
+		ReturnsRows: len(statements) == 1 && isLockingRead(statements[0].AST),
 	}, nil
+}
+
+// isLockingRead reports whether node is a SELECT that locks rows and does
+// nothing else that a plain read does not.
+func isLockingRead(node ast.Node) bool {
+	if _, ok := node.(*ast.SelectStmt); !ok {
+		return false
+	}
+	locks, writes := false, false
+	ast.Inspect(node, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.SelectStmt:
+			locks = locks || n.LockingClause != nil && n.LockingClause.Len() > 0
+			writes = writes || n.IntoClause != nil
+		case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.MergeStmt:
+			writes = true
+		}
+		return !writes
+	})
+	return locks && !writes
 }
 
 func classifyPostgresNode(node ast.Node) classifier.Kind {

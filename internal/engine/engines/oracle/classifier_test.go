@@ -111,3 +111,27 @@ func requireOracleKind(t *testing.T, sql string, want classifier.Kind) {
 		t.Errorf("Classify(%q) = %v, want %v", sql, got.Kind, want)
 	}
 }
+
+// Only a statement that is nothing but a locking read shows its rows. The other
+// statements stay as they were.
+func TestOracleClassifyReturnsRows(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"SELECT * FROM prices WHERE id = 7 FOR UPDATE;":        true,
+		"SELECT * FROM prices FOR UPDATE OF price SKIP LOCKED": true,
+		"SELECT * FROM prices ORDER BY id FOR UPDATE NOWAIT":   true,
+		"SELECT * FROM prices FOR UPDATE WAIT 3":               true,
+		"SELECT * FROM prices\u3000FOR\u3000UPDATE":            true,
+
+		"SELECT id INTO v FROM prices FOR UPDATE":             false,
+		"EXPLAIN PLAN FOR SELECT * FROM prices FOR UPDATE":    false,
+		"SELECT 1 FROM dual; SELECT * FROM prices FOR UPDATE": false,
+		"SELECT * FROM prices FOR UPDATE; DELETE FROM prices": false,
+		"BEGIN NULL; END;":                false,
+		"LOCK TABLE prices IN SHARE MODE": false,
+	} {
+		got, err := (&oracleDriver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.ReturnsRows != want || got.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown and ReturnsRows %v", sql, got, err, want)
+		}
+	}
+}
