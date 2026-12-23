@@ -122,6 +122,11 @@ frontend/format/check:
 frontend/typecheck:
 	cd frontend && bun run typecheck
 
+## frontend/test: run the frontend tests, as CI does
+.PHONY: frontend/test
+frontend/test:
+	cd frontend && bun run test
+
 ## frontend/dev: run the frontend dev server with API proxy to the backend
 .PHONY: frontend/dev
 frontend/dev:
