@@ -1205,6 +1205,14 @@ The capability is reported as `schema.navigator`.
 - An uncached listing without a database session returns `ErrSessionRequired`,
   surfaced as HTTP 409 `session_required`. The navigator never opens a target
   connection on its own; the UI shows cached data and a connect call to action.
+- When a database session ends by itself (it expired, was revoked, or was lost
+  in a server restart), the schema tree stays open with its cached objects and
+  offers **Connect**. A folder that is not cached shows "Connect to load" and
+  loads by itself once there is a new session. The editor notices the end
+  through a 410 or the session list, and calls `clearSession`. Only Disconnect
+  collapses the tree: it calls `disconnectSession`, which `storeSync` repeats in
+  the other windows of the same browser. A Disconnect in another browser looks
+  like a session that ended by itself.
 - `Refresh` reloads every cached listing at or below a path, batched by parent
   node kind, folder, and database. Children that vanished have their cached
   subtrees, objects, and relationships deleted.

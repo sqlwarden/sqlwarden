@@ -326,22 +326,107 @@ describe('DatabasePanel', () => {
     expect(refreshes).toBe(1)
   })
 
-  it('collapses an expanded connection schema tree when the connection disconnects', async () => {
+  async function renderExpandedTree() {
     handlers('populated')
     stubEmptySchemaTree()
     store.getState().setSession(7, 'session-7')
+    const disconnected = vi.fn()
+    server.use(
+      http.delete('/api/v1/orgs/acme/workspaces/3/connections/7/session', () => {
+        disconnected()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
     const { user } = renderPanel({ splitView: false })
-
     await screen.findByText('analytics-pg')
     await user.click(screen.getByRole('button', { name: 'Expand schema' }))
     expect(await screen.findByRole('button', { name: 'Collapse schema' })).toBeInTheDocument()
 
-    store.getState().clearSession(7)
+    async function chooseDisconnect() {
+      fireEvent.contextMenu(screen.getByText('analytics-pg'))
+      await user.click(await screen.findByRole('menuitem', { name: 'Disconnect' }))
+    }
+    return { user, disconnected, chooseDisconnect }
+  }
 
+  async function expectTreeCollapsed() {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Collapse schema' })).not.toBeInTheDocument(),
     )
     expect(screen.queryByRole('button', { name: 'Expand schema' })).not.toBeInTheDocument()
+  }
+
+  it('collapses an expanded connection schema tree when the connection disconnects', async () => {
+    const { chooseDisconnect, disconnected } = await renderExpandedTree()
+
+    await chooseDisconnect()
+
+    await expectTreeCollapsed()
+    expect(disconnected).toHaveBeenCalledTimes(1)
+  })
+
+  it('collapses the tree when the session was noticed as ended while disconnecting', async () => {
+    const { chooseDisconnect } = await renderExpandedTree()
+    const response = createGate()
+    server.use(
+      http.delete('/api/v1/orgs/acme/workspaces/3/connections/7/session', async () => {
+        await response.opened
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    await chooseDisconnect()
+    store.getState().syncSessions({}, [7])
+    expect(await screen.findByText(/^Not connected\./)).toBeInTheDocument()
+    response.open()
+
+    await expectTreeCollapsed()
+  })
+
+  it.each([
+    ['Commit', 'commit'],
+    ['Roll back', 'rollback'],
+  ])(
+    'collapses the tree when Disconnect continues after "%s" in the dialog',
+    async (label, action) => {
+      store.getState().setTransactionState(7, {
+        mode: 'manual',
+        open: true,
+        pendingStatements: 1,
+        statements: [],
+      })
+      server.use(
+        http.post(`/api/v1/orgs/acme/workspaces/3/connections/7/transaction/${action}`, () =>
+          HttpResponse.json({
+            mode: 'manual',
+            open: false,
+            pending_statements: 0,
+            statements: [],
+          }),
+        ),
+      )
+
+      const { user, chooseDisconnect, disconnected } = await renderExpandedTree()
+
+      await chooseDisconnect()
+      await user.click(await screen.findByRole('button', { name: label }))
+
+      await expectTreeCollapsed()
+      expect(disconnected).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each([
+    ['a request', () => store.getState().clearSession(7)],
+    ['the session list', () => store.getState().syncSessions({}, [7])],
+  ])('keeps the tree open when %s shows that the session ended', async (_, endSession) => {
+    await renderExpandedTree()
+
+    endSession()
+
+    expect(await screen.findByText(/^Not connected\. Showing cached objects\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Collapse schema' })).toBeInTheDocument()
   })
 
   it('opens connection creation from an environment quick action', async () => {

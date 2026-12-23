@@ -1,12 +1,13 @@
 import { closesInEveryWindow, transactionsLosingLastTab } from './openTransactions'
 import type { EditorTab, IdeActions, IdeState, TransactionState } from './useIdeStore'
 
-type StoreSyncState = Pick<IdeState, 'sessions' | 'tabs' | 'transactions'> &
+type StoreSyncState = Pick<IdeState, 'lastDisconnect' | 'sessions' | 'tabs' | 'transactions'> &
   Pick<
     IdeActions,
     | 'clearSession'
     | 'clearTransactionState'
     | 'closeTab'
+    | 'disconnectSession'
     | 'ensureTab'
     | 'setSession'
     | 'setTransactionState'
@@ -32,6 +33,7 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
   const previousTabs = new Map<string, number | undefined>()
   let previousSessions: Record<number, string> = {}
   let previousTransactions: Record<number, TransactionState> = {}
+  let previousDisconnect: IdeState['lastDisconnect'] = null
   let applyingRemote = false
   let seeded = false
 
@@ -75,6 +77,11 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
       } else if (message.type === 'session-cleared' && typeof message.connectionId === 'number') {
         store.getState().clearSession(message.connectionId)
       } else if (
+        message.type === 'session-disconnected' &&
+        typeof message.connectionId === 'number'
+      ) {
+        store.getState().disconnectSession(message.connectionId)
+      } else if (
         message.type === 'transaction-set' &&
         typeof message.connectionId === 'number' &&
         message.state
@@ -106,6 +113,7 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
       }
       previousSessions = { ...state.sessions }
       previousTransactions = state.transactions
+      previousDisconnect = state.lastDisconnect
       return
     }
 
@@ -138,6 +146,12 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
           channel.postMessage({ type: 'session-cleared', connectionId })
         }
       }
+      if (state.lastDisconnect && state.lastDisconnect !== previousDisconnect) {
+        channel.postMessage({
+          type: 'session-disconnected',
+          connectionId: state.lastDisconnect.connectionId,
+        })
+      }
       for (const [id, transaction] of Object.entries(state.transactions)) {
         const connectionId = Number(id)
         if (previousTransactions[connectionId] !== transaction) {
@@ -160,6 +174,7 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
     }
     previousSessions = { ...state.sessions }
     previousTransactions = state.transactions
+    previousDisconnect = state.lastDisconnect
   })
 
   channel.addEventListener('message', handleRemote)

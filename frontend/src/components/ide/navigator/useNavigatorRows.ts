@@ -4,7 +4,7 @@ import { isSessionRequired } from '#/lib/api/errors'
 import { isListingErrorOutdated, schemaNodesQueryOptions } from '#/lib/api/query'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { NavigatorListing, NavigatorTree, ScopePath } from '#/lib/api/types'
-import { useEvictGoneSession } from '../sessionErrors'
+import { isSessionGone, useEvictGoneSession } from '../sessionErrors'
 import { useIde } from '../useIdeStore'
 import { flattenNavigator, type ListingState } from './model'
 
@@ -43,7 +43,9 @@ export function useNavigatorRows({
     if (!state) return undefined
     if (state.data) return { status: 'ready', listing: state.data }
     if (state.status === 'error') {
-      return isSessionRequired(state.error) ? { status: 'session_required' } : { status: 'error' }
+      return isSessionRequired(state.error) || isSessionGone(state.error)
+        ? { status: 'session_required' }
+        : { status: 'error' }
     }
     return { status: 'loading' }
   }
@@ -69,9 +71,12 @@ export function useNavigatorRows({
       ),
     ),
   })
+  // An answer about an earlier session must not end the one opened since.
   useEvictGoneSession(
     connectionId,
-    results.map((result) => result.error),
+    results.map((result) =>
+      sessionId && isListingErrorOutdated(result.error, sessionId) ? null : result.error,
+    ),
   )
   // Must stay below useQueries: its effect hands the new session to the
   // observers, and a refetch before that would repeat the old request.

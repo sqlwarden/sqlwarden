@@ -9,6 +9,7 @@ import { connectionObjectQueryKey } from '#/lib/api/query'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
 import * as completion from './completion'
+import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import { useSchemaRefresh } from './useSchemaRefresh'
 
 const toastSuccess = vi.fn()
@@ -180,5 +181,46 @@ describe('useSchemaRefresh', () => {
 
     expect(toastError).toHaveBeenCalledWith('Connect to this database to load schema objects.')
     expect(queryClient.getQueryData<NavigatorListing>(tablesKey)?.items).toHaveLength(1)
+  })
+
+  it.each([
+    { name: 'forgets the expired session at once', current: 'session-7', kept: undefined },
+    {
+      name: 'keeps a session opened since the refresh started',
+      current: 'session-8',
+      kept: 'session-8',
+    },
+  ])('$name', async ({ current, kept }) => {
+    const store = createIdeStore('acme', 1, 'ephemeral')
+    store.setState({ sessions: { 7: 'session-7' } })
+    server.use(
+      http.post(refreshURL, () => {
+        store.getState().setSession(7, current)
+        return HttpResponse.json(
+          { error: { code: 'session_expired', message: 'Your database session expired.' } },
+          { status: 410 },
+        )
+      }),
+    )
+
+    const { result } = renderHook(
+      () =>
+        useSchemaRefresh({
+          orgSlug: 'acme',
+          workspaceId: 3,
+          connectionId: 7,
+          sessionId: 'session-7',
+        }),
+      {
+        wrapper: ({ children }: PropsWithChildren) => (
+          <IdeStoreContext.Provider value={store}>{wrapper({ children })}</IdeStoreContext.Provider>
+        ),
+      },
+    )
+    act(() => result.current.mutate())
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(store.getState().sessions[7]).toBe(kept)
+    expect(toastError).toHaveBeenCalledWith('Your database session expired.')
   })
 })

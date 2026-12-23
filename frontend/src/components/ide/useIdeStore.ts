@@ -197,6 +197,9 @@ export type IdeState = {
   tabs: EditorTab[]
   /** Database session IDs keyed by connectionId. An entry means the backend has an open database session for this account. */
   sessions: Record<number, string>
+  /** The connection the user disconnected last in this window; a new object for
+   *  each Disconnect. storeSync passes it on to the other windows. Not persisted. */
+  lastDisconnect: { connectionId: number } | null
   /** Bounded run history per tab ID — each run holds one result per statement.
    *  Fully ephemeral: never persisted to IndexedDB and reset on reload. */
   resultRuns: Record<string, ResultRun[]>
@@ -221,6 +224,11 @@ export type IdeState = {
   transactions: Record<number, TransactionState>
   /** Diagram tabs explicitly opened since the page loaded, keyed by tab id. Not persisted. */
   diagramLoadRequested: Record<string, boolean>
+}
+
+/** The `expandedNodes` key of a connection's schema tree. */
+export function connectionNodeKey(connectionId: number): string {
+  return `conn:${connectionId}`
 }
 
 export type IdeActions = {
@@ -284,7 +292,12 @@ export type IdeActions = {
   /** Sets (or clears, with null) the highlighted connection for a workspace's explorer. */
   setSelectedConnectionId: (workspaceId: number, connectionId: number | null) => void
   setSession: (connectionId: number, sessionId: string) => void
+  /** Forgets a database session that ended by itself (expired, revoked, or lost
+   *  in a server restart). The schema tree stays open with its cached objects. */
   clearSession: (connectionId: number) => void
+  /** Forgets a database session that the user ended with Disconnect, and
+   *  collapses the connection's schema tree. */
+  disconnectSession: (connectionId: number) => void
   /** Reconcile the database sessions map with authoritative backend data. When
    *  `scopeConnectionIds` is given, only those connections' entries are
    *  replaced (the backend lists sessions per workspace, and connections in
@@ -488,6 +501,7 @@ export function createIdeStore(orgSlug: string, accountId: number, role: WindowR
         expandedNodes: {},
         tabs: [],
         sessions: {},
+        lastDisconnect: null,
         resultRuns: {},
         selectedRunId: {},
         sharedSelectedRunId: undefined,
@@ -793,6 +807,16 @@ export function createIdeStore(orgSlug: string, accountId: number, role: WindowR
             return { sessions: rest }
           }),
 
+        disconnectSession: (connectionId) =>
+          set((s) => {
+            const { [connectionId]: _removed, ...rest } = s.sessions
+            return {
+              sessions: rest,
+              expandedNodes: { ...s.expandedNodes, [connectionNodeKey(connectionId)]: false },
+              lastDisconnect: { connectionId },
+            }
+          }),
+
         setTransactionState: (connectionId, state) =>
           set((s) => ({
             transactions: { ...s.transactions, [connectionId]: state },
@@ -1064,6 +1088,7 @@ export function createIdeStore(orgSlug: string, accountId: number, role: WindowR
           connectionStatus: _cs,
           transactions: _t,
           diagramLoadRequested: _dlr,
+          lastDisconnect: _ld,
           ...state
         }) => state,
       },
@@ -1112,6 +1137,7 @@ const _contextFallback = createStore<IdeState & IdeActions>()(() => ({
   expandedNodes: {},
   tabs: [],
   sessions: {},
+  lastDisconnect: null,
   resultRuns: {},
   selectedRunId: {},
   sharedSelectedRunId: undefined,
@@ -1154,6 +1180,7 @@ const _contextFallback = createStore<IdeState & IdeActions>()(() => ({
   setSelectedConnectionId: _noop,
   setSession: _noop,
   clearSession: _noop,
+  disconnectSession: _noop,
   syncSessions: _noop,
   beginRun: () => '',
   evictRuns: _noop,
