@@ -218,7 +218,7 @@ Current IDE uses:
 - Y.js and BroadcastChannel for same-browser cross-window sync.
 - Backend workspace file APIs for saved files.
 - Request cancellation for foreground query cancellation.
-- Statement-level cancel: a cancel (request abort or the owner-only `session/cancel` route) stops only the running statement and keeps the session and its transaction. Engines opt in through `cancel.StatementCanceler`; an engine without it discards the session. The editor asks first when `cancel_discards_changes` is set.
+- Statement-level cancel: a cancel (request abort or the owner-only `session/cancel` route) stops only the running statement and keeps the session and its transaction. Engines opt in through `cancel.StatementCanceler`; an engine without it discards the session, answers at once, and closes the session in the background. The editor asks first when `cancel_discards_changes` is set.
 
 Saved files should be treated differently from console scratch state. Browser-local IDE state is acceptable for temporary console/tab layout behavior unless a backend persistence feature is explicitly requested.
 

@@ -115,6 +115,7 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 | --- | --- | --- |
 | 410 | `database_session_unavailable` | The database session expired or does not exist. |
 | 410 | `transaction_unavailable` | The open transaction ended with its database session. |
+| 409 | `too_many_closing_sessions` | See [Other Routes](#other-routes). |
 | 410 | `invitation_expired` | The invitation expired. |
 | 413 | `request_too_large` | File content or completion SQL is over its limit. |
 | 428 | `precondition_required` | An update of existing file content has no `If-Match` header. |
@@ -128,7 +129,7 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 - `GET /api/v1/engines` returns the list under `items` instead of `engines`.
 - `GET /api/v1/session` no longer returns `feature_flags`, which was always empty.
 - `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept. There are two exceptions:
-  - Oracle: the database session is closed, and its open transaction is rolled back.
+  - Oracle: the database session is closed, and its open transaction is rolled back. The cancel and the cancelled query answer at once, but Oracle can still be busy with the query. The transaction is rolled back, and its locks are released, when the query has ended. While 3 of an account's sessions on one connection are still ending, connecting there again is refused with `409` `too_many_closing_sessions`.
   - SQL Server, if you turned `XACT_ABORT` on: the session is kept, but SQL Server rolls the open transaction back. Closing a half-read result, running another statement, and committing do not roll it back; they wait until the query has finished.
 - The `499` answer of a cancelled query says in `details` what else ended. Both fields are left out when false, and `details` when both are:
   - `session_closed`: the database session is gone. Connect again; the new session is in auto-commit mode.
