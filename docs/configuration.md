@@ -185,6 +185,8 @@ SQLWarden enforces foreign keys on every connection to its SQLite application da
 
 At startup, the server checks this database for rows that reference a missing record. If it finds any, it logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It changes nothing and starts normally. The check delays startup. In a test it took one to two seconds for a 1 GB database; slow storage takes longer.
 
+At startup, the server also names custom roles that include "Delete organization" or "Transfer ownership", which only the built-in Owner role can have. See [Custom Roles With Owner Permissions](upgrading.md#custom-roles-with-owner-permissions).
+
 Use PostgreSQL for larger deployments, environments with multiple server replicas, or environments where operational policy requires a managed database.
 
 ## Secrets And Sessions
