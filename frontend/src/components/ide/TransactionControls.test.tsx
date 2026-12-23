@@ -115,7 +115,7 @@ describe('TransactionControls', () => {
     await user.click(screen.getByRole('button', { name: 'View pending statements' }))
 
     const dialog = await screen.findByRole('dialog')
-    await user.click(within(dialog).getByRole('option', { name: /#2/ }))
+    await user.click(await within(dialog).findByRole('option', { name: /#2/ }))
 
     expect(within(dialog).getByTestId('pending-statement-preview')).toHaveTextContent(longStatement)
   })

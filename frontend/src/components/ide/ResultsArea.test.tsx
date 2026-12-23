@@ -540,7 +540,7 @@ describe('ResultsArea', () => {
     renderResultsArea()
 
     await screen.findByText('· 2 rows affected')
-    await user.click(screen.getByRole('option', { name: /select 2/ }))
+    await user.click(await screen.findByRole('option', { name: /select 2/ }))
 
     expect(screen.getByText('Query failed')).toBeInTheDocument()
     expect(screen.queryByText('· 2 rows affected')).not.toBeInTheDocument()

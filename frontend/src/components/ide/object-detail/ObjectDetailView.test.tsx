@@ -57,9 +57,9 @@ describe('ObjectDetailView', () => {
     store = createIdeStore('acme', 1, 'ephemeral')
   })
 
-  function renderView(editorTab = tab) {
+  function renderView(editorTab = tab, queryClient = createTestQueryClient()) {
     return render(
-      <QueryClientProvider client={createTestQueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <IdeStoreContext.Provider value={store}>
           <ObjectDetailView orgSlug="acme" workspace={workspace} tab={editorTab} />
         </IdeStoreContext.Provider>
@@ -127,6 +127,8 @@ describe('ObjectDetailView', () => {
   })
 
   it('shows the reconnect CTA without fetching object data while disconnected and uncached', async () => {
+    const queryClient = createTestQueryClient()
+    respondReady()
     const objectsSpy = vi.fn()
     server.use(
       http.post('/api/v1/orgs/acme/workspaces/3/connections/7/schema/objects', () => {
@@ -134,10 +136,11 @@ describe('ObjectDetailView', () => {
         return HttpResponse.json({ objects: [detail] })
       }),
     )
-    renderView()
+    renderView(tab, queryClient)
 
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Every query that the view starts is already fetching once render returns.
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
     expect(objectsSpy).not.toHaveBeenCalled()
   })
 

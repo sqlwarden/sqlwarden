@@ -37,7 +37,7 @@ describe('organization general settings runtime tab', () => {
   it('redirects the legacy route and pairs editable values with instance boundaries', async () => {
     server.use(runtimeSettingsHandler(), permissionsHandler(['org:read', 'org:write']))
 
-    const { user } = renderRoute('/orgs/acme/settings/runtime')
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     expect(await screen.findByRole('heading', { name: 'General' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Data Controls' })).toHaveAttribute(
@@ -46,7 +46,7 @@ describe('organization general settings runtime tab', () => {
     )
     expect(screen.queryByRole('link', { name: 'Data Controls' })).not.toBeInTheDocument()
     expect(await screen.findByRole('spinbutton', { name: 'Query row limit' })).toHaveValue(1_000)
-    expect(screen.getByText('1,000 rows')).toBeInTheDocument()
+    expect(screen.getByText(`${(1_000).toLocaleString()} rows`)).toBeInTheDocument()
     const instanceInfo = screen.getByRole('button', {
       name: 'About the Query row limit instance setting',
     })
@@ -68,7 +68,7 @@ describe('organization general settings runtime tab', () => {
         return HttpResponse.json({ ...organization, name: 'Acme Cloud' })
       }),
     )
-    const { user } = renderRoute('/orgs/acme/settings/general')
+    const { user } = await renderRoute('/orgs/acme/settings/general')
 
     expect(await screen.findByRole('heading', { name: 'General' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Organization' })).toHaveAttribute(
@@ -128,7 +128,7 @@ describe('organization general settings runtime tab', () => {
         )
       }),
     )
-    const { user } = renderRoute('/orgs/acme/settings/runtime')
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     const input = await screen.findByRole('spinbutton', { name: 'Query row limit' })
     expect(input).toHaveAttribute('max', '1000')
@@ -154,7 +154,7 @@ describe('organization general settings runtime tab', () => {
         return HttpResponse.json(organizationRuntimeSettingsFixture())
       }),
     )
-    const { user } = renderRoute('/orgs/acme/settings/runtime')
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     await screen.findByRole('spinbutton', { name: 'Query row limit' })
     await user.click(screen.getByRole('button', { name: 'Use instance setting' }))
@@ -180,7 +180,7 @@ describe('organization general settings runtime tab', () => {
         return HttpResponse.json(organizationRuntimeSettingsFixture())
       }),
     )
-    const { user } = renderRoute('/orgs/acme/settings/runtime')
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     const fileRevisions = await screen.findByRole('checkbox', { name: 'File revisions enabled' })
     expect(fileRevisions).toHaveAttribute('aria-disabled', 'true')
@@ -201,7 +201,7 @@ describe('organization general settings runtime tab', () => {
       ),
       permissionsHandler(['org:read', 'org:write']),
     )
-    renderRoute('/orgs/acme/settings/runtime')
+    await renderRoute('/orgs/acme/settings/runtime')
 
     const input = await screen.findByRole('spinbutton', { name: 'Background export limit' })
     expect(Number(input.getAttribute('min'))).toBeGreaterThan(0)
@@ -212,7 +212,7 @@ describe('organization general settings runtime tab', () => {
   it('renders read-only policy for an organization reader', async () => {
     server.use(runtimeSettingsHandler(), permissionsHandler(['org:read']))
 
-    renderRoute('/orgs/acme/settings/runtime')
+    await renderRoute('/orgs/acme/settings/runtime')
 
     const input = await screen.findByRole('spinbutton', { name: 'Query row limit' })
     expect(input).toBeDisabled()
@@ -237,7 +237,7 @@ describe('organization general settings runtime tab', () => {
         ),
       ),
     )
-    const { user } = renderRoute('/orgs/acme/settings/runtime')
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     const input = await screen.findByRole('spinbutton', { name: 'Query row limit' })
     await user.clear(input)
@@ -260,7 +260,7 @@ describe('organization general settings runtime tab', () => {
       permissionsHandler(['org:read', 'org:write']),
     )
 
-    renderRoute('/orgs/acme/settings/runtime')
+    await renderRoute('/orgs/acme/settings/runtime')
 
     expect(
       await screen.findByText('Runtime settings are temporarily unavailable. Try again shortly.'),

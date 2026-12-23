@@ -50,7 +50,7 @@ describe('ConnectionSshFields', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /use ssh tunnel/i }))
     expect(screen.getByLabelText(/SSH password/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('combobox', { name: /authentication/i }))
-    await userEvent.click(screen.getByRole('option', { name: /private key/i }))
+    await userEvent.click(await screen.findByRole('option', { name: /private key/i }))
     expect(screen.getByLabelText(/private key/i)).toBeInTheDocument()
     expect(screen.queryByLabelText(/SSH password/i)).not.toBeInTheDocument()
   })

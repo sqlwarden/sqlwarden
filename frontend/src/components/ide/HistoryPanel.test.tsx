@@ -3,9 +3,10 @@ import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from '#/lib/api/types'
+import { createGate } from '#/test/gate'
 import { createTestQueryClient } from '#/test/render'
 import { organizationRuntimeSettingsFixture } from '#/test/fixtures'
 import { server } from '#/test/server'
@@ -203,16 +204,18 @@ describe('HistoryPanel', () => {
     }
   }
 
-  function mockWorkspaceHistory(fixtures: HistoryFixture[], pageSize = 25) {
+  function mockWorkspaceHistory(
+    fixtures: HistoryFixture[],
+    pageSize = 25,
+    nextPage?: Promise<void>,
+  ) {
     server.use(
       http.get('/api/v1/orgs/acme/workspaces/3/history', async ({ request }) => {
-        // A small delay keeps the intermediate "fetching next page" state
-        // observable in tests instead of resolving within the same tick.
-        await delay(20)
         const url = new URL(request.url)
         const connectionId = url.searchParams.get('connection_id')
         const search = url.searchParams.get('q')?.toLowerCase()
         const page = Number(url.searchParams.get('page') ?? '1')
+        if (page > 1) await nextPage
         let matching = connectionId
           ? fixtures.filter((f) => f.connectionId === Number(connectionId))
           : fixtures
@@ -315,12 +318,14 @@ describe('HistoryPanel', () => {
 
   it('fetches more history entries on scroll and shows a loading indicator', async () => {
     store.getState().openTab(scratchTab)
+    const nextPage = createGate()
     mockWorkspaceHistory(
       [
         { id: 1, connectionId: 42, sqlText: 'select 1' },
         { id: 2, connectionId: 42, sqlText: 'select 2' },
       ],
       1,
+      nextPage.opened,
     )
 
     renderPanel()
@@ -336,6 +341,7 @@ describe('HistoryPanel', () => {
     fireEvent.scroll(scrollEl)
 
     expect(await screen.findByText('Loading more…')).toBeInTheDocument()
+    nextPage.open()
     expect(await screen.findByText(sqlText('select 2'))).toBeInTheDocument()
   })
 

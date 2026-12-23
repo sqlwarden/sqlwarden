@@ -87,7 +87,7 @@ describe('ConnectionTlsFields', () => {
     expect(await screen.findByDisplayValue('client-key-pem')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('combobox', { name: /tls mode/i }))
-    await userEvent.click(screen.getByRole('option', { name: /^disable/i }))
+    await userEvent.click(await screen.findByRole('option', { name: /^disable/i }))
     expect(screen.getByLabelText(/client key/i)).toBeDisabled()
     expect(screen.queryByDisplayValue('client-key-pem')).not.toBeInTheDocument()
   })

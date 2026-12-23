@@ -13,7 +13,7 @@ describe('authenticated shell routes', () => {
 
   it('routes the settings landing page to the account page', async () => {
     server.use(setupStatusHandler(), sessionHandler(sessionFixture({ organizations: [] })))
-    const { router } = renderRoute('/settings')
+    const { router } = await renderRoute('/settings')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/account'))
     expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument()
@@ -23,7 +23,7 @@ describe('authenticated shell routes', () => {
   it('preserves the current URL when an active session is invalidated', async () => {
     server.use(setupStatusHandler(), sessionHandler(sessionFixture({ organizations: [] })))
     const current = '/settings/account?section=password#password'
-    const { router } = renderRoute(current)
+    const { router } = await renderRoute(current)
 
     expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument()
     clearAccessToken()
@@ -41,7 +41,7 @@ describe('authenticated shell routes', () => {
         HttpResponse.json({ items: [], page: 1, page_size: 50, total: 0 }),
       ),
     )
-    const { router } = renderRoute('/administration/users')
+    const { router } = await renderRoute('/administration/users')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(
@@ -54,7 +54,7 @@ describe('authenticated shell routes', () => {
       setupStatusHandler(),
       sessionHandler(sessionFixture({ organizations: [], is_instance_admin: true })),
     )
-    const { router } = renderRoute('/administration')
+    const { router } = await renderRoute('/administration')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/administration'))
     expect(
@@ -90,7 +90,7 @@ describe('authenticated shell routes', () => {
         }),
       ),
     )
-    const { router } = renderRoute('/orgs/acme/workspaces/3/connections')
+    const { router } = await renderRoute('/orgs/acme/workspaces/3/connections')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/orgs/acme/workspaces/3'))
     expect(await screen.findByRole('heading', { name: 'Analytics' })).toBeInTheDocument()

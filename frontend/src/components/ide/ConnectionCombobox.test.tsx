@@ -37,7 +37,7 @@ describe('ConnectionCombobox', () => {
     expect(await screen.findByRole('option', { name: /warehouse/ })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /app-db/ })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('option', { name: /warehouse/ }))
+    await user.click(await screen.findByRole('option', { name: /warehouse/ }))
     expect(onSelectConnection).toHaveBeenCalledWith(connections[1])
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   })

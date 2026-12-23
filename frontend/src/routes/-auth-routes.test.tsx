@@ -23,7 +23,7 @@ describe('authentication route behavior', () => {
   it('renders the login form for a configured instance', async () => {
     server.use(setupStatusHandler())
 
-    renderRoute('/login')
+    await renderRoute('/login')
 
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByRole('textbox')).toHaveAttribute('type', 'email')
@@ -34,7 +34,7 @@ describe('authentication route behavior', () => {
   it('redirects an unconfigured instance from login to setup', async () => {
     server.use(setupStatusHandler(setupStatusFixture({ configured: false })))
 
-    renderRoute('/login')
+    await renderRoute('/login')
 
     expect(
       await screen.findByRole('heading', { name: 'Create your instance administrator account' }),
@@ -44,7 +44,7 @@ describe('authentication route behavior', () => {
 
   it('validates setup and derives an organization slug', async () => {
     server.use(setupStatusHandler(setupStatusFixture({ configured: false })))
-    const { user } = renderRoute('/setup')
+    const { user } = await renderRoute('/setup')
 
     await user.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(screen.getByText('Name is required.')).toBeInTheDocument()
@@ -64,7 +64,7 @@ describe('authentication route behavior', () => {
 
   it('returns to the administrator account step via Back without losing entered values', async () => {
     server.use(setupStatusHandler(setupStatusFixture({ configured: false })))
-    const { user } = renderRoute('/setup')
+    const { user } = await renderRoute('/setup')
 
     await user.type(await screen.findByPlaceholderText('Alex Ward'), 'Alex Ward')
     await user.type(screen.getByPlaceholderText('admin@organization.com'), 'alex@example.com')
@@ -96,7 +96,7 @@ describe('authentication route behavior', () => {
         })
       }),
     )
-    const { router, user } = renderRoute('/setup')
+    const { router, user } = await renderRoute('/setup')
 
     const button = await screen.findByRole('button', { name: 'Set up SQLWarden' })
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -118,7 +118,7 @@ describe('authentication route behavior', () => {
         ),
       ),
     )
-    const { router } = renderRoute('/')
+    const { router } = await renderRoute('/')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/ide/acme'))
   })
@@ -149,7 +149,7 @@ describe('authentication route behavior', () => {
         }),
       ),
     )
-    const { router } = renderRoute('/')
+    const { router } = await renderRoute('/')
 
     expect(await screen.findByText('Globex')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/')
@@ -170,7 +170,7 @@ describe('authentication route behavior', () => {
         HttpResponse.json({ items: [], page: 1, page_size: 50, total: 0 }),
       ),
     )
-    const { router, user } = renderRoute('/login')
+    const { router, user } = await renderRoute('/login')
 
     await user.type(await screen.findByRole('textbox'), 'alex@example.com')
     const password = document.querySelector<HTMLInputElement>('input[type="password"]')
@@ -205,7 +205,7 @@ describe('authentication route behavior', () => {
       ),
     )
     const redirect = '/settings/account?section=password#password'
-    const { router, user } = renderRoute(`/login?redirect=${encodeURIComponent(redirect)}`)
+    const { router, user } = await renderRoute(`/login?redirect=${encodeURIComponent(redirect)}`)
 
     await user.type(await screen.findByRole('textbox'), 'alex@example.com')
     await user.type(document.querySelector<HTMLInputElement>('input[type="password"]')!, 'secret')
@@ -234,7 +234,7 @@ describe('authentication route behavior', () => {
         HttpResponse.json({ error: { message: 'Unavailable' } }, { status: 503 }),
       ),
     )
-    const { queryClient, router, user } = renderRoute('/')
+    const { queryClient, router, user } = await renderRoute('/')
     queryClient.setQueryData(['permissions', 'acme'], ['org:read'])
 
     await user.click(await screen.findByRole('button', { name: 'Alex Ward' }))
@@ -247,7 +247,7 @@ describe('authentication route behavior', () => {
 
   it('redirects anonymous landing-page visits to login', async () => {
     server.use(setupStatusHandler())
-    const { router } = renderRoute('/')
+    const { router } = await renderRoute('/')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
     expect(router.state.location.search).toEqual({ redirect: '/' })
@@ -255,7 +255,7 @@ describe('authentication route behavior', () => {
 
   it('preserves an anonymous deep link, including search and hash, for login', async () => {
     server.use(setupStatusHandler())
-    const { router } = renderRoute('/settings/api-tokens?status=active#token-list')
+    const { router } = await renderRoute('/settings/api-tokens?status=active#token-list')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
     expect(router.state.location.search).toEqual({
@@ -278,7 +278,7 @@ describe('authentication route behavior', () => {
         HttpResponse.json({ items: [], page: 1, page_size: 50, total: 0 }),
       ),
     )
-    const { router } = renderRoute('/login')
+    const { router } = await renderRoute('/login')
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
   })
@@ -297,7 +297,7 @@ describe('authentication route behavior', () => {
       ),
     )
 
-    renderRoute('/invitations/existing-token')
+    await renderRoute('/invitations/existing-token')
 
     expect(await screen.findByRole('heading', { name: 'Join Acme' })).toBeInTheDocument()
     expect(document.title).toBe('Acme invitation | SQLWarden')
@@ -322,7 +322,7 @@ describe('authentication route behavior', () => {
     )
 
     const replace = stubLocationReplace()
-    renderRoute('/invitations/accepted-token')
+    await renderRoute('/invitations/accepted-token')
 
     expect(await screen.findByText('Invitation already accepted')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign in to accept' })).not.toBeInTheDocument()
@@ -355,7 +355,7 @@ describe('authentication route behavior', () => {
     )
 
     const replace = stubLocationReplace()
-    renderRoute('/invitations/accepted-token')
+    await renderRoute('/invitations/accepted-token')
 
     expect(
       await screen.findByText(
@@ -389,7 +389,7 @@ describe('authentication route behavior', () => {
     )
 
     const replace = stubLocationReplace()
-    renderRoute('/invitations/accepted-token')
+    await renderRoute('/invitations/accepted-token')
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/orgs/acme'))
   })
@@ -408,7 +408,7 @@ describe('authentication route behavior', () => {
       ),
     )
 
-    const { user } = renderRoute('/invitations/new-token')
+    const { user } = await renderRoute('/invitations/new-token')
 
     expect(await screen.findByRole('heading', { name: 'Join Acme' })).toBeInTheDocument()
     const submit = screen.getByRole('button', { name: 'Create account and join' })

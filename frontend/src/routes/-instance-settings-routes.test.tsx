@@ -34,7 +34,7 @@ describe('instance settings route', () => {
       instanceConfigurationHandler(instanceConfigurationFixture({ file_storage_mode: 'object' })),
     )
 
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     expect(screen.queryByText('Runtime editable')).not.toBeInTheDocument()
@@ -66,7 +66,7 @@ describe('instance settings route', () => {
 
   it('keeps save actions beside the tabs and reports unsaved changes', async () => {
     server.use(instanceSettingsHandler(), instanceConfigurationHandler())
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     const actions = await screen.findByRole('region', { name: 'Settings actions' })
     const saveButton = screen.getByRole('button', { name: 'Save settings' })
@@ -98,7 +98,7 @@ describe('instance settings route', () => {
         )
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     const baseURL = await screen.findByRole('textbox', { name: 'Base URL' })
     await user.clear(baseURL)
@@ -115,7 +115,7 @@ describe('instance settings route', () => {
       instanceConfigurationHandler(instanceConfigurationFixture({ file_storage_mode: 'file' })),
     )
 
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Data' }))
@@ -136,7 +136,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ sqlite_local_targets_enabled: false }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Data' }))
@@ -161,7 +161,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ sqlite_memory_targets_enabled: true }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Data' }))
@@ -188,7 +188,7 @@ describe('instance settings route', () => {
       instanceConfigurationHandler(),
     )
 
-    renderRoute('/administration/instance')
+    await renderRoute('/administration/instance')
 
     expect(
       await screen.findByText('Runtime settings are temporarily unavailable. Try again shortly.'),
@@ -212,7 +212,7 @@ describe('instance settings route', () => {
         ),
       ),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     const nameInput = await screen.findByDisplayValue('SQLWarden')
     await user.clear(nameInput)
@@ -239,7 +239,7 @@ describe('instance settings route', () => {
         ),
       ),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     const nameInput = await screen.findByRole('textbox', { name: 'Instance name' })
     await user.clear(nameInput)
@@ -260,7 +260,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ jwt_access_token_ttl_seconds: 7_200 }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByDisplayValue('SQLWarden')
     // jwt_access_token_ttl_seconds fixture value (3,600s) displays as "1" hour.
@@ -286,7 +286,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ query_cursor_page_size: 500 }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Data' }))
@@ -322,7 +322,7 @@ describe('instance settings route', () => {
       instanceConfigurationHandler(),
     )
 
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Operations' }))
@@ -369,7 +369,7 @@ describe('instance settings route', () => {
         )
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByDisplayValue('SQLWarden')
     await user.click(screen.getByRole('tab', { name: 'Operations' }))
@@ -412,7 +412,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ smtp_username: 'mailer-updated' }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Email' }))
@@ -438,7 +438,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ smtp_password_configured: true }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByDisplayValue('SQLWarden')
     await user.click(screen.getByRole('tab', { name: 'Email' }))
@@ -469,7 +469,7 @@ describe('instance settings route', () => {
         return HttpResponse.json(instanceSettingsFixture({ smtp_password_configured: false }))
       }),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     await screen.findByDisplayValue('SQLWarden')
     await user.click(screen.getByRole('tab', { name: 'Email' }))
@@ -507,7 +507,7 @@ describe('instance settings route', () => {
         ),
       ),
     )
-    const { user } = renderRoute('/administration/instance')
+    const { user } = await renderRoute('/administration/instance')
 
     const nameInput = await screen.findByDisplayValue('SQLWarden')
     await user.type(nameInput, ' Updated')
@@ -548,7 +548,7 @@ describe('deployment configuration route', () => {
       ),
     )
 
-    const { user } = renderRoute('/administration/configuration')
+    const { user } = await renderRoute('/administration/configuration')
 
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     await user.click(screen.getByRole('tab', { name: 'Deployment' }))
@@ -565,7 +565,7 @@ describe('deployment configuration route', () => {
   it('does not expose deployment secrets', async () => {
     server.use(instanceSettingsHandler(), instanceConfigurationHandler())
 
-    const { user } = renderRoute('/administration/configuration')
+    const { user } = await renderRoute('/administration/configuration')
 
     await screen.findByRole('heading', { name: 'Settings' })
     await user.click(screen.getByRole('tab', { name: 'Deployment' }))

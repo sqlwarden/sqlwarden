@@ -13,7 +13,7 @@ describe('AdministrationIndexPage', () => {
   })
 
   it('renders overview cards instead of redirecting to Accounts', async () => {
-    renderRoute('/administration')
+    await renderRoute('/administration')
 
     expect(await screen.findByText('Every account on this instance.')).toBeInTheDocument()
     expect(screen.getByText('All organizations hosted on this instance.')).toBeInTheDocument()

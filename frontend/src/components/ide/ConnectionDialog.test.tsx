@@ -135,14 +135,14 @@ describe('ConnectionDialog', () => {
     expect(screen.getByRole('combobox', { name: 'Default schema' })).toHaveTextContent('public')
 
     await user.click(screen.getByRole('combobox', { name: 'Default schema' }))
-    await user.click(screen.getByRole('option', { name: 'Use database default' }))
+    await user.click(await screen.findByRole('option', { name: 'Use database default' }))
     expect(screen.getByRole('combobox', { name: 'Default schema' })).toHaveTextContent(
       'Use database default',
     )
     expect(screen.queryByText('__sqlwarden_no_default_scope__')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('combobox', { name: 'Default database' }))
-    await user.click(screen.getByRole('option', { name: 'No default database' }))
+    await user.click(await screen.findByRole('option', { name: 'No default database' }))
     expect(screen.getByRole('combobox', { name: 'Default database' })).toHaveTextContent(
       'No default database',
     )
@@ -170,7 +170,7 @@ describe('ConnectionDialog', () => {
       database: 'analytics',
     })
     expect(createBody).not.toHaveProperty('dsn')
-  }, 10000)
+  })
 
   it('toggles password field visibility', async () => {
     const user = userEvent.setup()

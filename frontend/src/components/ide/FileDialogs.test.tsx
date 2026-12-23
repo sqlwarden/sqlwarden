@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -30,6 +30,13 @@ function provider(children: React.ReactNode) {
   return <QueryClientProvider client={createTestQueryClient()}>{children}</QueryClientProvider>
 }
 
+/** Waits for the dialog to preselect the stem shortly after it opens; typing before that is overwritten. */
+async function findPreselectedName(stem: string) {
+  const input = screen.getByLabelText<HTMLInputElement>('Name')
+  await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual([0, stem.length]))
+  return input
+}
+
 describe('workspace file dialogs', () => {
   it('builds predictable duplicate names', () => {
     expect(duplicateFileName('query.sql')).toBe('query copy.sql')
@@ -54,7 +61,7 @@ describe('workspace file dialogs', () => {
     )
 
     expect(screen.getByRole('heading', { name: 'Duplicate file' })).toBeInTheDocument()
-    const input = screen.getByLabelText('Name')
+    const input = await findPreselectedName('report copy')
     await user.clear(input)
     expect(screen.getByText('Name is required.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Duplicate' })).toBeDisabled()
@@ -77,12 +84,7 @@ describe('workspace file dialogs', () => {
         onSubmit={vi.fn()}
       />,
     )
-    const input = screen.getByLabelText('Name') as HTMLInputElement
-    await waitFor(() => expect(input).toHaveValue('report copy.sql'))
-    await waitFor(() => {
-      expect(input.selectionStart).toBe(0)
-      expect(input.selectionEnd).toBe('report copy'.length)
-    })
+    expect(await findPreselectedName('report copy')).toHaveValue('report copy.sql')
     expect(screen.getByText('Already exists.')).toBeInTheDocument()
 
     rerender(
@@ -132,7 +134,7 @@ describe('workspace file dialogs', () => {
       ),
     )
 
-    const input = screen.getByLabelText('Name')
+    const input = await findPreselectedName('untitled')
     await user.clear(input)
     await user.type(input, 'report')
     await user.click(screen.getByRole('button', { name: 'Create' }))
@@ -172,7 +174,8 @@ describe('workspace file dialogs', () => {
       ),
     )
 
-    await user.type(screen.getByLabelText('Name'), 'Queries')
+    // The empty field has no preselection to wait for, so set the name in one step.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Queries' } })
     await user.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() => expect(onSuccess).toHaveBeenCalled())
@@ -219,7 +222,7 @@ describe('workspace file dialogs', () => {
     )
 
     await user.click(await screen.findByRole('button', { name: /Reports/ }))
-    const input = screen.getByLabelText('Name')
+    const input = await findPreselectedName('untitled')
     await user.clear(input)
     await user.type(input, 'daily')
     await user.click(screen.getByRole('button', { name: 'Save' }))

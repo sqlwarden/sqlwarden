@@ -32,7 +32,7 @@ describe('workspace overview route', () => {
       ),
     )
 
-    renderRoute('/orgs/acme/workspaces/999')
+    await renderRoute('/orgs/acme/workspaces/999')
 
     expect(await screen.findByText('Workspace not found')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /back to workspaces/i })).toBeInTheDocument()
@@ -51,7 +51,7 @@ describe('workspace overview route', () => {
       ),
     )
 
-    const { router, user } = renderRoute('/orgs/acme/workspaces/999')
+    const { router, user } = await renderRoute('/orgs/acme/workspaces/999')
 
     await user.click(await screen.findByRole('button', { name: /back to workspaces/i }))
 
@@ -68,7 +68,7 @@ describe('workspace overview route', () => {
       ),
     )
 
-    renderRoute('/orgs/acme/workspaces/999')
+    await renderRoute('/orgs/acme/workspaces/999')
 
     expect(await screen.findByText("Couldn't load this workspace")).toBeInTheDocument()
     expect(screen.getByText('Something broke.')).toBeInTheDocument()
@@ -99,7 +99,7 @@ describe('workspace overview route', () => {
       ),
     )
 
-    renderRoute('/orgs/acme/workspaces/1')
+    await renderRoute('/orgs/acme/workspaces/1')
 
     expect(await screen.findByRole('heading', { name: 'Analytics' })).toBeInTheDocument()
 

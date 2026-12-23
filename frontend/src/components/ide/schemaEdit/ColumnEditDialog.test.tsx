@@ -177,7 +177,7 @@ describe('ColumnEditDialog', () => {
     expect(screen.getByLabelText('Column type')).toHaveTextContent('int')
     await user.click(screen.getByLabelText('Column type'))
     expect(await screen.findByRole('option', { name: 'smallint(5) unsigned' })).toBeInTheDocument()
-    await user.click(screen.getByRole('option', { name: 'smallint(5) unsigned' }))
+    await user.click(await screen.findByRole('option', { name: 'smallint(5) unsigned' }))
     expect(screen.getByLabelText('Column type')).toHaveTextContent('smallint(5) unsigned')
   })
 
