@@ -7,8 +7,9 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createGate } from '#/test/gate'
 import { createTestQueryClient } from '#/test/render'
 import { server } from '#/test/server'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
@@ -154,23 +155,28 @@ describe('DatabasePanel', () => {
   }
 
   it('shows a stable loading state while explorer queries are pending', async () => {
+    const response = createGate()
     server.use(
       http.get('/api/v1/orgs/acme/permissions/effective', async () => {
-        await delay(100)
+        await response.opened
         return HttpResponse.json({ resource_type: 'workspace', resource_id: 3, permissions: [] })
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/environments', async () => {
-        await delay(100)
+        await response.opened
         return HttpResponse.json({ items: [], page: 1, page_size: 100, total: 0 })
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/connections', async () => {
-        await delay(100)
+        await response.opened
         return HttpResponse.json({ items: [], page: 1, page_size: 100, total: 0 })
       }),
     )
 
     renderPanel()
     expect(await screen.findByText('Loading...')).toBeInTheDocument()
+
+    response.open()
+    expect(await screen.findByText('No environments available.')).toBeInTheDocument()
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
   })
 
   it('shows the empty environment state', async () => {
@@ -286,10 +292,11 @@ describe('DatabasePanel', () => {
     handlers('populated')
     store.getState().setSession(7, 'session-7')
     let refreshes = 0
+    const response = createGate()
     server.use(
       http.post('/api/v1/orgs/acme/workspaces/3/connections/7/schema/refresh', async () => {
         refreshes++
-        await delay(50)
+        await response.opened
         return HttpResponse.json({
           status: 'ok',
           mode: 'persistent',
@@ -312,6 +319,7 @@ describe('DatabasePanel', () => {
       'true',
     )
 
+    response.open()
     await waitFor(() =>
       expect(screen.queryByLabelText('Refreshing schema')).not.toBeInTheDocument(),
     )

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { SearchableCombobox, type SearchableComboboxItem } from './SearchableCombobox'
@@ -83,10 +83,18 @@ describe('SearchableCombobox', () => {
     )
 
     await user.click(await screen.findByRole('combobox', { name: 'Select a role' }))
-    await user.type(await screen.findByPlaceholderText('Search roles'), 'admin')
+    const search = await screen.findByPlaceholderText('Search roles')
 
+    vi.useFakeTimers()
+    fireEvent.change(search, { target: { value: 'adm' } })
+    act(() => vi.advanceTimersByTime(299))
+    fireEvent.change(search, { target: { value: 'admin' } })
+    act(() => vi.advanceTimersByTime(299))
     expect(onSearchChange).not.toHaveBeenCalled()
-    await waitFor(() => expect(onSearchChange).toHaveBeenCalledWith('admin'))
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(onSearchChange).toHaveBeenCalledTimes(1)
+    expect(onSearchChange).toHaveBeenCalledWith('admin')
     // Remote-search mode disables the built-in client-side filter: both items stay visible
     // since the caller (not the combobox) is responsible for narrowing `items`.
     expect(screen.getByRole('option', { name: /Viewer/ })).toBeInTheDocument()

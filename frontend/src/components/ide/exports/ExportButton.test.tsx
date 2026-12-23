@@ -56,7 +56,7 @@ describe('ExportButton', () => {
     )
     await user.click(screen.getByRole('button', { name: 'More export options' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Export to workspace' }))
-    expect(screen.getByRole('dialog')).toHaveTextContent('Workspace export')
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Workspace export')
 
     mocks.state.isDownloading = true
     mocks.state.bytesDownloaded = 2048

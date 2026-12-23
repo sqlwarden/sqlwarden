@@ -13,7 +13,7 @@ describe('SettingsApiTokensPage', () => {
   })
 
   it('shows a Coming soon empty state instead of the scaffold placeholder text', async () => {
-    renderRoute('/settings/api-tokens')
+    await renderRoute('/settings/api-tokens')
 
     expect(await screen.findByText(/Coming soon/)).toBeInTheDocument()
     expect(screen.queryByText('API Tokens works!')).not.toBeInTheDocument()

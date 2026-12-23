@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextMenuProvider } from '#/components/ui/context-menu'
 import { IconPackProvider } from '#/lib/icons'
@@ -528,14 +528,14 @@ describe('SchemaNavigator listings when a database session opens', () => {
 
   it('asks the server once per session when the answer stays the same', async () => {
     answer = () => problem(409, 'session_required')
-    renderConnectable()
+    const { queryClient } = renderConnectable()
     await expandDatabases()
     await screen.findByRole('button', { name: 'Connect to load' })
     openSession('session-1')
 
     await waitFor(() => expect(nodeRequests).toHaveLength(2))
     expect(await screen.findByRole('button', { name: 'Connect to load' })).toBeInTheDocument()
-    await act(() => delay(50))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
     expect(nodeRequests).toHaveLength(2)
   })
 })

@@ -59,7 +59,7 @@ describe('workspace role assignments route', () => {
   })
 
   it('names who holds a role and confirms before revoking the assignment', async () => {
-    const { user } = renderRoute('/orgs/acme/workspaces/1/policies')
+    const { user } = await renderRoute('/orgs/acme/workspaces/1/policies')
 
     expect(await screen.findByRole('heading', { name: 'Role assignments' })).toBeInTheDocument()
     expect(await screen.findByText('1 role assignment in this workspace')).toBeInTheDocument()
@@ -82,7 +82,7 @@ describe('workspace role assignments route', () => {
       'The selected role will be granted to all workspace members, including members added through a team.',
     ],
   ])('explains who receives a role assigned to %s', async (option, explanation) => {
-    const { user } = renderRoute('/orgs/acme/workspaces/1/policies')
+    const { user } = await renderRoute('/orgs/acme/workspaces/1/policies')
 
     await user.click(await screen.findByRole('button', { name: 'Assign role' }))
     const dialog = await screen.findByRole('dialog', { name: 'Assign role' })

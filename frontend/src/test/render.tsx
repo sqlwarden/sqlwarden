@@ -4,11 +4,16 @@ import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
 import {
   render,
   renderHook,
+  waitFor,
   type RenderHookOptions,
   type RenderOptions,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { expect } from 'vitest'
 import { getRouter } from '#/router'
+
+/** Upper bound for importing a route's code; kept below the test timeout for a clearer error. */
+const ROUTE_LOAD_TIMEOUT_MS = 20_000
 
 export function createTestQueryClient() {
   return new QueryClient({
@@ -54,20 +59,29 @@ export function renderHookWithProviders<Result, Props>(
   }
 }
 
-export function renderRoute(initialEntry: string) {
+/**
+ * Renders the app at `initialEntry` and waits until the router has loaded and
+ * committed the first page, after any redirects. The first visit to a route
+ * imports its code, which can take seconds on a busy machine, so callers only
+ * wait for the page's own data.
+ */
+export async function renderRoute(initialEntry: string) {
   const queryClient = createTestQueryClient()
   const history = createMemoryHistory({ initialEntries: [initialEntry] })
   const router = getRouter({ history })
 
-  return {
-    history,
-    queryClient,
-    router,
-    user: userEvent.setup(),
-    ...render(
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    ),
-  }
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  await waitFor(
+    () => {
+      expect(router.state.status).toBe('idle')
+      expect(router.state.resolvedLocation?.href).toBe(router.state.location.href)
+    },
+    { timeout: ROUTE_LOAD_TIMEOUT_MS },
+  )
+
+  return { history, queryClient, router, user: userEvent.setup(), ...view }
 }

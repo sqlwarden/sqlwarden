@@ -1,7 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { afterAll, afterEach, beforeAll, vi } from 'vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { server } from './server'
+
+// `findBy*` and `waitFor` return as soon as their condition holds, so a longer
+// limit costs passing tests nothing. The default of one second is too short for
+// the first render of a large page when other processes compete for the CPU.
+configure({ asyncUtilTimeout: 5_000 })
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 

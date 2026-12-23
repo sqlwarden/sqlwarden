@@ -1,10 +1,11 @@
 import type { PropsWithChildren } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
-import { delay, http, HttpResponse } from 'msw'
+import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Workspace } from '#/lib/api/types'
 import { sessionFixture } from '#/test/fixtures'
+import { createGate } from '#/test/gate'
 import { createTestQueryClient } from '#/test/render'
 import { sessionHandler } from '#/test/handlers'
 import { server } from '#/test/server'
@@ -25,16 +26,18 @@ const workspace: Workspace = {
 
 describe('useSessionSync', () => {
   let store: ReturnType<typeof createIdeStore>
+  let queryClient: ReturnType<typeof createTestQueryClient>
 
   beforeEach(() => {
     store = createIdeStore('acme', 1, 'ephemeral')
+    queryClient = createTestQueryClient()
     store.setState({ sessions: { 7: 'stale', 99: 'other-workspace' } })
     server.use(sessionHandler())
   })
 
   function wrapper({ children }: PropsWithChildren) {
     return (
-      <QueryClientProvider client={createTestQueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <IdeStoreContext.Provider value={store}>{children}</IdeStoreContext.Provider>
       </QueryClientProvider>
     )
@@ -91,16 +94,20 @@ describe('useSessionSync', () => {
   })
 
   it('waits for both authoritative inputs before changing persisted state', async () => {
+    const response = createGate()
     server.use(
       http.get('/api/v1/orgs/acme/workspaces/3/connections', async () => {
-        await delay(80)
+        await response.opened
         return connectionsResponse()
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/sessions', () => HttpResponse.json({ items: [] })),
     )
 
     renderHook(() => useSessionSync('acme', workspace), { wrapper })
+    await waitFor(() => expect(queryClient.isFetching()).toBe(1))
     expect(store.getState().sessions).toEqual({ 7: 'stale', 99: 'other-workspace' })
+
+    response.open()
     await waitFor(() => expect(store.getState().sessions).toEqual({ 99: 'other-workspace' }))
   })
   it("ignores other accounts' sessions returned to policy readers", async () => {
@@ -126,9 +133,10 @@ describe('useSessionSync', () => {
   })
 
   it('waits for the signed-in account before changing persisted state', async () => {
+    const response = createGate()
     server.use(
       http.get('/api/v1/session', async () => {
-        await delay(80)
+        await response.opened
         return HttpResponse.json(sessionFixture())
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/connections', connectionsResponse),
@@ -136,8 +144,10 @@ describe('useSessionSync', () => {
     )
 
     renderHook(() => useSessionSync('acme', workspace), { wrapper })
-    await delay(40)
+    await waitFor(() => expect(queryClient.isFetching()).toBe(1))
     expect(store.getState().sessions).toEqual({ 7: 'stale', 99: 'other-workspace' })
+
+    response.open()
     await waitFor(() => expect(store.getState().sessions).toEqual({ 99: 'other-workspace' }))
   })
 })

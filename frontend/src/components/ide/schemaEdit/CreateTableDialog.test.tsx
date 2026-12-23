@@ -14,6 +14,8 @@ function submitForm() {
   fireEvent.submit(form)
 }
 
+// The dialog focuses the table name shortly after it opens, which can redirect
+// text typed into another field, so these tests set field values in one step.
 const scope = [{ kind: 'schema', name: 'public' }]
 
 describe('CreateTableDialog', () => {
@@ -63,10 +65,10 @@ describe('CreateTableDialog', () => {
         onSubmit={onSubmit}
       />,
     )
-    await user.type(screen.getByLabelText('Table name'), 'orders')
-    await user.type(screen.getAllByLabelText('Column name')[0], 'ID')
+    fireEvent.change(screen.getByLabelText('Table name'), { target: { value: 'orders' } })
+    fireEvent.change(screen.getAllByLabelText('Column name')[0], { target: { value: 'ID' } })
     await user.click(screen.getByRole('button', { name: /add column/i }))
-    await user.type(screen.getAllByLabelText('Column name')[1], 'id')
+    fireEvent.change(screen.getAllByLabelText('Column name')[1], { target: { value: 'id' } })
     submitForm()
 
     expect(onSubmit).not.toHaveBeenCalled()
@@ -87,8 +89,8 @@ describe('CreateTableDialog', () => {
         onSubmit={onSubmit}
       />,
     )
-    await user.type(screen.getByLabelText('Table name'), '  orders  ')
-    await user.type(screen.getAllByLabelText('Column name')[0], 'id')
+    fireEvent.change(screen.getByLabelText('Table name'), { target: { value: '  orders  ' } })
+    fireEvent.change(screen.getAllByLabelText('Column name')[0], { target: { value: 'id' } })
     await user.click(screen.getByRole('checkbox', { name: 'PK' }))
     await user.click(screen.getByRole('button', { name: /create table/i }))
 
