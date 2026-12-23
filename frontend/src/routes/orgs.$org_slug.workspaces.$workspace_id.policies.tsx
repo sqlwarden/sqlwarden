@@ -1,10 +1,11 @@
 import { errorMessage } from '#/lib/api/errors'
+import { trimTrailingSlash } from '#/lib/utils'
 import { useWorkspacePageTitle } from '#/lib/page-title'
 import { formatDate } from '#/lib/format'
 import { useEffect, useState, type FormEvent } from 'react'
 import { queryKeys } from '#/lib/api/query-keys'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { Outlet, createFileRoute, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
 import { toastAccessChange } from '#/lib/toast-access-change'
@@ -89,7 +90,7 @@ import {
 } from '#/components/access-control/PolicyTablePrimitives'
 
 export const Route = createFileRoute('/orgs/$org_slug/workspaces/$workspace_id/policies')({
-  component: WorkspacePoliciesPage,
+  component: WorkspacePoliciesRoute,
   pendingComponent: RoutePending,
 })
 
@@ -103,9 +104,20 @@ const SUBJECT_TYPE_LABELS: Record<WorkspaceSubjectType, string> = {
   workspace_members: 'All workspace members',
 }
 
-function WorkspacePoliciesPage() {
-  useWorkspacePageTitle('Role assignments')
+function WorkspacePoliciesRoute() {
   const { org_slug: orgSlug, workspace_id: workspaceId } = Route.useParams()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+  const listPath = `/orgs/${orgSlug}/workspaces/${workspaceId}/policies`
+
+  if (trimTrailingSlash(pathname) !== listPath) {
+    return <Outlet />
+  }
+
+  return <WorkspacePoliciesPage orgSlug={orgSlug} workspaceId={workspaceId} />
+}
+
+function WorkspacePoliciesPage({ orgSlug, workspaceId }: { orgSlug: string; workspaceId: string }) {
+  useWorkspacePageTitle('Role assignments')
   const queryClient = useQueryClient()
   const [isCreating, setIsCreating] = useState(false)
   const [subjectType, setSubjectType] = useState<WorkspaceSubjectType>('account')
@@ -242,8 +254,11 @@ function WorkspacePoliciesPage() {
 
   const revokePolicy = useMutation({
     mutationFn: async (bindingId: number) => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
-    onSuccess: async (removal) => {
+    onSuccess: async (removal, bindingId) => {
       toastAccessChange('Role assignment revoked', removal)
+      queryClient.removeQueries({
+        queryKey: queryKeys.orgWorkspacePolicy(orgSlug, workspaceId, bindingId),
+      })
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),
       })
@@ -719,8 +734,12 @@ function PolicyRow({
       className="cursor-pointer"
       tabIndex={0}
       role="link"
-      onClick={openBinding}
+      onClick={(event) => {
+        // React also reports clicks in the confirmation, which is outside the row in the page.
+        if (event.currentTarget.contains(event.target as Node)) openBinding()
+      }}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault()
           openBinding()
