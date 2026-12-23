@@ -106,3 +106,30 @@ func TestPostgresClassify(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresClassifyLockingReads(t *testing.T) {
+	for sql, want := range map[string]classifier.Kind{
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":       classifier.KindUnknown,
+		"SELECT * FROM prices FOR NO KEY UPDATE":                      classifier.KindUnknown,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                       classifier.KindUnknown,
+		"SELECT * FROM prices FOR KEY SHARE":                          classifier.KindUnknown,
+		"TABLE prices FOR UPDATE":                                     classifier.KindUnknown,
+		"(SELECT * FROM prices) FOR UPDATE":                           classifier.KindUnknown,
+		"SELECT * FROM prices UNION (SELECT * FROM prices FOR SHARE)": classifier.KindUnknown,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p":  classifier.KindUnknown,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices FOR SHARE)":      classifier.KindUnknown,
+		"SELECT ARRAY(SELECT id FROM prices FOR UPDATE)":              classifier.KindUnknown,
+		"SELECT 1; SELECT * FROM prices FOR SHARE":                    classifier.KindUnknown,
+		"SELECT * FROM prices/**/FOR/**/SHARE":                        classifier.KindUnknown,
+		"SELECT * FROM prices -- note\rFOR SHARE":                     classifier.KindUnknown,
+		"LOCK TABLE prices":                                           classifier.KindUnknown,
+
+		"TABLE prices":                       classifier.KindDQL,
+		"SELECT * FROM prices FOR READ ONLY": classifier.KindDQL,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.Kind != want {
+			t.Errorf("Classify(%q) = %+v, %v, want %v", sql, got, err, want)
+		}
+	}
+}
