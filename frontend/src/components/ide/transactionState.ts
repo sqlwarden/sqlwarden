@@ -24,8 +24,8 @@ export function toTransactionState(response: TransactionStatusResponse): Transac
  * Refreshes a connection's transaction state from the backend, the source of
  * truth for whether a transaction is open. Needed wherever local state can
  * drift: a failed statement (the backend opened the transaction before the
- * statement failed), a cancellation (which destroys the session server-side),
- * and hydration of a newly active session.
+ * statement failed), a cancellation (which ends the database session when the
+ * engine cannot cancel one statement), and hydration of a newly active session.
  *
  * A missing or dead session cannot have an open transaction, so both reset the
  * connection to the auto-commit default rather than leaving stale pending
@@ -59,11 +59,11 @@ export function useRefreshTransactionState(orgSlug: string, workspaceId: number)
 }
 
 /**
- * Hydrates transaction state whenever a session becomes active for a
+ * Hydrates transaction state whenever a database session becomes active for a
  * connection — tab mount, switching to a tab on an already-connected
  * connection, and reconnect (a new session id). Without this the store would
  * show auto-commit defaults for a connection another tab or a previous page
- * load left in manual mode with an open transaction.
+ * load left in manual commit mode with an open transaction.
  */
 export function useTransactionHydration(
   orgSlug: string,
@@ -80,8 +80,8 @@ export function useTransactionHydration(
 }
 
 /**
- * Hydrates the transaction state of every live session in the workspace, also
- * of connections without a visible tab. After a page reload, the warnings about
+ * Hydrates the transaction state of every database session in the workspace,
+ * also of connections without a visible tab. After a page reload, the warnings about
  * open transactions depend on it before the user has visited each tab.
  */
 export function useWorkspaceTransactionHydration(

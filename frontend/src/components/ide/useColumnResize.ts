@@ -6,13 +6,13 @@ type ResizeState = {
   startX: number
 }
 
-// Session-lifetime cache so widths a user drags survive switching away from a
+// Page-lifetime cache so widths a user drags survive switching away from a
 // result tab and back — ResultsArea remounts ResultEntry on every tab/run
 // change, so this can't live in component state. Keyed by column shape
 // (names joined) rather than tab/run id, so the same query re-run in a new
 // run keeps its widths too.
 //
-// Capped LRU: a long session running many distinct ad-hoc queries would
+// Capped LRU: a page left open that runs many distinct ad-hoc queries would
 // otherwise grow this map forever. A Map iterates in insertion order, so
 // re-inserting an entry on every touch keeps it at the "most recent" end
 // and lets the oldest entry be evicted with a single `.next()` call.

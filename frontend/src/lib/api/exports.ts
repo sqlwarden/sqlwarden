@@ -25,7 +25,7 @@ export async function createExport(
  * Raw fetch (not apiRequest) because the response body is a CSV stream, not
  * JSON. Must throw ApiError (not a plain Error, unlike files.ts's raw-fetch
  * helpers) so isSessionGone()/ensureSession's retry-on-410 logic recognizes
- * a dead session the same way it does for query requests.
+ * a dead database session the same way it does for query requests.
  */
 export async function downloadExport(
   orgSlug: string,

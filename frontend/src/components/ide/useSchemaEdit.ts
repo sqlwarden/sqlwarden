@@ -15,8 +15,8 @@ import { useIde } from './useIdeStore'
  * can affect (directory, object detail, relationships) so the explorer
  * updates without a reload. Callers gate availability via
  * schemaEditCapability before ever calling mutate — this hook assumes the
- * request already passed that check and only guards the missing-session case
- * a stale UI could still trigger.
+ * request already passed that check and only guards the case without a
+ * database session that a stale UI could still trigger.
  */
 export function useSchemaEdit({
   orgSlug,

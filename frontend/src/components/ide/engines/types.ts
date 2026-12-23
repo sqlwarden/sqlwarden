@@ -24,7 +24,7 @@ export interface FrontendEngine {
   /** Id of the backend engine that serves this engine's capability endpoints,
    *  when it differs from `id` (MariaDB is served by the MySQL engine). */
   backendId?: string
-  /** Other names a connection's driver string may use for this engine. */
+  /** Other names a connection's `driver` field may use for this engine. */
   driverAliases?: readonly string[]
   brand: EngineBrand
   dialect: SqlDialect
@@ -41,8 +41,8 @@ export interface FrontendEngine {
    *  Uniform across network engines; SQLite leaves it unset. */
   sshTunnel?: boolean
   /** Set when this engine can silently end a manual transaction — e.g. an
-   *  implicit commit on DDL. Shown as a persistent warning in manual mode.
-   *  Leave unset for engines with fully transactional DDL. */
+   *  implicit commit on DDL. Shown as a persistent warning in manual commit
+   *  mode. Leave unset for engines with fully transactional DDL. */
   manualTransactionWarning?: string
   /** Set when this engine has a backend semantic-completion capability
    *  (`sql.complete`): the IDE calls `/completion` for schema-aware suggestions

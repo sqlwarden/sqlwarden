@@ -5,9 +5,9 @@ import { SourcePane } from '../ReadOnlySqlView'
 import type { ObjectViewModel } from '../registry'
 
 export function DdlSection({ vm }: { vm: ObjectViewModel }) {
-  // pg/mysql/sqlite embed the definition in bulk object inspection. Engines that
-  // omit it for cost reasons (Oracle) leave no inline descriptor, so fetch it
-  // on demand only when this section is actually opened.
+  // Engines leave most definitions out of bulk object inspection for cost
+  // reasons. Without an inline descriptor, fetch the definition only when this
+  // section is actually opened.
   const inline = sourceDescriptor(vm.detail, 'DDL') ?? sourceDescriptor(vm.detail, 'Definition')
 
   const lazy = useQuery(

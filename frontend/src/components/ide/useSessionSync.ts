@@ -9,9 +9,9 @@ import { useSession } from '#/hooks/use-session'
 import { useIde } from './useIdeStore'
 
 /**
- * Keeps the persisted sessions map honest for one workspace. The map survives
- * page reloads, so a returning user would otherwise see "connected" dots and
- * stale session ids for server sessions that expired while they were away.
+ * Keeps the persisted database sessions map honest for one workspace. The map
+ * survives page reloads, so a returning user would otherwise see "connected" dots and
+ * stale ids of database sessions that expired while they were away.
  * Polls the authoritative backend list (and refetches on window focus) and
  * reconciles it into the store, scoped to this workspace's connections so
  * other workspaces' sessions are left alone. Holders of policy:read receive

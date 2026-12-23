@@ -32,7 +32,7 @@ export type ContextMenuActionItem = {
   shortcut?: string
   disabled?: boolean
   /** Shown in place of a shortcut when the item is disabled, explaining why
-   *  (unsupported driver, no live session, missing permission, …). */
+   *  (unsupported engine, no database session, missing permission, …). */
   disabledReason?: string
   soon?: boolean
   destructive?: boolean

@@ -125,8 +125,8 @@ export interface EngineExplainSpec {
 
 /** A registered engine's static capability report, as served by GET
  *  /api/v1/engines/{engine_id}. Capability facts (e.g. whether the engine
- *  supports EXPLAIN ANALYZE) are derived backend-side from what the engine's
- *  driver actually implements — never hand-declared client-side. */
+ *  supports EXPLAIN ANALYZE) are derived backend-side from what the engine
+ *  actually implements — never hand-declared client-side. */
 export interface EngineView {
   id: string
   display_name: string
@@ -730,7 +730,7 @@ export interface NavigatorFolder {
   order: number
 }
 
-/** One node kind in a driver's navigator grammar. `icon` is a token resolved by the navigator icon registry. */
+/** One node kind in an engine's navigator grammar. `icon` is a token resolved by the navigator icon registry. */
 export interface NavigatorNode {
   label: string
   icon: string
@@ -783,7 +783,7 @@ export interface StatementObjectSpec {
   operations: StatementOperation[]
 }
 
-/** Static, driver-advertised SQL-statement-generation capabilities, keyed by object kind. */
+/** Static, engine-advertised SQL-statement-generation capabilities, keyed by object kind. */
 export interface StatementSpec {
   objects: StatementObjectSpec[]
 }
@@ -833,7 +833,7 @@ export interface SchemaEditIndexColumn {
   descending?: boolean
 }
 
-/** Static, driver-advertised schema-editing capabilities. Never infer these in the UI. */
+/** Static, engine-advertised schema-editing capabilities. Never infer these in the UI. */
 export interface SchemaEditSpec {
   operations: SchemaEditOperation[]
   column_types: string[]

@@ -191,7 +191,7 @@ function DiagramCanvas({
     path: scope,
   })
 
-  // A 410 from any diagram query means the server-side session died — drop it
+  // A 410 from any diagram query means the database session ended — drop it
   // so the canvas flips to its reconnect pane instead of silently stalling.
   useEvictGoneSession(connectionId, [treeQuery.error, listings.error, relQuery.error])
 

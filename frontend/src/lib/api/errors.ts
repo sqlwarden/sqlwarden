@@ -30,7 +30,7 @@ export function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message.trim() !== '' ? error.message : fallback
 }
 
-/** True when the backend refused a schema read because the connection has no live session. */
+/** True when the backend refused a schema read because the connection has no database session. */
 export function isSessionRequired(error: unknown) {
   return isApiError(error) && error.status === 409 && error.code === 'session_required'
 }
@@ -40,7 +40,7 @@ export function isConnectionNeedsReentry(error: unknown) {
   return isApiError(error) && error.status === 409 && error.code === 'connection_needs_reentry'
 }
 
-/** True when a connection change needs `force` because it ends live database sessions. */
+/** True when a connection change needs `force` because it ends database sessions. */
 export function isConnectionActiveSessions(error: unknown) {
   return isApiError(error) && error.status === 409 && error.code === 'connection_active_sessions'
 }

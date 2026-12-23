@@ -65,7 +65,7 @@ function toValidColumns(rows: ColumnRow[]): SchemaEditColumn[] | null {
 }
 
 /** Create table dialog: table name plus at least one column, each with a
- *  name, a data type validated against the driver's advertised type grammar,
+ *  name, a data type validated against the engine's advertised type grammar,
  *  nullability, and primary key. */
 export function CreateTableDialog({
   open,

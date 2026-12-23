@@ -22,8 +22,8 @@ export type DeepLinkResolution = {
 }
 
 /** Pure resolution of ?conn= against loaded connections for the workspace the
- *  route is already scoped to. No auto-connect: opening a live DB session
- *  stays a deliberate user click. */
+ *  route is already scoped to. No auto-connect: opening a database
+ *  session stays a deliberate user click. */
 export function resolveDeepLink(
   search: IdeSearch,
   connections: Connection[] | undefined,

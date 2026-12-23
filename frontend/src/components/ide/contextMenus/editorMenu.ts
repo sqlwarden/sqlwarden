@@ -15,7 +15,7 @@ export type SqlEditorMenuCtx = {
   /** Whether the active connection's engine implements EXPLAIN at all —
    *  disables (not hides) the Explain item when false. */
   canExplain: boolean
-  /** Whether the active connection's dialect supports EXPLAIN ANALYZE —
+  /** Whether the active connection's engine supports EXPLAIN ANALYZE —
    *  disables (not hides) the Explain Analyze item when false. */
   canExplainAnalyze: boolean
   onExplain: () => void

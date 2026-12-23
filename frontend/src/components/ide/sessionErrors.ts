@@ -4,7 +4,7 @@ import { isApiError } from '#/lib/api/errors'
 import { useIde, useIdeStoreApi } from './useIdeStore'
 
 /**
- * True when the target-database session behind X-Warden-Session is gone —
+ * True when the database session behind X-Warden-Session is gone —
  * the backend answers 410 for schema, query, and cursor endpoints when the
  * session expired or the server restarted. Cursor-expiry 410s carry their own
  * `query_cursor_unavailable` code and only mean the cursor died, not the
@@ -16,9 +16,9 @@ export function isSessionGone(error: unknown): boolean {
 
 /**
  * Thrown by ensureSession instead of transparently retrying when the dead
- * session's connection was in manual transaction mode — silently rerunning
- * the statement on a fresh session would auto-commit it, which is exactly
- * the outcome manual mode exists to prevent.
+ * database session was in manual commit mode — silently rerunning the statement
+ * on a fresh session would auto-commit it, which is exactly the outcome manual
+ * commit mode exists to prevent.
  */
 export class TransactionSessionLostError extends Error {
   constructor() {
@@ -32,8 +32,8 @@ export class TransactionSessionLostError extends Error {
 }
 
 /**
- * Drops a connection's stored session as soon as any of the given query errors
- * says the backend session is gone. Clearing the session is what un-sticks the
+ * Drops a connection's stored database session as soon as any of the given query
+ * errors says the session is gone. Clearing the session is what un-sticks the
  * UI: status dots turn off, schema/object/diagram surfaces flip to their
  * "not connected" panes with a reconnect action, and the next run auto-connects
  * instead of reusing a dead session id.
@@ -56,20 +56,20 @@ export interface EnsureSessionDeps {
     status: 'connecting' | { error: string } | null,
   ) => void
   connect: (connectionId: number, signal?: AbortSignal) => Promise<string>
-  /** True if the last known transaction state for this connection was manual mode. */
+  /** True if the last known transaction state for this connection was manual commit mode. */
   wasManualTransaction: (connectionId: number) => boolean
-  /** Resets stale transaction state (e.g. back to auto/closed) once its session is confirmed gone. */
+  /** Resets stale transaction state (e.g. back to auto/closed) once its database session is confirmed gone. */
   resetTransactionState: (connectionId: number) => void
 }
 
 /**
- * Resolves a live session id for `connectionId`, connecting if none is cached,
+ * Resolves a database session id for `connectionId`, connecting if none is cached,
  * then calls `run(sessionId)`. If `run` fails because the cached session died
  * server-side (410), clears it, reconnects once, and retries `run` — the same
  * transparent-reconnect behavior Run has always had, now shared with any other
- * caller that needs a live session (e.g. Download Now).
+ * caller that needs a database session (e.g. Download Now).
  *
- * Exception: if the dead session's connection was in manual transaction mode,
+ * Exception: if the dead session was in manual commit mode,
  * this does NOT retry. Reconnecting silently would run the statement on a
  * fresh auto-commit session, auto-committing what the user believes is still
  * inside an open transaction. Instead it resets the stale transaction state
@@ -138,7 +138,7 @@ export function useEnsureSession(orgSlug: string, workspaceId: number) {
             return data.session_id
           },
           // Read live rather than subscribe: this only matters at the moment a
-          // session dies, not on every transaction-state change.
+          // database session ends, not on every transaction-state change.
           wasManualTransaction: (id) => store.getState().transactions[id]?.mode === 'manual',
           resetTransactionState: clearTransactionState,
         },

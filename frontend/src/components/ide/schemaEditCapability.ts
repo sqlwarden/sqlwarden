@@ -110,11 +110,11 @@ export function canDropIndex(
 }
 
 /** Targets a cascade checkbox can apply to. drop_index has no dependents to
- *  cascade over, so it's excluded regardless of driver support. */
+ *  cascade over, so it's excluded regardless of engine support. */
 export type CascadeTarget = 'scope' | 'object' | 'column' | 'index'
 
 /** Cascade only makes sense alongside drop operations whose target can have
- *  dependents, and only when the driver opted in — never assume support from
+ *  dependents, and only when the engine opted in — never assume support from
  *  the operation list alone. */
 export function cascadeAvailable(
   editor: SchemaEditSpec | undefined,
