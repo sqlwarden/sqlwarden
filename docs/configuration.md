@@ -4,7 +4,7 @@ This reference applies to the SQLWarden server.
 
 SQLWarden separates deployment-managed bootstrap configuration from database-backed runtime settings.
 
-Bootstrap configuration is read from defaults, config files, environment variables, and CLI flags. It is validated before listeners and workers start, and changes require a restart. Runtime settings are stored in the application database and changed through the administration API. They are read directly from the database for each request or background operation.
+Bootstrap configuration is read from defaults, config files, environment variables, and CLI flags. It is validated before listeners and workers start, and changes require a restart. Runtime settings are stored in the metadata database and changed through the administration API. They are read directly from the database for each request or background operation.
 
 Bootstrap loading is implemented in `internal/config`. Runtime ownership and inheritance are implemented by the runtime settings service and typed database models.
 
@@ -13,14 +13,14 @@ Bootstrap loading is implemented in `internal/config`. Runtime ownership and inh
 The following settings remain bootstrap-only:
 
 - HTTP listener, product profile, process kinds, trusted proxies, shutdown timeout, and log format.
-- Application database driver, DSN, and startup migration behavior.
+- Metadata database driver, DSN, and startup migration behavior.
 - Cookie, JWT-signing, and encryption keys.
 - TLS certificate configuration.
 - File-storage mode, active backend, backend definitions, and filesystem roots.
 - Desktop application directory and backend selection.
 - Secrets directory.
 
-Changing a bootstrap setting requires a restart. Changing the application DSN selects another SQLWarden instance database; changing storage configuration does not move stored files. Secret rotation must use the documented key/session rotation behavior. SQLWarden does not perform these migrations automatically.
+Changing a bootstrap setting requires a restart. Changing the metadata database DSN selects another SQLWarden instance database; changing storage configuration does not move stored files. Secret rotation must use the documented key/session rotation behavior. SQLWarden does not perform these migrations automatically.
 
 The following settings are database-backed at runtime:
 
@@ -31,13 +31,13 @@ The following settings are database-backed at runtime:
 - File revision policy.
 - Query history and favorites policy.
 - Error-notification recipient.
-- Log level, access logs, and application database query tracing.
+- Log level, access logs, and metadata database query tracing.
 - Job worker count, polling, claim lease, and completed-job retention.
 - SMTP enablement, connection details, sender, and encrypted password.
 
 Query/export limits, file revision policy, and query history and favorites policy have nullable organization overrides. An organization may only tighten the instance policy: lower limits, fewer revisions or history entries, or a feature turned off. It cannot enable a feature the instance has disabled.
 
-Operational settings are applied immediately on the process that accepts the update and are reconciled by every other replica from the shared application database.
+Operational settings are applied immediately on the process that accepts the update and are reconciled by every other replica from the shared metadata database.
 
 ## Bootstrap Sources
 
@@ -133,7 +133,7 @@ The default image runs as the `sqlwarden` user. The volume path above persists t
 
 The `server` profile is the multi-user deployment. The `desktop` profile is single-machine: it requires `db.driver` `sqlite`, `process_kinds` `all`, and `db.automigrate` `true`.
 
-`all` runs the API and background jobs in one process. `api` serves HTTP without job workers, and `jobs` runs job workers without the API. Processes that select `api` or `jobs` require `db.automigrate` `false`; run `sqlwarden migrate` once before starting them. A SQLite application database requires `process_kinds` `all`.
+`all` runs the API and background jobs in one process. `api` serves HTTP without job workers, and `jobs` runs job workers without the API. Processes that select `api` or `jobs` require `db.automigrate` `false`; run `sqlwarden migrate` once before starting them. A SQLite metadata database requires `process_kinds` `all`.
 
 Desktop settings:
 
@@ -154,7 +154,7 @@ The log level is an instance runtime setting and changes live without restarting
 
 Every HTTP response includes `X-Request-ID`. If the request provides a valid bounded `X-Request-ID`, SQLWarden preserves it; otherwise it generates one. Access logs include request ID, route, path, response status, duration, remote IP, user agent, and resolved account/resource identifiers when available.
 
-Server logs include request-aware operational events for authentication, authorization failures, resource mutation, database engine capability lookup, schema inspection, live database sessions, and query cursor lifecycle. `debug` enables lower-level diagnostics such as capability resolution and schema response summaries.
+Server logs include request-aware operational events for authentication, authorization failures, resource mutation, database engine capability lookup, schema inspection, database sessions, and query cursor lifecycle. `debug` enables lower-level diagnostics such as capability resolution and schema response summaries.
 
 Server logs do not include request bodies, authorization headers, DSNs, SQL text, bind parameters, raw query strings, or row values by default.
 
@@ -162,7 +162,7 @@ Server logs do not include request bodies, authorization headers, DSNs, SQL text
 
 | Config key | Environment | CLI flag | Default | Notes |
 | --- | --- | --- | --- | --- |
-| `db.driver` | `DB_DRIVER` | `--db-driver` | `sqlite` | Application database driver. Supported values: `sqlite`, `postgres`. |
+| `db.driver` | `DB_DRIVER` | `--db-driver` | `sqlite` | Metadata database driver. Supported values: `sqlite`, `postgres`. |
 | `db.dsn` | `DB_DSN` | `--db-dsn` | `~/.sqlwarden/sqlwarden.db` | SQLite path or PostgreSQL DSN. `~` is expanded for SQLite. |
 | `db.automigrate` | `DB_AUTOMIGRATE` | `--db-automigrate` | `true` | Runs embedded migrations at startup. Must be `false` when `process_kinds` selects `api` or `jobs`. |
 | `db.migration_timeout` | `DB_MIGRATION_TIMEOUT` | `--db-migration-timeout` | `5m` | Maximum time to wait for the migration lock. A migration that holds the lock runs to completion. |
@@ -181,7 +181,7 @@ DB_DRIVER=sqlite
 DB_DSN=~/.sqlwarden/sqlwarden.db
 ```
 
-SQLWarden enforces foreign keys on every connection to its SQLite application database, whatever the DSN says. A statement waits up to 5 seconds for a lock held by another process. To change that time, add `?_pragma=busy_timeout(<milliseconds>)` to the DSN; `0` selects the default.
+SQLWarden enforces foreign keys on every connection to its SQLite metadata database, whatever the DSN says. A statement waits up to 5 seconds for a lock held by another process. To change that time, add `?_pragma=busy_timeout(<milliseconds>)` to the DSN; `0` selects the default.
 
 At startup, the server checks this database for rows that reference a missing record. If it finds any, it logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It changes nothing and starts normally. The check delays startup. In a test it took one to two seconds for a 1 GB database; slow storage takes longer.
 
@@ -217,7 +217,7 @@ Interactive query limits are runtime settings managed at instance or organizatio
 
 The same limits apply to HTTP query cursors. Direct `/query` responses are capped once per response. Query-cursor start and fetch responses are capped per page; clients can continue fetching while the response has `exhausted=false`.
 
-For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated live database session; it is not durable query history.
+For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
 ## Schema Snapshots
 
@@ -230,13 +230,13 @@ database session.
 
 ## Exports
 
-Export limits are runtime settings managed at instance or organization scope through the administration API. Synchronous exports use the caller's existing live database session and stop if the HTTP request is cancelled. Background exports run as user-visible jobs, open their own short-lived target database connection, and write output to private workspace files.
+Export limits are runtime settings managed at instance or organization scope through the administration API. Synchronous exports use the caller's existing database session and stop if the HTTP request is cancelled. Background exports run as user-visible jobs, open their own short-lived target database connection, and write output to private workspace files.
 
 ## Background Jobs
 
 Worker count, polling interval, claim lease, and completed-job retention are instance runtime settings. Updates restart only the in-process job runner; the API process stays available.
 
-Jobs are persisted in the application database. Workers run in every process whose `process_kinds` selects `all` or `jobs`, and use database claim leases so several processes can share the job table safely. Job scheduling is best effort: due jobs run when a worker is available, with higher-priority due jobs claimed before lower-priority due jobs. Internal maintenance such as stale file-content cleanup uses this framework.
+Jobs are persisted in the metadata database. Workers run in every process whose `process_kinds` selects `all` or `jobs`, and use database claim leases so several processes can share the job table safely. Job scheduling is best effort: due jobs run when a worker is available, with higher-priority due jobs claimed before lower-priority due jobs. Internal maintenance such as stale file-content cleanup uses this framework.
 
 Maintenance jobs that must have only one active instance use a database-enforced singleton key, so multiple API processes can safely race to schedule the same maintenance work in distributed deployments.
 
@@ -266,7 +266,7 @@ The server stores workspace file content on the local filesystem. The only confi
 
 ## Target SQLite Connections
 
-SQLite target connections (as opposed to the SQLite application database) are gated by instance runtime settings, not bootstrap configuration:
+SQLite target connections (as opposed to the SQLite metadata database) are gated by instance runtime settings, not bootstrap configuration:
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -287,7 +287,7 @@ SMTP is optional and configured in instance runtime settings. The password is wr
 
 - Set `BASE_URL` to the public URL users will access.
 - Replace `COOKIE_SECRET_KEY`, `JWT_SECRET_KEY`, and `ENCRYPTION_KEY`.
-- Decide whether to use SQLite or PostgreSQL for the application database.
+- Decide whether to use SQLite or PostgreSQL for the metadata database.
 - Persist `~/.sqlwarden` or explicitly configure database and file storage paths.
 - Keep `LOG_FORMAT=json` for production log collection.
 - Leave database query tracing disabled unless actively debugging.

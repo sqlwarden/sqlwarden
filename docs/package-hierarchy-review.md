@@ -68,7 +68,7 @@ The moves do not change the count. The `integration` tag adds no package.
 
 ## Final package structure
 
-**This is the landed tree.** The maintainer approved it on 2026-12-22. It replaces the proposed tree in the SQLW-260 and SQLW-254 descriptions.
+**This is the landed tree on 2026-12-22.** It is a record and is not updated; the current list is [Go Packages](sqlwarden-architecture.md#go-packages). The maintainer approved it on 2026-12-22. It replaces the proposed tree in the SQLW-260 and SQLW-254 descriptions.
 
 `MOVED from` shows the path before the move. `ADDED by` marks a package that is newer than the approval.
 
@@ -91,7 +91,7 @@ internal/                     (directory only)
     audittest/                test support
   catalog/                    connections, workspaces, environments
   config/                     process configuration
-  connection/                 live target sessions
+  connection/                 database sessions
   credentials/                target secrets
     credentialstest/          test support
   database/                   metadata persistence
@@ -132,7 +132,7 @@ internal/                     (directory only)
   exports/                    authorized downloads and export jobs  <- MOVED from internal/exportjob
   files/                      workspace files
     filestore/                file content storage  <- MOVED from internal/filestore
-  identity/                   accounts, sign-in, setup, instance admins
+  identity/                   accounts, sign-in, setup, instance administrators
   jobs/                       background jobs
   keyrotation/                encryption key rotation
   orgs/                       organizations, members, teams, invitations

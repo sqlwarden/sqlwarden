@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file gives AI coding agents working guidance for this repository. For architecture details, read `docs/sqlwarden-architecture.md`.
+This file gives AI coding agents working guidance for this repository. For architecture details, read `docs/sqlwarden-architecture.md`. For the meaning of words, read `docs/glossary.md`.
 
 ## Hard Rules
 
@@ -8,12 +8,13 @@ This file gives AI coding agents working guidance for this repository. For archi
 - Use grep/read only for literal text search, docs, or files already identified.
 - Never commit unless the user explicitly asks.
 - Do not revert user changes unless explicitly requested.
-- Per-driver behavior must use the abstraction+implementation pattern: define a capability interface and implement it per driver, so adding a new database means writing one implementation, not editing a shared `switch`/conditional. Never inline driver-specific logic (SQL shape, quoting, dialect quirks, schema introspection) into shared components or handlers. Examples: backend `internal/engine` engine interfaces (`Driver`, `SchemaInspector`) and per-engine inspectors; frontend `SqlDialect` (`sqlDialect.ts`) and the object-detail `DriverHooks` renderer registry. Provide a sensible default (e.g. a base class) only as an override point, not as a place to branch on driver name.
+- Per-engine behavior must use the abstraction+implementation pattern: define a capability interface and implement it per engine, so adding a new database means writing one implementation, not editing a shared `switch`/conditional. Never inline engine-specific logic (SQL shape, quoting, dialect quirks, schema introspection) into shared components or handlers. Examples: backend `internal/engine` engine interfaces (`Driver`, `SchemaInspector`) and per-engine inspectors; frontend `SqlDialect` (`sqlDialect.ts`) and the object-detail `DriverHooks` renderer registry. Provide a sensible default (e.g. a base class) only as an override point, not as a place to branch on engine name.
 - Keep `frontend/src/routeTree.gen.ts` generated; do not hand-edit it.
 - Use Conventional Commits when committing.
 - Start every ticket you write with a "Real-world example" section when one applies: a short story in plain language of who does what, what goes wrong or is missing today, and what changes after the work. A reader who does not know the code must understand from it why the ticket matters. Say how likely the case is, and do not invent impact. Put code names and technical detail after it. If no user-visible scenario exists, such as for an internal refactor, say so in one sentence and name who benefits.
 - Every exported Go identifier needs a doc comment that starts with its name and states its contract (behavior, errors, side effects, ownership or concurrency), not just the name in other words. For a method that satisfies an interface, `Name implements [pkg.Interface].` is enough unless it adds behavior. `make lint/go` and `internal/architecture` enforce this.
 - A Go function body has at most 80 lines (comments excluded) and 50 statements, tests included. Split a longer one by responsibility. Use `//nolint:funlen // reason` on the function only when a split would make the code harder to follow, such as a declarative test table.
+- Use the words in `docs/glossary.md` in the UI, docs, comments, and tests: for example "database session", not "live session". When you introduce a term, add it there in the same change. Do not rename identifiers, API fields, or stored names to match it.
 - Write code comments only for context that lives in the code itself (non-obvious rationale, invariants, gotchas a future reader needs). Never write comments that narrate the change, the conversation, or the decision history — a maintainer reading the file has none of that context. If a comment only makes sense to someone who saw the original request or PR discussion, omit it or let the code speak for itself.
 
 ## Current Architecture Summary
@@ -30,12 +31,12 @@ SQLWarden is a Go API plus embedded React SPA.
 - `internal/settings`, `internal/orgs`, `internal/rbac`, `internal/identity`, `internal/keyrotation`, `internal/catalog`, `internal/query`, `internal/files`, `internal/exports`, and `internal/jobs` are authorization services. Exported `Service` methods take `context.Context` and `access.Principal`, with reasoned exemptions in `internal/architecture/authz_contract_test.go`. The auth chain sets `Principal.InstanceAdmin` per request. `rotate-keys` authorizes through `keyrotation.OperatorPrincipal()`.
 - `internal/database` stores SQLWarden metadata through Bun against SQLite/PostgreSQL.
 - `internal/access` owns the RBAC enforcer and `Requirer` (`Org`, `Workspace`, `WorkspaceMember`, `Connection`, `ConnectionMember`, `ResolveConnection`, `OrgPermission`, and the resolve-free `Authorize`, `Can`, and `EffectivePermissions`), the `DenialRecorder` port, shared `ErrForbidden`/`ErrNotFound`, and the `CredentialJob` principal kind.
-- `internal/execution` owns live target database sessions behind the `Runtime` interfaces; handlers never touch `internal/connection`, which is internal to execution (and `internal/credentials`). `internal/execution/resultstream` formats the rows behind `Runtime.Stream` and authorizes nothing.
+- `internal/execution` owns database sessions behind the `Runtime` interfaces; handlers never touch `internal/connection`, which is internal to execution (and `internal/credentials`). `internal/execution/resultstream` formats the rows behind `Runtime.Stream` and authorizes nothing.
 - `internal/credentials` owns connection secret values behind the `Provider`, `Writer`, `Sealer`, and `RevealPolicy` ports; `EncryptedColumnProvider` is the only built-in provider and `credentialstest` is its contract suite. Nothing else reads secret values; editions wrap the provider through `edition.CredentialDecorator`.
 - `internal/catalog` owns connections (validation against the engine `ConnectionSpec`, secret writes, reveal), workspaces, environments, and workspace members and teams.
 - `internal/query` owns authorized connect/disconnect, classified execution and per-class permissions, cursors, transactions, session list/revoke, schema navigation, DDL, statements, completion, history, and favorites. `internal/query/completion` is its connectionless completion coordinator: it depends only on `internal/engine` packages, and engines never import it.
 - `internal/exports` owns export requests, bounded downloads, and background export jobs; `internal/jobs.Service` owns user job list/get/events/cancel routes.
-- `internal/engine` contains external data-system integrations and capabilities; current engines support PostgreSQL, MySQL, and SQLite.
+- `internal/engine` contains external data-system integrations and capabilities; each engine is a package in `internal/engine/engines`.
 - `internal/files` takes an `access.Principal` and authorizes workspace file operations; `internal/files/filestore` implements content storage.
 - `internal/architecture` enforces context-plus-Principal service contracts, the `internal/web` import deny-list and allow-list, the web bundle and dependency field allow-lists, a ratchet of 0 on any `.db` use in production `internal/web` code and its subpackages, no `slog.Default()` in production code, no import of `internal/web` or its subpackages outside that tree except from `internal/app`, an import allow-list for each `internal/web` subpackage, no `internal/assert` or `*test` support packages in production code, no module imports in the shared leaf packages (`pagination`, `password`, `revocation`, `token`, `validator`), `Can` only through the `Requirer`, access errors mapped only by `sharedServiceError`, and principal-first handler order.
 - `deploy/experimental/helm` is an experimental, unpublished Helm chart (modes `all` and `split`; split requires PostgreSQL).
@@ -103,7 +104,7 @@ make migrations/goto version=5
 Configuration uses spf13/viper through `internal/config`.
 
 - Supports config file, environment variables, and CLI flags.
-- Default SQLite app DB path is `~/.sqlwarden/sqlwarden.db`.
+- Default SQLite metadata database path is `~/.sqlwarden/sqlwarden.db`.
 - Default file storage path is `~/.sqlwarden/files`.
 - `profile` (`server` or `desktop`) selects product behavior through `internal/profile`. Shared code reads profile capabilities and never branches on the profile name.
 - The desktop profile requires SQLite and derives the default DB path from `desktop.app_dir`.
@@ -115,7 +116,7 @@ Configuration uses spf13/viper through `internal/config`.
 
 - Keep `cmd/sqlwarden` thin.
 - Put reusable HTTP behavior in `internal/web`.
-- Before adding or moving a Go package, follow "Repository Layout" in `docs/sqlwarden-architecture.md`; a move can silently change which architecture rules cover the package.
+- Before adding or moving a Go package, follow "Repository Layout" in `docs/sqlwarden-architecture.md` and update its "Go Packages" list (a new direct dependency goes in "Go Dependencies"); a move can silently change which architecture rules cover the package.
 - Authorize in the service method (via `access.Requirer` and the policy evaluator), never in route middleware or handlers. Route middleware only authenticates, enters the org (`orgScope`), and parses path ids.
 - Handlers must not read the metadata database, keyring, or engines; add a service method and, if handlers encode its types, a type alias in the service package.
 - Use `internal/web/request` for JSON decoding and `internal/web/response` for JSON responses.
@@ -172,20 +173,20 @@ Configuration uses spf13/viper through `internal/config`.
 - Resource creation must populate `resource_hierarchy`.
 - Delete paths must invalidate ancestry cache when relevant.
 - Workspace creation must seed workspace builtin roles/policies.
-- Environment and connection policy bindings must verify the target resource belongs to the requested workspace.
-- Access removals (org member removal and org delete, team member removal and team delete, member role demotion, workspace member and team removal, workspace delete, connection delete, forced connection update, connection `open` to `restricted`, role permission removal, org and workspace policy revocation) revoke affected live DB sessions through `revocation.Revoke` after the change commits. When revocation is still pending, the route answers `202` with `{"session_revocation":{"status":"pending"}}` instead of an empty 204. An update keeps the record in its body and answers 202 instead of 200.
-- The last org owner and last instance admin are guarded inside the write transaction under a per-driver `WriteLock` (`internal/database/driver_locks.go`); role updates compare the expected permission set under the role row lock and report `access.ErrRoleChanged` (409) on a concurrent change.
+- Environment and connection role bindings must verify the target resource belongs to the requested workspace.
+- Access removals (org member removal and org delete, team member removal and team delete, member role demotion, workspace member and team removal, workspace delete, connection delete, forced connection update, connection `open` to `restricted`, role permission removal, org and workspace policy revocation) revoke affected database sessions through `revocation.Revoke` after the change commits. When revocation is still pending, the route answers `202` with `{"session_revocation":{"status":"pending"}}` instead of an empty 204. An update keeps the record in its body and answers 202 instead of 200.
+- The last org owner and last instance administrator are guarded inside the write transaction under a per-driver `WriteLock` (`internal/database/driver_locks.go`); role updates compare the expected permission set under the role row lock and report `access.ErrRoleChanged` (409) on a concurrent change.
 - Legacy single-DSN connection rows are converted at every `serve` start and never block it. A row that cannot be converted keeps its legacy columns, is exposed as `needs_reentry`, and fails resolve with `credentials.ErrNeedsReentry` (409 `connection_needs_reentry`) until an update supplies `params`.
-- A connection update that changes the target (params, TLS/SSH configuration, or any connection secret) while sessions are live is refused with `ErrActiveSessions` unless `force` is set; reuse this Force gate for any other edit that invalidates sessions.
+- A connection update that changes the target (params, TLS/SSH configuration, or any connection secret) while database sessions are open is refused with `ErrActiveSessions` unless `force` is set; reuse this Force gate for any other edit that invalidates sessions.
 - A connection update with `expected_version` is refused with `ErrConnectionChanged` when the connection or its secrets changed since that version was read; `force` never bypasses it. Every web app save of a connection sends the version its form was filled from.
 - Connection create and update write the row, structured settings, and secrets in one metadata transaction (update under the connection row lock, applied only if the row and secrets still match what the update was planned on). Secret writes join it through `credentials.TransactionalWriter`; do not add connection writes outside these transactions.
 
-## Auth And Session Notes
+## Sign-In And Session Notes
 
 - `POST /api/setup` is self-sealing.
-- Multi-user setup creates the first account, instance admin, and first organization.
+- Multi-user setup creates the first account, instance administrator, and first organization.
 - Desktop setup seeds a local organization and normal owner policy.
-- Auth sessions and org access sessions are database-backed when session revocation is enabled.
+- Sign-in sessions and organization access sessions are database-backed when session revocation is enabled.
 - Refresh tokens are stored in DB and rotated.
 
 ## Frontend Conventions
@@ -203,7 +204,7 @@ Configuration uses spf13/viper through `internal/config`.
 - Avoid adding future-plan/development artifact text into the UI.
 - Keep trivial helpers local when they have one caller. Before adding a helper, search for an existing implementation; move repeated or correctness-critical behavior into a domain-appropriate module with focused tests rather than a catch-all utilities file.
 - Keep route and presentation components focused on composition. Extract stateful workflows and reusable domain behavior into named hooks/modules, and colocate focused Vitest tests with them.
-- Add database-specific IDE behavior through `frontend/src/components/ide/engines` and its registries. Every supported driver is registered at build time; do not add runtime driver-name conditionals or silent fallback implementations in shared UI code.
+- Add database-specific IDE behavior through `frontend/src/components/ide/engines` and its registries. Every supported engine is registered at build time; do not add runtime engine-name conditionals or silent fallback implementations in shared UI code.
 
 ## IDE Notes
 

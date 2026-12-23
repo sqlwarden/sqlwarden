@@ -1,10 +1,10 @@
 # SQLWarden Architecture
 
-Updated: 2026-10-09
+Updated: 2026-12-23
 
-SQLWarden is a self-hosted database access platform and SQL editor. The current repository contains a Go backend, embedded React SPA, custom RBAC engine, database connection/session manager, and workspace file storage foundation. Future product direction includes Wails desktop packaging, SSO/SCIM, stronger audit/compliance features, connector agents, and broader file/storage backends.
+SQLWarden is a self-hosted database access platform and SQL editor. The current repository contains a Go backend, embedded React SPA, custom RBAC engine, database session manager, and workspace file storage foundation. Future product direction includes Wails desktop packaging, SSO/SCIM, stronger audit/compliance features, connector agents, and broader file/storage backends.
 
-This document is the committed architecture source of truth for the repository. When it conflicts with code, migrations, or tests, code wins.
+This document is the committed architecture source of truth for the repository. When it conflicts with code, migrations, or tests, code wins. The words it uses, such as database session, role binding, and engine, are defined in the [glossary](glossary.md).
 
 ## Current Product Shape
 
@@ -15,18 +15,18 @@ Implemented today:
 - REST API under `/api/v1`.
 - Embedded React SPA served from `assets/static`.
 - First-run setup through `POST /api/setup`.
-- Local username/password auth, JWT access tokens, refresh tokens, database-backed auth sessions, and org access-session revocation.
-- Instance-admin layer above organizations.
+- Local username/password auth, JWT access tokens, refresh tokens, database-backed sign-in sessions, and organization access session revocation.
+- Instance administrator layer above organizations.
 - Organization, workspace, environment, connection, team, role, policy, and account models.
 - Product profiles (`server`, `desktop`) in `internal/profile`.
 - Identity chain and principal model in `internal/identity`, with reason-coded authentication failures.
 - Audit core in `internal/audit` that records setup and sign-in events.
 - Custom additive RBAC enforcer in `internal/access`.
 - Effective permissions API and permissions catalog API for frontend capability gating.
-- Workspace direct/team membership model and `workspace_members` policy principal.
-- Live target database sessions through `internal/execution`.
+- Workspace direct/team membership model and `workspace_members` role binding subject.
+- Database sessions through `internal/execution`.
 - Foreground query cancellation through request cancellation; a cancel stops only the running statement and keeps the session and its transaction.
-- Target database drivers for PostgreSQL, MySQL, SQLite, SQL Server, Oracle, MariaDB, TiDB, CockroachDB, YugabyteDB, Neon, and Supabase.
+- Database engines for PostgreSQL, MySQL, SQLite, SQL Server, Oracle, MariaDB, TiDB, CockroachDB, YugabyteDB, Neon, and Supabase.
 - Server-side SQLite target connection gating through database-backed instance settings for local-file and in-memory sources.
 - Workspace file metadata/content APIs for private and shared files.
 - Filesystem-backed file content storage under `~/.sqlwarden/files` by default.
@@ -40,7 +40,7 @@ Implemented today:
 - Editor workspace tabs, split layouts, explorer, file and console tabs, schema filtering, object details and diagrams, query execution and explain plans, transactions, results, history, favorites, editor theme preferences, and same-browser cross-window sync.
 - Organization invitation creation, delivery, inspection, revocation, and acceptance.
 - Config through spf13/viper with config file, environment variables, and CLI flags.
-- SQLite app database by default at `~/.sqlwarden/sqlwarden.db`; PostgreSQL app database support exists.
+- SQLite metadata database by default at `~/.sqlwarden/sqlwarden.db`; PostgreSQL metadata database support exists.
 
 Explicitly future or incomplete:
 
@@ -82,60 +82,159 @@ sqlwarden/
 │       ├── routes/
 │       ├── components/
 │       └── lib/
-└── internal/
-    ├── access/                       # custom RBAC enforcer and permissions catalog
-    ├── app/                          # composition root and process kinds (only cmd/* imports it)
-    ├── architecture/                 # executable package boundary and contract checks (tests only)
-    ├── assert/                       # generic test assertions (tests only)
-    ├── audit/                        # audit events and the denial recorder
-    ├── catalog/                      # connection, workspace, environment, and workspace member services
-    ├── config/                       # process configuration loading and validation
-    ├── connection/                   # live target DB sessions (internal to execution)
-    ├── credentials/                  # connection secret ports and the encrypted-column provider
-    ├── database/                     # Bun models and query helpers
-    ├── edition/                      # edition extension boundary
-    │   └── community/                # Community edition
-    ├── engine/                       # external data-system engines and capabilities
-    ├── execution/                    # runtime contract for live target DB execution
-    │   └── resultstream/             # CSV row streaming behind Runtime.Stream (no authorization)
-    ├── exports/                      # authorized export downloads and background export jobs
-    ├── files/                        # workspace file service
-    │   └── filestore/                # filesystem object storage
-    ├── identity/                     # identity chain, principals, auth/session, setup, instance administration
-    ├── jobs/                         # job runner, supervisor, scheduler, and user-facing job service
-    ├── keyrotation/                  # key rotation service shared by the endpoint and the rotate-keys command
-    ├── orgs/                         # organizations, members, teams, invitations
-    ├── pagination/                   # neutral page type shared by stores, services, and web
-    ├── password/                     # bcrypt hashing
-    ├── platform/                     # cross-cutting infrastructure (encrypt, invalidate, observability, smtp, version)
-    ├── profile/                      # product profiles (server, desktop)
-    ├── query/                        # authorized query, session, schema, DDL, statements, completion, history, favorites
-    │   └── completion/               # connectionless completion coordinator over engine packages
-    ├── rbac/                         # roles, policy bindings, permission catalog
-    ├── revocation/                   # neutral session revocation contract
-    ├── schema/                       # schema navigation and cache
-    ├── services/                     # service graph composition (Build, Deps)
-    ├── settings/                     # instance/org/workspace settings, SMTP, live mailer, target policy
-    ├── token/                        # JWT helpers
-    ├── validator/                    # validation helpers
-    └── web/                          # HTTP app, routes, middleware, handlers
-        ├── clientip/                 # client IP resolution over trusted proxies
-        ├── request/                  # JSON decoding helpers
-        └── response/                 # JSON, pagination, API error envelopes
+└── internal/                         # Go packages, see "Go Packages" below
 ```
 
 `cmd/sqlwarden` should remain thin. New reusable HTTP behavior belongs in `internal/web`, not in `cmd/sqlwarden`, so future `cmd/desktop` can embed or start the same web application.
 
 `internal/app` is the composition root. Only `cmd/*` imports it.
 
-The tree above omits engine subpackages and test support packages. A test support package sits beside its owner and its name ends in `test` (`access/accesstest`, `database/databasetest`); `internal/assert` is the one generic exception.
-
 Before you add a package:
 
-- Name its one responsibility and its owner. Put it below the owner when only that owner uses it, for example `files/filestore` or `web/response`.
+- Name its one responsibility and its owner, and add a line to [Go Packages](#go-packages). Put it below the owner when only that owner uses it, for example `files/filestore` or `web/response`.
 - Add a top-level package only for a responsibility that no existing package has. State which packages it must not import and add that rule, with a rejected sample, to `internal/architecture`.
 - `pagination`, `password`, `revocation`, `token`, and `validator` are shared by several domains and stay top-level because they import nothing from this module. A package that needs a domain type does not belong in this group.
 - Many rules use the first directory below `internal/`. Moving a package into another tree can therefore change which rules cover it. [package-hierarchy-review.md](package-hierarchy-review.md) records the moves that were rejected and why.
+
+### Go Packages
+
+This is the only list of the Go packages in this repository. Add, rename, or remove a line in the same change as the package: `TestPackageList` in `internal/architecture` fails when a package is missing here or a listed package no longer exists. The package comment holds the details.
+
+A "Capability" is something an engine can support. Engines implement most of them; [Query Execution And Database Sessions](#query-execution-and-database-sessions) explains how. "Test support" packages sit beside their owner and end in `test`; `internal/assert` is the one general exception. Production code must not import them.
+
+| Package | Purpose |
+| --- | --- |
+| `assets` | Embeds the metadata database migrations, email templates, and web app build into the binary. |
+| `cmd/sqlwarden` | Server entrypoint with the `serve`, `migrate`, and `rotate-keys` commands. |
+| `deploy/experimental/helm` | Tests that check the Helm chart against `internal/config`. |
+| `ee` | Enterprise edition, compiled only with the `enterprise` build tag. |
+| `ee/assets` | Embeds the enterprise migrations. |
+| `internal/access` | Permissions, builtin roles, the RBAC enforcer, and the `Requirer` that services authorize with. |
+| `internal/access/accesstest` | Test support: assertions for service authorization tests. |
+| `internal/app` | Composition root: builds the process and runs its process kinds. Only `cmd/*` imports it. |
+| `internal/architecture` | Tests that check package boundaries, contracts, and this list. No production code. |
+| `internal/assert` | Test support: general assertions. |
+| `internal/audit` | Audit events, their store, and the denial recorder. |
+| `internal/audit/audittest` | Test support: the contract every audit writer must satisfy. |
+| `internal/catalog` | Service for connections, workspaces, environments, and workspace members. |
+| `internal/config` | Loads and validates the bootstrap configuration of a process. |
+| `internal/connection` | Database sessions, cursors, and SSH tunnels. Internal to `execution`. |
+| `internal/credentials` | Owns connection secret values: provider ports and the encrypted-column provider. |
+| `internal/credentials/credentialstest` | Test support: the contract every credential provider must satisfy. |
+| `internal/database` | Opens and migrates the metadata database, and holds its models and queries. |
+| `internal/database/databasetest` | Test support: migrated metadata databases for tests in other packages. |
+| `internal/edition` | Extension points through which an edition adds modules. |
+| `internal/edition/community` | The Community edition. |
+| `internal/edition/editiontest` | Test support: the contract every edition must satisfy. |
+| `internal/engine` | The engine registry, the `Driver` interface, and capability discovery. |
+| `internal/engine/cancel` | Capability: stop one running statement and keep the database session. |
+| `internal/engine/classifier` | Capability: classify SQL as DQL, DML, DDL, or unknown for authorization. |
+| `internal/engine/completion` | Capability: SQL completion requests, results, and vocabulary. |
+| `internal/engine/completion/core` | Completion logic shared by all dialects. |
+| `internal/engine/completion/core/completiontest` | Test support: completion scenarios for a dialect. |
+| `internal/engine/completion/core/mssql` | SQL Server completion. |
+| `internal/engine/completion/core/mysql` | MySQL completion. |
+| `internal/engine/completion/core/oracle` | Oracle completion. |
+| `internal/engine/completion/core/postgres` | PostgreSQL completion. |
+| `internal/engine/completion/core/sqlite` | SQLite completion. |
+| `internal/engine/connectionspectest` | Test support: the contract every `ConnectionSpec` must satisfy. |
+| `internal/engine/cursor` | Capability: read a query result page by page. |
+| `internal/engine/ddl` | Capability: structured schema changes made outside the SQL editor. |
+| `internal/engine/engines/cockroachdb` | CockroachDB engine, built on the PostgreSQL engine. |
+| `internal/engine/engines/mariadb` | MariaDB engine, built on the MySQL engine. |
+| `internal/engine/engines/mysql` | MySQL engine. |
+| `internal/engine/engines/neon` | Neon engine, built on the PostgreSQL engine. |
+| `internal/engine/engines/oracle` | Oracle engine. |
+| `internal/engine/engines/postgres` | PostgreSQL engine. |
+| `internal/engine/engines/sqlite` | SQLite engine for target databases. |
+| `internal/engine/engines/sqlserver` | SQL Server engine. |
+| `internal/engine/engines/supabase` | Supabase engine, built on the PostgreSQL engine. |
+| `internal/engine/engines/tidb` | TiDB engine, built on the MySQL engine. |
+| `internal/engine/engines/yugabyte` | YugabyteDB engine, built on the PostgreSQL engine. |
+| `internal/engine/enginetest` | Test support: the contracts every registered engine must satisfy. |
+| `internal/engine/errcode` | Capability: read a safe error code from a target database error. |
+| `internal/engine/explain` | Capability: wrap a statement in the EXPLAIN form of a dialect. |
+| `internal/engine/metadata` | Capability: navigator grammar, listings, and object detail of a target database. |
+| `internal/engine/metadata/build` | Builds table detail and foreign keys from catalog rows. |
+| `internal/engine/metadata/metadatatest` | Test support: completion views filled with test metadata. |
+| `internal/engine/parser` | Capability: parse SQL into statements and an opaque syntax tree. |
+| `internal/engine/result` | The result set types that every engine returns and the API encodes. |
+| `internal/engine/rewriter` | Capability: rewrite a statement, for example for paging. No engine implements it yet. |
+| `internal/engine/safety` | Capability: find statements that need confirmation, such as `DELETE` without `WHERE`. |
+| `internal/engine/statement` | Capability: generate SQL templates for an object. |
+| `internal/engine/transaction` | Capability: manual commit mode and savepoints. |
+| `internal/execution` | The `Runtime` contract for database sessions, and its in-process implementation. |
+| `internal/execution/executiontest` | Test support: the contract every `Runtime` must satisfy. |
+| `internal/execution/resultstream` | Writes query results as CSV for `Runtime.Stream`. No authorization. |
+| `internal/exports` | Service for export requests, downloads, and background export jobs. |
+| `internal/files` | Service for workspace files. |
+| `internal/files/filestore` | Stores file content on the filesystem. |
+| `internal/identity` | Service for accounts, sign-in, first-run setup, and instance administration; builds the principal. |
+| `internal/jobs` | Job queue, runner, scheduler, and the service for a user's own jobs. |
+| `internal/keyrotation` | Service that re-encrypts stored secrets and files with the primary key. |
+| `internal/orgs` | Service for organizations, members, teams, and invitations. |
+| `internal/pagination` | The page type of list responses. |
+| `internal/password` | Hashes and checks account passwords. |
+| `internal/platform/encrypt` | Encrypts and decrypts stored values with the keyring. |
+| `internal/platform/invalidate` | Tells caches that data changed. |
+| `internal/platform/observability` | Configures logging. |
+| `internal/platform/smtp` | Sends email from templates. |
+| `internal/platform/version` | Build and release version. |
+| `internal/profile` | Defines a product profile: the choices that differ between server and desktop. |
+| `internal/profile/desktop` | The single-user desktop profile. |
+| `internal/profile/server` | The multi-user server profile. |
+| `internal/query` | Service for work on a connected database: statements, cursors, transactions, schema, completion, history, and favorites. |
+| `internal/query/completion` | Coordinates completion without a database session; loads missing metadata through a port. |
+| `internal/rbac` | Service for roles, role bindings, and the permission catalog. |
+| `internal/revocation` | Closes database sessions that an access change no longer allows. |
+| `internal/schema` | The navigator: caches and stores the metadata of target databases. |
+| `internal/schema/schematest` | Test support: runs the navigator directly on an engine. |
+| `internal/services` | Builds all services from their stores and ports. |
+| `internal/settings` | Service for instance, organization, and workspace settings, and the target policy. |
+| `internal/token` | Signs access tokens (JWT) and generates refresh tokens. |
+| `internal/validator` | Collects field errors of API input. |
+| `internal/web` | HTTP server: routes, middleware, and handlers. |
+| `internal/web/clientip` | Finds the client IP address behind trusted proxies. |
+| `internal/web/request` | Decodes JSON requests. |
+| `internal/web/response` | Encodes JSON responses, pages, and the error envelope. |
+
+### Go Dependencies
+
+These are the direct dependencies in `go.mod`, each with the reason it is used. `TestDependencyList` fails when a direct dependency is missing here or a listed one is gone. Say why a new dependency is needed, for example "Driver for Oracle target databases".
+
+| Module | Purpose |
+| --- | --- |
+| `github.com/bytebase/omni` | Parses SQL and supplies completion grammar for PostgreSQL, MySQL, SQL Server, and Oracle. |
+| `github.com/go-chi/chi/v5` | HTTP router of `internal/web`. |
+| `github.com/go-sql-driver/mysql` | Driver for MySQL, MariaDB, and TiDB target databases. |
+| `github.com/golang-migrate/migrate/v4` | Runs the metadata database migrations. |
+| `github.com/jackc/pgx/v5` | Driver for PostgreSQL and PostgreSQL-compatible target databases. |
+| `github.com/lmittmann/tint` | Colored text logs for development. |
+| `github.com/microsoft/go-mssqldb` | Driver for SQL Server target databases. |
+| `github.com/moby/moby/api` | Tests only: port types for test containers. |
+| `github.com/oklog/ulid/v2` | Unique ids that sort by creation time, for example of sign-in sessions, database sessions, and audit events. |
+| `github.com/pascaldekloe/jwt` | Signs and checks access tokens. |
+| `github.com/rqlite/sql` | Parses SQLite SQL, which Omni does not support. |
+| `github.com/sijms/go-ora/v2` | Driver for Oracle target databases. |
+| `github.com/spf13/pflag` | Command-line flags. |
+| `github.com/spf13/viper` | Reads configuration from files, environment variables, and flags. |
+| `github.com/stretchr/testify` | Tests only: assertions in one web test. New tests use `internal/assert`. |
+| `github.com/testcontainers/testcontainers-go` | Tests only: starts databases in containers. |
+| `github.com/testcontainers/testcontainers-go/modules/cockroachdb` | Tests only: CockroachDB container. |
+| `github.com/testcontainers/testcontainers-go/modules/mariadb` | Tests only: MariaDB container. |
+| `github.com/testcontainers/testcontainers-go/modules/mssql` | Tests only: SQL Server container. |
+| `github.com/testcontainers/testcontainers-go/modules/mysql` | Tests only: MySQL container. |
+| `github.com/testcontainers/testcontainers-go/modules/postgres` | Tests only: PostgreSQL container. |
+| `github.com/uptrace/bun` | Query builder and models for the metadata database. |
+| `github.com/uptrace/bun/dialect/pgdialect` | PostgreSQL dialect for Bun. |
+| `github.com/uptrace/bun/dialect/sqlitedialect` | SQLite dialect for Bun. |
+| `github.com/uptrace/bun/driver/pgdriver` | Driver for a PostgreSQL metadata database. |
+| `github.com/uptrace/bun/driver/sqliteshim` | Driver for a SQLite metadata database. |
+| `github.com/wneessen/go-mail` | Sends email over SMTP. |
+| `golang.org/x/crypto` | Password hashing (bcrypt) and SSH tunnels. |
+| `golang.org/x/exp` | Type constraints for `internal/validator`. |
+| `golang.org/x/sync` | Joins equal navigator loads into one. |
+| `modernc.org/sqlite` | Driver for SQLite target databases, without C code. |
 
 ## Process Kinds And Runtime
 
@@ -149,13 +248,13 @@ Start order is jobs, settings, http, so the initial worker configuration is appl
 
 `jobs.Supervisor` owns the job runner and restarts it when the job worker settings change. Its worker id is unique per process (`<hostname>-<pid>-<random>`), so claim leases from replicas never collide. `jobs.Scheduler` runs recurring enqueues; its one schedule is the file content reap, which enqueues the existing singleton job immediately and then every 15 minutes, so replicas race safely on the database-enforced `singleton_key`. The job registry is built by `Infra.JobRegistry` (core definitions plus edition definitions; a duplicate type fails startup for every kind selection). The `session_revoke` handler lives in `internal/jobs` behind the `SessionRevoker` port.
 
-In a split deployment (`api` and `jobs` processes), `session_revoke` retry jobs run in the jobs process, which holds no live target sessions. A retry there succeeds without revoking anything while the API process keeps the session until remote execution exists (SQLW-164).
+In a split deployment (`api` and `jobs` processes), `session_revoke` retry jobs run in the jobs process, which holds no database sessions. A retry there succeeds without revoking anything while the API process keeps the session until remote execution exists (SQLW-164).
 
 ## Services And Infrastructure
 
 `services.Build(services.Deps)` returns `(*Services, *Infra, error)`:
 
-- `Services` is the bundle handed to `internal/web`: the authorization services (`Settings`, `Identity`, `Catalog`, `Orgs`, `RBAC`, `Query`, `Files`, `Exports`, `Jobs`, `KeyRotation`) and three narrow ports: `settings.Sender` (send mail only), `identity.Authentication` (builds the session authenticator and instance-admin lookup without exposing the auth store), and `catalog.ConnectErrorRedactor` (authorizes the principal against the connection, then removes its resolved secrets from connect failures). It has no unexported fields, so web holds no hidden reference to `Deps`.
+- `Services` is the bundle handed to `internal/web`: the authorization services (`Settings`, `Identity`, `Catalog`, `Orgs`, `RBAC`, `Query`, `Files`, `Exports`, `Jobs`, `KeyRotation`) and three narrow ports: `settings.Sender` (send mail only), `identity.Authentication` (builds the session authenticator and instance administrator lookup without exposing the auth store), and `catalog.ConnectErrorRedactor` (authorizes the principal against the connection, then removes its resolved secrets from connect failures). It has no unexported fields, so web holds no hidden reference to `Deps`.
 - `Infra` holds what `internal/app` needs to run background work and apply instance settings: `JobStore`, `Navigator`, the live `Mailer`, `AccessLogs`, plus `JobRegistry`, `FileReapSchedule`, and `SettingsAppliers`. It does not repeat what `internal/app` built itself: the runtime, the policy evaluator, and the invalidation bus stay there. Only `internal/app` holds it; web never references it. `internal/app` applies the initial instance settings through `Infra.SettingsAppliers` and hands the same appliers to the settings watcher. `web.Dependencies` carries only `AccessLogsEnabled`, a read-only view of the access log switch those appliers set, so a jobs-only process builds no web application.
 
 `internal/architecture/bundle_test.go` pins this shape (see Testing).
@@ -168,14 +267,14 @@ Important concepts:
 
 - `profile` (`server` or `desktop`) selects a `profile.Profile` implementation. The profile supplies config defaults, validation, the setup plan, the invitation policy, and the sign-in strategy. Shared code reads these capabilities and never branches on the profile name.
 - The desktop profile requires SQLite, derives the default DB path from `desktop.app_dir`, disables invitations, and disables password sign-in.
-- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/web/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check. The same resolution supplies `remote_ip` in request and access logs and the client IP recorded on auth sessions and audit events.
+- `server.trusted_proxies` lists the proxy networks whose `X-Forwarded-For` hops are trusted. `internal/web/clientip` walks the header from the direct peer and stops at the first untrusted address. IPv4-mapped IPv6 addresses and prefixes are unmapped before the check. The same resolution supplies `remote_ip` in request and access logs and the client IP recorded on sign-in sessions and audit events.
 - Session revocation can be enabled/disabled for deployments that do not need account session management overhead.
 - File storage currently supports local filesystem storage. Config names are designed around active backend plus future backend registry.
 - Target SQLite connections are explicitly gated through database-backed instance settings; REST clients cannot rely on the frontend driver list as the security control.
 
 Configuration ownership is split deliberately:
 
-- Bootstrap configuration is deployment-managed and must be available before the application database opens. It covers listeners, profile, trusted proxies, application database connectivity, secrets, TLS, storage topology, desktop topology, and log format.
+- Bootstrap configuration is deployment-managed and must be available before the metadata database opens. It covers listeners, profile, trusted proxies, metadata database connectivity, secrets, TLS, storage topology, desktop topology, and log format.
 - Runtime instance settings are typed columns in the singleton `instance_settings` row. They cover product policy, limits, log level, database query tracing, job-runner tuning, and SMTP delivery without restarting.
 - Organizations store typed nullable overrides for the small set of policies they may tighten. Effective settings are the instance values plus valid organization overrides.
 The current consistency model intentionally performs a database read when an operation resolves policy settings. The `settings.Watcher` in every serving process re-applies instance settings when the `instance_settings` invalidation topic fires and reconciles the singleton row every two seconds, so all replicas converge after an update even if a message is lost. A request uses one immutable resolved value set; background jobs capture policy settings when execution begins. Running jobs finish or cancel through the normal runner shutdown path when worker tuning changes.
@@ -184,7 +283,7 @@ If settings reads become measurable load at larger horizontal scale, the setting
 
 Defaults:
 
-- App DB: `~/.sqlwarden/sqlwarden.db`
+- Metadata database: `~/.sqlwarden/sqlwarden.db`
 - File storage: `~/.sqlwarden/files`
 
 A SQLite metadata database is opened through `sqliteConnector` (`internal/database/sqlite_connector.go`), which sets `foreign_keys` and `busy_timeout` on every connection the pool opens. Do not set connection-scoped pragmas with a statement on the pool: `database/sql` replaces the connection after a cancelled query and at the idle and lifetime limits. Migrations open their own connection with foreign keys off (`sqliteMigrationDSN`), because table rebuilds would otherwise run `ON DELETE` actions. After the migrations, `serve` runs `database.DB.ForeignKeyViolations` and logs one warning with row counts by table; it never repairs rows or stops startup.
@@ -287,7 +386,7 @@ Shared query parameters:
 
 Resource-specific filters stay as flat query params, for example `driver`, `access_mode`, `role`, `slug`, or `name`.
 
-Small non-paginated list endpoints must still avoid top-level arrays and use the same `items` key, for example workspace file list/recent, query favorites, live sessions, the engine list, connection fields, and file search:
+Small non-paginated list endpoints must still avoid top-level arrays and use the same `items` key, for example workspace file list/recent, query favorites, database sessions, the engine list, connection fields, and file search:
 
 ```json
 {
@@ -307,36 +406,36 @@ Every `PATCH` that updates a record returns 200 with the record as this update s
 
 Job events page by cursor (`after_id`, `next_after_id`) because clients follow them as they are appended. `POST .../schema/objects` returns `objects`, an editor-specific body for a requested set of refs, not a list.
 
-Many current create/update/get endpoints still return the raw resource directly. This is accepted current state but should be cleaned up incrementally if the API contract is tightened further. Query execution and live database session endpoints have specialized response shapes and should be changed carefully because frontend editor behavior depends on them.
+Many current create/update/get endpoints still return the raw resource directly. This is accepted current state but should be cleaned up incrementally if the API contract is tightened further. Query execution and database session endpoints have specialized response shapes and should be changed carefully because frontend editor behavior depends on them.
 
 ## Authentication And Sessions
 
 Implemented auth flow:
 
-- First-run setup creates the initial account and instance admin.
+- First-run setup creates the initial account and instance administrator.
 - On the server profile, setup also requires creation of the first organization.
 - On the desktop profile, setup takes no input. It seeds a local account and a local organization and grants the account owner-level access through normal RBAC. It returns an access token and sets no refresh cookie.
 - `GET /api/setup/status` returns `configured`, the capabilities `setup_requires_input` and `invitations_enabled`, and `profile` (`server` or `desktop`). Clients branch on the capabilities; `profile` is informational.
-- Login runs the profile's `identity.SignInStrategy`: the method verifies the primary credential (`Begin`), the factor policy and sign-in policy can deny, and `Complete` returns the credential info recorded on the auth session. The desktop strategy is disabled and login returns 404.
+- Login runs the profile's `identity.SignInStrategy`: the method verifies the primary credential (`Begin`), the factor policy and sign-in policy can deny, and `Complete` returns the credential info recorded on the sign-in session. The desktop strategy is disabled and login returns 404.
 - Password sign-in returns the same `invalid_credentials` reason for an unknown email, a missing password hash, an inactive account, and a wrong password. It compares against a dummy hash when no account hash exists so timing does not reveal account existence.
-- Login creates a refresh token, JWT access token, and auth session. Each auth session stores `auth_method` and `assurance` (for example `password`/`aal1`, or `local` for desktop setup).
+- Login creates a refresh token, JWT access token, and sign-in session. Each sign-in session stores `auth_method` and `assurance` (for example `password`/`aal1`, or `local` for desktop setup).
 - Refresh-token rotation issues new access tokens. The rotated token keeps its family, and presenting an expired token revokes the whole family.
-- Auth sessions and org access sessions are database-backed and revocable when session revocation is enabled.
+- Sign-in sessions and organization access sessions are database-backed and revocable when session revocation is enabled.
 - Account/session APIs support listing and revoking active sessions.
-- A password change revokes every other auth session and refresh token of the account in the same transaction. The session that made the change stays valid.
+- A password change revokes every other sign-in session and refresh token of the account in the same transaction. The session that made the change stays valid.
 
-`identity.Service` in `internal/identity` owns registration, sign-in, refresh, logout, the account profile and password, and auth and org access session administration. Handlers keep only cookie and header concerns. Register, Login, Refresh, Logout, SignInEnabled, and StartSession are unauthenticated entry points. Every other method takes the request principal: own-session methods act only on the calling account and report another account's session as not found, instance session administration requires the principal's instance-admin flag, and org member access sessions require `org:write` on the organization. Registration opens only after setup has created an instance admin. Login emits exactly one sign-in audit event per attempt that passes input validation.
+`identity.Service` in `internal/identity` owns registration, sign-in, refresh, logout, the account profile and password, and the administration of sign-in and organization access sessions. Handlers keep only cookie and header concerns. Register, Login, Refresh, Logout, SignInEnabled, and StartSession are unauthenticated entry points. Every other method takes the request principal: own-session methods act only on the calling account and report another account's session as not found, instance session administration requires the principal's instance administrator flag, and org member access sessions require `org:write` on the organization. Registration opens only after setup has created an instance administrator. Login emits exactly one sign-in audit event per attempt that passes input validation.
 
 Instance administration and first-run setup also live in `identity.Service`:
 
-- `Setup` and `SetupStatus` are unauthenticated entry points. `Setup` runs the profile's `identity.SetupStrategy` (`FormSetup` on the server profile, `LocalSetup` on desktop) to plan the first account and organization, then writes the account, the instance-admin row, the owned organization with its builtin roles and `Owner` binding, and the auth session in one transaction. The transaction first takes the first-run setup lock (`database.SetupLock`: a transaction-scoped advisory lock on PostgreSQL, a no-op on single-connection SQLite) and then re-checks that no instance admin exists, so concurrent setups serialize and setup seals itself; a second or concurrent run returns 409.
-- Instance account, instance admin, and organization listing methods, plus `CreateInstanceAccount`, `AddInstanceAdmin`, and `RemoveInstanceAdmin`, take the principal and require `Principal.InstanceAdmin`. Removing the last instance admin is refused with a validation error. Adding and removing instance admins and creating instance accounts emit audit events.
-- There are no route-level instance-admin or org-role gates. `/api/v1/instance` routes only require an account, and each handler or service authorizes the call.
+- `Setup` and `SetupStatus` are unauthenticated entry points. `Setup` runs the profile's `identity.SetupStrategy` (`FormSetup` on the server profile, `LocalSetup` on desktop) to plan the first account and organization, then writes the account, the instance administrator row, the owned organization with its builtin roles and `Owner` binding, and the sign-in session in one transaction. The transaction first takes the first-run setup lock (`database.SetupLock`: a transaction-scoped advisory lock on PostgreSQL, a no-op on single-connection SQLite) and then re-checks that no instance administrator exists, so concurrent setups serialize and setup seals itself; a second or concurrent run returns 409.
+- Instance account, instance administrator, and organization listing methods, plus `CreateInstanceAccount`, `AddInstanceAdmin`, and `RemoveInstanceAdmin`, take the principal and require `Principal.InstanceAdmin`. Removing the last instance administrator is refused with a validation error. Adding and removing instance administrators and creating instance accounts emit audit events.
+- There are no route-level instance administrator or org-role gates. `/api/v1/instance` routes only require an account, and each handler or service authorizes the call.
 
 Request authentication:
 
-- `authenticateV1` runs the `identity.Chain`. The session authenticator verifies the JWT and, when session revocation is on, loads the auth session row. It produces an `access.Principal` with the subject, credential kind, method, assurance, and session ID, and stores it on the request context.
-- The chain sets `Principal.InstanceAdmin` from a stored instance-admin lookup for account subjects, overwriting whatever an authenticator claimed. A lookup failure fails authentication and is never cached. The lookup is cached per account for 15 seconds; `AddInstanceAdmin` and `RemoveInstanceAdmin` publish the account id on `invalidate.TopicInstanceAdmin` after the change commits, so the TTL only bounds a lost message or another process. Services trust this flag and do not query instance-admin state again.
+- `authenticateV1` runs the `identity.Chain`. The session authenticator verifies the JWT and, when session revocation is on, loads the sign-in session row. It produces an `access.Principal` with the subject, credential kind, method, assurance, and session ID, and stores it on the request context.
+- The chain sets `Principal.InstanceAdmin` from a stored instance administrator lookup for account subjects, overwriting whatever an authenticator claimed. A lookup failure fails authentication and is never cached. The lookup is cached per account for 15 seconds; `AddInstanceAdmin` and `RemoveInstanceAdmin` publish the account id on `invalidate.TopicInstanceAdmin` after the change commits, so the TTL only bounds a lost message or another process. Services trust this flag and do not query instance administrator state again.
 - With session revocation off, no session row is loaded and the credential method and assurance default to `password`/`aal1`.
 - A rejected credential returns 401 with a `reason` code in the error envelope. Account and session IDs on a `CredentialError` are for logs only and never reach the response.
 
@@ -351,7 +450,7 @@ Current identity model:
 - Accounts are global identities.
 - Organizations contain memberships in `org_members`.
 - Org access is not granted solely by role bindings; org membership is a separate gate.
-- Future SSO/SCIM should extend account identity and org access-session semantics rather than replacing the org membership gate.
+- Future SSO/SCIM should extend account identity and organization access session semantics rather than replacing the org membership gate.
 
 ## Resource Model
 
@@ -393,7 +492,7 @@ Important tables:
 - `schema_objects`
 - `schema_relationships`
 
-Entity IDs are database integer IDs for relational resources. Refresh tokens and live database session IDs use ULIDs.
+Entity IDs are database integer IDs for relational resources. Refresh tokens and database session IDs use ULIDs.
 
 ## Authorization And RBAC
 
@@ -406,8 +505,8 @@ Core properties:
 - Builtin roles are immutable.
 - Role bindings are idempotent.
 - Permission checks evaluate the current resource and allowed ancestor resources.
-- Policy subjects include accounts, teams, `org_members`, and `workspace_members`.
-- Org membership is required before org resource access, regardless of policy bindings.
+- Role binding subjects include accounts, teams, `org_members`, and `workspace_members`.
+- Org membership is required before org resource access, regardless of role bindings.
 
 ### Identity And Bootstrap
 
@@ -419,9 +518,9 @@ Important identity tables:
 - `instance_admins`: global instance administrators. This is an instance-management layer, not an org permission source.
 - `organizations`: org slug/name.
 - `org_members`: account membership in an organization.
-- `teams` and `team_members`: org-scoped team principals.
+- `teams` and `team_members`: org-scoped teams, which can be role binding subjects.
 
-`POST /api/setup` is self-sealing. On the server profile it creates the first account, makes that account an instance admin, creates the first organization, adds the account to that organization, and grants the account the builtin `Owner` role through a normal role binding. On the desktop profile it still creates a real local account and local organization; it does not bypass RBAC for org-owned resources.
+`POST /api/setup` is self-sealing. On the server profile it creates the first account, makes that account an instance administrator, creates the first organization, adds the account to that organization, and grants the account the builtin `Owner` role through a normal role binding. On the desktop profile it still creates a real local account and local organization; it does not bypass RBAC for org-owned resources.
 
 Register/login flows are separate from authorization. An account may exist without meaningful access until it is an org member and receives policy-derived permissions.
 
@@ -452,9 +551,9 @@ Builtin workspace roles:
 - `Workspace Admin`: workspace administration, workspace files, environment management, connection management/querying, and workspace policy management.
 - `Workspace Member`: baseline workspace visibility through `ws:read`.
 
-Org creation seeds the builtin org roles and a default binding from the special `org_members` principal to `Baseline Access`. That default policy is explicit and revokable; org membership itself does not hard-code `org:read`.
+Org creation seeds the builtin org roles and a default binding from the special `org_members` subject to `Baseline Access`. That default policy is explicit and revokable; org membership itself does not hard-code `org:read`.
 
-Workspace creation seeds the builtin workspace roles and a default binding from the special `workspace_members` principal to `Workspace Member`. Workspace creation also transactionally creates the default environment. The workspace creator is bound to `Workspace Admin` at the workspace resource.
+Workspace creation seeds the builtin workspace roles and a default binding from the special `workspace_members` subject to `Workspace Member`. Workspace creation also transactionally creates the default environment. The workspace creator is bound to `Workspace Admin` at the workspace resource.
 
 Permission namespaces:
 
@@ -499,7 +598,7 @@ Roles are org-owned definitions:
 
 Workspace-owned roles can still have different scopes. For example, a workspace-owned connection-scoped role can be bound only to connection resources in that workspace. A workspace-owned environment-scoped role can be bound only to environments in that workspace.
 
-Direct permission bindings are intentionally not part of the current API. Permissions are assigned to roles, and roles are bound to principals at resources.
+Direct permission bindings are intentionally not part of the current API. Permissions are assigned to roles, and roles are bound to subjects on resources.
 
 ### Scope Versus Resource Applicability
 
@@ -526,9 +625,9 @@ The backend permissions catalog is the source of truth for:
 
 The catalog response includes permission details, scope maps/details, and resource maps/details. The frontend may keep stable permission string constants for checks, but labels, descriptions, role-authoring scope maps, and resource applicability maps must come from the catalog API.
 
-### Policy Bindings
+### Role Bindings
 
-Role bindings are the policy model. A binding connects one role to one principal at one resource.
+A role binding gives one role to one subject on one resource. The product calls it a role assignment.
 
 Binding fields:
 
@@ -543,7 +642,7 @@ Binding fields:
 
 Bindings are unique on `(role_id, subject_type, subject_id, resource_type, resource_id)`, making grant operations idempotent.
 
-`org_members` is a special principal backed by the `org_members` table. It is not a hidden team. `workspace_members` is a special principal backed by direct workspace members plus teams attached to the workspace.
+`org_members` is a special subject backed by the `org_members` table. It is not a hidden team. `workspace_members` is a special subject backed by direct workspace members plus teams attached to the workspace.
 
 Org policy APIs manage bindings on the current org resource. Workspace policy APIs can bind workspace-owned roles to the workspace, environments, or connections, but the server must verify that selected environment/connection resources belong to the requested workspace.
 
@@ -582,7 +681,7 @@ Inheritance is additive. Parent bindings can grant access to children. There are
 
 Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
 
-`rbac.Service` in `internal/rbac` owns organization roles, organization policy bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, updating a custom role (organization or workspace) to add or remove either permission requires the actor to hold that permission (permissions the role keeps are not re-checked; refusal is the same 403 as the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
+`rbac.Service` in `internal/rbac` owns organization roles, organization role bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, updating a custom role (organization or workspace) to add or remove either permission requires the actor to hold that permission (permissions the role keeps are not re-checked; refusal is the same 403 as the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
 
 ### Effective Permissions
 
@@ -629,11 +728,11 @@ Other exported receivers in these packages (operator adapters such as `files.Con
 
 Authorization service packages may not import `internal/web`, `internal/app`, or `internal/profile`; `internal/services` may not import them either.
 
-`Principal.InstanceAdmin` is set by the identity chain on every authenticated request from a stored lookup. Services that require instance-admin status check it through `access.RequireInstanceAdmin` (an account subject with the flag set) and do not query it.
+`Principal.InstanceAdmin` is set by the identity chain on every authenticated request from a stored lookup. Services that require instance administrator status check it through `access.RequireInstanceAdmin` (an account subject with the flag set) and do not query it.
 
 ### Key Rotation
 
-`keyrotation.Service.Rotate(ctx, principal, Options)` re-encrypts connection secrets (including the legacy split), file content, and the SMTP password, and returns a counts-only `Report`. The `POST /api/v1/instance/encryption/rotate` endpoint passes the request principal; instance admins are allowed. The `rotate-keys` command calls the same method with `keyrotation.OperatorPrincipal()`, a `CredentialLocal` principal with a zero subject that has no HTTP path to construction. Any other principal gets `access.ErrForbidden`. Rotation stages run through ports (`ConnectionRotator`, `FileRotator`, `SMTPRotator`) wired in `services.Build`.
+`keyrotation.Service.Rotate(ctx, principal, Options)` re-encrypts connection secrets (including the legacy split), file content, and the SMTP password, and returns a counts-only `Report`. The `POST /api/v1/instance/encryption/rotate` endpoint passes the request principal; instance administrators are allowed. The `rotate-keys` command calls the same method with `keyrotation.OperatorPrincipal()`, a `CredentialLocal` principal with a zero subject that has no HTTP path to construction. Any other principal gets `access.ErrForbidden`. Rotation stages run through ports (`ConnectionRotator`, `FileRotator`, `SMTPRotator`) wired in `services.Build`.
 
 ### Scope And Discovery Rules
 
@@ -711,22 +810,22 @@ Workspace membership is explicit:
 - `workspace_members` stores direct account membership.
 - `workspace_teams` stores team membership.
 - Effective workspace users can include direct members and inherited team members.
-- `workspace_members` is also a special policy principal that can be bound to workspace, environment, or connection resources inside that workspace.
+- `workspace_members` is also a special role binding subject that can be bound to workspace, environment, or connection resources inside that workspace.
 
 Being a workspace member does not automatically grant environment, connection, query, file, or policy access. The default `workspace_members -> Workspace Member` binding grants baseline `ws:read` only. Additional access must come from explicit policies.
 
-The `workspace_members` principal can be bound to child resources, but only for resources inside that workspace. This allows policies like "all current and future workspace members can read this environment" without turning workspace membership itself into a broad implicit permission.
+The `workspace_members` subject can be bound to child resources, but only for resources inside that workspace. This allows policies like "all current and future workspace members can read this environment" without turning workspace membership itself into a broad implicit permission.
 
 Cross-org and cross-workspace boundaries must be enforced when creating workspace membership and when binding `workspace_members` to child resources.
 
-## Query Execution And Live Sessions
+## Query Execution And Database Sessions
 
 `internal/engine` is for external data-system integrations. It is separate from
-`internal/database`, which stores SQLWarden application metadata. Current
+`internal/database`, which stores SQLWarden's own data in the metadata database. Current
 engines target SQL databases, but the package name does not constrain future
 integrations to relational systems.
 
-Implemented target drivers:
+Implemented engines:
 
 - PostgreSQL
 - MySQL
@@ -750,7 +849,7 @@ Each engine registers through the `engine` registry and advertises implemented c
 - `parser`: strict SQL parsing with opaque ASTs and normalized statement spans.
 - `rewriter`: query rewrite surface for future pagination/export behavior.
 - `completion`: completion interfaces, requests, results, and vocabulary; `completion/core` holds the shared algorithms and metadata resolution.
-- `cursor`: forward-only query result paging over a live database session.
+- `cursor`: forward-only query result paging over a database session.
 
 `internal/engine/result` holds the normalized result set types that every engine returns. The execute and cursor routes encode them, and `internal/web` names them through the `internal/query` aliases (`ResultSet`, `ResultColumn`, `ResultRow`).
 
@@ -791,7 +890,7 @@ metadata storage or the editor protocol.
 
 ### Execution
 
-`internal/execution` owns every live target-database session. Handlers, jobs,
+`internal/execution` owns every database session. Handlers, jobs,
 and the schema navigator reach target databases only through its interfaces and
 never import `internal/connection`. `internal/architecture` enforces that
 `internal/connection` is imported in production code only by `internal/execution`
@@ -832,7 +931,7 @@ policy. `schema.Live`, built with `execution.NewLive`, reads straight from the
 target through a session with no cache, for callers that need current catalog
 state.
 
-`internal/query.Service` is the authorization boundary for interactive query behavior. It connects and disconnects live sessions; classifies SQL and checks the per-class `conn:dql`, `conn:dml`, `conn:ddl`, or `conn:execute` permission before execution; starts, fetches, and closes cursors; reports and changes transaction state; lists and revokes workspace sessions; and owns query history and favorites. Every exported request-facing method takes a context and `access.Principal` and authorizes within the method before reaching settings, storage, classifiers, or the execution runtime.
+`internal/query.Service` is the authorization boundary for interactive query behavior. It connects and disconnects database sessions; classifies SQL and checks the per-class `conn:dql`, `conn:dml`, `conn:ddl`, or `conn:execute` permission before execution; starts, fetches, and closes cursors; reports and changes transaction state; lists and revokes workspace sessions; and owns query history and favorites. Every exported request-facing method takes a context and `access.Principal` and authorizes within the method before reaching settings, storage, classifiers, or the execution runtime.
 
 Session revocation runs through the services (`orgs`, `catalog`, `rbac`) using
 `revocation.Revoke` in `internal/revocation` over the one `queuedRevoker` built
@@ -843,7 +942,7 @@ delete, a member role change that drops permissions, workspace member and team
 removal, workspace delete, connection delete, a forced connection update, a
 connection change from `open` to `restricted`, an update that drops permissions
 from a role (every binding of the role), and org and workspace policy
-revocation. A revoked policy binding closes the
+revocation. A revoked role binding closes the
 subject's sessions in the binding's scope (the org for an org binding, else the
 binding's workspace; a team's members individually); a group subject
 (`org_members`, `workspace_members`) closes every session on the connections
@@ -861,23 +960,23 @@ Retries only help when the jobs worker shares the API process, because sessions
 are process-local; a split API/jobs deployment needs a cross-process runtime
 (SQLW-164). See Process Kinds And Runtime.
 
-Live sessions are implemented by `internal/connection`, which works as follows:
+Database sessions are implemented by `internal/connection`, which works as follows:
 
 - Sessions are keyed by account and connection.
 - Session IDs are passed through `X-Warden-Session`.
-- Queries on a live session are serialized.
+- Queries on a database session are serialized.
 - Idle sessions are reaped.
 - Foreground query cancellation is supported via request context cancellation (see Statement Cancellation).
 - Backend session sync lets the editor show connected state across same-browser windows.
 - The editor keeps the user from losing sight of an open transaction:
-  - The browser stores only the database session id. After a reload, the editor reads the transaction of every live session in the workspace from the server, so the user still sees it and can commit or roll back. Windows share transaction state through `storeSync`.
+  - The browser stores only the database session id. After a reload, the editor reads the transaction of every database session in the workspace from the server, so the user still sees it and can commit or roll back. Windows share transaction state through `storeSync`.
   - Closing the last editor tab of a connection with an open transaction asks for Commit, Roll back, or Cancel (`useTabCloseGuard`), once per connection. "Last" counts every pane and every window of the same browser: `otherWindows` asks the other windows for their tabs and waits 250 ms. A window that does not answer counts as closed, so the user is asked once too often rather than not at all. Deleting a file, saving a console as a file, and switching a tab to another connection use the same guard. A switch affects only the window it is made in, so the same console in another window still counts.
   - Closing or reloading the page while a transaction is open shows the browser's own warning.
 - Closing an editor tab closes its half-read cursors (`closedTabResults`), however the tab was closed. The results of a file that is still open in another window are left alone. A console closes in every window at once.
 
 #### Statement Cancellation
 
-A cancel stops only the running statement. The live session and any open
+A cancel stops only the running statement. The database session and any open
 manual transaction survive it.
 
 - Each engine opts in through the `cancel.StatementCanceler` capability in `internal/engine/cancel`. `StatementContext` derives the context one statement runs under, and a done context interrupts only that statement, also while its rows are being read. Its `release` function reports whether the target is known to have stopped an interrupted statement. There is no shared driver switch: an engine without the capability gets the fallback below.
@@ -885,10 +984,10 @@ manual transaction survive it.
 - MySQL, and the engines that embed its driver, runs a statement on a context detached from the request, because the driver's own reaction to a done context closes the network connection and leaves the statement running on the server. A cancel issues `KILL QUERY` for the statement's server connection from another pooled connection. Outside a transaction the statement is pinned to one pooled connection so that its server connection id is known. If the kill cannot be sent, the statement context is cancelled, the driver closes that connection, and the stop is not confirmed.
 - SQLite uses `sqlite3_interrupt`. The driver itself interrupts only until the first row, so SQLWarden also interrupts the connection while later rows are read. SQLite rolls back the whole transaction when an `INSERT`, `UPDATE`, or `DELETE` inside it is interrupted; an interrupted read aborts only the statement. The session then reports the transaction as closed.
 - SQL Server and Oracle do not implement the capability and use the fallback. Their drivers do ask the server to stop the statement when a context is done, but SQLWarden does not rely on it: the session is discarded and the stop is reported as not confirmed.
-- `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
+- `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual commit mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
 - An explain run inside a user's open transaction is wrapped in a savepoint and rolled back to it on failure or cancel, so an interrupted EXPLAIN does not abort the transaction.
 - `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
-- A cursor's statement lives until the cursor is closed and is detached from the request that opened it, so a request that simply ends does not affect later pages. While a page is read, including the first, the cursor is tied to that request and registered with the session, so an aborted request or `CancelStatement` interrupts it. An interrupted or failed read ends the cursor, and later fetches report `cursor_lost`. In manual mode its savepoint is rolled back. A cancel leaves a cursor that is not being read alone. Closing or revoking a session interrupts its idle cursors too.
+- A cursor's statement lives until the cursor is closed and is detached from the request that opened it, so a request that simply ends does not affect later pages. While a page is read, including the first, the cursor is tied to that request and registered with the session, so an aborted request or `CancelStatement` interrupts it. An interrupted or failed read ends the cursor, and later fetches report `cursor_lost`. In manual commit mode its savepoint is rolled back. A cancel leaves a cursor that is not being read alone. Closing or revoking a session interrupts its idle cursors too.
 - Closing a cursor before its result was read to the end either interrupts its statement or reads the remaining rows first, which can take as long as the query itself. An interrupt undoes what a `SELECT` changed through a function:
 
   | What closes the cursor | Auto-commit mode | Open manual transaction |
@@ -902,7 +1001,7 @@ manual transaction survive it.
 
   A commit or statement goes on after the stop, and the earlier changes in the transaction stay.
 - Except when the session closes, an interrupt on close needs the engine's `cancel.StatementCanceler`, a statement that the engine's own classifier reports as `dql`, and, inside a transaction, savepoints. An `INSERT`, `UPDATE`, or `DELETE` that returns rows is thus never undone by closing its result, and on SQLite, where interrupting a write rolls back the whole transaction, such a write is never interrupted. An engine without the capability (SQL Server, Oracle) reads the rest of the result and keeps its session and transaction.
-- `Session.CloseCursor` interrupts without waiting for the session lock. Every close returns after the target stopped the statement or the driver gave up, so the interrupt cannot hit a later statement on the same connection. In manual mode the session then sets a savepoint. If the transaction refuses that because the interrupt aborted it, the transaction returns to the cursor's savepoint, which keeps the earlier changes. If the statement had already finished, its changes stay.
+- `Session.CloseCursor` interrupts without waiting for the session lock. Every close returns after the target stopped the statement or the driver gave up, so the interrupt cannot hit a later statement on the same connection. In manual commit mode the session then sets a savepoint. If the transaction refuses that because the interrupt aborted it, the transaction returns to the cursor's savepoint, which keeps the earlier changes. If the statement had already finished, its changes stay.
 - Stopping a cursor must not cost its transaction. The interrupt therefore carries a `cancel.Gently` cause: a driver that gets no answer keeps the connection and repeats the interrupt, instead of closing the connection after 5 seconds as for a cancel by the user. The statement may then run to its end. This ends when the session is closed or the transaction is rolled back.
 - Work that waits for a cursor to end (a statement, an explain, a commit, or a rollback) does not start until then. `Runtime.Cancel` and the end of the request end that wait with `ErrNotStarted`: nothing was changed, and the session, its transaction, and the cursor's statement are kept, also for an engine without the capability. A commit or rollback whose request ended before it started does not take effect. The web layer answers 499 `query_cancelled`.
 - A cursor that another statement or a commit stopped says so. A transaction status lists the most recent ones in `stopped_cursors` (`query_cursor_id`, and `stopped_by` as `statement` or `commit`), so the response of the work that stopped them already reports them. A later fetch answers 410 `query_cursor_unavailable` with `details.stopped_by`. The editor keeps the loaded rows and shows "Stopped because you ran another statement" or "Stopped by the commit".
@@ -928,7 +1027,7 @@ Interactive query execution has two server APIs:
 - `POST .../query-cursors/{query_cursor_id}/fetch` fetches the next page.
 - `DELETE .../query-cursors/{query_cursor_id}` closes the cursor-backed query cursor.
 
-HTTP query cursors are in-memory and process-local. They are tied to the authenticated account, route context, live DB session, workspace, environment when present, and connection. They must not be treated as durable query history. Server restart, live DB session removal, cursor close, exhaustion, or idle reaping makes the query cursor unavailable and clients should run the query again.
+HTTP query cursors are in-memory and process-local. They are tied to the authenticated account, route context, database session, workspace, environment when present, and connection. They must not be treated as durable query history. Server restart, database session removal, cursor close, exhaustion, or idle reaping makes the query cursor unavailable and clients should run the query again.
 
 Query-cursor authorization uses the same SQL classification as direct query execution. `conn:execute` can run any query class. Otherwise `conn:dql`, `conn:dml`, or `conn:ddl` is required based on the query. Authorization is checked when the query cursor is opened, and fetch checks that the principal still holds a runtime query permission without reclassifying the already-open SQL text. Close validates route scope and live parent session ownership without requiring a query permission.
 
@@ -981,9 +1080,9 @@ PostgreSQL and its wire-compatible variants use host, port, database, username, 
 
 `catalog.Service` in `internal/catalog` owns connection create, read, update, delete, test, and secret reveal. It authorizes against the policy evaluator, validates params against the engine spec, and drives the `Writer`. Handlers translate its results and errors to HTTP and do not read or write secrets themselves. `GET` connection responses carry `params`, `tls_config`, `ssh_config`, and a `secrets` map of `{set, source, revealable}` per name. They never carry a secret value.
 
-`catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected live sessions through the revoker, which queues a retry when revocation fails.
+`catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected database sessions through the revoker, which queues a retry when revocation fails.
 
-A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while sessions are live is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
+A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while database sessions are open is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
 
 Connection create writes the row, its hierarchy row, the structured settings, and the sealed secrets in one metadata transaction (`database.DB.CreateConnection`), so a failed step stores nothing. Connection update is planned outside the transaction, because planning consults authorization, the credential provider, the target policy, and the session runtime. The plan is built from a snapshot of the row and its secrets. The writes then run in one transaction under the connection row lock (`database.DB.UpdateConnectionLocked`; the driver `WriteLock` takes `FOR UPDATE` on PostgreSQL and is a no-op on SQLite). They apply only when the row and secrets read under the lock still equal the snapshot. Otherwise the update is planned again from the newer state, and after three attempts it answers `409` (`catalog.ErrConnectionChanged`). The Force gate, secret keep or replace decisions, and legacy-column clearing therefore always come from the state that commits. Secrets are written through the writer's `WithStore` bound to that transaction. When secrets change and the configured `Writer` is not a `TransactionalWriter`, the request is refused before any write, because a compensating rollback could leave half-applied settings. Session revocation, audit, and schema purge run after commit.
 
@@ -1043,7 +1142,7 @@ Implemented:
 - Background export output stored as private workspace files in an `Exports` folder.
 - User-facing job events for background export progress.
 
-Synchronous exports use the caller's existing live database session from `X-Warden-Session`. This avoids opening another target database connection for small explicit downloads and lets request cancellation stop the stream when the browser disconnects. Synchronous exports are bounded by `exports.sync_max_bytes`.
+Synchronous exports use the caller's existing database session from `X-Warden-Session`. This avoids opening another target database connection for small explicit downloads and lets request cancellation stop the stream when the browser disconnects. Synchronous exports are bounded by `exports.sync_max_bytes`.
 
 Background exports run through the persisted job framework. A background export opens its own short-lived target database connection, re-checks authorization at execution time, classifies the SQL as DQL/read-only again, streams the result through the engine cursor capability, and writes the output to a private workspace file. Background exports are appropriate when the user may leave the editor and return later to download the generated file.
 
@@ -1088,7 +1187,7 @@ Implemented:
 
 Background jobs:
 
-- Jobs are persisted in the application database with user/internal visibility and lifecycle state.
+- Jobs are persisted in the metadata database with user/internal visibility and lifecycle state.
 - `internal/jobs.Service` owns the user job routes: list, get, event retrieval, and cancellation. Each method requires workspace membership and scopes `jobs.DatabaseStore` access to the principal's account.
 - Processes that run the `jobs` kind (see Process Kinds And Runtime) run workers using database claim leases, cooperative cancellation, retry policy, priority-aware best-effort claiming, stale-claim recovery, and completed-job retention pruning.
 - Singleton internal jobs use a database-enforced active `singleton_key` so multiple processes can safely race to schedule maintenance work without creating duplicate queued/running jobs.
@@ -1112,14 +1211,14 @@ Future:
 The schema tree is a lazy, DBeaver-style navigator: nothing is listed until a
 user expands a node, and each expansion loads exactly one folder of one parent.
 
-### Driver Grammar
+### Navigator Grammar
 
 Each engine implements `metadata.SchemaInspector` (`internal/engine/metadata`):
 
 - `Tree()` returns a static `metadata.Tree` grammar of node kinds and their
   folders. It never touches the target database. `GET /schema/tree` serves
   it so the frontend renders structure from the backend instead of
-  duplicating per-driver layout rules.
+  duplicating per-engine layout rules.
 - Each `metadata.Folder` carries a `Loader` that lists children for a batch of
   parents sharing a node kind and database, run against the `Querier` returned
   by `Querier(ctx, database)`.
@@ -1135,13 +1234,13 @@ The capability is reported as `schema.navigator`.
   process-local memory cache, then the persisted store, then a live load
   through the connection's session. Concurrent loads of the same listing are
   coalesced.
-- An uncached listing without a live session returns `ErrSessionRequired`,
+- An uncached listing without a database session returns `ErrSessionRequired`,
   surfaced as HTTP 409 `session_required`. The navigator never opens a target
   connection on its own; the UI shows cached data and a connect call to action.
 - `Refresh` reloads every cached listing at or below a path, batched by parent
   node kind, folder, and database. Children that vanished have their cached
   subtrees, objects, and relationships deleted.
-- Memory for a connection is dropped when its last live session closes
+- Memory for a connection is dropped when its last database session closes
   (`ForgetConnection`, local to the process) and when its persisted cache is
   purged (`PurgeConnection`, which also publishes to other instances).
 
@@ -1153,7 +1252,7 @@ expands the tree. Persistence is governed by the organization
 `schema_snapshots_enabled` setting and the connection `schema_snapshot_policy`
 (`inherit|disabled`), which can only tighten the organization policy. When
 persistence is off, metadata lives only in the navigator memory cache while a
-live session exists, and disabling it deletes the connection's persisted
+database session exists, and disabling it deletes the connection's persisted
 metadata immediately.
 
 ### Databases And Scopes
@@ -1191,7 +1290,7 @@ and maps editor offsets and the response. The connectionless
    detail only. It never queries the target.
 2. The completer runs against the view and returns suggestions plus the
    demands it could not resolve.
-3. If demands remain and the request has a live session, `Ensure` calls
+3. If demands remain and the request has a database session, `Ensure` calls
    `Navigator.EnsureForCompletion`, which lists the demanded folders through
    the same single-flight path the navigator tree uses, so a completion load
    and a tree expansion of the same folder share one query. Loads are capped
@@ -1200,18 +1299,18 @@ and maps editor offsets and the response. The connectionless
 4. The completer runs again on the refreshed view.
 
 Rounds repeat for at most four rounds within a 1.5 second budget. Without a
-live session no loads start and the response reports `partial` metadata.
+database session no loads start and the response reports `partial` metadata.
 
 The view's default scope is the connection's configured default scope,
-extended with the live session's current scope where the configuration stops
+extended with the database session's current scope where the configuration stops
 short. Engines report that scope through the optional
 `metadata.SessionScoper` capability (current database and schema), memoized
 per connection and session key for 30 seconds. The key comes from the optional
-`schema.SessionKeyed` capability; `query` keys each live session by account and
+`schema.SessionKeyed` capability; `query` keys each database session by account and
 session id through `schema.WithSessionKey`, and a `Live` without a key is asked
 on every read, so one session's scope is never served to another. Cached listings' current flags never drive it:
 they reflect whichever pooled connection ran the listing and persist across
-sessions. Without a live session the configured scope is used as is.
+sessions. Without a database session the configured scope is used as is.
 
 The completion index reports `search_schemas`, the ordered schema names
 unqualified relations resolve in. `default_scope_relations_listed` is true
@@ -1285,6 +1384,7 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/architecture/bundle_test.go` (`TestWebSubpackageImportsAreAllowListed`): every package below `internal/web` is listed in `webSubpackageAllowedImports` with the module packages it may import. `internal/web/request` and `internal/web/clientip` use only the standard library; `internal/web/response` may also import `internal/pagination`. No subpackage may import a third-party package or `database/sql`. An unlisted subpackage and a stale entry both fail.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each.
 - `internal/architecture/webdb_test.go`: in production code of `internal/web` and every package below it, any `.db` selector, on any receiver, is ratcheted at an exact ceiling of 0, and `services.Infra` is never named: handlers reach metadata only through services.
+- `internal/architecture/packages_test.go`: the [Go Packages](#go-packages) and [Go Dependencies](#go-dependencies) lists match the packages in the repository, whatever their build tags, and the direct dependencies in `go.mod`.
 - `internal/architecture/docs_test.go`: exported Go identifiers have doc comments that start with their names. The mandatory revive rule `exported` in `.golangci.yml` checks most of them. This test covers what that rule skips: exported helpers in test files, `package main`, and methods named like a standard library method (`Write`, `Error`, `Unwrap` and similar) with another signature. `make lint/go` also runs the pinned linter on the fixtures in `testdata/godoc` and compares the exact findings.
 - `internal/architecture/lint_test.go`: the linter fixtures for function length in `testdata/funlen`, and a rule against file-wide `//nolint` directives. The mandatory funlen rule allows 80 lines and 50 statements in a function body, tests included. Blank lines count and comments do not. Split a longer function by responsibility. If a split makes the code harder to follow, for example for a declarative test table, put `//nolint:funlen // reason` on that function; a stale, unnamed or unexplained directive fails `make lint/go`.
 - `internal/architecture/logger_test.go`: production code, in `cmd` too, never calls `slog.Default()`; components use their injected logger or a discard logger. The only exception is the `credentialstest` contract suite, and a stale exception fails.
@@ -1343,7 +1443,7 @@ Current implemented controls:
 - Auth/session revocation.
 - Query cancellation.
 - Workspace private/shared file scoping.
-- Audit events for setup, sign-in, organization, member, invitation, workspace, role, policy, and instance-admin changes, and secret reveal.
+- Audit events for setup, sign-in, organization, member, invitation, workspace, role, policy, and instance administrator changes, and secret reveal.
 - Trusted-proxy client IP resolution.
 
 Important open gaps:
@@ -1366,7 +1466,7 @@ This section describes the target state, not current behavior. The current build
 | --- | --- | --- |
 | `api` | Nothing durable. Authenticates, authorizes, and calls services. | Replicas behind a load balancer. |
 | `jobs` | Claimed job leases. | Replicas. Claims are lease-based and singleton keys are database-enforced. |
-| `connector` (future) | Live target database sessions. Implements the execution `Runtime` behind the `executiontest` contract suite. | Replicas. Each session is pinned to one connector. |
+| `connector` (future) | Database sessions. Implements the execution `Runtime` behind the `executiontest` contract suite. | Replicas. Each session is pinned to one connector. |
 | `realtime` (future) | Collaboration WebSockets and in-memory document state. | Replicas. Each document is routed to one replica. |
 
 Desktop and single-node servers keep running every kind in one process with in-memory implementations of every port below. Adding a distributed implementation never changes service code.
@@ -1387,7 +1487,7 @@ The `Invalidator` port keeps its in-process `Memory` bus for single-process depl
 
 ### Session Directory
 
-A session directory maps a live session id to the connector that holds it. It is runtime data, but PostgreSQL is acceptable if the write rate stays low. The port is `SessionDirectory`. The `Memory` implementation serves desktop and single-node deployments; the PostgreSQL implementation serves distributed deployments.
+A session directory maps a database session id to the connector that holds it. It is runtime data, but PostgreSQL is acceptable if the write rate stays low. The port is `SessionDirectory`. The `Memory` implementation serves desktop and single-node deployments; the PostgreSQL implementation serves distributed deployments.
 
 Rules that keep the directory cheap and correct:
 
@@ -1457,7 +1557,7 @@ The community distribution is licensed under `AGPL-3.0-only`. Enterprise code li
 Edition composition (`internal/edition`):
 
 - An `Edition` has a name, a `Licenser`, and a list of `Module`s. `cmd/sqlwarden/edition_ce.go` selects the community edition (`internal/edition/community`). `cmd/sqlwarden/edition_ee.go` selects the enterprise edition.
-- `edition.Compose` runs after the application database opens and before migrations. Each module registers through a `Registrar`. `Registrar.Deps()` gives modules the application SQL handle, audit event store, logger, and clock.
+- `edition.Compose` runs after the metadata database opens and before migrations. Each module registers through a `Registrar`. `Registrar.Deps()` gives modules the application SQL handle, audit event store, logger, and clock.
 - Modules contribute audit writer decorators, policy decorators, authenticator decorators, extra authenticators, request policies, posture providers, HTTP routes under `/ee`, background jobs, and migrations.
 - A module whose feature the license does not cover is not registered. Contribution kinds that this build does not wire (for example settings or sign-in methods) fail `Build` with an error instead of being dropped.
 - Enterprise migrations run in a separate stream tracked in `schema_migrations_ee`, on `ee_*` tables. A module declares the lowest core migration version it needs.
@@ -1483,10 +1583,10 @@ The core RBAC engine, local auth, SQL editor, database engine layer, and self-ho
 
 Authorization moved from route middleware into services. Valid requests behave as before, except:
 
-- Password change revokes the account's other auth sessions and refresh tokens. With `SessionsRevocationEnabled` off, other sessions' access tokens stay valid until their TTL.
+- Password change revokes the account's other sign-in sessions and refresh tokens. With `SessionsRevocationEnabled` off, other sessions' access tokens stay valid until their TTL.
 - Granting the `Owner` role through member role update requires `org:delete` in addition to `org:transfer_ownership`.
 - `DeleteTeam` clears the cached org policy.
-- Validate-before-authorize is general: a malformed body, query, or path id returns 400, 422, or 404 instead of 403 for an unauthorized caller, and a bad body naming a foreign or nonexistent workspace, environment, or connection id returns 400 or 422 instead of 404. Org membership still gates first, so nothing leaks across organizations. Examples: instance admin, account, and org list queries 422; `POST` admins and accounts with malformed JSON 400; schema mutation, statement, object, refresh, node, relationship, definition, and completion requests with malformed input 400.
+- Validate-before-authorize is general: a malformed body, query, or path id returns 400, 422, or 404 instead of 403 for an unauthorized caller, and a bad body naming a foreign or nonexistent workspace, environment, or connection id returns 400 or 422 instead of 404. Org membership still gates first, so nothing leaks across organizations. Examples: instance administrator, account, and org list queries 422; `POST` admins and accounts with malformed JSON 400; schema mutation, statement, object, refresh, node, relationship, definition, and completion requests with malformed input 400.
 - `RevokeSession` requires workspace membership first, matching `ListWorkspaceSessions`.
 - Job list and job events no longer validate `sort`/`order` (unknown values return 200), and events ignore a malformed page.
 - `setTransactionMode` returns 410 for a foreign or unknown session and 422 for an invalid mode on the caller's own session; malformed JSON is 400.
@@ -1506,7 +1606,7 @@ Authorization moved from route middleware into services. Valid requests behave a
 - The settings watcher retries a persistently failing applier on every 2 s poll, which logs each time.
 - `Supervisor.Stop` and `jobsKind.Close` wait for in-flight jobs without a bound and ignore the close deadline.
 - Applying settings is not atomic across appliers: a later applier failing leaves an earlier one applied until the next retry.
-- `session_revoke` retries cannot reach live sessions in a split deployment (SQLW-164).
+- `session_revoke` retries cannot reach database sessions in a split deployment (SQLW-164).
 - Cross-process invalidation transports (PostgreSQL LISTEN/NOTIFY, Redis) are not implemented (SQLW-164).
 
 ## Implementation Invariants
@@ -1516,7 +1616,7 @@ Do not violate these without intentionally changing the architecture:
 - `POST /api/setup` is self-sealing.
 - Org membership is required before org-scoped RBAC access.
 - Accounts do not carry permissions directly.
-- Instance-admin status does not grant org permissions.
+- Instance administrator status does not grant org permissions.
 - Resource creation helpers must populate `resource_hierarchy`.
 - Connections are leaves under environments in RBAC ancestry.
 - Workspace creation must seed workspace builtin roles/policies.
@@ -1524,10 +1624,10 @@ Do not violate these without intentionally changing the architecture:
 - Builtin roles are immutable.
 - Role bindings are idempotent.
 - Direct permission bindings are not part of the current API.
-- Environment and connection policy bindings must verify the target resource belongs to the requested workspace.
+- Environment and connection role bindings must verify the target resource belongs to the requested workspace.
 - `workspace_members` child-resource bindings must verify the child belongs to the same workspace.
 - Permission scope validation must run before creating custom roles.
 - Backend permission catalog remains the source of truth for scope/resource permission metadata.
 - Deleting resources must invalidate ancestry cache when relevant.
-- Removing memberships should revoke affected live DB sessions where implemented.
+- Removing memberships should revoke affected database sessions where implemented.
 - RBAC cache is process-local; cross-process invalidation goes through `internal/platform/invalidate`, bounded by the 15 minute TTL until a remote transport exists.
