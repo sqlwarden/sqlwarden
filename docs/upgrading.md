@@ -118,7 +118,8 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 | 410 | `invitation_expired` | The invitation expired. |
 | 413 | `request_too_large` | File content or completion SQL is over its limit. |
 | 428 | `precondition_required` | An update of existing file content has no `If-Match` header. |
-| 499 | `query_cancelled` | The statement was cancelled. |
+| 499 | `query_cancelled` | The statement was cancelled, and the database confirmed that it stopped. |
+| 499 | `query_cancel_unconfirmed` | The statement was cancelled, but the database did not confirm that it stopped. |
 | 501 | `not_supported` | The database does not support the operation. |
 | 503 | `file_storage_unavailable` | The file storage backend is unavailable. |
 
@@ -129,6 +130,10 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 - `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept. There are two exceptions:
   - Oracle: the database session is closed, and its open transaction is rolled back.
   - SQL Server, if you turned `XACT_ABORT` on: the session is kept, but SQL Server rolls the open transaction back. Closing a half-read result, running another statement, and committing do not roll it back; they wait until the query has finished.
+- The `499` answer of a cancelled query says in `details` what else ended. Both fields are left out when false, and `details` when both are:
+  - `session_closed`: the database session is gone. Connect again; the new session is in auto-commit mode.
+  - `transaction_rolled_back`: a transaction that was open before the query is gone.
+- A transaction status has the new field `cancel_discards_changes` when cancelling a query would roll back uncommitted changes. Ask the user before you cancel. The editor does the same.
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
 

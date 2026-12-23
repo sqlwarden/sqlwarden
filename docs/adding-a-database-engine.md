@@ -161,7 +161,9 @@ called by a `SELECT` does. These rules keep it out of a release:
 - `transaction.go`: `BeginTx`/`Commit`/`Rollback` plus `Savepoint` /
   `RollbackToSavepoint` using names from `transaction.NewSavepointName` only.
   If the engine auto-commits on DDL, say so — it drives the frontend
-  `manualTransactionWarning`.
+  `manualTransactionWarning`. Without `cancel.StatementCanceler`, also
+  implement `transaction.DDLCommitter`, so that the question before a cancel
+  does not count changes that DDL has committed.
 
 ## 7. Schema introspection (`navigator.go`, `inspector.go`, `relationships.go`)
 
