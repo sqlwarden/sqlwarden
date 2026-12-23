@@ -48,7 +48,7 @@ describe('API query domains', () => {
     })
   })
 
-  it('sends the live database session for schema calls', async () => {
+  it('sends the database session for schema calls', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({ items: [] })
     await runQuery(schemaNodesQueryOptions('acme', 4, 7, [], 'databases', 'session-1'))
     expect(get).toHaveBeenCalledWith(

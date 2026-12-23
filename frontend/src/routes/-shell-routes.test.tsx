@@ -20,7 +20,7 @@ describe('authenticated shell routes', () => {
     expect(document.title).toBe('Account | Settings | SQLWarden')
   })
 
-  it('preserves the current URL when an active session is invalidated', async () => {
+  it('preserves the current URL when an active sign-in session is invalidated', async () => {
     server.use(setupStatusHandler(), sessionHandler(sessionFixture({ organizations: [] })))
     const current = '/settings/account?section=password#password'
     const { router } = await renderRoute(current)

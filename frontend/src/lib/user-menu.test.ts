@@ -21,7 +21,7 @@ function ids(items: ReturnType<typeof buildUserMenuItems>) {
 }
 
 describe('canReachLandingHub', () => {
-  it('is false for a single-org session', () => {
+  it('is false for an account with one organization', () => {
     expect(canReachLandingHub(makeSession())).toBe(false)
   })
 
@@ -37,17 +37,17 @@ describe('buildUserMenuItems', () => {
     expect(personal?.to).toBe('/settings/account')
   })
 
-  it('hides switch-organization for single-org sessions', () => {
+  it('hides switch-organization for accounts with one organization', () => {
     expect(ids(buildUserMenuItems({ session: makeSession() }))).not.toContain('switch-organization')
   })
 
-  it('shows switch-organization pointing at / for multi-org sessions', () => {
+  it('shows switch-organization pointing at / for accounts with several organizations', () => {
     const items = buildUserMenuItems({ session: makeSession({ organizations: twoOrgs }) })
     const switcher = items.find((item) => item.id === 'switch-organization')
     expect(switcher?.to).toBe('/')
   })
 
-  it('includes administration only for instance admins', () => {
+  it('includes administration only for instance administrators', () => {
     expect(ids(buildUserMenuItems({ session: makeSession() }))).not.toContain('administration')
     const items = buildUserMenuItems({ session: makeSession({ is_instance_admin: true }) })
     const admin = items.find((item) => item.id === 'administration')

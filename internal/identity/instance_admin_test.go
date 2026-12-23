@@ -65,7 +65,7 @@ func TestInstanceAdministrationRequiresInstanceAdmin(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	team := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectTeam, ID: alice}, InstanceAdmin: true}
-	for name, p := range map[string]access.Principal{"non-admin account": account(bob), "team subject": team, "anonymous": {}} {
+	for name, p := range map[string]access.Principal{"account that is not an instance administrator": account(bob), "team subject": team, "anonymous": {}} {
 		calls := map[string]error{}
 		calls["RequireInstanceAdmin"] = h.svc.RequireInstanceAdmin(ctx, p)
 		_, calls["ListInstanceAdmins"] = h.svc.ListInstanceAdmins(ctx, p, identity.ListQuery{})
@@ -81,7 +81,7 @@ func TestInstanceAdministrationRequiresInstanceAdmin(t *testing.T) {
 		}
 	}
 	if h.store.admins[bob] || !h.store.admins[alice] {
-		t.Fatalf("denied calls changed admins: %v", h.store.admins)
+		t.Fatalf("denied calls changed instance administrators: %v", h.store.admins)
 	}
 	if _, exists, _ := h.store.GetAccountByEmail(ctx, "new@example.com"); exists {
 		t.Fatal("denied call created an account")
@@ -146,7 +146,7 @@ func TestLastInstanceAdminCannotBeRemoved(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if !h.store.admins[alice] {
-		t.Fatal("last admin was removed")
+		t.Fatal("the last instance administrator was removed")
 	}
 	if len(h.events) != 0 {
 		t.Fatalf("blocked removal audited: %+v", h.events)

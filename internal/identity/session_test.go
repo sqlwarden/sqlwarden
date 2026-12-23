@@ -102,11 +102,11 @@ func TestAuthenticationUsesTheStoreForSessionsAndInstanceAdmins(t *testing.T) {
 		t.Fatalf("authenticated %+v ok=%v err=%v", got, ok, err)
 	}
 	if sessions.sessionCalls != 1 {
-		t.Fatalf("session lookups = %d, want 1", sessions.sessionCalls)
+		t.Fatalf("sign-in session lookups = %d, want 1", sessions.sessionCalls)
 	}
 	admin, err := auth.IsInstanceAdmin(context.Background(), 42)
 	if err != nil || !admin || admins.calls != 1 {
-		t.Fatalf("instance admin = %v err=%v calls=%d", admin, err, admins.calls)
+		t.Fatalf("instance administrator = %v err=%v calls=%d", admin, err, admins.calls)
 	}
 }
 
@@ -212,10 +212,10 @@ func TestSessionAuthenticatorValidSessionIsTouchedAndReturned(t *testing.T) {
 		t.Fatalf("ok = %v, err = %v", ok, err)
 	}
 	if store.sessionCalls != 1 || store.touchCalls != 1 {
-		t.Fatalf("session calls = %d, touch calls = %d", store.sessionCalls, store.touchCalls)
+		t.Fatalf("sign-in session calls = %d, touch calls = %d", store.sessionCalls, store.touchCalls)
 	}
 	if got.AuthSession == nil || got.AuthSession.ID != "session-1" {
-		t.Fatalf("auth session = %+v", got.AuthSession)
+		t.Fatalf("sign-in session = %+v", got.AuthSession)
 	}
 }
 
@@ -227,10 +227,10 @@ func TestSessionAuthenticatorSkipsSessionWhenRevocationDisabled(t *testing.T) {
 		t.Fatalf("ok = %v, err = %v", ok, err)
 	}
 	if store.sessionCalls != 0 || store.touchCalls != 0 {
-		t.Fatalf("session calls = %d, touch calls = %d", store.sessionCalls, store.touchCalls)
+		t.Fatalf("sign-in session calls = %d, touch calls = %d", store.sessionCalls, store.touchCalls)
 	}
 	if got.AuthSession != nil {
-		t.Fatalf("auth session = %+v", got.AuthSession)
+		t.Fatalf("sign-in session = %+v", got.AuthSession)
 	}
 	if got.Principal.Credential.Method != MethodPassword || got.Principal.Credential.Assurance != access.AAL1 {
 		t.Fatalf("credential = %+v", got.Principal.Credential)
@@ -255,7 +255,7 @@ func TestSessionAuthenticatorBuildsPrincipal(t *testing.T) {
 		t.Fatalf("auth time = %v, want %v", credential.AuthTime, store.session.CreatedAt)
 	}
 	if got.Principal.InstanceAdmin {
-		t.Fatal("instance admin was set")
+		t.Fatal("instance administrator flag was set")
 	}
 }
 

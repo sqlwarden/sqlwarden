@@ -535,7 +535,7 @@ func TestUpdateWorkspaceRejectsImmutableFields(t *testing.T) {
 	}
 }
 
-func TestDeleteWorkspaceRevokesConnectionSessions(t *testing.T) {
+func TestDeleteWorkspaceRevokesDatabaseSessions(t *testing.T) {
 	f := workspaceFixture()
 	f.revoker.pending = true
 	status, err := f.service.DeleteWorkspace(context.Background(), f.principal, DeleteWorkspaceInput{OrgID: 1, WorkspaceID: 10})

@@ -28,7 +28,7 @@ var (
 	usersRef  = metadata.ObjectRef{Scope: mainScope, Kind: "table", Name: "users"}
 )
 
-// schemaDirectory reports the test connection with a configurable driver.
+// schemaDirectory reports the test connection with a configurable engine.
 type schemaDirectory struct {
 	fakeDirectory
 	driver string
@@ -69,7 +69,7 @@ func (fakeGenerator) Generate(req statement.Request) (string, error) {
 }
 
 // fakeEngines describes navigatorDriver with a navigator tree, DDL, and
-// statements; every other driver has no schema capabilities.
+// statements; every other engine has no schema capabilities.
 type fakeEngines struct{}
 
 func (fakeEngines) Describe(driver string) (engine.CapabilitySet, bool) {
@@ -85,8 +85,8 @@ func (fakeEngines) StatementGenerator(driver string) (statement.Generator, bool)
 	return fakeGenerator{}, driver == navigatorDriver
 }
 
-// schemaRuntime answers metadata reads for any session the embedded fake
-// runtime knows in the caller's scope.
+// schemaRuntime answers metadata reads for any database session the embedded
+// fake runtime knows in the caller's scope.
 type schemaRuntime struct {
 	*fakeRuntime
 	caps       execution.SessionCapabilities
@@ -453,7 +453,7 @@ func TestObjectDDL(t *testing.T) {
 
 	t.Run("navigator settings failure after apply marks stale", func(t *testing.T) {
 		h := newSchemaHarness(navigatorDriver)
-		h.svc.deps.SchemaStore = failingSchemaStore{err: errors.New("metadata store unavailable")}
+		h.svc.deps.SchemaStore = failingSchemaStore{err: errors.New("metadata database unavailable")}
 		result, err := h.svc.ObjectDDL(ctx, principal(ddlUser), ObjectDDLInput{Ref: connRef(), ID: h.addSession(ddlUser), Input: dropUsers()})
 		if err != nil {
 			t.Fatalf("err = %v, want the applied edit reported", err)

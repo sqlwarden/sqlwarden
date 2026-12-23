@@ -69,17 +69,17 @@ func importViolations(rel, importPath string) []string {
 	// The trailing slash keeps internal/query/completion.go, the authorized
 	// entrypoint, out of the coordinator's rule.
 	if strings.HasPrefix(rel, "internal/query/completion/") && !inTree(pkg, "internal/engine") {
-		reject("the completion coordinator depends only on engine packages, never on sessions, principals, or its parent")
+		reject("the completion coordinator depends only on engine packages, never on database sessions, principals, or its parent")
 	}
 	if (owner == "files" || owner == "jobs") && inTree(pkg, "internal/execution", "internal/connection") {
-		reject("only query, exports, and execution reach live sessions")
+		reject("only query, exports, and execution reach database sessions")
 	}
 	// credentials adapts stored TLS/SSH documents into the connection
 	// package's input types, so it is the only other legitimate importer.
 	// Only the execution package itself qualifies: resultstream and the
 	// contract suite are handed a driver or a runtime.
 	if inTree(pkg, "internal/connection") && path.Dir(rel) != "internal/execution" && owner != "credentials" && owner != "connection" {
-		reject("only internal/execution and internal/credentials may import live target sessions")
+		reject("only internal/execution and internal/credentials may import the database session package")
 	}
 	if owner == "profile" && inTree(pkg, "internal/database") {
 		reject("profiles depend on narrow store ports the composition root satisfies")
@@ -161,13 +161,13 @@ func importSamples() []importSample {
 		{"internal/query/completion/coordinator.go", "internal/query", "completion coordinator"},
 		{"internal/query/completion/coordinator.go", "internal/access", "completion coordinator"},
 		{"internal/query/completion/coordinator.go", "internal/schema", "completion coordinator"},
-		{"internal/files/service.go", "internal/execution", "reach live sessions"},
-		{"internal/files/filestore/local.go", "internal/execution/resultstream", "reach live sessions"},
-		{"internal/jobs/service.go", "internal/execution/resultstream", "reach live sessions"},
-		{"internal/jobs/service.go", "internal/connection", "reach live sessions"},
-		{"internal/query/service.go", "internal/connection", "live target sessions"},
-		{"internal/exports/service.go", "internal/connection", "live target sessions"},
-		{"internal/execution/resultstream/csv.go", "internal/connection", "live target sessions"},
+		{"internal/files/service.go", "internal/execution", "reach database sessions"},
+		{"internal/files/filestore/local.go", "internal/execution/resultstream", "reach database sessions"},
+		{"internal/jobs/service.go", "internal/execution/resultstream", "reach database sessions"},
+		{"internal/jobs/service.go", "internal/connection", "reach database sessions"},
+		{"internal/query/service.go", "internal/connection", "import the database session package"},
+		{"internal/exports/service.go", "internal/connection", "import the database session package"},
+		{"internal/execution/resultstream/csv.go", "internal/connection", "import the database session package"},
 		{"internal/profile/desktop/desktop.go", "internal/database", "store ports"},
 		{"internal/credentials/provider.go", "internal/database", "metadata ports"},
 		{"internal/platform/encrypt/keyring.go", "internal/credentials", "platform packages"},

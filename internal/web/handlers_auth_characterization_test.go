@@ -53,11 +53,11 @@ func (f *authCharacterizationFixture) firstSessionID(t *testing.T, token string)
 	t.Helper()
 	res := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/account/sessions", nil, token), f.app.routes())
 	if res.StatusCode != http.StatusOK {
-		t.Fatalf("list sessions status = %d, body %s", res.StatusCode, res.BodyBytes)
+		t.Fatalf("list sign-in sessions status = %d, body %s", res.StatusCode, res.BodyBytes)
 	}
 	items, _ := res.BodyFields["items"].([]any)
 	if len(items) == 0 {
-		t.Fatalf("no sessions listed: %s", res.BodyBytes)
+		t.Fatalf("no sign-in sessions listed: %s", res.BodyBytes)
 	}
 	first, _ := items[0].(map[string]any)
 	return fmt.Sprint(first["id"])
@@ -190,7 +190,7 @@ func TestAuthRefreshAndLogoutCharacterization(t *testing.T) {
 		{name: "refresh after session revocation", method: http.MethodPost, path: refresh, cookie: withCookie, prep: func(t *testing.T, f *authCharacterizationFixture) {
 			res := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/account/sessions", nil, f.token), f.app.routes())
 			if res.StatusCode != http.StatusNoContent {
-				t.Fatalf("revoke sessions status = %d", res.StatusCode)
+				t.Fatalf("revoke sign-in sessions status = %d", res.StatusCode)
 			}
 		}, want: expectInvalidToken},
 		{name: "refresh succeeds", method: http.MethodPost, path: refresh, cookie: withCookie, want: expectStatus(http.StatusOK)},
@@ -217,8 +217,8 @@ func TestAuthAccountRoutesCharacterization(t *testing.T) {
 		{"update account", http.MethodPatch, "/api/v1/account", map[string]any{"name": "Renamed User"}, expectStatus(http.StatusOK)},
 		{"update password", http.MethodPatch, "/api/v1/account/password", map[string]any{"current_password": authCharacterizationPassword, "new_password": "another-secure-pass1"}, expectStatus(http.StatusNoContent)},
 		{"list account organizations", http.MethodGet, "/api/v1/account/orgs", nil, expectStatus(http.StatusOK)},
-		{"list account sessions", http.MethodGet, "/api/v1/account/sessions", nil, expectStatus(http.StatusOK)},
-		{"revoke all account sessions", http.MethodDelete, "/api/v1/account/sessions", nil, expectStatus(http.StatusNoContent)},
+		{"list account sign-in sessions", http.MethodGet, "/api/v1/account/sessions", nil, expectStatus(http.StatusOK)},
+		{"revoke all account sign-in sessions", http.MethodDelete, "/api/v1/account/sessions", nil, expectStatus(http.StatusNoContent)},
 		{"get session", http.MethodGet, "/api/v1/session", nil, expectStatus(http.StatusOK)},
 	}
 	var cases []authCase
@@ -240,7 +240,7 @@ func TestAuthAccountRoutesCharacterization(t *testing.T) {
 		authCase{name: "token of a revoked session", method: http.MethodGet, path: "/api/v1/account", token: userToken, prep: func(t *testing.T, f *authCharacterizationFixture) {
 			res := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/account/sessions/"+f.sessionID, nil, f.token), f.app.routes())
 			if res.StatusCode != http.StatusNoContent {
-				t.Fatalf("revoke session status = %d", res.StatusCode)
+				t.Fatalf("revoke sign-in session status = %d", res.StatusCode)
 			}
 		}, want: expectInvalidToken},
 	)

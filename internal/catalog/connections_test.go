@@ -532,7 +532,7 @@ func TestUpdateActiveSessionsRequireForceAndRevokeAfterChange(t *testing.T) {
 	}
 }
 
-func TestRestrictingOpenConnectionRevokesSessions(t *testing.T) {
+func TestRestrictingOpenConnectionRevokesDatabaseSessions(t *testing.T) {
 	service, store, _, principal := catalogFixture()
 	conn := store.connections[30]
 	conn.AccessMode = "open"
@@ -552,7 +552,7 @@ func TestRestrictingOpenConnectionRevokesSessions(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	if revoker.revoked != 1 {
-		t.Fatalf("opening a connection revoked sessions: %d", revoker.revoked)
+		t.Fatalf("opening a connection revoked database sessions: %d", revoker.revoked)
 	}
 }
 
@@ -1482,7 +1482,7 @@ func TestUpdateTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 func TestUpdateSSHTargetChangeRequiresStoredSecretsResupplied(t *testing.T) {
 	ref := ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
 
-	t.Run("ssh host change rejects kept secret and revokes sessions once resupplied", func(t *testing.T) {
+	t.Run("ssh host change rejects kept secret and revokes database sessions once resupplied", func(t *testing.T) {
 		service, store, provider, principal := catalogFixture()
 		setPermissions(service, access.PermConnUpdate)
 		revoker := &fakeRevoker{active: 1}
@@ -2198,7 +2198,7 @@ func TestUpdateSecretOnlyTunnelAndTLSChangesRequireForce(t *testing.T) {
 	}
 }
 
-func TestUpdateWithoutLiveSessionsSkipsForceForSecretOnlyChange(t *testing.T) {
+func TestUpdateWithoutDatabaseSessionsSkipsForceForSecretOnlyChange(t *testing.T) {
 	service, _, _, principal := catalogFixture()
 	revoker := &fakeRevoker{}
 	service.deps.Revoker = revoker
@@ -2237,7 +2237,7 @@ func TestUpdateRenameLeavesSchemaCached(t *testing.T) {
 	}
 }
 
-func TestUpdateFailureLeavesSchemaAndSessions(t *testing.T) {
+func TestUpdateFailureLeavesSchemaAndDatabaseSessions(t *testing.T) {
 	newPassword := "new-password"
 	input := UpdateInput{Params: engine.Params{"host": "new"}, Force: true, Secrets: map[credentials.SecretName]*string{credentials.SecretPassword: &newPassword}}
 	for label, mutate := range map[string]func(*fakeStore, *fakeCredentials){
@@ -2274,7 +2274,7 @@ func TestUpdateReportsPendingRevocation(t *testing.T) {
 	}
 }
 
-func TestDeleteRevokesSessionsAndPurgesSchema(t *testing.T) {
+func TestDeleteRevokesDatabaseSessionsAndPurgesSchema(t *testing.T) {
 	service, store, _, principal := catalogFixture()
 	revoker := &fakeRevoker{active: 2}
 	schema := &fakeSchemaCache{}

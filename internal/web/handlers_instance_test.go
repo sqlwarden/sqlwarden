@@ -387,10 +387,10 @@ func TestCreateOrgRequiresInstanceAdmin(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 
-	// Setup an instance admin.
+	// Setup an instance administrator.
 	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
 
-	// A regular (non-admin) user cannot create orgs.
+	// An account that is not an instance administrator cannot create orgs.
 	regRes := registerTestUser(t, app, "regular@example.com", "Regular", "securepass99")
 	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
 	loginRes := loginTestUser(t, app, "regular@example.com", "securepass99")
@@ -770,7 +770,7 @@ func TestAddInstanceAdmin(t *testing.T) {
 	regRes := registerTestUser(t, app, "second@example.com", "Second", "securepass99")
 	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
 
-	// Add them as instance admin.
+	// Add them as instance administrator.
 	res := send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/admins",
 		map[string]any{"email": "second@example.com"}, adminTok), app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusNoContent)
@@ -805,7 +805,7 @@ func TestRemoveInstanceAdmin(t *testing.T) {
 
 	adminTok := setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
 
-	// Add a second admin.
+	// Add a second instance administrator.
 	regRes := registerTestUser(t, app, "second@example.com", "Second", "securepass99")
 	assert.Equal(t, regRes.StatusCode, http.StatusCreated)
 	secondID := fmt.Sprintf("%v", regRes.BodyFields["id"])
@@ -813,11 +813,11 @@ func TestRemoveInstanceAdmin(t *testing.T) {
 	send(t, newAuthRequest(t, http.MethodPost, "/api/v1/instance/admins",
 		map[string]any{"email": "second@example.com"}, adminTok), app.routes())
 
-	// Remove the second admin.
+	// Remove the second instance administrator.
 	delRes := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/instance/admins/"+secondID, nil, adminTok), app.routes())
 	assert.Equal(t, delRes.StatusCode, http.StatusNoContent)
 
-	// Back to one admin.
+	// Back to one instance administrator.
 	listRes := send(t, newAuthRequest(t, http.MethodGet, "/api/v1/instance/admins", nil, adminTok), app.routes())
 	var admins struct {
 		Items []map[string]any `json:"items"`

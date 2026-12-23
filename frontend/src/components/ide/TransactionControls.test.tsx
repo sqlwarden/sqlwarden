@@ -59,7 +59,7 @@ describe('TransactionControls', () => {
     expect(switchToManual).not.toHaveBeenCalled()
   })
 
-  it('shows the pending badge and Commit/Rollback buttons only when mode is manual and open', () => {
+  it('shows the pending badge and Commit/Rollback buttons only in manual commit mode with an open transaction', () => {
     renderControls({ mode: 'manual', open: true, pendingStatements: 4, statements: [] })
 
     expect(screen.getByTestId('pending-statements-badge')).toHaveTextContent('4')
@@ -126,7 +126,7 @@ describe('TransactionControls', () => {
     expect(screen.getByRole('button', { name: 'View pending statements' })).toBeDisabled()
   })
 
-  it('shows a persistent warning in manual mode for drivers with implicit-commit DDL', () => {
+  it('shows a persistent warning in manual commit mode for engines with implicit-commit DDL', () => {
     renderControls({ mode: 'manual', open: false, pendingStatements: 0, statements: [] }, 'mysql')
 
     expect(screen.getByTestId('manual-transaction-warning')).toBeInTheDocument()

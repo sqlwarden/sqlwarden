@@ -115,7 +115,7 @@ func TestCreateAuthSessionWithRefreshTokenRollsBackSessionWhenTokenInsertFails(t
 			}
 
 			if got := countTableRows(t, db, "auth_sessions", "account_id = ?", account.ID); got != 1 {
-				t.Fatalf("expected new auth session to roll back, got %d sessions", got)
+				t.Fatalf("expected new sign-in session to roll back, got %d sessions", got)
 			}
 			if got := countTableRows(t, db, "refresh_tokens", "account_id = ?", account.ID); got != 1 {
 				t.Fatalf("expected refresh token insert to roll back, got %d tokens", got)

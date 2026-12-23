@@ -350,7 +350,7 @@ func TestWorkspaceBindingDoesNotLeakToSiblingWorkspace(t *testing.T) {
 	}
 }
 
-// TestChildBindingDoesNotPropagateToParent verifies that a permission binding on a
+// TestChildBindingDoesNotPropagateToParent verifies that a role binding on a
 // connection does NOT grant access on the parent workspace (hierarchy is parent→child only).
 func TestChildBindingDoesNotPropagateToParent(t *testing.T) {
 	e, db := newTestEnforcer(t)
@@ -526,7 +526,7 @@ func TestCreateRoleWithOrgPermForWorkspaceScopeFails(t *testing.T) {
 }
 
 // TestDeleteCustomRoleRequiresNoBindings verifies that custom roles cannot be
-// deleted while policy bindings still reference them.
+// deleted while role bindings still reference them.
 func TestDeleteCustomRoleRequiresNoBindings(t *testing.T) {
 	e, db := newTestEnforcer(t)
 	orgID, ownerID := seedOrg(t, db, e, "del-custom")

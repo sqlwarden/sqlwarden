@@ -38,11 +38,11 @@ func TestFirstRunStoreRollsBackAccountAdminAndSessionOnOrgFailure(t *testing.T) 
 	}
 	admins, err := deps.DB.CountInstanceAdmins(ctx)
 	if err != nil || admins != 0 {
-		t.Fatalf("admins=%d err=%v", admins, err)
+		t.Fatalf("instance administrators=%d err=%v", admins, err)
 	}
 	var sessions int
 	if err := deps.DB.NewSelect().TableExpr("auth_sessions").ColumnExpr("COUNT(*)").Scan(ctx, &sessions); err != nil || sessions != 0 {
-		t.Fatalf("sessions=%d err=%v", sessions, err)
+		t.Fatalf("sign-in sessions=%d err=%v", sessions, err)
 	}
 }
 
@@ -60,7 +60,7 @@ func TestFirstRunStoreRefusesConfiguredInstance(t *testing.T) {
 	}
 	isAdmin, err := deps.DB.IsInstanceAdmin(ctx, records.Account.ID)
 	if err != nil || !isAdmin {
-		t.Fatalf("admin=%v err=%v", isAdmin, err)
+		t.Fatalf("instance administrator=%v err=%v", isAdmin, err)
 	}
 
 	if _, err := store.CreateFirstRun(ctx, firstRunInput("second@example.com", "second-org")); !errors.Is(err, identity.ErrAlreadyConfigured) {

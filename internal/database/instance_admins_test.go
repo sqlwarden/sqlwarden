@@ -32,7 +32,7 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !isAdmin {
-				t.Fatal("expected seeded account to be an instance admin")
+				t.Fatal("expected seeded account to be an instance administrator")
 			}
 
 			assertInstanceAdminCount(t, db, 2)
@@ -47,10 +47,10 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if admins.Total != 2 {
-				t.Fatalf("expected 2 admins total, got %d", admins.Total)
+				t.Fatalf("expected 2 instance administrators total, got %d", admins.Total)
 			}
 			if len(admins.Items) != 2 {
-				t.Fatalf("expected 2 admins on first page, got %d", len(admins.Items))
+				t.Fatalf("expected 2 instance administrators on first page, got %d", len(admins.Items))
 			}
 			if admins.Items[0].Account == nil || admins.Items[1].Account == nil {
 				t.Fatal("expected related accounts to be loaded")
@@ -58,7 +58,7 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 
 			removed, err := db.RemoveInstanceAdmin(ctx, 999999)
 			if err != nil || removed {
-				t.Fatalf("non-admin removed = %v, %v", removed, err)
+				t.Fatalf("account that is not an instance administrator removed = %v, %v", removed, err)
 			}
 			removed, err = db.RemoveInstanceAdmin(ctx, first.id)
 			if err != nil || !removed {
@@ -70,7 +70,7 @@ func TestInstanceAdminsLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if isAdmin {
-				t.Fatal("expected account to be removed from instance admins")
+				t.Fatal("expected account to be removed from instance administrators")
 			}
 		})
 	}
@@ -83,14 +83,14 @@ func assertInstanceAdminCount(t *testing.T, db *DB, want int) {
 		t.Fatal(err)
 	}
 	if count != want {
-		t.Fatalf("expected %d instance admins, got %d", want, count)
+		t.Fatalf("expected %d instance administrators, got %d", want, count)
 	}
 	exists, err := db.HasAnyInstanceAdmin(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if exists != (want > 0) {
-		t.Fatalf("instance admins exist = %v with %d admins", exists, want)
+		t.Fatalf("instance administrators exist = %v with %d administrators", exists, want)
 	}
 }
 
@@ -115,7 +115,7 @@ func TestRemoveInstanceAdminRejectsLastAdmin(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !isAdmin {
-				t.Fatal("expected last admin to remain")
+				t.Fatal("expected the last instance administrator to remain")
 			}
 		})
 	}

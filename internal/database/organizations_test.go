@@ -197,7 +197,7 @@ func TestOrgMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !found || session.RevokedAt == nil {
-		t.Fatal("expected org access session to be revoked")
+		t.Fatal("expected organization access session to be revoked")
 	}
 }
 

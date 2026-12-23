@@ -455,7 +455,7 @@ func TestCreateRequiresInstanceAdmin(t *testing.T) {
 		accesstest.AssertForbidden(t, accesstest.Err(h.svc.Create(ctx, p, orgs.CreateOrgInput{Name: "Acme"})), "Create by "+name)
 	}
 	if len(h.store.created) != 0 {
-		t.Fatal("non-admin created an organization")
+		t.Fatal("an account that is not an instance administrator created an organization")
 	}
 
 	org, err := h.svc.Create(ctx, instanceAdmin(adminID), orgs.CreateOrgInput{Name: "New Org"})
@@ -474,7 +474,7 @@ func TestCreateRequiresInstanceAdmin(t *testing.T) {
 
 	flagged := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: readerID}, InstanceAdmin: true}
 	if _, err := h.svc.Create(ctx, flagged, orgs.CreateOrgInput{Name: "Flagged"}); err != nil {
-		t.Fatalf("Create by flagged instance admin: %v", err)
+		t.Fatalf("Create by flagged instance administrator: %v", err)
 	}
 }
 
@@ -582,7 +582,7 @@ func TestDeleteInvalidatesPolicyAndAudits(t *testing.T) {
 	}
 }
 
-func TestDeleteRevokesSessionsOnEveryOrgConnection(t *testing.T) {
+func TestDeleteRevokesDatabaseSessionsOnEveryOrgConnection(t *testing.T) {
 	h := newHarness(t)
 	status, err := h.svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg})
 	if err != nil {
@@ -617,7 +617,7 @@ func TestDeleteDeniedRevokesNothing(t *testing.T) {
 		t.Fatal("expected a denial")
 	}
 	if len(h.revoker.connectionCalls) != 0 {
-		t.Fatalf("denied delete revoked sessions: %v", h.revoker.connectionCalls)
+		t.Fatalf("denied delete revoked database sessions: %v", h.revoker.connectionCalls)
 	}
 }
 

@@ -108,7 +108,7 @@ describe('authentication route behavior', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
   })
 
-  it('redirects a single-organization session straight to that organization', async () => {
+  it('redirects an account with one organization straight to that organization', async () => {
     setAccessToken('existing-token')
     server.use(
       setupStatusHandler(),
@@ -123,7 +123,7 @@ describe('authentication route behavior', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/ide/acme'))
   })
 
-  it('shows the organization picker when the session has several organizations', async () => {
+  it('shows the organization picker when the account has several organizations', async () => {
     setAccessToken('existing-token')
     server.use(
       setupStatusHandler(),

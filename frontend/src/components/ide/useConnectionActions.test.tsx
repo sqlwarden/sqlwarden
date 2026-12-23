@@ -130,7 +130,7 @@ describe('useConnectionActions', () => {
     spy.mockRestore()
   })
 
-  it('does not issue a disconnect without a live session', async () => {
+  it('does not issue a disconnect without a database session', async () => {
     let requests = 0
     server.use(
       http.delete('/api/v1/orgs/acme/workspaces/3/connections/7/session', () => {

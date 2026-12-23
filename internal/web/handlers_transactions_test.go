@@ -50,7 +50,7 @@ func TestTransactionLifecycle_ModeCommitRollbackStatus(t *testing.T) {
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 	sessionID := connectRes.BodyFields["session_id"].(string)
 
-	// Switch to manual.
+	// Switch to manual commit mode.
 	modeReq := newAuthRequest(t, http.MethodPost, connURL+"/transaction/mode", map[string]any{"mode": "manual"}, tok)
 	modeReq.Header.Set("X-Warden-Session", sessionID)
 	modeRes := send(t, modeReq, app.routes())
@@ -117,9 +117,9 @@ func TestSetTransactionMode_ValidatesMode(t *testing.T) {
 }
 
 // TestTransactionEndpoints_AfterSessionReaped exercises the connection-drop
-// safety net end to end over HTTP: the session backing an open manual
-// transaction disappears (idle-reap, admin revocation, or a dropped
-// connection all funnel through Manager.Remove), and the client's next
+// safety net end to end over HTTP: the database session backing an open manual
+// transaction disappears (idle-reap, revocation by an administrator, or a
+// dropped connection all funnel through Manager.Remove), and the client's next
 // transaction call must fail cleanly rather than 5xx or resurrect stale
 // state. Reconnecting afterward must start from a fresh, closed transaction
 // rather than carrying over the old session's pending statements.
@@ -170,8 +170,8 @@ func TestTransactionEndpoints_AfterSessionReaped(t *testing.T) {
 }
 
 // TestTransactionEndpoints_RejectSessionFromDifferentConnection ensures a
-// session opened against one connection cannot be replayed against another
-// connection's transaction endpoints, even for the same account — the
+// database session opened against one connection cannot be replayed against
+// another connection's transaction endpoints, even for the same account — the
 // X-Warden-Session header is client-supplied and must be checked against
 // both the account and the connection in context, not just the account.
 func TestTransactionEndpoints_RejectSessionFromDifferentConnection(t *testing.T) {

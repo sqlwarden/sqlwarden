@@ -89,7 +89,7 @@ describe('ensureSession', () => {
     expect(deps.clearSession).not.toHaveBeenCalled()
   })
 
-  it('does not retry when the dead session was in manual transaction mode', async () => {
+  it('does not retry when the dead session was in manual commit mode', async () => {
     const deps = makeDeps({
       getSession: vi.fn(() => 'dead-session'),
       wasManualTransaction: vi.fn(() => true),
@@ -104,7 +104,7 @@ describe('ensureSession', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses to silently connect when no session is cached but stale state says manual', async () => {
+  it('refuses to silently connect when no session is cached but stale state says manual commit mode', async () => {
     const deps = makeDeps({
       getSession: vi.fn(() => undefined),
       wasManualTransaction: vi.fn(() => true),

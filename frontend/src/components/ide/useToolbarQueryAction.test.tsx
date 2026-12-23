@@ -118,7 +118,7 @@ describe('useToolbarQueryAction', () => {
     })
     store = createIdeStore('acme', 1, 'ephemeral')
     store.getState().setMaximizedPane('editor')
-    // Run/Explain require a live session; give the fixture connection one so
+    // Run/Explain require a database session; give the fixture connection one so
     // existing "runs the query" tests aren't blocked by the disconnected-run
     // CTA (covered separately below).
     mocks.sessions = { [connection.id]: 'session-7' }

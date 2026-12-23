@@ -334,7 +334,7 @@ func TestCreateOrgRouteCharacterization(t *testing.T) {
 		},
 		extra: []accessCase{
 			{name: "unauthenticated", who: "", want: expectInvalidToken},
-			{name: "account that is not an instance admin", who: "member", want: expectNotPermitted},
+			{name: "account that is not an instance administrator", who: "member", want: expectNotPermitted},
 			{name: "missing name", who: "owner", body: func(*accessCharacterizationFixture) map[string]any { return map[string]any{} }, want: expectValidation},
 		},
 		allow: expectStatus(http.StatusCreated),

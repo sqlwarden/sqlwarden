@@ -159,13 +159,13 @@ func TestConcurrentInstanceAdminRemovalsKeepOneAdmin(t *testing.T) {
 			wg.Wait()
 
 			if errs[0] == nil && errs[1] == nil {
-				t.Fatal("expected one concurrent admin removal to be refused")
+				t.Fatal("expected one concurrent instance administrator removal to be refused")
 			}
 			if driver == "postgres" && !errors.Is(errs[0], ErrLastInstanceAdmin) && !errors.Is(errs[1], ErrLastInstanceAdmin) {
 				t.Fatalf("expected ErrLastInstanceAdmin, got %v and %v", errs[0], errs[1])
 			}
 			if got := countTableRows(t, db, "instance_admins", "1 = 1"); got != 1 {
-				t.Fatalf("expected one admin to remain, got %d", got)
+				t.Fatalf("expected one instance administrator to remain, got %d", got)
 			}
 		})
 	}

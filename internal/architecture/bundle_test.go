@@ -19,7 +19,7 @@ import (
 // change data around service authorization.
 var webBundlePorts = map[string]string{
 	"settings.Sender":              "sends notification email; it cannot replace the live mailer or read SMTP settings",
-	"identity.Authentication":      "builds the bearer session authenticator and instance admin lookup for the request chain without exposing the auth store",
+	"identity.Authentication":      "builds the bearer session authenticator and instance administrator lookup for the request chain without exposing the auth store",
 	"catalog.ConnectErrorRedactor": "authorizes the principal against the connection, then removes resolved connection secrets from a connect failure message without returning the secrets",
 }
 
@@ -49,7 +49,7 @@ var webAllowedImports = map[string]string{
 	"internal/catalog":                "catalog service and the request, response, and error types handlers encode",
 	"internal/config":                 "static configuration types",
 	"internal/credentials":            "SecretName for secret request bodies and the reveal route; no provider or secret value",
-	"internal/execution":              "session and cursor ids, result and limit types, and the failure types the error mapping classifies",
+	"internal/execution":              "database session and cursor ids, result and limit types, and the failure types the error mapping classifies",
 	"internal/exports":                "export service",
 	"internal/files":                  "workspace file service and its types",
 	"internal/identity":               "identity service and the request authentication chain types",

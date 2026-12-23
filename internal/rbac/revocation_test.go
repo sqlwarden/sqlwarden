@@ -52,7 +52,7 @@ func assertRevoked(t *testing.T, r *fakeRevoker, want revokedSessions) {
 	}
 }
 
-func TestRevokePolicyRevokesSessionsBySubject(t *testing.T) {
+func TestRevokePolicyRevokesDatabaseSessionsBySubject(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		bindingID int64
@@ -76,7 +76,7 @@ func TestRevokePolicyRevokesSessionsBySubject(t *testing.T) {
 	}
 }
 
-func TestRevokeWorkspacePolicyRevokesSessionsBySubject(t *testing.T) {
+func TestRevokeWorkspacePolicyRevokesDatabaseSessionsBySubject(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		bindingID int64
@@ -149,7 +149,7 @@ func TestRevokeWorkspacePolicyReportsPendingRevocation(t *testing.T) {
 	}
 }
 
-func TestRefusedPolicyRevocationRevokesNoSessions(t *testing.T) {
+func TestRefusedPolicyRevocationRevokesNoDatabaseSessions(t *testing.T) {
 	ctx := context.Background()
 	h := newRevocationHarness(t)
 	h.policy.set(readerID, access.PermPolicyModify)

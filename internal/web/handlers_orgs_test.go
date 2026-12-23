@@ -14,7 +14,7 @@ import (
 	"github.com/sqlwarden/internal/orgs"
 )
 
-// registerAndLogin seeds an instance-admin account, creates an org, and returns the account ID, access token, and org slug.
+// registerAndLogin seeds an instance administrator account, creates an org, and returns the account ID, access token, and org slug.
 func registerAndLogin(t *testing.T, app *application, email, name, password string) (accountID, accessToken, orgSlug string) {
 	t.Helper()
 	account, tok, org := seedOrgOwner(t, app, email, name, name+"'s Org")
@@ -173,7 +173,7 @@ func TestUpdateOrgMemberRole(t *testing.T) {
 
 	addOrgMemberDirect(t, app, slug, "member-upd@example.com")
 
-	// Promote member to admin.
+	// Promote the member to the Administrator role.
 	req := newTestRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+memberID, map[string]any{
 		"role": access.BuiltinOrgAdminRole,
 	})
@@ -181,7 +181,7 @@ func TestUpdateOrgMemberRole(t *testing.T) {
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusOK)
 
-	// Demote admin back to baseline member access.
+	// Demote the member back to the Baseline Access role.
 	demoteReq := newTestRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+memberID, map[string]any{
 		"role": access.BuiltinOrgMemberRole,
 	})

@@ -287,7 +287,8 @@ func TestCanWsMemberLacksAdminPermissions(t *testing.T) {
 		}
 	}
 
-	// Workspace Member should NOT have org-level admin permissions.
+	// Workspace Member should NOT have the org-level permissions of the
+	// Administrator role.
 	restricted := []string{"org:write", "org:invite", "org:transfer_ownership", "ws:delete"}
 	for _, p := range restricted {
 		if e.Can(ctx, member.ID, orgID, "org", "workspace", ws.ID, p) {
@@ -359,7 +360,7 @@ func TestCanViaTeamMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Bind admin role to the team.
+	// Bind the Administrator role to the team.
 	roles, err := db.ListRoles(context.Background(), orgID)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +374,8 @@ func TestCanViaTeamMembership(t *testing.T) {
 		}
 	}
 
-	// Member is in the team, so should get admin's permissions.
+	// Member is in the team, so should get the permissions of the Administrator
+	// role.
 	if !e.Can(ctx, member.ID, orgID, "org", "org", orgID, "org:invite") {
 		t.Error("team member should have org:invite via team admin role")
 	}
@@ -536,7 +538,7 @@ func TestCacheInvalidationOnRoleChange(t *testing.T) {
 		t.Error("member should not have org:invite before binding")
 	}
 
-	// Bind admin role (which includes org:invite).
+	// Bind the Administrator role (which includes org:invite).
 	roles, err := db.ListRoles(context.Background(), orgID)
 	if err != nil {
 		t.Fatal(err)
@@ -608,7 +610,7 @@ func TestPrincipalCacheInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Bind admin role to team.
+	// Bind the Administrator role to the team.
 	roles, err := db.ListRoles(context.Background(), orgID)
 	if err != nil {
 		t.Fatal(err)
@@ -694,7 +696,7 @@ func TestUnbindRole(t *testing.T) {
 	}
 }
 
-// TestCanEnvironmentScopeCoversTaggedConnections verifies that a permission binding at environment
+// TestCanEnvironmentScopeCoversTaggedConnections verifies that a role binding at environment
 // scope is inherited by connections tagged to that environment.
 func TestCanEnvironmentScopeCoversTaggedConnections(t *testing.T) {
 	e, db := newTestEnforcer(t)

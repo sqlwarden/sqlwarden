@@ -118,7 +118,7 @@ func createWorkspaceConnection(t *testing.T, app *application, ownerTok, orgSlug
 	return int64(res.BodyFields["id"].(float64))
 }
 
-func TestGrantWorkspacePermissionBinding(t *testing.T) {
+func TestGrantWorkspaceRoleBinding(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	ownerTok, memberTok, orgSlug, wsID, memberIDInt := setupPolicyTest(t, app, "ws-perm")
@@ -131,7 +131,7 @@ func TestGrantWorkspacePermissionBinding(t *testing.T) {
 		map[string]any{"name": "Hacked"}, memberTok), app.routes())
 	assert.Equal(t, patchRes.StatusCode, http.StatusForbidden)
 
-	// Owner grants ws:write directly to member (no role).
+	// Owner binds a role with only ws:write to the member.
 	grantRes := grantWorkspacePolicyRole(t, app, ownerTok, orgSlug, wsID, roleID, "account", memberIDInt, "workspace", 0)
 	assert.Equal(t, grantRes.StatusCode, http.StatusNoContent)
 
@@ -249,7 +249,7 @@ func TestWorkspaceVisibilityFromConnectionPermissionDoesNotGrantWrite(t *testing
 	assert.Equal(t, patchRes.StatusCode, http.StatusForbidden)
 }
 
-func TestRevokeWorkspacePermissionBinding(t *testing.T) {
+func TestRevokeWorkspaceRoleBindingRemovesAccess(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	ownerTok, memberTok, orgSlug, wsID, memberIDInt := setupPolicyTest(t, app, "ws-revoke")
@@ -265,7 +265,7 @@ func TestRevokeWorkspacePermissionBinding(t *testing.T) {
 			"subject_id":   memberIDInt,
 		}, ownerTok), app.routes())
 
-	// List bindings to get the permission binding ID.
+	// List role bindings to get the binding ID.
 	listRes := send(t, newAuthRequest(t, http.MethodGet,
 		policiesURL(orgSlug, wsID), nil, ownerTok), app.routes())
 	assert.Equal(t, listRes.StatusCode, http.StatusOK)
@@ -442,7 +442,7 @@ func TestGrantPolicyValidation(t *testing.T) {
 	assert.Equal(t, res4.StatusCode, http.StatusUnprocessableEntity)
 }
 
-func TestGrantConnectionPolicyBinding(t *testing.T) {
+func TestGrantConnectionRoleBinding(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	ownerTok, memberTok, orgSlug, wsID, memberIDInt := setupPolicyTest(t, app, "conn-perm")
@@ -741,7 +741,7 @@ func listItems(t *testing.T, app *application, path, token string) listedItems {
 	return listed
 }
 
-func TestGrantEnvironmentPolicyBinding(t *testing.T) {
+func TestGrantEnvironmentRoleBinding(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
 	ownerTok, _, orgSlug, wsID, memberIDInt := setupPolicyTest(t, app, "env-perm")

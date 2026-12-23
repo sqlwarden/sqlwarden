@@ -14,7 +14,7 @@ func TestFullWorkflow(t *testing.T) {
 	app := newTestApp(t)
 
 	// ── Step 1: Register two users ───────────────────────────────────────────
-	// Owner uses setup (first account = instance admin).
+	// Owner uses setup (first account = instance administrator).
 	ownerTok := setupInstance(t, app, "flow-owner@example.com", "Flow Owner", "securepass99")
 
 	memberRes := registerTestUser(t, app, "flow-member@example.com", "Flow Member", "securepass99")

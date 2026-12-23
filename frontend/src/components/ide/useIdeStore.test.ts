@@ -455,7 +455,7 @@ describe('connectionState', () => {
   const base = (over: Partial<IdeState>): IdeState =>
     ({ sessions: {}, connectionStatus: {}, ...over }) as unknown as IdeState
 
-  it('reports connected when a live session exists (even over a prior error)', () => {
+  it('reports connected when a database session exists (even over a prior error)', () => {
     expect(
       connectionState(base({ sessions: { 5: 'sid' }, connectionStatus: { 5: { error: 'x' } } }), 5),
     ).toEqual({ kind: 'connected' })

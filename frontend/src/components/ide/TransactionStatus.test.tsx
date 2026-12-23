@@ -22,7 +22,7 @@ function renderStatus(
 }
 
 describe('TransactionStatus', () => {
-  it('renders nothing without a live session', () => {
+  it('renders nothing without a database session', () => {
     renderStatus((store) =>
       store.getState().setTransactionState(7, {
         mode: 'manual',

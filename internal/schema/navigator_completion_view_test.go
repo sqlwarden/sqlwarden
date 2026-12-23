@@ -220,7 +220,7 @@ func TestCompletionViewShowAllKeepsDatabasesMissingFromStaleRoot(t *testing.T) {
 	}
 }
 
-// scopedCatalog is a live session reporting scope. Its scope is memoized
+// scopedCatalog is a database session reporting scope. Its scope is memoized
 // only when key is set.
 type scopedCatalog struct {
 	*fakeCatalog

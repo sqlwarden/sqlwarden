@@ -85,7 +85,7 @@ func (s *queryStats) AfterQuery(_ context.Context, event *bun.QueryEvent) {
 	}
 }
 
-// benchRuntime answers session calls without a target database.
+// benchRuntime answers database session calls without a target database.
 type benchRuntime struct{ execution.Runtime }
 
 func (benchRuntime) Open(_ context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
@@ -228,8 +228,8 @@ func mustFor(tb testing.TB) func(error) {
 	}
 }
 
-// seedBenchMember adds an organization member with a session, so requests pass
-// the same checks as a signed-in account.
+// seedBenchMember adds an organization member with a sign-in session, so
+// requests pass the same checks as a signed-in account.
 func seedBenchMember(tb testing.TB, deps Deps, orgID int64, name string) access.Principal {
 	tb.Helper()
 	ctx, must := context.Background(), mustFor(tb)

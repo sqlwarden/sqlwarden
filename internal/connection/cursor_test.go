@@ -26,7 +26,7 @@ type cancelableCursorDriver struct {
 	released     atomic.Int32
 	rolledBackTo []string
 
-	// kind is what the driver classifies every statement as.
+	// kind is what the engine classifies every statement as.
 	kind classifier.Kind
 	// abortsTx makes an interrupted statement abort the transaction, which then
 	// refuses savepoints until it is rolled back to one.
@@ -298,7 +298,7 @@ func TestConcurrentFetchCancelAndStatements(t *testing.T) {
 
 // Every way to close an unfinished cursor, and whether it may stop the
 // statement. An interrupt undoes what the statement changed, so it is limited
-// to statements that the driver classifies as a read, and an idle cursor in a
+// to statements that the engine classifies as a read, and an idle cursor in a
 // transaction, which nobody asked to close, is read to its end.
 func TestClosingAnUnfinishedCursor(t *testing.T) {
 	ctx := context.Background()

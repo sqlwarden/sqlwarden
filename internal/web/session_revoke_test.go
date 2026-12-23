@@ -355,7 +355,7 @@ func TestSessionRevokeOrgMemberDemotionClosesSessions(t *testing.T) {
 		t.Fatalf("promote status = %d, want 200", promote.StatusCode)
 	}
 	if len(fake.calls) != 0 {
-		t.Fatalf("promotion revoked sessions: %v", fake.calls)
+		t.Fatalf("promotion revoked database sessions: %v", fake.calls)
 	}
 
 	demote := send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, ownerTok), app.routes())

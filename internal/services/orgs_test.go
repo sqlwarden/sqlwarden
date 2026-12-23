@@ -159,7 +159,7 @@ func TestOrgsUpdateMemberRoleReplacesBuiltinRole(t *testing.T) {
 	}
 }
 
-func TestOrgsRemoveMemberRevokesOrgSessions(t *testing.T) {
+func TestOrgsRemoveMemberRevokesDatabaseSessionsInOrg(t *testing.T) {
 	deps := newTestDeps(t)
 	revoker := &orgRevoker{Revoker: deps.Runtime}
 	deps.Revoker = revoker

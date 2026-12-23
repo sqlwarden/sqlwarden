@@ -77,7 +77,7 @@ var formInput = identity.SetupInput{
 	OrganizationName: "Acme Corp", OrganizationSlug: "acme",
 }
 
-func TestSetupCreatesAdminOrgAndSession(t *testing.T) {
+func TestSetupCreatesInstanceAdminOrgAndSignInSession(t *testing.T) {
 	s := newSetupHarness(t, identity.FormSetup)
 	ctx := context.Background()
 
@@ -251,7 +251,7 @@ type lockingFirstRun struct {
 }
 
 // CreateFirstRun mirrors the FirstRunStore contract: the setup lock is taken
-// before the instance is checked for an existing admin.
+// before the instance is checked for an existing instance administrator.
 func (f lockingFirstRun) CreateFirstRun(_ context.Context, in identity.FirstRun) (identity.FirstRunRecords, error) {
 	f.log.add("lock")
 	f.log.add("recheck-configured")

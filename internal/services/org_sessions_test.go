@@ -41,7 +41,7 @@ func TestServicesRefuseRevokedOrgAccessSessionWithoutMiddleware(t *testing.T) {
 	p.Credential = access.CredentialInfo{Kind: access.CredentialSession, ID: authSession.ID}
 
 	if _, err := svc.Orgs.Get(ctx, p, orgs.GetInput{OrgID: org.ID}); err != nil {
-		t.Fatalf("Get with an active org access session = %v", err)
+		t.Fatalf("Get with an active organization access session = %v", err)
 	}
 	if err := deps.DB.RevokeOrgAccessSessionsForMember(ctx, org.ID, member.ID, nil, "test"); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestServicesRefuseRevokedOrgAccessSessionWithoutMiddleware(t *testing.T) {
 	_, err = svc.Orgs.Get(ctx, p, orgs.GetInput{OrgID: org.ID})
 	var rejected *access.OrgSessionRejectedError
 	if !errors.As(err, &rejected) || rejected.Reason != access.OrgSessionRevoked {
-		t.Fatalf("Get with a revoked org access session = %v, want %s rejection", err, access.OrgSessionRevoked)
+		t.Fatalf("Get with a revoked organization access session = %v, want %s rejection", err, access.OrgSessionRevoked)
 	}
 
 	other, err := deps.DB.InsertAuthSession(ctx, member.ID, expires, "test", "127.0.0.1", database.SessionAuth{Method: "password", Assurance: "aal1"})
@@ -58,6 +58,6 @@ func TestServicesRefuseRevokedOrgAccessSessionWithoutMiddleware(t *testing.T) {
 	}
 	p.Credential.ID = other.ID
 	if _, err := svc.Orgs.Get(ctx, p, orgs.GetInput{OrgID: org.ID}); err != nil {
-		t.Fatalf("Get with a different auth session = %v, want nil", err)
+		t.Fatalf("Get with a different sign-in session = %v, want nil", err)
 	}
 }

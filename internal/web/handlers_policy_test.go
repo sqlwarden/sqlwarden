@@ -545,7 +545,7 @@ func TestRevokeOrgPolicy(t *testing.T) {
 		}
 	}
 	if adminRoleID == 0 {
-		t.Fatal("expected admin role to exist")
+		t.Fatal("expected the Administrator role to exist")
 	}
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
@@ -596,7 +596,7 @@ func TestGetOrgPolicy(t *testing.T) {
 		}
 	}
 	if adminRoleID == 0 {
-		t.Fatal("expected admin role to exist")
+		t.Fatal("expected the Administrator role to exist")
 	}
 
 	res := send(t, newAuthRequest(t, http.MethodPost,
@@ -889,7 +889,7 @@ func orgPolicyBindingID(t *testing.T, app *application, token, orgSlug string, a
 			return fmt.Sprintf("%v", item["binding_id"])
 		}
 	}
-	t.Fatalf("expected policy binding for role %q", roleName)
+	t.Fatalf("expected role binding for role %q", roleName)
 	return ""
 }
 
@@ -906,7 +906,7 @@ func orgPolicyBindingIDByRoleID(t *testing.T, app *application, token, orgSlug s
 			return fmt.Sprintf("%v", item["binding_id"])
 		}
 	}
-	t.Fatalf("expected policy binding for role ID %d", roleID)
+	t.Fatalf("expected role binding for role ID %d", roleID)
 	return ""
 }
 

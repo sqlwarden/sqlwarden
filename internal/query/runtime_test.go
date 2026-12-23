@@ -66,7 +66,7 @@ func (fakePolicy) Prefetch(context.Context, int64, int64, string, string, []int6
 	return nil
 }
 
-// fakeRuntime knows one live session per account, keyed by the account id.
+// fakeRuntime knows one database session per account, keyed by the account id.
 // It embeds the interface so unexercised methods panic if reached.
 type fakeRuntime struct {
 	Runtime
@@ -286,7 +286,7 @@ func newRuntimeHarness() runtimeHarness {
 	return h
 }
 
-// addSession gives the account its own live session on the test connection.
+// addSession gives the account its own database session on the test connection.
 func (h runtimeHarness) addSession(account int64) execution.SessionID {
 	id := execution.SessionID("session-" + strconv.FormatInt(account, 10))
 	h.runtime.sessions = append(h.runtime.sessions, execution.SessionInfo{ID: id, Scope: scope(principal(account), connRef())})

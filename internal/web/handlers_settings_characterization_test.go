@@ -58,7 +58,7 @@ func TestOrgMemberAccessSessionRoutesCharacterization(t *testing.T) {
 
 	routes := []accessRoute{
 		{
-			name: "list member access sessions", method: http.MethodGet, path: sessions,
+			name: "list member organization access sessions", method: http.MethodGet, path: sessions,
 			member: &notPermitted,
 			extra: []accessCase{
 				{name: "account outside org", who: "owner", path: func(f *accessCharacterizationFixture) string { return otherMemberSessions(f, f.nonMember.ID) }, want: expectNotFound},
@@ -68,7 +68,7 @@ func TestOrgMemberAccessSessionRoutesCharacterization(t *testing.T) {
 			allow: expectStatus(http.StatusOK),
 		},
 		{
-			name: "revoke member access session", method: http.MethodDelete,
+			name: "revoke member organization access session", method: http.MethodDelete,
 			path:   func(f *accessCharacterizationFixture) string { return sessions(f) + "/does-not-exist" },
 			member: &notPermitted,
 			extra: []accessCase{
