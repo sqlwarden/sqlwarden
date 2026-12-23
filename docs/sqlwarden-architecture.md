@@ -40,7 +40,7 @@ Implemented today:
 - Editor workspace tabs, split layouts, explorer, file and console tabs, schema filtering, object details and diagrams, query execution and explain plans, transactions, results, history, favorites, editor theme preferences, and same-browser cross-window sync.
 - Organization invitation creation, delivery, inspection, revocation, and acceptance.
 - Config through spf13/viper with config file, environment variables, and CLI flags.
-- SQLite metadata database by default at `~/.sqlwarden/sqlwarden.db`; PostgreSQL metadata database support exists.
+- SQLite application database by default at `~/.sqlwarden/sqlwarden.db`; PostgreSQL application database support exists.
 
 Explicitly future or incomplete:
 
@@ -98,13 +98,13 @@ Before you add a package:
 
 ### Go Packages
 
-This is the only list of the Go packages in this repository. Add, rename, or remove a line in the same change as the package: `TestPackageList` in `internal/architecture` fails when a package is missing here or a listed package no longer exists. The package comment holds the details.
+This is the only list of the Go packages in this repository. Add, rename, or remove a line in the same change as the package. The package comment holds the details.
 
 A "Capability" is something an engine can support. Engines implement most of them; [Query Execution And Database Sessions](#query-execution-and-database-sessions) explains how. "Test support" packages sit beside their owner and end in `test`; `internal/assert` is the one general exception. Production code must not import them.
 
 | Package | Purpose |
 | --- | --- |
-| `assets` | Embeds the metadata database migrations, email templates, and web app build into the binary. |
+| `assets` | Embeds the application database migrations, email templates, and web app build into the binary. |
 | `cmd/sqlwarden` | Server entrypoint with the `serve`, `migrate`, and `rotate-keys` commands. |
 | `deploy/experimental/helm` | Tests that check the Helm chart against `internal/config`. |
 | `ee` | Enterprise edition, compiled only with the `enterprise` build tag. |
@@ -121,8 +121,8 @@ A "Capability" is something an engine can support. Engines implement most of the
 | `internal/connection` | Database sessions, cursors, and SSH tunnels. Internal to `execution`. |
 | `internal/credentials` | Owns connection secret values: provider ports and the encrypted-column provider. |
 | `internal/credentials/credentialstest` | Test support: the contract every credential provider must satisfy. |
-| `internal/database` | Opens and migrates the metadata database, and holds its models and queries. |
-| `internal/database/databasetest` | Test support: migrated metadata databases for tests in other packages. |
+| `internal/database` | Opens and migrates the application database, and holds its models and queries. |
+| `internal/database/databasetest` | Test support: migrated application databases for tests in other packages. |
 | `internal/edition` | Extension points through which an edition adds modules. |
 | `internal/edition/community` | The Community edition. |
 | `internal/edition/editiontest` | Test support: the contract every edition must satisfy. |
@@ -198,51 +198,13 @@ A "Capability" is something an engine can support. Engines implement most of the
 | `internal/web/request` | Decodes JSON requests. |
 | `internal/web/response` | Encodes JSON responses, pages, and the error envelope. |
 
-### Go Dependencies
-
-These are the direct dependencies in `go.mod`, each with the reason it is used. `TestDependencyList` fails when a direct dependency is missing here or a listed one is gone. Say why a new dependency is needed, for example "Driver for Oracle target databases".
-
-| Module | Purpose |
-| --- | --- |
-| `github.com/bytebase/omni` | Parses SQL and supplies completion grammar for PostgreSQL, MySQL, SQL Server, and Oracle. |
-| `github.com/go-chi/chi/v5` | HTTP router of `internal/web`. |
-| `github.com/go-sql-driver/mysql` | Driver for MySQL, MariaDB, and TiDB target databases. |
-| `github.com/golang-migrate/migrate/v4` | Runs the metadata database migrations. |
-| `github.com/jackc/pgx/v5` | Driver for PostgreSQL and PostgreSQL-compatible target databases. |
-| `github.com/lmittmann/tint` | Colored text logs for development. |
-| `github.com/microsoft/go-mssqldb` | Driver for SQL Server target databases. |
-| `github.com/moby/moby/api` | Tests only: port types for test containers. |
-| `github.com/oklog/ulid/v2` | Unique ids that sort by creation time, for example of sign-in sessions, database sessions, and audit events. |
-| `github.com/pascaldekloe/jwt` | Signs and checks access tokens. |
-| `github.com/rqlite/sql` | Parses SQLite SQL, which Omni does not support. |
-| `github.com/sijms/go-ora/v2` | Driver for Oracle target databases. |
-| `github.com/spf13/pflag` | Command-line flags. |
-| `github.com/spf13/viper` | Reads configuration from files, environment variables, and flags. |
-| `github.com/stretchr/testify` | Tests only: assertions in one web test. New tests use `internal/assert`. |
-| `github.com/testcontainers/testcontainers-go` | Tests only: starts databases in containers. |
-| `github.com/testcontainers/testcontainers-go/modules/cockroachdb` | Tests only: CockroachDB container. |
-| `github.com/testcontainers/testcontainers-go/modules/mariadb` | Tests only: MariaDB container. |
-| `github.com/testcontainers/testcontainers-go/modules/mssql` | Tests only: SQL Server container. |
-| `github.com/testcontainers/testcontainers-go/modules/mysql` | Tests only: MySQL container. |
-| `github.com/testcontainers/testcontainers-go/modules/postgres` | Tests only: PostgreSQL container. |
-| `github.com/uptrace/bun` | Query builder and models for the metadata database. |
-| `github.com/uptrace/bun/dialect/pgdialect` | PostgreSQL dialect for Bun. |
-| `github.com/uptrace/bun/dialect/sqlitedialect` | SQLite dialect for Bun. |
-| `github.com/uptrace/bun/driver/pgdriver` | Driver for a PostgreSQL metadata database. |
-| `github.com/uptrace/bun/driver/sqliteshim` | Driver for a SQLite metadata database. |
-| `github.com/wneessen/go-mail` | Sends email over SMTP. |
-| `golang.org/x/crypto` | Password hashing (bcrypt) and SSH tunnels. |
-| `golang.org/x/exp` | Type constraints for `internal/validator`. |
-| `golang.org/x/sync` | Joins equal navigator loads into one. |
-| `modernc.org/sqlite` | Driver for SQLite target databases, without C code. |
-
 ## Process Kinds And Runtime
 
 `process_kinds` (`PROCESS_KINDS`) selects the runtime responsibilities of a process: `all` (default), `api`, `jobs`, or a combination. `internal/app` builds one `ProcessKind` per responsibility; each has `Start`, `Ready`, and `Close`. A serving process runs these kinds:
 
 - `jobs` (processes that select `all` or `jobs`): starts a `jobs.Supervisor` with the worker configuration derived from instance settings, then a `jobs.Scheduler`.
 - `settings` (every serving process): runs the `settings.Watcher`, which applies instance setting changes to the process (mailer, query tracing, log level, access logs, and the supervisor configuration when the process runs jobs). Every applier runs on each change and their errors are joined, so one rejected setting does not hold back the others.
-- `http`: the listener. A `jobs`-only process serves only the health endpoints (`/livez`, `/readyz`); the API routes return 404. `/readyz` fails while any started kind is not ready or the metadata database does not answer a ping. A listen failure stops the process instead of failing readiness.
+- `http`: the listener. A `jobs`-only process serves only the health endpoints (`/livez`, `/readyz`); the API routes return 404. `/readyz` fails while any started kind is not ready or the application database does not answer a ping. A listen failure stops the process instead of failing readiness.
 
 Start order is jobs, settings, http, so the initial worker configuration is applied before the watcher can apply a later change. Close runs in reverse: HTTP drains, the watcher stops (cancelling the context of any supervisor restart waiting on a job), the scheduler stops, the supervisor stops and cancels in-flight jobs, and only then do the web app, execution runtime, and database close. Each kind's `Close` returns when its context deadline passes, even if a stop it waits for has not finished, so shutdown stays within `shutdown_timeout`. Constructors start nothing.
 
@@ -274,7 +236,7 @@ Important concepts:
 
 Configuration ownership is split deliberately:
 
-- Bootstrap configuration is deployment-managed and must be available before the metadata database opens. It covers listeners, profile, trusted proxies, metadata database connectivity, secrets, TLS, storage topology, desktop topology, and log format.
+- Bootstrap configuration is deployment-managed and must be available before the application database opens. It covers listeners, profile, trusted proxies, application database connectivity, secrets, TLS, storage topology, desktop topology, and log format.
 - Runtime instance settings are typed columns in the singleton `instance_settings` row. They cover product policy, limits, log level, database query tracing, job-runner tuning, and SMTP delivery without restarting.
 - Organizations store typed nullable overrides for the small set of policies they may tighten. Effective settings are the instance values plus valid organization overrides.
 The current consistency model intentionally performs a database read when an operation resolves policy settings. The `settings.Watcher` in every serving process re-applies instance settings when the `instance_settings` invalidation topic fires and reconciles the singleton row every two seconds, so all replicas converge after an update even if a message is lost. A request uses one immutable resolved value set; background jobs capture policy settings when execution begins. Running jobs finish or cancel through the normal runner shutdown path when worker tuning changes.
@@ -283,10 +245,10 @@ If settings reads become measurable load at larger horizontal scale, the setting
 
 Defaults:
 
-- Metadata database: `~/.sqlwarden/sqlwarden.db`
+- Application database: `~/.sqlwarden/sqlwarden.db`
 - File storage: `~/.sqlwarden/files`
 
-A SQLite metadata database is opened through `sqliteConnector` (`internal/database/sqlite_connector.go`), which sets `foreign_keys` and `busy_timeout` on every connection the pool opens. Do not set connection-scoped pragmas with a statement on the pool: `database/sql` replaces the connection after a cancelled query and at the idle and lifetime limits. Migrations open their own connection with foreign keys off (`sqliteMigrationDSN`), because table rebuilds would otherwise run `ON DELETE` actions. After the migrations, `serve` runs `database.DB.ForeignKeyViolations` and logs one warning with row counts by table; it never repairs rows or stops startup.
+A SQLite application database is opened through `sqliteConnector` (`internal/database/sqlite_connector.go`), which sets `foreign_keys` and `busy_timeout` on every connection the pool opens. Do not set connection-scoped pragmas with a statement on the pool: `database/sql` replaces the connection after a cancelled query and at the idle and lifetime limits. Migrations open their own connection with foreign keys off (`sqliteMigrationDSN`), because table rebuilds would otherwise run `ON DELETE` actions. After the migrations, `serve` runs `database.DB.ForeignKeyViolations` and logs one warning with row counts by table; it never repairs rows or stops startup.
 
 ## Request Lifecycle
 
@@ -657,9 +619,9 @@ Can(ctx, account_id, org_id, owner_type, resource_type, resource_id, permission)
 Evaluation flow:
 
 - If `owner_type` is not `org`, grant nothing. No API route reaches resources with any other owner type.
-- Resolve principals for the account: direct account principal, org teams, `org_members` when applicable, and `workspace_members` when applicable.
+- Resolve the matching subjects of the account: the account itself, org teams, `org_members` when applicable, and `workspace_members` when applicable.
 - Resolve ancestry for the target resource from `resource_hierarchy`: target resource, parent resources, and the owning org.
-- Load org policy (every role permission and role binding of the organization) from the metadata database, or from the optional memory cache when it is on (see [Caching](#caching)).
+- Load the organization access rules (every role permission and role binding of the organization) from the application database, or from the optional memory cache when it is on (see [Caching](#caching)).
 - Match role bindings at the target resource and ancestors.
 - Ignore bindings whose `expires_at` is at or before the current time.
 - Allow if any matching role contains the requested permission and the permission is valid for that role/resource relationship.
@@ -668,7 +630,7 @@ Services call the composed `access.PolicyEvaluator`, not the enforcer directly. 
 
 Discovery lists that a decorated policy restricts are rechecked in one batch. `access.FilterDiscovered` calls `PolicyEvaluator.Prefetch` once with all resource ids, which loads the facts for the whole list into the operation, and then asks `Can` about every item. `Prefetch` returns no decisions, so a decorator is asked about each resource whether or not it implements anything useful there. The composition prefetches the core facts itself. A decorator that needs its own data for a decision loads it for the whole list in `Prefetch` (`access.StoreOperationFact`) and reads it in `Can` (`access.OperationFact`); without that it stays correct but runs its lookup once per item. `editiontest.RunPolicy` checks that a decorated policy never grants what the core denies and that list checks and single checks agree.
 
-One service operation can check several permissions. An operation that begins with `access.BeginOperation(ctx)` loads the account's memberships, the resource ancestry, and the organization policy once and shares them between its checks. `Requirer.Connection` does the same for the permissions of one call. Only these facts are shared, never decisions: binding expiry, the principal's `Ceiling` and `OrgBinding`, policy decorators, and denial recording apply to every check. Organization membership and the organization access session are not shared. A grant removed while an operation runs may therefore take effect on the next operation. Facts are never reused across requests, jobs, or accounts: every `BeginOperation` starts empty, only connection and query services call it (`internal/architecture` enforces this), and a job is authorized on its own when it runs. Services that change roles, bindings, or memberships do not begin an operation.
+One service operation can check several permissions. An operation that begins with `access.BeginOperation(ctx)` loads the account's memberships, the resource ancestry, and the organization access rules once and shares them between its checks. `Requirer.Connection` does the same for the permissions of one call. Only these facts are shared, never decisions: binding expiry, the principal's `Ceiling` and `OrgBinding`, policy decorators, and denial recording apply to every check. Organization membership and the organization access session are not shared. A grant removed while an operation runs may therefore take effect on the next operation. Facts are never reused across requests, jobs, or accounts: every `BeginOperation` starts empty, only connection and query services call it (`internal/architecture` enforces this), and a job is authorized on its own when it runs. Services that change roles, bindings, or memberships do not begin an operation.
 
 Inheritance is additive. Parent bindings can grant access to children. There are no deny rules, so revocation means removing the granting binding or membership source.
 
@@ -767,15 +729,15 @@ Lists honor the same limits as the open path. Discovery skips bindings whose `ex
 
 ### Caching
 
-The enforcer reads org policy, principals and ancestry from the metadata database once per operation, or on every check outside one (see [Authorization Evaluation](#authorization-evaluation)), so a committed access change applies to the next operation in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.
+The enforcer reads organization access rules, matching subjects and ancestry from the application database once per operation, or on every check outside one (see [Authorization Evaluation](#authorization-evaluation)), so a committed access change applies to the next operation in every process. `access.WithMemoryCache()` turns on a process-local TTL cache of the same data for when profiling shows a hot path; it is off by default. Cross-process invalidation of that cache goes through the invalidation port described below.
 
 Memory cache categories:
 
-- Org policy cache keyed by org ID.
-- Principal cache keyed by org ID/account ID.
+- Organization access rules cache keyed by org ID.
+- Matching subjects cache keyed by org ID/account ID.
 - Ancestry cache keyed by resource type/resource ID.
 
-Policy changes and member removal invalidate org policy cache. Team membership changes and team deletion invalidate principal cache. Resource deletion invalidates ancestry cache when relevant. Each invalidation deletes locally first and then publishes on the `authz` topic.
+Policy changes and member removal invalidate the organization access rules cache. Team membership changes and team deletion invalidate the matching subjects cache. Resource deletion invalidates ancestry cache when relevant. Each invalidation deletes locally first and then publishes on the `authz` topic.
 
 ### Cache Invalidation
 
@@ -821,7 +783,7 @@ Cross-org and cross-workspace boundaries must be enforced when creating workspac
 ## Query Execution And Database Sessions
 
 `internal/engine` is for external data-system integrations. It is separate from
-`internal/database`, which stores SQLWarden's own data in the metadata database. Current
+`internal/database`, which stores SQLWarden's own data in the application database. Current
 engines target SQL databases, but the package name does not constrain future
 integrations to relational systems.
 
@@ -1187,7 +1149,7 @@ Implemented:
 
 Background jobs:
 
-- Jobs are persisted in the metadata database with user/internal visibility and lifecycle state.
+- Jobs are persisted in the application database with user/internal visibility and lifecycle state.
 - `internal/jobs.Service` owns the user job routes: list, get, event retrieval, and cancellation. Each method requires workspace membership and scopes `jobs.DatabaseStore` access to the principal's account.
 - Processes that run the `jobs` kind (see Process Kinds And Runtime) run workers using database claim leases, cooperative cancellation, retry policy, priority-aware best-effort claiming, stale-claim recovery, and completed-job retention pruning.
 - Singleton internal jobs use a database-enforced active `singleton_key` so multiple processes can safely race to schedule maintenance work without creating duplicate queued/running jobs.
@@ -1375,7 +1337,7 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/database/*_test.go`: query helpers and persistence behavior.
 - `internal/files/*_test.go` and `internal/files/filestore/*_test.go`: file service/storage behavior.
 - `internal/architecture/authz_contract_test.go`: exported methods on the `Service` type of every authorization service package (query, files, exports, jobs, settings, orgs, catalog, rbac, identity, keyrotation; the list is `authzServicePackages`) must take `context.Context` and `access.Principal`. Principal-free exemptions each carry a reason and are checked for continued existence.
-- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the metadata database and keyring through the `testDB`/`testKeyring` fixture accessors.
+- `internal/architecture/imports_test.go`: production `internal/web` code imports none of `internal/database`, `internal/platform/encrypt`, `internal/connection`, `internal/engine` (and subpackages), `internal/schema`, or `internal/query/completion`. `internal/engine` never imports `internal/query`, and `internal/query/completion` depends only on `internal/engine` packages. Service packages own type aliases for the metadata and engine types handlers encode (for example `identity.Account`, `orgs.ListMembersParams`, `files.File`, `catalog.ScopePath`, `query.Tree`), and the live mailer is installed through `Infra.SettingsAppliers`, so the web layer never holds the keyring. Web tests are exempt and reach the application database and keyring through the `testDB`/`testKeyring` fixture accessors.
 - `internal/architecture/imports_test.go` (`TestImportViolations`): the import boundary rules live in `importViolations`. This table holds imports each rule must reject and nearby imports it must allow, and every package it names must exist. Add samples with each new rule.
 - `internal/architecture/imports_test.go`: `internal/pagination`, `internal/password`, `internal/revocation`, `internal/token`, and `internal/validator` (`sharedLeafPackages`) import nothing from this module. `internal/platform` packages and `internal/config` import no other `internal` package, except `internal/platform/version` and `internal/validator` respectively.
 - `internal/architecture/imports_test.go`: outside the `internal/web` tree, only `internal/app` may import `internal/web` or its subpackages in production code. This covers `cmd` and `ee` too.
@@ -1384,7 +1346,6 @@ Backend tests are substantial and should be extended with every behavior change:
 - `internal/architecture/bundle_test.go` (`TestWebSubpackageImportsAreAllowListed`): every package below `internal/web` is listed in `webSubpackageAllowedImports` with the module packages it may import. `internal/web/request` and `internal/web/clientip` use only the standard library; `internal/web/response` may also import `internal/pagination`. No subpackage may import a third-party package or `database/sql`. An unlisted subpackage and a stale entry both fail.
 - `internal/architecture/bundle_test.go`: `services.Services` exports only `*X.Service` fields for packages in `authzServicePackages` plus the ports in `webBundlePorts` (`settings.Sender`, `identity.Authentication`, `catalog.ConnectErrorRedactor`); `web.Dependencies` fields are an exact name-and-type allow-list with a reason each.
 - `internal/architecture/webdb_test.go`: in production code of `internal/web` and every package below it, any `.db` selector, on any receiver, is ratcheted at an exact ceiling of 0, and `services.Infra` is never named: handlers reach metadata only through services.
-- `internal/architecture/packages_test.go`: the [Go Packages](#go-packages) and [Go Dependencies](#go-dependencies) lists match the packages in the repository, whatever their build tags, and the direct dependencies in `go.mod`.
 - `internal/architecture/docs_test.go`: exported Go identifiers have doc comments that start with their names. The mandatory revive rule `exported` in `.golangci.yml` checks most of them. This test covers what that rule skips: exported helpers in test files, `package main`, and methods named like a standard library method (`Write`, `Error`, `Unwrap` and similar) with another signature. `make lint/go` also runs the pinned linter on the fixtures in `testdata/godoc` and compares the exact findings.
 - `internal/architecture/lint_test.go`: the linter fixtures for function length in `testdata/funlen`, and a rule against file-wide `//nolint` directives. The mandatory funlen rule allows 80 lines and 50 statements in a function body, tests included. Blank lines count and comments do not. Split a longer function by responsibility. If a split makes the code harder to follow, for example for a declarative test table, put `//nolint:funlen // reason` on that function; a stale, unnamed or unexplained directive fails `make lint/go`.
 - `internal/architecture/logger_test.go`: production code, in `cmd` too, never calls `slog.Default()`; components use their injected logger or a discard logger. The only exception is the `credentialstest` contract suite, and a stale exception fails.
@@ -1392,7 +1353,7 @@ Backend tests are substantial and should be extended with every behavior change:
 
 Database tests use testcontainers where needed; Docker must be available locally.
 
-Tests outside `internal/database` that need a SQLite metadata database call `databasetest.NewSQLite` (`internal/database/databasetest`). It gives each test its own copy of a template that the test binary migrates once. Tests of the migrations themselves call `MigrateUp` on an empty database.
+Tests outside `internal/database` that need a SQLite application database call `databasetest.NewSQLite` (`internal/database/databasetest`). It gives each test its own copy of a template that the test binary migrates once. Tests of the migrations themselves call `MigrateUp` on an empty database.
 
 Frontend tests currently cover editor state, Y.Doc registry, and SQL cursor statement behavior. Add tests for new complex client-side behavior.
 
@@ -1438,7 +1399,7 @@ Current implemented controls:
 - SQLite target connection allowed-source controls.
 - Org membership gate before org-scoped RBAC.
 - Service-level authorization on every request-facing method, enforced by an architecture contract test.
-- Web layer cannot reach the metadata database, keyring, or engines directly (import rule and `.db` ratchet at 0).
+- Web layer cannot reach the application database, keyring, or engines directly (import rule and `.db` ratchet at 0).
 - Policy grant guard for owner-level org permissions.
 - Auth/session revocation.
 - Query cancellation.
@@ -1499,7 +1460,7 @@ Rules that keep the directory cheap and correct:
 
 ### File Storage
 
-Content storage is behind `filestore.Store` (`Put`, `Get`, `Delete`). Metadata (tree, visibility, content rows, hashes, versions) stays in the metadata database. Today the only implementation is the filesystem store; split deployments share one read-write volume (Helm `storage.existingClaim`).
+Content storage is behind `filestore.Store` (`Put`, `Get`, `Delete`). Metadata (tree, visibility, content rows, hashes, versions) stays in the application database. Today the only implementation is the filesystem store; split deployments share one read-write volume (Helm `storage.existingClaim`).
 
 Target:
 
@@ -1557,7 +1518,7 @@ The community distribution is licensed under `AGPL-3.0-only`. Enterprise code li
 Edition composition (`internal/edition`):
 
 - An `Edition` has a name, a `Licenser`, and a list of `Module`s. `cmd/sqlwarden/edition_ce.go` selects the community edition (`internal/edition/community`). `cmd/sqlwarden/edition_ee.go` selects the enterprise edition.
-- `edition.Compose` runs after the metadata database opens and before migrations. Each module registers through a `Registrar`. `Registrar.Deps()` gives modules the application SQL handle, audit event store, logger, and clock.
+- `edition.Compose` runs after the application database opens and before migrations. Each module registers through a `Registrar`. `Registrar.Deps()` gives modules the application SQL handle, audit event store, logger, and clock.
 - Modules contribute audit writer decorators, policy decorators, authenticator decorators, extra authenticators, request policies, posture providers, HTTP routes under `/ee`, background jobs, and migrations.
 - A module whose feature the license does not cover is not registered. Contribution kinds that this build does not wire (for example settings or sign-in methods) fail `Build` with an error instead of being dropped.
 - Enterprise migrations run in a separate stream tracked in `schema_migrations_ee`, on `ee_*` tables. A module declares the lowest core migration version it needs.
@@ -1585,7 +1546,7 @@ Authorization moved from route middleware into services. Valid requests behave a
 
 - Password change revokes the account's other sign-in sessions and refresh tokens. With `SessionsRevocationEnabled` off, other sessions' access tokens stay valid until their TTL.
 - Granting the `Owner` role through member role update requires `org:delete` in addition to `org:transfer_ownership`.
-- `DeleteTeam` clears the cached org policy.
+- `DeleteTeam` clears the cached organization access rules.
 - Validate-before-authorize is general: a malformed body, query, or path id returns 400, 422, or 404 instead of 403 for an unauthorized caller, and a bad body naming a foreign or nonexistent workspace, environment, or connection id returns 400 or 422 instead of 404. Org membership still gates first, so nothing leaks across organizations. Examples: instance administrator, account, and org list queries 422; `POST` admins and accounts with malformed JSON 400; schema mutation, statement, object, refresh, node, relationship, definition, and completion requests with malformed input 400.
 - `RevokeSession` requires workspace membership first, matching `ListWorkspaceSessions`.
 - Job list and job events no longer validate `sort`/`order` (unknown values return 200), and events ignore a malformed page.

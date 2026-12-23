@@ -230,8 +230,8 @@ func TestReadyzReportsStartState(t *testing.T) {
 	if code := probe(); code != http.StatusOK {
 		t.Fatalf("GET /readyz after Start = %d, want 200", code)
 	}
-	if len(built.readiness) != 1 || built.readiness[0].name != "metadata database" {
-		t.Fatalf("readiness checks = %+v, want the metadata database ping", built.readiness)
+	if len(built.readiness) != 1 || built.readiness[0].name != "application database" {
+		t.Fatalf("readiness checks = %+v, want the application database ping", built.readiness)
 	}
 }
 

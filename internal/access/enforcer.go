@@ -54,8 +54,8 @@ type options struct {
 	logger      *slog.Logger
 }
 
-// WithMemoryCache keeps org policies, principals and ancestry in a
-// process-local TTL cache. Without it every check reads the metadata
+// WithMemoryCache keeps organization access rules, matching subjects and
+// ancestry in a process-local TTL cache. Without it every check reads the application
 // database, so a committed access change applies to the next check in every
 // process.
 func WithMemoryCache() Option {
@@ -156,7 +156,7 @@ func (e *Enforcer) EffectivePermissions(ctx context.Context,
 const prefetchBatch = 1000
 
 // Prefetch implements [PolicyEvaluator]. It loads the account's memberships, the
-// organization policy and the ancestry of the resources that the operation does
+// organization access rules and the ancestry of the resources that the operation does
 // not hold yet.
 func (e *Enforcer) Prefetch(ctx context.Context,
 	accountID, orgID int64,
@@ -199,7 +199,7 @@ func (e *Enforcer) Prefetch(ctx context.Context,
 	return nil
 }
 
-// principalsFor returns all principals the account matches within orgID, loaded
+// principalsFor returns the matching subjects of the account within orgID, loaded
 // at most once per operation.
 func (e *Enforcer) principalsFor(ctx context.Context, orgID, accountID int64) (Principals, error) {
 	return OperationFact(ctx, principalsFact{e, orgID, accountID}, func() (Principals, error) {
@@ -350,7 +350,7 @@ FROM ancestors`,
 	return ancestries, nil
 }
 
-// orgPolicy returns the full org policy, loaded at most once per operation.
+// orgPolicy returns the organization access rules, loaded at most once per operation.
 // Callers must not modify it.
 func (e *Enforcer) orgPolicy(ctx context.Context, orgID int64) (*OrgPolicy, error) {
 	return OperationFact(ctx, policyFact{e, orgID}, func() (*OrgPolicy, error) {
@@ -423,7 +423,8 @@ func (e *Enforcer) loadOrgPolicy(ctx context.Context, orgID int64) (*OrgPolicy, 
 	return policy, nil
 }
 
-// checkPolicy returns true if any cached binding grants permission to the principals at any ancestor level.
+// checkPolicy reports whether a role binding at any ancestor level grants
+// permission to the account or one of its matching subjects.
 func (e *Enforcer) checkPolicy(policy *OrgPolicy, accountID int64, principals Principals, ancestors []AncestorLevel, permission string) bool {
 	for _, level := range ancestors {
 		key := resourceKey{level.ResourceType, level.ResourceID}
@@ -910,7 +911,7 @@ func (e *Enforcer) InvalidatePrincipals(orgID, accountID int64) {
 	e.cache.InvalidatePrincipals(orgID, accountID)
 }
 
-// InvalidateOrgPolicy invalidates the policy cache for an org.
+// InvalidateOrgPolicy drops the cached access rules of an organization.
 func (e *Enforcer) InvalidateOrgPolicy(orgID int64) {
 	e.cache.InvalidateOrgPolicy(orgID)
 }

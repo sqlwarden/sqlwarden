@@ -235,7 +235,7 @@ func testState(app *application) *testAppState {
 	return state.(*testAppState)
 }
 
-// testDB returns the metadata database fixtures seed and inspect directly.
+// testDB returns the application database fixtures seed and inspect directly.
 func testDB(app *application) *database.DB {
 	return testState(app).db
 }

@@ -15,7 +15,7 @@ import (
 const duplicateWorkspaceRoleMessage = "A role with this name already exists in this workspace."
 
 // workspaceResourceTypes are the resources a workspace role can be scoped to
-// and a workspace policy can bind.
+// and a workspace role binding can name.
 var workspaceResourceTypes = map[string]bool{"workspace": true, "environment": true, "connection": true}
 
 // ListWorkspaceRolesInput filters and pages a workspace role list. Builtin is

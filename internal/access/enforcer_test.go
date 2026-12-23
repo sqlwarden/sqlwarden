@@ -629,7 +629,7 @@ func TestPrincipalCacheInvalidation(t *testing.T) {
 		t.Error("should have org:invite via team")
 	}
 
-	// Remove from team in DB and invalidate principals.
+	// Remove from team in DB and invalidate the matching subjects.
 	if _, err = db.RemoveTeamMember(context.Background(), team.ID, member.ID); err != nil {
 		t.Fatal(err)
 	}

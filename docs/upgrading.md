@@ -1,11 +1,11 @@
 # Upgrading From v0.9.5
 
-This guide covers what changes for operators and API clients when you move a v0.9.5 installation to this release. Back up the metadata database and the file storage directory before you start. The database migrations are not reversible without data loss.
+This guide covers what changes for operators and API clients when you move a v0.9.5 installation to this release. Back up the application database and the file storage directory before you start. The database migrations are not reversible without data loss.
 
 ## Before You Upgrade
 
-1. Stop every v0.9.5 process that uses the metadata database.
-2. Back up the metadata database (the SQLite file, or a PostgreSQL dump) and the file storage root (`files.root_dir`, default `~/.sqlwarden/files`).
+1. Stop every v0.9.5 process that uses the application database.
+2. Back up the application database (the SQLite file, or a PostgreSQL dump) and the file storage root (`files.root_dir`, default `~/.sqlwarden/files`).
 3. Keep the same `ENCRYPTION_KEY`, `JWT_SECRET_KEY`, and `COOKIE_SECRET_KEY` values. Connection secrets are encrypted with `ENCRYPTION_KEY`; a different key makes every stored connection unreadable. To change the key, upgrade first, then follow the key rotation steps below.
 
 ## Binary And Entrypoint
@@ -31,7 +31,7 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | 000047 | Delete personal spaces and all of their data. |
 | 000048 | Reword the descriptions of the built-in Owner and Workspace Admin roles. Access does not change, and custom roles are not touched. |
 
-After the migrations, a server on SQLite checks the metadata database for rows that reference a missing record. Earlier versions could leave such rows behind, because SQLite stopped enforcing foreign keys after a cancelled query. The server logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It does not repair or delete them, and it starts normally.
+After the migrations, a server on SQLite checks the application database for rows that reference a missing record. Earlier versions could leave such rows behind, because SQLite stopped enforcing foreign keys after a cancelled query. The server logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It does not repair or delete them, and it starts normally.
 
 ## Connections
 

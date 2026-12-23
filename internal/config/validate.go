@@ -70,7 +70,7 @@ func validateProcessKinds(cfg Config) error {
 	if _, isAll := seen[ProcessKindAll]; isAll && len(cfg.ProcessKinds) > 1 {
 		return fmt.Errorf("process_kinds %q cannot be combined with other process kinds", ProcessKindAll)
 	}
-	// A SQLite metadata database is one file owned by one process, so a
+	// A SQLite application database is one file owned by one process, so a
 	// split topology would have several processes writing the same file.
 	if cfg.DB.Driver == "sqlite" && !cfg.SelectsOnly(ProcessKindAll) {
 		return fmt.Errorf("db.driver %q requires process_kinds %q", "sqlite", ProcessKindAll)

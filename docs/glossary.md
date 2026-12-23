@@ -2,7 +2,7 @@
 
 This is the one list of words for SQLWarden: the UI, error messages, documentation, code comments, and tests. When you need a new word, add it here in the same change.
 
-Most words are the same everywhere. Where the product and the code differ, the entry shows both. [Words for code and developer documentation](#words-for-code-and-developer-documentation) do not belong in the UI, error messages, or user documentation. Identifiers, stored values, and API names do not change to match this list; see [Names that stay as they are](#names-that-stay-as-they-are). Go packages and dependencies are listed in [the architecture document](sqlwarden-architecture.md#go-packages).
+Most words are the same everywhere. Where the product and the code differ, the entry shows both. [Words for code and developer documentation](#words-for-code-and-developer-documentation) do not belong in the UI, error messages, or user documentation. Identifiers, stored values, and API names do not change to match this list; see [Names that stay as they are](#names-that-stay-as-they-are). Go packages are listed in [the architecture document](sqlwarden-architecture.md#go-packages).
 
 ## People and membership
 
@@ -97,7 +97,7 @@ Use these words in comments, test names, and developer documentation. Do not use
 | Term | Definition | Example |
 | --- | --- | --- |
 | **Target database** | A customer's database that SQLWarden connects to. "Target" alone is fine when the meaning is clear. User documentation may use it too. | The Oracle database behind "Billing primary". |
-| **Metadata database** | SQLWarden's own database, which holds accounts, roles, and connections. It is SQLite or PostgreSQL. Do not write "application database". User documentation may use it too. | `~/.sqlwarden/sqlwarden.db`. |
+| **Application database** | SQLWarden's own database, which holds accounts, roles, and connections. It is SQLite or PostgreSQL. Do not write "metadata database". The UI and user documentation may use it too. | `~/.sqlwarden/sqlwarden.db`. |
 | **Engine** | SQLWarden's support for one database product. It includes a driver and everything else SQLWarden can do with that product, such as completion and schema browsing. | The PostgreSQL engine, in `internal/engine/engines/postgres`. |
 | **Driver** | The part that connects and runs SQL. In Go it is the `engine.Driver` interface, or a third-party library. | go-ora is the library that connects to Oracle. |
 | **Dialect** | The SQL grammar and quoting that an engine uses. Several engines can share one. | The Neon engine uses the PostgreSQL dialect, so it quotes a name as `"order"`; MySQL uses backquotes. |
@@ -111,6 +111,8 @@ Use these words in comments, test names, and developer documentation. Do not use
 | --- | --- | --- |
 | **Principal** | Who makes one request, with the limits of that request: the subject, the credential, and an optional ceiling. | Ana's request, made with her sign-in session. |
 | **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |
+| **Matching subjects** | The subjects through which one account can receive role bindings in an organization: the account itself, its teams, and its organization and workspace memberships. The Go type is `access.Principals`. | Ana's matching subjects are her account, the Data team, and all members of Acme. |
+| **Organization access rules** | All role permissions and role bindings of one organization, as the permission check loads them. Do not write "org policy" for this. The Go type is `access.OrgPolicy`. | After Ana gets a new role, SQLWarden drops the cached access rules of Acme. |
 | **Ceiling** | The most a principal can do in one request, whatever its roles allow. No ceiling means no extra limit. An empty ceiling allows nothing. | A request with the ceiling `conn:read` cannot run queries, even when Ana's roles allow it. |
 
 **Account, subject, or principal?** Ana's account is the stored identity. It is the subject of a role binding that gives her access. While she makes a request, the principal is her account together with how she signed in and the limits of that request.
@@ -149,7 +151,7 @@ The same holds for Go and TypeScript identifiers, database columns, and stored v
 
 ## Decisions
 
-Decisions 1 to 7 were approved by the maintainer on 2026-12-22, and 8 to 13 on 2026-12-23.
+Decisions 1 to 7 were approved by the maintainer on 2026-12-22, and 8 to 15 on 2026-12-23.
 
 | # | Decision | Reason |
 | --- | --- | --- |
@@ -164,5 +166,7 @@ Decisions 1 to 7 were approved by the maintainer on 2026-12-22, and 8 to 13 on 2
 | 9 | Code and developer documentation say "role binding", not "policy binding". | A policy is a rule or limit, not a way to give access. |
 | 10 | "Instance administrator" is also written in full in comments. | It is the same person in the product and the code. |
 | 11 | Engine, driver, and dialect have separate meanings. | A driver connects and runs SQL. An engine is more than its driver. |
-| 12 | "Target database" is the customer's; "metadata database" is SQLWarden's own. | "Database" alone could mean either. |
+| 12 | "Target database" is the customer's; "application database" is SQLWarden's own. | "Database" alone could mean either. |
 | 13 | "Manual commit mode", not "manual mode". | It says what is manual. |
+| 14 | "Organization access rules", not "org policy", for all roles and role bindings of an organization. | A policy is a rule or limit. |
+| 15 | "Matching subjects", not "principals", for an account with its teams and memberships. | The principal is who makes one request. |

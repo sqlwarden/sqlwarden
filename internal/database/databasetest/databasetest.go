@@ -1,4 +1,4 @@
-// Package databasetest provides migrated metadata databases for tests outside
+// Package databasetest provides migrated application databases for tests outside
 // internal/database.
 package databasetest
 
@@ -20,7 +20,7 @@ import (
 // connection.
 const closeTimeout = 10 * time.Second
 
-// sqliteTemplate returns the contents of a fully migrated SQLite metadata
+// sqliteTemplate returns the contents of a fully migrated SQLite application
 // database. Running the migration chain takes about a second, so each test
 // binary runs it once.
 var sqliteTemplate = sync.OnceValues(func() (contents []byte, err error) {
@@ -42,7 +42,7 @@ var sqliteTemplate = sync.OnceValues(func() (contents []byte, err error) {
 	return os.ReadFile(path)
 })
 
-// NewSQLite returns a migrated SQLite metadata database that belongs to t
+// NewSQLite returns a migrated SQLite application database that belongs to t
 // alone. It is closed and removed when t ends. Tests of the migrations
 // themselves must call database.DB.MigrateUp on an empty database instead.
 func NewSQLite(t testing.TB) *database.DB {

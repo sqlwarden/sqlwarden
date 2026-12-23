@@ -17,7 +17,7 @@ type SessionID string
 type CursorID string
 
 // Scope identifies the principal and catalog resources a database session
-// belongs to. IDs are strings so the runtime stays independent of the metadata
+// belongs to. IDs are strings so the runtime stays independent of the application
 // database's key representation.
 type Scope struct {
 	OrgID        string

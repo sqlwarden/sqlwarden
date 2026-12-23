@@ -36,7 +36,7 @@ SQLWarden pairs a Go backend and an embedded React SQL editor with custom RBAC, 
 - **Full SQL editor** — split editor layouts, schema browsing and filtering, object details and diagrams, query results, explain plans, transactions, history, favorites, and same-browser multi-window sync.
 - **Cancellable query execution** — stop long-running queries from the UI without waiting them out.
 - **Workspace file storage** — private and shared file scopes for saved queries and scripts.
-- **SQLite or PostgreSQL for the metadata database** — SQLite by default for easy self-hosting, PostgreSQL when you need to scale out.
+- **SQLite or PostgreSQL for the application database** — SQLite by default for easy self-hosting, PostgreSQL when you need to scale out.
 - **Config file, env vars, or CLI flags** — configure however fits your deployment.
 
 ## Supported Databases
@@ -55,7 +55,7 @@ SQLWarden pairs a Go backend and an embedded React SQL editor with custom RBAC, 
 | Neon | Postgres-compatible | Supported |
 | Supabase | Postgres-compatible | Supported |
 
-SQLite target connections (as opposed to the SQLite metadata database) are gated per instance and disabled for in-memory sources by default — see [Configuration](#configuration).
+SQLite target connections (as opposed to the SQLite application database) are gated per instance and disabled for in-memory sources by default — see [Configuration](#configuration).
 
 ## Quick Start
 
@@ -77,7 +77,7 @@ docker run -d \
 
 Open `http://localhost:6020` and complete first-run setup. Use the latest published release tag for production deployments. The secrets above are placeholders — replace them before exposing the service to users.
 
-For local development with a PostgreSQL metadata database, use the bundled Compose file instead, which builds the image from source and starts both services:
+For local development with a PostgreSQL application database, use the bundled Compose file instead, which builds the image from source and starts both services:
 
 ```sh
 docker compose up --build
@@ -103,7 +103,7 @@ Expand-Archive sqlwarden_<version>_windows_<arch>.zip
 .\sqlwarden.exe
 ```
 
-Open `http://localhost:6020` and complete first-run setup. By default the metadata database lives at `~/.sqlwarden/sqlwarden.db` and uploaded files at `~/.sqlwarden/files`.
+Open `http://localhost:6020` and complete first-run setup. By default the application database lives at `~/.sqlwarden/sqlwarden.db` and uploaded files at `~/.sqlwarden/files`.
 
 ## Building From Source
 
@@ -203,7 +203,7 @@ internal/                     Go packages of the server
 
 ## API and Architecture
 
-The committed architecture reference is [docs/sqlwarden-architecture.md](docs/sqlwarden-architecture.md). It lists every Go package and direct dependency. The words used in the product, documentation, code comments, and tests are defined in the [glossary](docs/glossary.md).
+The committed architecture reference is [docs/sqlwarden-architecture.md](docs/sqlwarden-architecture.md). It lists every Go package with its purpose. The words used in the product, documentation, code comments, and tests are defined in the [glossary](docs/glossary.md).
 
 The API currently uses `/api/v1`, standard JSON error envelopes, and paginated list envelopes for UI-facing list endpoints. SQLWarden is still before v1, so compatibility-breaking cleanup can happen before the first stable release.
 
@@ -216,7 +216,7 @@ Before production use:
 - Replace `COOKIE_SECRET_KEY`, `JWT_SECRET_KEY`, and `ENCRYPTION_KEY`.
 - Use HTTPS through a reverse proxy or built-in TLS.
 - Review whether SQLite target connections should be enabled.
-- Use PostgreSQL for the metadata database when SQLite is not appropriate for the deployment size or operating model.
+- Use PostgreSQL for the application database when SQLite is not appropriate for the deployment size or operating model.
 
 Security-sensitive defaults are intended to make local development easy, not to harden production automatically.
 

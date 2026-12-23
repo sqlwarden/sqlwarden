@@ -228,15 +228,15 @@ func TestReadyReportsFailedResourceCheck(t *testing.T) {
 	var events []string
 	built := newKindsApplication(newRecordingKind("http", &events))
 	pingErr := errors.New("connection refused")
-	built.readiness = []readinessCheck{{name: "metadata database", check: func(context.Context) error { return pingErr }}}
+	built.readiness = []readinessCheck{{name: "application database", check: func(context.Context) error { return pingErr }}}
 	if err := built.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = built.Close(context.Background()) })
 
 	err := built.Ready(context.Background())
-	if !errors.Is(err, pingErr) || !strings.Contains(err.Error(), "metadata database is not ready") {
-		t.Fatalf("Ready = %v, want the failed metadata database check", err)
+	if !errors.Is(err, pingErr) || !strings.Contains(err.Error(), "application database is not ready") {
+		t.Fatalf("Ready = %v, want the failed application database check", err)
 	}
 	built.readiness[0].check = func(context.Context) error { return nil }
 	if err := built.Ready(context.Background()); err != nil {

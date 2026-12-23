@@ -12,7 +12,7 @@ import (
 )
 
 // NewLogger builds the process logger. Its level starts at info and is updated
-// from database-backed instance settings after the metadata database opens.
+// from database-backed instance settings after the application database opens.
 func NewLogger(format string, out io.Writer) (*slog.Logger, error) {
 	level := new(slog.LevelVar)
 	level.Set(slog.LevelInfo)

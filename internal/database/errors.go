@@ -12,7 +12,7 @@ import (
 var ErrEnvironmentHasConnections = errors.New("environment has connections")
 
 // IsUniqueViolation reports whether err is a unique-constraint violation from
-// either supported metadata database driver.
+// either supported application database driver.
 func IsUniqueViolation(err error) bool {
 	if err == nil {
 		return false
@@ -25,7 +25,7 @@ func IsUniqueViolation(err error) bool {
 }
 
 // IsForeignKeyViolation reports whether err is a foreign-key violation from
-// either supported metadata database driver.
+// either supported application database driver.
 func IsForeignKeyViolation(err error) bool {
 	if err == nil {
 		return false

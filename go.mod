@@ -3,17 +3,17 @@ module github.com/sqlwarden
 go 1.26.12
 
 require (
-	github.com/bytebase/omni v0.0.0-20260924090414-198ce4f34cd4
+	github.com/bytebase/omni v0.0.0-20260924090414-198ce4f34cd4 // SQL parsing and completion, except SQLite
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/golang-migrate/migrate/v4 v4.19.1
-	github.com/jackc/pgx/v5 v5.9.2
+	github.com/jackc/pgx/v5 v5.9.2 // target databases
 	github.com/lmittmann/tint v1.1.3
 	github.com/microsoft/go-mssqldb v1.9.8
 	github.com/moby/moby/api v1.56.1
 	github.com/oklog/ulid/v2 v2.1.1
 	github.com/pascaldekloe/jwt v1.12.0
-	github.com/rqlite/sql v0.0.0-20260224021119-1b2524a41372
+	github.com/rqlite/sql v0.0.0-20260224021119-1b2524a41372 // SQLite parsing, which omni does not support
 	github.com/sijms/go-ora/v2 v2.9.0
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
@@ -27,13 +27,13 @@ require (
 	github.com/uptrace/bun v1.2.17
 	github.com/uptrace/bun/dialect/pgdialect v1.2.17
 	github.com/uptrace/bun/dialect/sqlitedialect v1.2.17
-	github.com/uptrace/bun/driver/pgdriver v1.2.17
-	github.com/uptrace/bun/driver/sqliteshim v1.2.17
+	github.com/uptrace/bun/driver/pgdriver v1.2.17 // application database
+	github.com/uptrace/bun/driver/sqliteshim v1.2.17 // application database
 	github.com/wneessen/go-mail v0.7.2
 	golang.org/x/crypto v0.58.0
 	golang.org/x/exp v0.0.0-20260218203240-3dfff04db8fa
 	golang.org/x/sync v0.24.0
-	modernc.org/sqlite v1.48.0
+	modernc.org/sqlite v1.48.0 // target databases
 )
 
 require (

@@ -7,7 +7,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 )
 
-// rbacStore adapts the metadata database and the enforcer's role and binding
+// rbacStore adapts the application database and the enforcer's role and binding
 // writes to the rbac service store.
 type rbacStore struct {
 	*database.DB

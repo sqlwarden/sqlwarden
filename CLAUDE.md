@@ -104,7 +104,7 @@ make migrations/goto version=5
 Configuration uses spf13/viper through `internal/config`.
 
 - Supports config file, environment variables, and CLI flags.
-- Default SQLite metadata database path is `~/.sqlwarden/sqlwarden.db`.
+- Default SQLite application database path is `~/.sqlwarden/sqlwarden.db`.
 - Default file storage path is `~/.sqlwarden/files`.
 - `profile` (`server` or `desktop`) selects product behavior through `internal/profile`. Shared code reads profile capabilities and never branches on the profile name.
 - The desktop profile requires SQLite and derives the default DB path from `desktop.app_dir`.
@@ -116,9 +116,9 @@ Configuration uses spf13/viper through `internal/config`.
 
 - Keep `cmd/sqlwarden` thin.
 - Put reusable HTTP behavior in `internal/web`.
-- Before adding or moving a Go package, follow "Repository Layout" in `docs/sqlwarden-architecture.md` and update its "Go Packages" list (a new direct dependency goes in "Go Dependencies"); a move can silently change which architecture rules cover the package.
+- Before adding or moving a Go package, follow "Repository Layout" in `docs/sqlwarden-architecture.md` and update its "Go Packages" list; a move can silently change which architecture rules cover the package.
 - Authorize in the service method (via `access.Requirer` and the policy evaluator), never in route middleware or handlers. Route middleware only authenticates, enters the org (`orgScope`), and parses path ids.
-- Handlers must not read the metadata database, keyring, or engines; add a service method and, if handlers encode its types, a type alias in the service package.
+- Handlers must not read the application database, keyring, or engines; add a service method and, if handlers encode its types, a type alias in the service package.
 - Use `internal/web/request` for JSON decoding and `internal/web/response` for JSON responses.
 - Errors must use the standard envelope:
 

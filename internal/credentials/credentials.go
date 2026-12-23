@@ -36,7 +36,7 @@ const (
 )
 
 // ConnectionRef identifies a connection by its owning hierarchy. IDs are
-// strings so providers stay independent of the metadata database's keys.
+// strings so providers stay independent of the application database's keys.
 type ConnectionRef struct {
 	OrgID        string
 	WorkspaceID  string

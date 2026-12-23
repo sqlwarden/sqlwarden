@@ -41,7 +41,7 @@ type Seal struct {
 	RetainUntil  *time.Time
 }
 
-// Signer signs event hashes with a key held outside the metadata database.
+// Signer signs event hashes with a key held outside the application database.
 type Signer interface {
 	// Sign returns the signature of the given event hash and the id of the key
 	// that produced it, so verification still works after a key rotation.
