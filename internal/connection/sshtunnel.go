@@ -98,7 +98,14 @@ func OpenTunnel(ctx context.Context, cfg SSHConfig) (*Tunnel, error) {
 		HostKeyCallback: hostKeyCB,
 		Timeout:         sshHandshakeTimeout,
 	}
+	// The ssh package takes no context and applies ClientConfig.Timeout only to
+	// its own dial, so a bastion that accepts and then says nothing would hold the
+	// handshake forever.
+	keep := context.AfterFunc(dialCtx, func() { _ = tcpConn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(tcpConn, addr, clientCfg)
+	if !keep() {
+		err = errors.Join(dialCtx.Err(), err)
+	}
 	if err != nil {
 		_ = tcpConn.Close()
 		return nil, fmt.Errorf("ssh tunnel: handshake: %w", err)
