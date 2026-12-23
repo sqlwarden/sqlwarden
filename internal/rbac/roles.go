@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/sqlwarden/internal/access"
@@ -17,6 +18,8 @@ type Role = database.Role
 const (
 	invalidPermissionsMessage = "Permissions include a permission that is not valid for this scope."
 	duplicateOrgRoleMessage   = "A role with this name already exists in this organization."
+	ownerOnlyMessage          = `Only the built-in Owner role can include "Delete organization" or "Transfer ownership". To give someone these permissions, make them an owner.`
+	ownerLevelRoleMessage     = "This custom role can delete the organization or transfer its ownership, so it can no longer be assigned. Assign the built-in Owner role instead, or remove these permissions from the role first."
 )
 
 // ListRolesInput filters and pages a role list. Builtin is the raw filter
@@ -78,8 +81,8 @@ type CreateRoleInput struct {
 }
 
 // CreateRole creates a custom organization role. The scope and every
-// permission are validated before anything is written, and an owner-level
-// permission requires the caller to hold it.
+// permission are validated before anything is written. Nobody can create a role
+// with an owner-level permission.
 func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateRoleInput) (Role, error) {
 	orgID := in.OrgID
 
@@ -104,20 +107,16 @@ func (s *Service) CreateRole(ctx context.Context, p access.Principal, in CreateR
 			addField(fields, "permissions", "Permission "+permission+" is not valid for scope "+in.ScopeType+".")
 		}
 	}
+	if gainsOwnerLevel(nil, in.Permissions) {
+		addField(fields, "permissions", ownerOnlyMessage)
+	}
 	if len(fields) != 0 {
 		return Role{}, &ValidationError{Fields: fields}
 	}
-	requested := Role{Name: in.Name, ScopeType: in.ScopeType, Permissions: in.Permissions}
-	if !s.holdsPrivileged(ctx, p, orgID, requested) {
-		return Role{}, &RefusalError{Err: ErrPrivilegedRole, Role: requested}
-	}
 
 	roleID, err := s.store.CreateRole(ctx, orgID, nil, in.Name, in.Description, in.ScopeType, in.Permissions,
-		database.AccessActor{AccountID: p.Subject.ID, Privileged: PrivilegedPermissions(requested)})
+		database.AccessActor{AccountID: p.Subject.ID})
 	if err != nil {
-		if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
-			return Role{}, &RefusalError{Err: ErrPrivilegedRole, Role: requested}
-		}
 		if isPermissionError(err) {
 			return Role{}, &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 		}
@@ -162,8 +161,8 @@ type UpdateRoleInput struct {
 }
 
 // UpdateRole replaces a custom role's name, description, and permissions.
-// Builtin roles are immutable and report ErrBuiltinRole. Adding or removing
-// an owner-level permission requires the caller to hold it.
+// Builtin roles are immutable and report ErrBuiltinRole. Nobody can add an
+// owner-level permission. Removing one requires the caller to hold it.
 func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateRoleInput) (Role, revocation.Status, error) {
 	orgID := in.OrgID
 	roleID := in.RoleID
@@ -207,9 +206,11 @@ func (s *Service) UpdateRole(ctx context.Context, p access.Principal, in UpdateR
 }
 
 // checkRoleUpdate refuses an update of current to permissions when current is
-// builtin, a permission is outside its scope, or the update adds or removes an
-// owner-level permission the caller does not hold. Scope is checked first so
-// an out-of-scope permission reports a validation error, not a refusal.
+// builtin, a permission is outside its scope, or the update adds an owner-level
+// permission or removes one the caller does not hold. Scope is checked first so
+// an out-of-scope permission reports a validation error, not a refusal. The store
+// writes only if the role still has the permissions of current, so a concurrent
+// update cannot get around these checks.
 func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID int64, current Role, permissions []string) error {
 	if current.IsBuiltin {
 		return ErrBuiltinRole
@@ -219,10 +220,24 @@ func (s *Service) checkRoleUpdate(ctx context.Context, p access.Principal, orgID
 			return &ValidationError{Fields: map[string]string{"permissions": invalidPermissionsMessage}}
 		}
 	}
+	if gainsOwnerLevel(current.Permissions, permissions) {
+		return &ValidationError{Fields: map[string]string{"permissions": ownerOnlyMessage}}
+	}
 	if !s.holdsPrivilegedChange(ctx, p, orgID, current, permissions) {
 		return &RefusalError{Err: ErrPrivilegedRole, Role: current}
 	}
 	return nil
+}
+
+// gainsOwnerLevel reports whether after holds an owner-level permission that
+// before does not.
+func gainsOwnerLevel(before, after []string) bool {
+	for _, permission := range access.OwnerLevelPermissions {
+		if slices.Contains(after, permission) && !slices.Contains(before, permission) {
+			return true
+		}
+	}
+	return false
 }
 
 // updateRole writes an update that checkRoleUpdate admitted. The store checks

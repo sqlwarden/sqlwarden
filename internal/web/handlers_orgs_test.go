@@ -431,7 +431,7 @@ func TestDeleteOrganizationIgnoresCrossOrgDeletePermission(t *testing.T) {
 	app := newTestApp(t)
 	account, accountTok := seedAccountWithToken(t, app, uniqueEmail(t, "org-delete-cross-account"), "Cross Delete")
 	_, ownerATok, orgA := seedOrgOwner(t, app, uniqueEmail(t, "org-delete-cross-owner-a"), "Org A Owner", "Delete Cross A")
-	_, ownerBTok, orgB := seedOrgOwner(t, app, uniqueEmail(t, "org-delete-cross-owner-b"), "Org B Owner", "Delete Cross B")
+	_, _, orgB := seedOrgOwner(t, app, uniqueEmail(t, "org-delete-cross-owner-b"), "Org B Owner", "Delete Cross B")
 
 	if err := testDB(app).AddOrgMember(context.Background(), orgA.ID, account.ID); err != nil {
 		t.Fatal(err)
@@ -441,8 +441,7 @@ func TestDeleteOrganizationIgnoresCrossOrgDeletePermission(t *testing.T) {
 	}
 
 	deleteRoleB := createRoleForTest(t, app, orgB.ID, nil, "org", "org:delete")
-	res := grantOrgPolicyRole(t, app, ownerBTok, orgB.Slug, deleteRoleB, "account", account.ID)
-	assert.Equal(t, res.StatusCode, http.StatusNoContent)
+	bindRoleAsBefore(t, app, orgB.ID, deleteRoleB, "account", account.ID, account.ID)
 
 	deleteARes := send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/orgs/"+orgA.Slug, nil, accountTok), app.routes())
 	assert.Equal(t, deleteARes.StatusCode, http.StatusForbidden)

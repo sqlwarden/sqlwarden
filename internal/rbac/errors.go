@@ -19,11 +19,11 @@ var (
 	// error is an access.RoleInUseError carrying the binding count.
 	ErrRoleInUse = access.ErrRoleInUse
 	// ErrPrivilegedPolicy reports a grant or revoke of a role with owner-level
-	// permissions the caller does not hold, or a role update that adds or
-	// removes such a permission.
+	// permissions the caller does not hold, or a role update that removes such
+	// a permission.
 	ErrPrivilegedPolicy = errors.New("rbac: privileged policy requires the caller to hold its permissions")
-	// ErrPrivilegedRole is the ErrPrivilegedPolicy refusal of a role create or
-	// update; it matches ErrPrivilegedPolicy too.
+	// ErrPrivilegedRole is the ErrPrivilegedPolicy refusal of a role update; it
+	// matches ErrPrivilegedPolicy too.
 	ErrPrivilegedRole = fmt.Errorf("%w: role", ErrPrivilegedPolicy)
 	// ErrLastOwner reports a revoke that would leave the organization without
 	// an owner binding.

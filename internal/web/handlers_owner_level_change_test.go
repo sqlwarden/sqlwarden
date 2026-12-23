@@ -61,7 +61,7 @@ func TestOwnerLevelChangeIsRefusedWhenTheCallerLosesOwnerAtTheSameMoment(t *test
 	t.Parallel()
 	const (
 		policyMessage = "Only members who already have organization deletion or ownership transfer permission can manage role assignments that grant those permissions."
-		roleMessage   = "Only members who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions."
+		roleMessage   = "This role can delete the organization or transfer its ownership. To remove a permission that allows this, you need the same permission."
 	)
 	type request struct {
 		method, path string
@@ -82,13 +82,6 @@ func TestOwnerLevelChangeIsRefusedWhenTheCallerLosesOwnerAtTheSameMoment(t *test
 		"grant": {func(t *testing.T, f *ownerRemovalFixture) request {
 			return request{http.MethodPost, "/policies", map[string]any{"role_id": f.role(t, access.BuiltinOrgOwnerRole), "subject_type": "account", "subject_id": f.admin.ID}}
 		}, policyMessage, http.StatusNoContent},
-		"create a role": {func(*testing.T, *ownerRemovalFixture) request {
-			return request{http.MethodPost, "/roles", map[string]any{"name": "Deleter", "permissions": []string{access.PermOrgDelete}}}
-		}, roleMessage, http.StatusCreated},
-		"add the permission to a role": {func(t *testing.T, f *ownerRemovalFixture) request {
-			id := createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermOrgRead)
-			return request{http.MethodPatch, "/roles/" + strconv.FormatInt(id, 10), map[string]any{"name": "Changed", "permissions": []string{access.PermOrgRead, access.PermOrgDelete}}}
-		}, roleMessage, http.StatusOK},
 		"remove the permission from a role": {func(t *testing.T, f *ownerRemovalFixture) request {
 			id := createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermOrgRead, access.PermOrgDelete)
 			return request{http.MethodPatch, "/roles/" + strconv.FormatInt(id, 10), map[string]any{"name": "Changed", "permissions": []string{access.PermOrgRead}}}
@@ -106,7 +99,7 @@ func TestOwnerLevelChangeIsRefusedWhenTheCallerLosesOwnerAtTheSameMoment(t *test
 			f.grant(t, owner, access.SubjectTypeAccount, f.target.ID)
 			// Through the team, Sam keeps every other permission that the
 			// requests need, so that only org:delete is missing.
-			f.grant(t, createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermPolicyModify, access.PermOrgTransferOwnership), access.SubjectTypeTeam, f.team.ID)
+			f.bindAsBefore(t, createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermPolicyModify, access.PermOrgTransferOwnership), access.SubjectTypeTeam, f.team.ID)
 			req := tc.request(t, f)
 			state := func() [3]int {
 				return [3]int{

@@ -50,8 +50,9 @@ type Store interface {
 	// still qualify (see database.DB.GrantRoleChecked). It reports
 	// database.ErrGrantTargetNotFound, access.ErrRoleChanged and, when the
 	// grantor does not hold the role's owner-level permissions, a
-	// database.PrivilegedChangeError. Binding the
-	// same role, subject, and resource again succeeds without a second row.
+	// database.PrivilegedChangeError. Binding the same role, subject, and
+	// resource again succeeds without a second row. Any other grant of a custom
+	// role with owner-level permissions is database.ErrOwnerLevelCustomRole.
 	GrantRole(ctx context.Context, g database.RoleGrant) (created bool, err error)
 	// UnbindRole removes a binding. It returns database.ErrLastOrgOwner instead
 	// of removing the last owner's, and a database.PrivilegedChangeError when

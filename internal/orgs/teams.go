@@ -2,6 +2,7 @@ package orgs
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -222,7 +223,8 @@ type AddTeamMemberInput struct {
 
 // AddTeamMember adds an organization member to the team. Accounts outside the
 // organization are reported as ErrNotFound; adding an existing member
-// succeeds without effect.
+// succeeds without effect. Nobody can be added to a team with a custom role that
+// grants owner-level permissions, because that would give them to someone new.
 func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddTeamMemberInput) (Team, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -245,6 +247,8 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddT
 		switch {
 		case database.IsUniqueViolation(err):
 			return team, nil
+		case errors.Is(err, database.ErrOwnerLevelCustomRole):
+			return Team{}, &ValidationError{Fields: map[string]string{"account_id": "This team has a custom role that can delete the organization or transfer its ownership, so nobody can be added to it. Revoke that role assignment, or remove these permissions from the role first."}}
 		case database.IsForeignKeyViolation(err):
 			return Team{}, ErrNotFound
 		default:

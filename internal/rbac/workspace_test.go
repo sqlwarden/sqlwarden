@@ -447,9 +447,8 @@ func TestWorkspacePrivilegedPolicyRequiresActorToHoldPermissions(t *testing.T) {
 	}
 
 	h.policy.set(readerID, access.PermPolicyModify, access.PermOrgDelete)
-	if _, err := h.svc.GrantWorkspacePolicy(ctx, account(readerID), grantWorkspacePolicyInputFor(testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsPrivRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: actorID})); err != nil {
-		t.Fatalf("grant with privilege: %v", err)
-	}
+	_, err = h.svc.GrantWorkspacePolicy(ctx, account(readerID), grantWorkspacePolicyInputFor(testOrg, testWS, rbac.GrantWorkspacePolicyInput{RoleID: wsPrivRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: actorID}))
+	assertOwnerLevelRoleRefused(t, h, err)
 	if _, _, err := h.svc.RevokeWorkspacePolicy(ctx, account(readerID), rbac.RevokeWorkspacePolicyInput{OrgID: testOrg, WorkspaceID: testWS, BindingID: wsPrivBindingID}); err != nil {
 		t.Fatalf("revoke with privilege: %v", err)
 	}

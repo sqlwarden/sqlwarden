@@ -23,7 +23,7 @@ func (app *application) rbacError(w http.ResponseWriter, r *http.Request, err er
 		v.AddError("Cannot revoke the last Owner role assignment of an organization.")
 		app.failedValidation(w, r, v)
 	case errors.Is(err, rbac.ErrPrivilegedRole):
-		app.errorMessage(w, r, http.StatusForbidden, "Only members who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.", nil)
+		app.errorMessage(w, r, http.StatusForbidden, "This role can delete the organization or transfer its ownership. To remove a permission that allows this, you need the same permission.", nil)
 	case errors.Is(err, rbac.ErrPrivilegedPolicy):
 		app.errorMessage(w, r, http.StatusForbidden, "Only members who already have organization deletion or ownership transfer permission can manage role assignments that grant those permissions.", nil)
 	case errors.Is(err, rbac.ErrBuiltinRole):
@@ -102,9 +102,6 @@ func (app *application) createRole(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: input.WorkspaceID,
 		Permissions: input.Permissions,
 	})
-	if errors.Is(err, rbac.ErrPrivilegedRole) {
-		app.logWarn(r, "protected organization role create blocked", slog.Int("permission_count", len(input.Permissions)))
-	}
 	if err != nil {
 		app.rbacError(w, r, err)
 		return

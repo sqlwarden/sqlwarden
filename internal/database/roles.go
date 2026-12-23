@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/schema"
 )
 
 // Role is a named set of permissions. A nil WorkspaceID means that the role
@@ -25,7 +28,23 @@ type Role struct {
 	CreatedAt   time.Time `bun:",notnull"          json:"created_at"`
 	UpdatedAt   time.Time `bun:",notnull"          json:"updated_at"`
 
-	Permissions []string `bun:"-" json:"permissions,omitempty"`
+	// IsAssignable is false for a custom role with an owner-level permission,
+	// which nobody can be given any more. Only reads that return whole roles
+	// fill it.
+	IsAssignable bool     `bun:",scanonly" json:"is_assignable"`
+	Permissions  []string `bun:"-"         json:"permissions,omitempty"`
+}
+
+// roleIsAssignable is the condition for Role.IsAssignable on the table alias
+// "role".
+func roleIsAssignable() schema.QueryWithArgs {
+	return bun.SafeQuery(`role.is_builtin OR NOT EXISTS (
+		SELECT 1 FROM role_permissions AS owner_level
+		WHERE owner_level.role_id = role.id AND owner_level.permission IN (?))`, bun.List(access.OwnerLevelPermissions))
+}
+
+func selectRoles(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.ColumnExpr("role.*").ColumnExpr("(?) AS is_assignable", roleIsAssignable())
 }
 
 // ListRolesParams filters, sorts and pages the roles of an organization.
@@ -49,7 +68,7 @@ func (db *DB) GetRole(ctx context.Context, id, orgID int64) (Role, bool, error) 
 	defer cancel()
 
 	var role Role
-	err := db.NewSelect().Model(&role).Where("id = ? AND org_id = ?", id, orgID).Scan(ctx)
+	err := db.NewSelect().Model(&role).Apply(selectRoles).Where("id = ? AND org_id = ?", id, orgID).Scan(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Role{}, false, nil
 	}
@@ -77,7 +96,7 @@ func (db *DB) listRoles(ctx context.Context, params ListRolesParams) ([]Role, er
 	params = normalizeRoleListParams(params)
 
 	var roles []Role
-	query := db.NewSelect().Model(&roles).Where("org_id = ?", params.OrgID)
+	query := db.NewSelect().Model(&roles).Apply(selectRoles).Where("org_id = ?", params.OrgID)
 
 	switch params.Scope {
 	case "org":
@@ -153,6 +172,29 @@ func (db *DB) ListWorkspaceRoles(ctx context.Context, orgID, workspaceID int64) 
 		WorkspaceID: &workspaceID,
 		Scope:       "workspace",
 	})
+}
+
+// OwnerLevelCustomRole names a custom role with an owner-level permission.
+type OwnerLevelCustomRole struct {
+	ID      int64  `bun:"id" json:"id"`
+	Name    string `bun:"name" json:"name"`
+	OrgSlug string `bun:"org_slug" json:"organization"`
+}
+
+// ListOwnerLevelCustomRoles returns the custom roles of every organization that
+// hold an owner-level permission, ordered by ID.
+func (db *DB) ListOwnerLevelCustomRoles(ctx context.Context) ([]OwnerLevelCustomRole, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var roles []OwnerLevelCustomRole
+	err := db.NewSelect().TableExpr("roles AS role").
+		ColumnExpr("role.id, role.name, o.slug AS org_slug").
+		Join("JOIN organizations AS o ON o.id = role.org_id").
+		Where("NOT (?)", roleIsAssignable()).
+		OrderExpr("role.id").
+		Scan(ctx, &roles)
+	return roles, err
 }
 
 func normalizeRoleListParams(params ListRolesParams) ListRolesParams {

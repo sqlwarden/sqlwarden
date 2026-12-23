@@ -25,7 +25,7 @@ type ListWorkspacePoliciesParams = database.ListWorkspacePoliciesParams
 
 // PrivilegedPermissions returns the owner-level permissions role grants.
 // Only an actor who already holds each of them may grant or revoke the role,
-// or add them to or remove them from a custom role.
+// or remove them from a custom role.
 func PrivilegedPermissions(role Role) []string {
 	return role.PrivilegedPermissions()
 }
@@ -92,8 +92,9 @@ type GrantPolicyInput struct {
 
 // GrantPolicy binds an organization role to a subject on the organization.
 // The subject must belong to the organization, and granting a role with
-// owner-level permissions requires the caller to hold each of them. Granting
-// an existing binding again succeeds without effect.
+// owner-level permissions requires the caller to hold each of them. A custom
+// role with such a permission can no longer be granted. Granting an existing
+// binding again succeeds without effect.
 func (s *Service) GrantPolicy(ctx context.Context, p access.Principal, in GrantPolicyInput) error {
 	orgID := in.OrgID
 
@@ -211,11 +212,15 @@ func (s *Service) RevokePolicy(ctx context.Context, p access.Principal, in Revok
 // has validated and the grantor was authorized for. The store repeats those
 // checks under lock, so a removal that commits after the caller's checks is
 // reported as ErrNotFound and a role whose owner-level permissions changed as
-// ErrRoleChanged.
+// ErrRoleChanged. A custom role with owner-level permissions is a validation
+// error, unless the subject already has it.
 func (s *Service) grantRole(ctx context.Context, g database.RoleGrant) (bool, error) {
 	created, err := s.store.GrantRole(ctx, g)
 	if errors.Is(err, database.ErrGrantTargetNotFound) {
 		return false, ErrNotFound
+	}
+	if errors.Is(err, database.ErrOwnerLevelCustomRole) {
+		return false, &ValidationError{Fields: map[string]string{"role_id": ownerLevelRoleMessage}}
 	}
 	return created, err
 }
@@ -237,8 +242,8 @@ func (s *Service) holdsPrivileged(ctx context.Context, p access.Principal, orgID
 }
 
 // holdsPrivilegedChange reports whether the actor holds every owner-level
-// permission that replacing role's permissions with permissions would add or
-// remove. Owner-level permissions the role keeps are not checked again.
+// permission that replacing role's permissions with permissions would remove.
+// Owner-level permissions the role keeps are not checked again.
 func (s *Service) holdsPrivilegedChange(ctx context.Context, p access.Principal, orgID int64, role Role, permissions []string) bool {
 	return s.holdsOrgPermissions(ctx, p, orgID, database.PrivilegedRoleChange(role.Permissions, permissions))
 }

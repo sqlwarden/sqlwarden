@@ -359,7 +359,7 @@ func holdGrant(t *testing.T, db *DB, g RoleGrant) bun.Tx {
 	if err := checkGrantTargets(ctx, tx, lock, g); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkGrantRole(ctx, tx, lock, g); err != nil {
+	if _, err := checkGrantRole(ctx, tx, lock, g); err != nil {
 		t.Fatal(err)
 	}
 	binding := RoleBinding{OrgID: g.OrgID, RoleID: g.RoleID, SubjectType: g.SubjectType, SubjectID: g.SubjectID, ResourceType: g.ResourceType, ResourceID: g.ResourceID, CreatedAt: time.Now()}

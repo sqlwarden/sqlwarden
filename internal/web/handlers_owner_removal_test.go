@@ -118,10 +118,14 @@ func TestAdministratorCannotTakeOwnerLevelPermissions(t *testing.T) {
 			} else {
 				roleID = f.role(t, access.BuiltinOrgOwnerRole)
 			}
+			assign := f.grant
+			if tc.custom {
+				assign = f.bindAsBefore
+			}
 			if tc.viaTeam {
-				f.grant(t, roleID, access.SubjectTypeTeam, f.team.ID)
+				assign(t, roleID, access.SubjectTypeTeam, f.team.ID)
 			} else {
-				f.grant(t, roleID, access.SubjectTypeAccount, f.target.ID)
+				assign(t, roleID, access.SubjectTypeAccount, f.target.ID)
 			}
 			before := f.access(t)
 
@@ -151,7 +155,7 @@ func TestAdministratorStillRemovesOrdinaryAccess(t *testing.T) {
 func TestRoleChangeCannotTakeOwnerLevelPermissionTheCallerLacks(t *testing.T) {
 	t.Parallel()
 	f := newOwnerRemovalFixture(t)
-	f.grant(t, createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermOrgTransferOwnership), access.SubjectTypeAccount, f.admin.ID)
+	f.bindAsBefore(t, createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermOrgTransferOwnership), access.SubjectTypeAccount, f.admin.ID)
 	f.grant(t, f.role(t, access.BuiltinOrgOwnerRole), access.SubjectTypeAccount, f.target.ID)
 	path := "/members/" + strconv.FormatInt(f.target.ID, 10)
 	body := map[string]any{"role": access.BuiltinOrgAdminRole}
