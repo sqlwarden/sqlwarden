@@ -108,9 +108,10 @@ var ErrStatementCanceled = fmt.Errorf("statement canceled: %w", context.Canceled
 // target is not known to have stopped.
 var ErrStopUnconfirmed = errors.New("statement stop not confirmed by the target")
 
-// recoveryTimeout bounds savepoints, savepoint recovery and rollback after a failed
-// statement. Recovery runs detached from the statement's context because a
-// cancelled statement is the common reason recovery is needed.
+// recoveryTimeout bounds savepoints, savepoint recovery, rollback after a failed
+// statement, and the teardown of an explain. Recovery runs detached from the
+// statement's context because a cancelled statement is the common reason
+// recovery is needed.
 const recoveryTimeout = 10 * time.Second
 
 // CancelsStatements reports whether the session's driver interrupts only the
@@ -504,19 +505,24 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 		}
 		return fn(s.Conn)
 	}
-	if err := controller.BeginTx(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer func() { _ = controller.Rollback(ctx) }()
+	// A done context would end the transaction before fn has reset what it
+	// changed on the connection.
+	if err := controller.BeginTx(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	defer func() { _ = controller.Rollback(context.WithoutCancel(ctx)) }()
 	return fn(s.Conn)
 }
 
 // ExecuteExplainPlan runs plan's Setup, Statement, and Teardown against a
 // single pinned connection (see RunPinned) and returns the Statement's
 // result set, row-limited the same way QueryWithOptions limits an ordinary
-// query. Teardown always runs, even if Statement fails, so a session-scoped
-// explain toggle a driver sets in Setup is never left on for later
-// statements on the same connection.
+// query. Teardown always runs, even if Setup or Statement fails or ctx is done,
+// so a session-scoped explain toggle a driver sets in Setup is never left on
+// for later statements on the same connection.
 func (s *Session) ExecuteExplainPlan(ctx context.Context, plan explain.Plan, opts cursor.ScanOptions) (*result.ResultSet, error) {
 	var rs *result.ResultSet
 	err := s.RunPinned(ctx, func(pinned engine.Driver) error {
@@ -530,26 +536,28 @@ func (s *Session) ExecuteExplainPlan(ctx context.Context, plan explain.Plan, opt
 	return rs, err
 }
 
-func (s *Session) runExplainPlan(ctx context.Context, pinned engine.Driver, plan explain.Plan, opts cursor.ScanOptions, rs **result.ResultSet) error {
+func (s *Session) runExplainPlan(ctx context.Context, pinned engine.Driver, plan explain.Plan, opts cursor.ScanOptions, rs **result.ResultSet) (err error) {
+	defer func() {
+		rctx, cancelTeardown := recoveryContext(ctx)
+		defer cancelTeardown()
+		for _, stmt := range plan.Teardown {
+			if _, tErr := pinned.Execute(rctx, stmt); err == nil && tErr != nil {
+				err = tErr
+			}
+		}
+	}()
 	for _, stmt := range plan.Setup {
 		if _, err := pinned.Execute(ctx, stmt); err != nil {
 			return err
 		}
 	}
-	var err error
 	stmtCtx, finish := s.beginStatement(ctx)
 	if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
 		*rs, err = driver.QueryWithOptions(stmtCtx, plan.Statement, opts)
 	} else {
 		*rs, err = pinned.Query(stmtCtx, plan.Statement)
 	}
-	err = finish(err)
-	for _, stmt := range plan.Teardown {
-		if _, tErr := pinned.Execute(ctx, stmt); err == nil && tErr != nil {
-			err = tErr
-		}
-	}
-	return err
+	return finish(err)
 }
 
 // openExplainSavepoint protects a user's open transaction from a failed or
