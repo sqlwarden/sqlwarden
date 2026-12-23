@@ -134,6 +134,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 	})
 	t.Run("manual transactions", func(t *testing.T) { testTransactions(t, rt, fx, fx.isolated("tx")) })
 	t.Run("cursor paging", func(t *testing.T) { testCursorPaging(t, rt, fx, fx.isolated("cursor")) })
+	t.Run("execute returns rows on request", func(t *testing.T) { testExecuteReturnsRows(t, rt, fx, fx.isolated("exec-rows")) })
 	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx.isolated("meta")) })
 	t.Run("foreign scope is indistinguishable from unknown id", func(t *testing.T) {
 		owner := fx.isolated("owner")
@@ -311,6 +312,22 @@ func testTransactions(t *testing.T, rt execution.Runtime, fx Fixture, scope exec
 	}
 	if n := rowCount(t, rt, scope, id); n != 2 {
 		t.Fatalf("rows after auto-mode insert = %d, want 2", n)
+	}
+}
+
+func testExecuteReturnsRows(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
+	ctx := context.Background()
+	id := open(t, rt, scope).ID
+	exec(t, rt, scope, id, fx.widgetsDDL())
+	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('a')")
+	if _, err := rt.SetMode(ctx, scope, id, execution.TxModeManual); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.Execute(ctx, scope, execution.ExecuteRequest{
+		SessionID: id, SQL: "SELECT name FROM widgets", Limits: execution.Limits{MaxRows: 10, MaxBytes: 1 << 20}, ReturnsRows: true,
+	})
+	if err != nil || len(res.Result.Rows) != 1 || res.Result.QueryCursorID != "" || !res.Transaction.Open {
+		t.Fatalf("Execute() = %+v, %v, want one row in an open transaction and no cursor", res, err)
 	}
 }
 

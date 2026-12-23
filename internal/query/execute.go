@@ -108,7 +108,7 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 	}
 
 	start := time.Now()
-	out, err := s.runStatement(ctx, sc, session.ID, in, plan, classification.Kind, policy)
+	out, err := s.runStatement(ctx, sc, session.ID, in, plan, classification, policy)
 	if err != nil {
 		s.logExecuteFailure(ctx, conn.Driver, err, start, logAttrs)
 		return ExecuteOutput{}, err
@@ -172,7 +172,7 @@ func (s *Service) refuseUnsafe(ctx context.Context, driver, sql string, logAttrs
 	return nil
 }
 
-func (s *Service) runStatement(ctx context.Context, sc execution.Scope, sessionID execution.SessionID, in ExecuteInput, plan *explain.Plan, kind classifier.Kind, policy Policy) (ExecuteOutput, error) {
+func (s *Service) runStatement(ctx context.Context, sc execution.Scope, sessionID execution.SessionID, in ExecuteInput, plan *explain.Plan, classification classifier.Result, policy Policy) (ExecuteOutput, error) {
 	lim := limits(policy)
 	switch {
 	case plan != nil:
@@ -181,7 +181,7 @@ func (s *Service) runStatement(ctx context.Context, sc execution.Scope, sessionI
 		// ANALYZE carries out the statement it plans.
 		res, err := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: sessionID, Limits: lim, Explain: plan})
 		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
-	case kind == classifier.KindDQL:
+	case classification.Kind == classifier.KindDQL:
 		res, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
 			SessionID: sessionID,
 			SQL:       in.SQL,
@@ -191,7 +191,7 @@ func (s *Service) runStatement(ctx context.Context, sc execution.Scope, sessionI
 		})
 		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
 	default:
-		res, err := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: sessionID, SQL: in.SQL, Limits: lim})
+		res, err := s.deps.Runtime.Execute(ctx, sc, execution.ExecuteRequest{SessionID: sessionID, SQL: in.SQL, Limits: lim, ReturnsRows: classification.ReturnsRows})
 		return ExecuteOutput{Result: res.Result, Transaction: res.Transaction}, err
 	}
 }

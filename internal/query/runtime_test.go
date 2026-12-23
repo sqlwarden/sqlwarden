@@ -1079,6 +1079,62 @@ func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
 	}
 }
 
+// SQL Server locks rows through table hints and runs hidden text through
+// OPENQUERY. Both must be refused with the engine's own classifier for a
+// principal that may only read, and still show their rows to one with
+// conn:execute.
+func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) {
+	ctx := context.Background()
+	harness := func(account int64) (runtimeHarness, execution.SessionID) {
+		h := newRuntimeHarness()
+		h.svc = New(Deps{
+			Settings:  h.settings,
+			Requirer:  access.NewRequirer(schemaDirectory{driver: "sqlserver"}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
+			Runtime:   h.runtime,
+			Analyzers: EngineAnalyzers{},
+			Audit:     h.audit,
+		})
+		return h, h.addSession(account)
+	}
+	for _, sql := range []string{
+		"SELECT * FROM prices WITH (UPDLOCK)",
+		"SELECT * FROM prices (XLOCK)",
+		"SELECT * FROM OPENQUERY(other, 'DELETE FROM orders')",
+		"SELECT * FROM OPENROWSET('MSOLEDBSQL', 'Server=other', 'DELETE FROM orders') AS q",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			for _, account := range []int64{dqlUser, ddlUser} {
+				h, sid := harness(account)
+				_, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+				if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+					t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
+				}
+				assertSingleDenial(t, h.denials, access.PermConnExecute)
+			}
+
+			h, sid := harness(userA)
+			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+			if err != nil || h.runtime.execute == nil || !h.runtime.execute.ReturnsRows {
+				t.Fatalf("Execute() = %v with %+v, want it to run and return rows", err, h.runtime.execute)
+			}
+			if len(h.audit.events) != 1 {
+				t.Fatalf("audit events = %+v, want one", h.audit.events)
+			}
+			var validation *ValidationError
+			_, err = h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: sql}})
+			if !errors.As(err, &validation) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() = %v, want a validation error", err)
+			}
+		})
+	}
+
+	h, sid := harness(dqlUser)
+	sql := "SELECT * FROM prices WITH (NOLOCK)"
+	if _, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.query == nil {
+		t.Fatalf("Execute(%q) = %v, want it to run as a read", sql, err)
+	}
+}
+
 func assertSingleDenial(t *testing.T, rec *recordingDenials, permission string) {
 	t.Helper()
 	if len(rec.denials) != 1 {
