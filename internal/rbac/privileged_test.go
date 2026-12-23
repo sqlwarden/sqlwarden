@@ -19,14 +19,14 @@ func TestOwnerLevelPermissionLostBeforeTheWriteIsRefused(t *testing.T) {
 		want error
 		call func(h *harness, p access.Principal) error
 	}{
-		"grant": {rbac.ErrPrivilegedPolicy, func(h *harness, p access.Principal) error {
+		"grant owner": {rbac.ErrPrivilegedPolicy, func(h *harness, p access.Principal) error {
+			return h.svc.GrantPolicy(ctx, p, rbac.GrantPolicyInput{OrgID: testOrg, RoleID: ownerRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: readerID})
+		}},
+		"grant an old custom role": {rbac.ErrPrivilegedPolicy, func(h *harness, p access.Principal) error {
 			return h.svc.GrantPolicy(ctx, p, rbac.GrantPolicyInput{OrgID: testOrg, RoleID: privRoleID, SubjectType: access.SubjectTypeAccount, SubjectID: actorID})
 		}},
 		"revoke": {rbac.ErrPrivilegedPolicy, func(h *harness, p access.Principal) error {
 			return revokeErr(h.svc.RevokePolicy(ctx, p, rbac.RevokePolicyInput{OrgID: testOrg, BindingID: privBindingID}))
-		}},
-		"create role": {rbac.ErrPrivilegedRole, func(h *harness, p access.Principal) error {
-			return accesstest.Err(h.svc.CreateRole(ctx, p, rbac.CreateRoleInput{OrgID: testOrg, Name: "New", Permissions: []string{access.PermOrgDelete}}))
 		}},
 		"update role": {rbac.ErrPrivilegedRole, func(h *harness, p access.Principal) error {
 			return accesstest.Err2(h.svc.UpdateRole(ctx, p, updateRoleInputFor(testOrg, privRoleID, remove)))
@@ -44,7 +44,7 @@ func TestOwnerLevelPermissionLostBeforeTheWriteIsRefused(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newWorkspaceHarness(t)
-			h.policy.set(readerID, access.PermPolicyModify, access.PermOrgDelete)
+			h.policy.set(readerID, access.PermPolicyModify, access.PermOrgDelete, access.PermOrgTransferOwnership)
 			h.policy.setWorkspace(readerID, access.PermPolicyModify)
 			h.store.lost = []string{access.PermOrgDelete}
 			h.store.lose = func() { h.policy.set(readerID, access.PermPolicyModify) }
@@ -62,7 +62,10 @@ func TestOwnerLevelPermissionLostBeforeTheWriteIsRefused(t *testing.T) {
 			}
 
 			h.denials, h.store.lost = nil, nil
-			if err := tc.call(h, account(actorID)); err != nil {
+			err = tc.call(h, account(actorID))
+			if name == "grant an old custom role" || name == "workspace grant" {
+				assertOwnerLevelRoleRefused(t, h, err)
+			} else if err != nil {
 				t.Fatalf("by a holder: %v", err)
 			}
 			if len(h.denials) != 0 {

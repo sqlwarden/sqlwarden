@@ -64,6 +64,8 @@ type PermissionDefinition struct {
 	// Requires lists permissions that must accompany this one for it to be
 	// usable; role authoring warns when they are missing but does not enforce it.
 	Requires []string `json:"requires,omitempty"`
+	// OwnerOnly marks an owner-level permission: no custom role can gain it.
+	OwnerOnly bool `json:"owner_only,omitempty"`
 }
 
 // ListableConnectionPermissions are the connection permissions that each make a
@@ -92,9 +94,9 @@ var RuntimeConnectionPermissions = []string{
 var PermissionCatalog = []PermissionDefinition{
 	{Key: PermOrgRead, Label: "View organization", Description: "View organization details, members, teams, and other non-sensitive organization metadata.", Group: "Organization"},
 	{Key: PermOrgWrite, Label: "Manage organization", Description: "Update organization settings and manage organization-level membership structures.", Group: "Organization"},
-	{Key: PermOrgDelete, Label: "Delete organization", Description: "Delete the organization and its owned resources.", Group: "Organization"},
+	{Key: PermOrgDelete, Label: "Delete organization", Description: "Delete the organization and its owned resources.", Group: "Organization", OwnerOnly: true},
 	{Key: PermOrgInvite, Label: "Invite members", Description: "Add existing accounts to the organization and invite new members.", Group: "Organization"},
-	{Key: PermOrgTransferOwnership, Label: "Transfer ownership", Description: "Transfer organization ownership to another account.", Group: "Organization"},
+	{Key: PermOrgTransferOwnership, Label: "Transfer ownership", Description: "Transfer organization ownership to another account.", Group: "Organization", OwnerOnly: true},
 
 	{Key: PermWsRead, Label: "View workspaces", Description: "View workspace details and discover accessible workspace content.", Group: "Workspace"},
 	{Key: PermWsWrite, Label: "Manage workspaces", Description: "Update workspace details and workspace-level settings.", Group: "Workspace"},
@@ -240,6 +242,9 @@ var (
 	// PermissionDefinitions indexes PermissionCatalog by permission key. Treat
 	// it as read-only.
 	PermissionDefinitions map[string]PermissionDefinition
+	// OwnerLevelPermissions are the permissions that PermissionCatalog marks as
+	// OwnerOnly. Treat it as read-only.
+	OwnerLevelPermissions []string
 )
 
 func init() {
@@ -248,6 +253,9 @@ func init() {
 	for _, definition := range PermissionCatalog {
 		allPermissionSet[definition.Key] = true
 		PermissionDefinitions[definition.Key] = definition
+		if definition.OwnerOnly {
+			OwnerLevelPermissions = append(OwnerLevelPermissions, definition.Key)
+		}
 	}
 }
 

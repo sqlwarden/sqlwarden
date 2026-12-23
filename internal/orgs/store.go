@@ -73,7 +73,9 @@ type TeamStore interface {
 	DeleteTeam(ctx context.Context, id, orgID int64, actor database.AccessActor) error
 	// ListTeamMembersPage returns a page of members with account details.
 	ListTeamMembersPage(ctx context.Context, params database.ListTeamMembersParams) (pagination.Page[database.TeamMemberListItem], error)
-	// AddTeamMember adds the account. Adding an existing member is an error.
+	// AddTeamMember adds the account. Adding an existing member is an error. It
+	// returns database.ErrOwnerLevelCustomRole when a custom role gives the team
+	// owner-level permissions.
 	AddTeamMember(ctx context.Context, teamID, accountID int64) error
 	// RemoveTeamMember removes the account and reports whether it was a member.
 	// It refuses to take owner-level permissions from someone else like

@@ -4,6 +4,7 @@
 // every call against the caller's principal and keeps the RBAC invariants:
 // builtin roles are immutable, a role's scope is validated before it is
 // created, bindings are idempotent, roles still bound cannot be deleted,
-// owner-level permissions can be granted or revoked only by their holders, and
-// an organization's last owner binding cannot be revoked.
+// owner-level permissions can be granted or revoked only by their holders, only
+// the builtin owner role can give them to someone new, and an organization's last
+// owner binding cannot be revoked.
 package rbac

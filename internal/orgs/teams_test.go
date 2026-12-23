@@ -348,6 +348,17 @@ func TestAddTeamMemberStoreViolations(t *testing.T) {
 	h.teams.addErr = errors.New("FOREIGN KEY constraint failed")
 	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	accesstest.AssertNotFound(t, err, "foreign key violation")
+
+	h = newHarness(t)
+	h.teams.addErr = database.ErrOwnerLevelCustomRole
+	_, err = h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+	var validation *orgs.ValidationError
+	if !errors.As(err, &validation) || validation.Fields["account_id"] == "" {
+		t.Fatalf("team with an owner-level custom role: %v", err)
+	}
+	if len(h.events)+len(h.cache.principals) != 0 {
+		t.Fatal("a refused change had side effects")
+	}
 }
 
 func TestRemoveTeamMemberRevokesDatabaseSessionsInWorkspaces(t *testing.T) {

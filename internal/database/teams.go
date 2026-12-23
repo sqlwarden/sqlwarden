@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
@@ -195,14 +196,34 @@ func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) (Tea
 }
 
 // AddTeamMember adds an account to the team. It fails when the account is
-// already a member and does not check organization membership.
+// already a member and does not check organization membership. It returns
+// ErrOwnerLevelCustomRole instead of adding an account to a team with a custom
+// role that grants owner-level permissions.
 func (db *DB) AddTeamMember(ctx context.Context, teamID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	member := TeamMember{TeamID: teamID, AccountID: accountID, CreatedAt: time.Now()}
-	_, err := db.NewInsert().Model(&member).Exec(ctx)
-	return err
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(&member).Exec(ctx); err != nil {
+			return err
+		}
+		// No lock: a team cannot be given such a role, and a role cannot gain
+		// such a permission, so no concurrent change can make this true.
+		ownerLevel, err := tx.NewSelect().Model((*RoleBinding)(nil)).
+			Join("JOIN roles AS role ON role.id = role_binding.role_id").
+			Where("role_binding.subject_type = ? AND role_binding.subject_id = ?", access.SubjectTypeTeam, teamID).
+			Where("(role_binding.expires_at IS NULL OR role_binding.expires_at > ?)", time.Now()).
+			Where("NOT (?)", roleIsAssignable()).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if ownerLevel {
+			return ErrOwnerLevelCustomRole
+		}
+		return nil
+	})
 }
 
 // RemoveTeamMember removes the account from the organization's team and reports

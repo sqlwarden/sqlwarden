@@ -672,8 +672,7 @@ func TestCreateRole_AdminCannotCreateRoleWithProtectedPermission(t *testing.T) {
 				"name":        "escalate-" + permission,
 				"permissions": []string{access.PermOrgWrite, permission},
 			}, adminTok), app.routes())
-			assert.Equal(t, res.StatusCode, http.StatusForbidden)
-			assert.Equal(t, res.BodyFields["error"].(map[string]any)["message"].(string), "Only members who already have organization deletion or ownership transfer permission can create or edit roles that include those permissions.")
+			assertFieldError(t, res, "permissions", ownerOnlyPermissionMessage)
 		})
 	}
 
@@ -685,7 +684,7 @@ func TestCreateRole_AdminCannotCreateRoleWithProtectedPermission(t *testing.T) {
 	owner := send(t, newAuthRequest(t, http.MethodPost, rolesPath, map[string]any{
 		"name": "deleter", "permissions": []string{access.PermOrgDelete},
 	}, ownerTok), app.routes())
-	assert.Equal(t, owner.StatusCode, http.StatusCreated)
+	assertFieldError(t, owner, "permissions", ownerOnlyPermissionMessage)
 }
 
 func TestUpdateRole_AdminCannotAddProtectedPermissionToBoundRole(t *testing.T) {
@@ -705,7 +704,7 @@ func TestUpdateRole_AdminCannotAddProtectedPermissionToBoundRole(t *testing.T) {
 				"name":        "escalate",
 				"permissions": []string{access.PermOrgWrite, permission},
 			}, adminTok), app.routes())
-			assert.Equal(t, res.StatusCode, http.StatusForbidden)
+			assertFieldError(t, res, "permissions", ownerOnlyPermissionMessage)
 			assert.Equal(t, testEnforcer(app).Can(context.Background(), admin.ID, org.ID, "org", "org", org.ID, permission), false)
 		})
 	}
@@ -732,7 +731,7 @@ func TestUpdateRole_AdminCannotAddProtectedPermissionToBoundRole(t *testing.T) {
 		"name":        "writer",
 		"permissions": []string{access.PermOrgWrite, access.PermOrgDelete},
 	}, ownerTok), app.routes())
-	assert.Equal(t, ownerRes.StatusCode, http.StatusOK)
+	assertFieldError(t, ownerRes, "permissions", ownerOnlyPermissionMessage)
 }
 
 func TestGrantOrgPolicy_OwnerCanBindProtectedOrgRoles(t *testing.T) {
@@ -767,8 +766,7 @@ func TestRevokeOrgPolicy_AdminCannotRevokeOwnerPolicy(t *testing.T) {
 	assert.Equal(t, grantRes.StatusCode, http.StatusNoContent)
 
 	protectedRoleID := createRoleForTest(t, app, org.ID, nil, "org", access.PermOrgDelete)
-	protectedGrantRes := grantOrgPolicyRole(t, app, ownerTok, org.Slug, protectedRoleID, access.SubjectTypeAccount, member.ID)
-	assert.Equal(t, protectedGrantRes.StatusCode, http.StatusNoContent)
+	bindRoleAsBefore(t, app, org.ID, protectedRoleID, access.SubjectTypeAccount, member.ID, owner.ID)
 
 	ordinaryRoleID := createRoleForTest(t, app, org.ID, nil, "org", access.PermOrgWrite)
 	ordinaryGrantRes := grantOrgPolicyRole(t, app, ownerTok, org.Slug, ordinaryRoleID, access.SubjectTypeAccount, member.ID)
