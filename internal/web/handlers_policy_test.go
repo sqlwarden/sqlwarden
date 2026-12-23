@@ -109,6 +109,65 @@ func TestUpdateRoleValidation(t *testing.T) {
 	assert.Equal(t, badRes2.StatusCode, http.StatusUnprocessableEntity)
 }
 
+func TestCreateRoleDuplicateName(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	db := testDB(app)
+	db.SetMaxOpenConns(4)
+	owner, token, org := seedOrgOwner(t, app, uniqueEmail(t, "role-owner"), "Role Owner", "Role Org")
+	ws := seedWorkspaceForAccount(t, app, org, owner, "Workspace", "")
+	assert.Nil(t, testEnforcer(app).SeedWorkspace(t.Context(), org.ID, ws.ID, owner.ID))
+	roles, err := db.ListRoles(t.Context(), org.ID)
+	assert.Nil(t, err)
+	builtinIDs := make(map[string]int64)
+	for _, role := range roles {
+		builtinIDs[role.Name] = role.ID
+	}
+	base := "/api/v1/orgs/" + org.Slug
+	handler := app.routes()
+	for _, tc := range []struct {
+		scope, path, builtin, message string
+	}{
+		{"organization", base + "/roles", access.BuiltinOrgMemberRole, "A role with this name already exists in this organization."},
+		{"workspace", base + "/workspaces/" + strconv.FormatInt(ws.ID, 10) + "/roles", access.BuiltinWorkspaceMemberRole, "A role with this name already exists in this workspace."},
+	} {
+		t.Run(tc.scope, func(t *testing.T) {
+			start := make(chan struct{})
+			results := make(chan testResponse, 2)
+			for _, permission := range []string{"ws:read", "conn:read"} {
+				req := newAuthRequest(t, http.MethodPost, tc.path, map[string]any{
+					"name": "Analyst", "description": "Read only", "permissions": []string{permission},
+				}, token)
+				go func() {
+					<-start
+					results <- send(t, req, handler)
+				}()
+			}
+			close(start)
+			created, refused := <-results, <-results
+			if refused.StatusCode == http.StatusCreated {
+				created, refused = refused, created
+			}
+			assert.Equal(t, created.StatusCode, http.StatusCreated)
+			assertFieldError(t, refused, "name", tc.message)
+
+			for _, id := range []int64{builtinIDs[tc.builtin], int64(created.BodyFields["id"].(float64))} {
+				before, found, err := db.GetRole(t.Context(), id, org.ID)
+				assert.Nil(t, err)
+				assert.Equal(t, found, true)
+				res := send(t, newAuthRequest(t, http.MethodPost, tc.path, map[string]any{
+					"name": before.Name, "description": "Duplicate", "permissions": []string{"conn:execute"},
+				}, token), handler)
+				assertFieldError(t, res, "name", tc.message)
+				after, found, err := db.GetRole(t.Context(), id, org.ID)
+				assert.Nil(t, err)
+				assert.Equal(t, found, true)
+				assert.Equal(t, after, before)
+			}
+		})
+	}
+}
+
 func TestUpdateRoleDuplicateNameReturns422(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)

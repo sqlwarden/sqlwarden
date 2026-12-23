@@ -841,7 +841,7 @@ func (e *Enforcer) UnbindRole(ctx context.Context, bindingID, orgID int64) error
 }
 
 // insertRoleWithExecutor inserts a role row and returns its ID. workspaceID=nil creates an org-level role;
-// non-nil creates a workspace-scoped role. Idempotent: returns existing ID on conflict.
+// non-nil creates a workspace-scoped role. Only built-in role seeding reuses an existing ID.
 func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, orgID int64, workspaceID *int64, name, description, scopeType string, isBuiltin bool) (int64, error) {
 	rm := map[string]interface{}{
 		"org_id":       orgID,
@@ -852,12 +852,12 @@ func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, org
 		"is_builtin":   isBuiltin,
 	}
 	var id int64
-	err := exec.NewInsert().
-		TableExpr("roles").
-		Model(&rm).
-		On("CONFLICT DO NOTHING").
-		Returning("id").
-		Scan(ctx, &id)
+	insert := exec.NewInsert().TableExpr("roles").Model(&rm).Returning("id")
+	if !isBuiltin {
+		err := insert.Scan(ctx, &id)
+		return id, err
+	}
+	err := insert.On("CONFLICT DO NOTHING").Scan(ctx, &id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -873,7 +873,7 @@ func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, org
 		if err = q.Scan(ctx, &id); err != nil {
 			return 0, err
 		}
-		if isBuiltin && description != "" {
+		if description != "" {
 			_, err = exec.NewUpdate().
 				TableExpr("roles").
 				Set("description = ?", description).

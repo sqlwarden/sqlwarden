@@ -9,6 +9,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 **Operators**
 
 - Migration 000048 is the only new migration. It rewords two built-in role descriptions.
+- SQLWarden refuses to create a role if its name is already in use in that organization or workspace. To check whether a duplicate added permissions to a built-in role, compare its permissions with the [built-in definitions](../internal/access/permissions.go) in `OrgBuiltinRoles` or `WorkspaceBuiltinRoles`.
 - A server on SQLite now enforces foreign keys on every connection to the application database, and checks for rows that reference a missing record at startup. See [Database Migrations](#database-migrations).
 - Only the built-in Owner role can have "Delete organization" and "Transfer ownership". The startup log names custom roles that have one of them. They keep working; clean them up when you can. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - `/readyz` names the application database, not the metadata database, when it cannot be reached. Check alerts that match this text.
