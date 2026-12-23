@@ -110,6 +110,7 @@ Open `http://localhost:6020` and complete first-run setup. By default the applic
 Prerequisites:
 
 - Go 1.26.11 or newer.
+- Node.js 24 (version in `.nvmrc`), which runs the frontend build and tests. Node.js 26 also works.
 - Bun 1.3.10 for frontend dependency installation and builds.
 
 ```sh
@@ -161,6 +162,12 @@ Run backend tests:
 
 ```sh
 make test
+```
+
+Run frontend tests:
+
+```sh
+make frontend/test
 ```
 
 Run the full local audit suite:
