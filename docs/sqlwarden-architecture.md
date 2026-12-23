@@ -539,7 +539,8 @@ classification. SQLite implements strict parsing via `github.com/rqlite/sql` and
 fail-closed AST classification. Only proven read-only statements receive `conn:dql`;
 ambiguous constructs require `conn:execute`.
 
-A statement that only looks like a read gets the class of what it does:
+A statement that only looks like a read, or like a plain data change, gets the class of what
+it does:
 
 - `SELECT ... INTO` a table is `ddl` on PostgreSQL and SQL Server, also for a temporary
   table.
@@ -552,6 +553,8 @@ A statement that only looks like a read gets the class of what it does:
 - `OPENQUERY`, and `OPENROWSET` with a query, are unknown on SQL Server, also inside a
   data-changing statement, because the text runs on another server and can change data
   there.
+- `INSERT ... EXEC` is unknown on SQL Server, like `EXEC` alone, because it runs any SQL
+  text or stored procedure.
 - `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
   unknown.
 - A read that contains an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
