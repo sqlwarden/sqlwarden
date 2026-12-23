@@ -136,6 +136,8 @@ func newCancelSession(t *testing.T, rt execution.Runtime, fx Fixture, mode execu
 	t.Helper()
 	scope := fx.isolated("stop-" + string(mode) + "-" + slug)
 	s := cancelSession{rt: rt, fx: fx, scope: scope, id: open(t, rt, scope).ID, manual: mode == execution.TxModeManual}
+	// The sessions of the whole suite would exceed the server's connections.
+	t.Cleanup(func() { _ = rt.Close(context.Background(), scope, s.id) })
 	exec(t, rt, scope, s.id, fx.widgetsDDL())
 	if s.manual {
 		if _, err := rt.SetMode(context.Background(), scope, s.id, mode); err != nil {

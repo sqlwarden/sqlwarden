@@ -97,13 +97,15 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 
 - `GET /api/v1/engines` returns the list under `items` instead of `engines`.
 - `GET /api/v1/session` no longer returns `feature_flags`, which was always empty.
-- `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept.
+- `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept. There are two exceptions:
+  - Oracle: the database session is closed, and its open transaction is rolled back.
+  - SQL Server, if you turned `XACT_ABORT` on: the session is kept, but SQL Server rolls the open transaction back. Closing a half-read result, running another statement, and committing do not roll it back; they wait until the query has finished.
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
 
 ### Closing A Result Early
 
-`DELETE .../query-cursors/{query_cursor_id}`, which the editor calls when you close a result, now stops the query on the database if it has not finished. Earlier versions let the database send all remaining rows first, which could keep it busy for minutes. SQL Server and Oracle connections still work that way.
+`DELETE .../query-cursors/{query_cursor_id}`, which the editor calls when you close a result, now stops the query on the database if it has not finished. Earlier versions let the database send all remaining rows first, which could keep it busy for minutes. On Oracle, the database works on a result only while rows are being loaded. Closing a result ends its query at once, except while rows are being loaded; the close then waits for them.
 
 **Side effect:** a `SELECT` can call a function that changes data. If you close its result before the query has finished, the database undoes the changes, also for the rows you have already seen. For example, with 10 million orders:
 

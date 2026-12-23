@@ -17,8 +17,11 @@ import (
 
 // Driver is the SQL Server engine.Driver implementation.
 type Driver struct {
-	db           *sql.DB
-	currentTx    *sql.Tx
+	db        *sql.DB
+	currentTx *sql.Tx
+	// xactAbort reports whether XACT_ABORT was on at the last savepoint of
+	// currentTx.
+	xactAbort    bool
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -62,12 +65,12 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		params.TLSConfig = tlsCfg
 	}
 
-	connector := mssql.NewConnectorConfig(params)
+	inner := mssql.NewConnectorConfig(params)
 	if cfg.SSHDialer != nil {
-		connector.Dialer = sshDialer(cfg.SSHDialer)
+		inner.Dialer = sshDialer(cfg.SSHDialer)
 	}
 
-	db := sql.OpenDB(connector)
+	db := sql.OpenDB(connector{Connector: inner})
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return fmt.Errorf("sqlserver: ping: %w", err)
@@ -105,7 +108,7 @@ func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: query: %w", err)
 	}
-	return cursor.ScanRows(rows, d.scanOptions)
+	return cursor.ScanRowsClosing(rows, d.scanOptions, d.rowsCloser(ctx, query))
 }
 
 // Execute implements [engine.Driver]. It reports only the affected row count.

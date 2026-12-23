@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/execution"
 )
 
@@ -33,7 +32,8 @@ func cursorStoppers() []cursorStopper {
 			return err
 		}, 0},
 		{"an explain", execution.StoppedByStatement, func(ctx context.Context, s cancelSession) error {
-			_, err := s.rt.Execute(ctx, s.scope, execution.ExecuteRequest{SessionID: s.id, Explain: &explain.Plan{Statement: "EXPLAIN SELECT 1"}})
+			plan := s.fx.explain()
+			_, err := s.rt.Execute(ctx, s.scope, execution.ExecuteRequest{SessionID: s.id, Explain: &plan})
 			return err
 		}, 0},
 		{"a commit", execution.StoppedByCommit, func(ctx context.Context, s cancelSession) error {

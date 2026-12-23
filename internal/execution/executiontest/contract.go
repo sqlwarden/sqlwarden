@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/resultstream"
@@ -55,6 +56,9 @@ type Fixture struct {
 	// It is empty for an engine without such a statement.
 	ReturningInsert string
 
+	// Explain shows the plan of a short read. Defaults to EXPLAIN SELECT 1.
+	Explain explain.Plan
+
 	// RunningStatements asks the target itself how many statements it is
 	// running for the scope's database. It is nil for an embedded engine,
 	// where a call that has returned is not running anywhere else.
@@ -99,6 +103,13 @@ func (fx Fixture) manyRows() string {
 	return defaultManyRows
 }
 
+func (fx Fixture) explain() explain.Plan {
+	if fx.Explain.Statement != "" {
+		return fx.Explain
+	}
+	return explain.Plan{Statement: "EXPLAIN SELECT 1"}
+}
+
 func (fx Fixture) isolated(suffix string) execution.Scope {
 	s := fx.Scope
 	s.ConnectionID += "-" + suffix
@@ -135,6 +146,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 		testCancelInTransaction(t, rt, fx, fx.isolated("cancel-tx"))
 	})
 	t.Run("cancel stops statements on the target", func(t *testing.T) { testCancelStopsStatements(t, rt, fx) })
+	t.Run("a cancel hits only its own statement", func(t *testing.T) { testCancelRaces(t, rt, fx) })
 	t.Run("closing a cursor stops its statement", func(t *testing.T) { testCloseStopsStatements(t, rt, fx) })
 	t.Run("an open transaction stops a half-read cursor", func(t *testing.T) { testTransactionStopsCursors(t, rt, fx) })
 	t.Run("revoker closes the matching sessions", func(t *testing.T) { testRevoker(t, rt, fx.isolated("revoke")) })

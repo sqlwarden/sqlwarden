@@ -14,6 +14,7 @@ import (
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
+	"github.com/testcontainers/testcontainers-go"
 	tcmssql "github.com/testcontainers/testcontainers-go/modules/mssql"
 )
 
@@ -29,6 +30,8 @@ func TestMain(m *testing.M) {
 		"mcr.microsoft.com/mssql/server:2022-latest",
 		tcmssql.WithAcceptEULA(),
 		tcmssql.WithPassword("Warden!Test123"),
+		// The server otherwise grows with the databases the tests create.
+		testcontainers.WithEnv(map[string]string{"MSSQL_MEMORY_LIMIT_MB": "2048"}),
 	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to start sqlserver container: %v\n", err)
