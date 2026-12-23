@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   createMemoryHistory,
@@ -8,6 +8,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { http, HttpResponse } from 'msw'
+import { Toaster } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGate } from '#/test/gate'
 import { createTestQueryClient } from '#/test/render'
@@ -67,7 +68,11 @@ describe('DatabasePanel', () => {
     localStorage.clear()
   })
 
-  function handlers(items: 'empty' | 'populated', environmentPermissions: string[] = []) {
+  function handlers(
+    items: 'empty' | 'populated',
+    environmentPermissions: string[] = [],
+    workspacePermissions: string[] = [],
+  ) {
     const environmentPermissionRequests = vi.fn()
     server.use(
       http.get('/api/v1/orgs/acme/permissions/effective', ({ request }) => {
@@ -77,7 +82,7 @@ describe('DatabasePanel', () => {
         return HttpResponse.json({
           resource_type: isEnvironment ? 'environment' : 'workspace',
           resource_id: isEnvironment ? 2 : 3,
-          permissions: isEnvironment ? environmentPermissions : [],
+          permissions: isEnvironment ? environmentPermissions : workspacePermissions,
         })
       }),
       http.get('/api/v1/orgs/acme/workspaces/3/environments', () =>
@@ -134,6 +139,7 @@ describe('DatabasePanel', () => {
             <ConnectionLayoutProvider>
               <ContextMenuProvider>
                 <DatabasePanel orgSlug="acme" workspace={workspace} />
+                <Toaster />
               </ContextMenuProvider>
             </ConnectionLayoutProvider>
           </EditorViewRegistryContext.Provider>
@@ -223,6 +229,33 @@ describe('DatabasePanel', () => {
     expect(store.getState().tabs).toEqual([
       expect.objectContaining({ id: 'connection:7', connectionId: 7 }),
     ])
+  })
+
+  it.each([
+    [
+      'says when some database sessions are still open',
+      202,
+      'Connection deletedSome database sessions are still open. SQLWarden is ending them.',
+    ],
+    ['says nothing more when all database sessions are closed', 204, 'Connection deleted'],
+  ])('deletes a connection from its menu and %s', async (_, status, message) => {
+    handlers('populated', [], ['conn:delete'])
+    server.use(
+      http.delete('/api/v1/orgs/acme/workspaces/3/connections/7', () =>
+        status === 202
+          ? HttpResponse.json({ session_revocation: { status: 'pending' } }, { status })
+          : new HttpResponse(null, { status }),
+      ),
+    )
+    const { user } = renderPanel()
+
+    fireEvent.contextMenu(await screen.findByText('analytics-pg'))
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete connection' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete connection?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    const toast = (await screen.findByText('Connection deleted')).closest('[data-sonner-toast]')
+    expect(toast?.textContent).toBe(message)
   })
 
   it('defaults to split view grouped by environment', async () => {

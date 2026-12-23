@@ -195,6 +195,8 @@ jobs:
               - 'Makefile'
               - '.github/workflows/ci.yml'
               - 'internal/web/testdata/route_inventory.golden'
+              # route-paths.test.ts reads which handlers can report pending sessions.
+              - 'internal/web/*.go'
 
       - name: No frontend changes
         if: steps.changes.outputs.frontend != 'true'

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
@@ -122,8 +123,8 @@ function WorkspacePolicyContextPage() {
 
   const revokePolicy = useMutation({
     mutationFn: async () => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
-    onSuccess: async () => {
-      toast.success('Role assignment revoked')
+    onSuccess: async (removal) => {
+      toastAccessChange('Role assignment revoked', removal)
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),

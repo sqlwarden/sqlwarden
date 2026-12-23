@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
@@ -127,8 +128,8 @@ function OrganizationGeneralSettingsPage() {
 
   const deleteOrg = useMutation({
     mutationFn: async () => deleteOrganization(orgSlug),
-    onSuccess: async () => {
-      toast.success('Organization deleted')
+    onSuccess: async (removal) => {
+      toastAccessChange('Organization deleted', removal)
       queryClient.removeQueries({ queryKey: queryKeys.org(orgSlug) })
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.accountOrganizationsScope() }),

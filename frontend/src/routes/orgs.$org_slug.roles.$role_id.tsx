@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
-import { toastUpdated } from '#/lib/toast-updated'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
@@ -155,7 +155,7 @@ function OrganizationRoleContextPage() {
       }),
     onSuccess: async (update) => {
       setIsEditing(false)
-      toastUpdated('Role updated', update)
+      toastAccessChange('Role updated', update)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.orgRolesScope(orgSlug) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.orgRole(orgSlug, roleId) }),
