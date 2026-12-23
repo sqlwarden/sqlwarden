@@ -22,6 +22,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - **Breaking:** several failures have named error codes instead of `http_<status>`. See [Error Codes](#error-codes).
 - **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
+- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). A few other statements on SQL Server, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
 
 **Editor users**
@@ -148,6 +149,23 @@ The editor shows the first 200 rows. In v0.9.6 and earlier, closing the result a
 - In manual commit mode, running another statement and committing stop a half-read result too. In v0.9.6 and earlier they waited until all rows were read. For example, you raise a price, run the `SELECT` above, look at the first 200 rows, and commit. The new price is saved, but no order is archived. The result keeps its rows and shows "Stopped by the commit" or "Stopped because you ran another statement".
 - A transaction status, including `transaction` in a query response, can list the stopped results in the new field `stopped_cursors`.
 - An `INSERT`, `UPDATE`, or `DELETE` that returns rows is never undone by closing its result.
+
+### Statements That Are No Longer Reads
+
+Some statements look like a read but create a table or write a file. Earlier versions ran them for anyone with "Run read queries" (`conn:dql`). They now need another permission, and they cannot be exported or opened as a query cursor. `conn:execute` still covers all of them.
+
+| Database | Statement | Permission |
+| --- | --- | --- |
+| SQL Server | `SELECT ... INTO`, also into a temporary table (`#name` or `##name`) | `conn:ddl` |
+| MySQL, TiDB | `TABLE ... INTO OUTFILE`, `INTO DUMPFILE`, or `INTO @variable` | `conn:execute` |
+| MySQL, MariaDB, TiDB | A read that contains an executable comment: `/*! ... */`, `/*M! ... */`, or `/*T! ... */` | `conn:execute` |
+
+For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM prices` created a table for her. Now she gets `403`, and someone with `conn:ddl` can run it.
+
+- Before you upgrade, check who runs such statements on SQL Server and give them a role with `conn:ddl`.
+- On SQL Server, a script that contains `SELECT ... INTO` no longer returns rows, like any other script that creates a table. This affects `SELECT * INTO #t FROM prices; SELECT * FROM #t` sent as one request. The editor sends statements separated by `;` one at a time. To see the rows, use manual commit mode and send the two statements separately. In auto-commit mode, the temporary table is gone after its own request, as before.
+- Executable comments are also refused when they are harmless, such as `SELECT /*!40001 SQL_NO_CACHE */ * FROM prices`. Remove the comment to run the statement as a read.
+- On SQL Server, a no-break space, which often comes with SQL copied from a web page, and other Unicode spaces now count as spaces when SQLWarden checks a statement. Some reads that needed `conn:execute` for this reason now need only `conn:dql`.
 
 ### Open Transactions In The Editor
 
