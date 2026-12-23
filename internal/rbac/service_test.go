@@ -74,6 +74,10 @@ type fakeStore struct {
 	// beforeGrant runs at the start of GrantRole, after the service's
 	// up-front checks, to change state the way a concurrent request would.
 	beforeGrant func()
+	// lost lists permissions that every actor lost after the service's
+	// up-front checks. lose runs when the store finds that out.
+	lost []string
+	lose func()
 }
 
 func newFakeStore() *fakeStore {
@@ -103,6 +107,23 @@ func newFakeStore() *fakeStore {
 	}
 }
 
+// requirePrivileged mirrors the store's check of the actor under its lock.
+func (s *fakeStore) requirePrivileged(actor database.AccessActor, changed []string) error {
+	var missing []string
+	for _, permission := range changed {
+		if !slices.Contains(actor.Privileged, permission) || slices.Contains(s.lost, permission) {
+			missing = append(missing, permission)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	if s.lose != nil {
+		s.lose()
+	}
+	return &database.PrivilegedChangeError{Missing: missing}
+}
+
 func (s *fakeStore) ListRolesPage(_ context.Context, params database.ListRolesParams) (pagination.Page[database.Role], error) {
 	return pagination.Page[database.Role]{Items: []database.Role{{OrgID: params.OrgID}}}, nil
 }
@@ -115,7 +136,10 @@ func (s *fakeStore) GetRole(_ context.Context, id, orgID int64) (database.Role, 
 	return role, true, nil
 }
 
-func (s *fakeStore) CreateRole(_ context.Context, orgID int64, workspaceID *int64, name, _, scopeType string, permissions []string) (int64, error) {
+func (s *fakeStore) CreateRole(_ context.Context, orgID int64, workspaceID *int64, name, _, scopeType string, permissions []string, actor database.AccessActor) (int64, error) {
+	if err := s.requirePrivileged(actor, database.PrivilegedRoleChange(nil, permissions)); err != nil {
+		return 0, err
+	}
 	if s.createErr != nil {
 		return 0, s.createErr
 	}
@@ -125,7 +149,10 @@ func (s *fakeStore) CreateRole(_ context.Context, orgID int64, workspaceID *int6
 	return s.nextRole, nil
 }
 
-func (s *fakeStore) UpdateRole(_ context.Context, roleID, orgID int64, name, _ string, _, permissions []string) error {
+func (s *fakeStore) UpdateRole(_ context.Context, roleID, orgID int64, name, _ string, expected, permissions []string, actor database.AccessActor) error {
+	if err := s.requirePrivileged(actor, database.PrivilegedRoleChange(expected, permissions)); err != nil {
+		return err
+	}
 	if s.updateErr != nil {
 		return s.updateErr
 	}
@@ -207,6 +234,9 @@ func (s *fakeStore) GrantRole(_ context.Context, g database.RoleGrant) (bool, er
 	if !slices.Equal(role.PrivilegedPermissions(), g.Privileged) {
 		return false, access.ErrRoleChanged
 	}
+	if err := s.requirePrivileged(database.AccessActor{AccountID: g.GrantedBy, Privileged: g.Privileged}, g.Privileged); err != nil {
+		return false, err
+	}
 	for _, b := range s.bound {
 		if b.roleID == g.RoleID && b.subjectType == g.SubjectType && b.subjectID == g.SubjectID && b.resourceType == g.ResourceType && b.resourceID == g.ResourceID {
 			return false, nil
@@ -218,7 +248,10 @@ func (s *fakeStore) GrantRole(_ context.Context, g database.RoleGrant) (bool, er
 
 // UnbindRole mirrors the store's in-transaction guard that refuses removing
 // the organization's last account owner binding.
-func (s *fakeStore) UnbindRole(_ context.Context, bindingID, orgID int64) error {
+func (s *fakeStore) UnbindRole(_ context.Context, bindingID, orgID int64, actor database.AccessActor) error {
+	if err := s.requirePrivileged(actor, s.roles[s.bindings[bindingID].RoleID].PrivilegedPermissions()); err != nil {
+		return err
+	}
 	if b := s.bindings[bindingID]; b.RoleID == ownerRoleID && b.SubjectType == access.SubjectTypeAccount {
 		owners := 0
 		for _, other := range s.bindings {
@@ -415,7 +448,11 @@ type harness struct {
 	revoker  *fakeRevoker
 	events   []audit.Event
 	auditErr error
+	denials  []access.Denial
 }
+
+// RecordDenial implements [access.DenialRecorder].
+func (h *harness) RecordDenial(_ context.Context, d access.Denial) { h.denials = append(h.denials, d) }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
@@ -425,7 +462,7 @@ func newHarness(t *testing.T) *harness {
 	h.svc = rbac.New(rbac.Deps{
 		Store:    h.store,
 		Revoker:  h.revoker,
-		Requirer: access.NewRequirer(fakeDirectory{store: h.store}, h.policy),
+		Requirer: access.NewRequirer(fakeDirectory{store: h.store}, h.policy, access.WithDenialRecorder(h)),
 		Audit: audit.WriterFunc(func(_ context.Context, e audit.Event) error {
 			if h.auditErr != nil {
 				return h.auditErr

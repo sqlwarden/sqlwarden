@@ -89,9 +89,9 @@ func (f *takeFixture) deleteTeam(actor AccessActor) error {
 
 func (f *takeFixture) assertRefused(t *testing.T, err error, want ...string) {
 	t.Helper()
-	var refusal *PrivilegedRemovalError
+	var refusal *PrivilegedChangeError
 	if !errors.As(err, &refusal) {
-		t.Fatalf("err = %v, want PrivilegedRemovalError", err)
+		t.Fatalf("err = %v, want PrivilegedChangeError", err)
 	}
 	slices.Sort(refusal.Missing)
 	if !slices.Equal(refusal.Missing, want) {
