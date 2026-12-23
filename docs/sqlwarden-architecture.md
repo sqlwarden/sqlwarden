@@ -572,7 +572,15 @@ A statement that is not `dql` normally reports only the number of affected rows.
 classifier sets `ReturnsRows` when the rows matter although the statement is not a plain
 read. The query service then runs it as an execution without a query cursor and returns
 its rows within the row limits. The SQL Server classifier sets it for a script of
-`SELECT` statements without `INTO`.
+`SELECT` statements without `INTO`. The PostgreSQL, MySQL, and Oracle classifiers, and the
+engines that share them, set it only for a single `SELECT` that has a locking clause and
+does nothing else that a plain read does not: no `INTO`, no data-changing `WITH` query, and
+no executable comment. Any other unknown statement keeps reporting no rows. A script is
+left out because these servers accept one, if at all, only when it does not return rows.
+Such a read runs to its end also when the row limit cuts its result, so all its rows are
+locked; Oracle locks the rows of `SKIP LOCKED` only when they are read. go-ora does not
+commit after a query, so the Oracle engine runs a locking read in auto-commit mode in its
+own short transaction. Otherwise the lock would stay on the pooled connection.
 
 Every engine must have
 its own classifier and safety checker; a test over the registered engines enforces

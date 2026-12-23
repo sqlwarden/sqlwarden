@@ -99,7 +99,10 @@ if the engine has common alternate names.
   (`DQL`/`DML`/`DDL`/`Unknown`). Fold multi-statement scripts conservatively —
   any mix or any `Unknown` yields `Unknown`. Downgrade locking reads
   (`SELECT ... FOR UPDATE`) and anything you cannot positively identify to
-  `Unknown`; the RBAC layer treats `Unknown` as maximally privileged.
+  `Unknown`; the RBAC layer treats `Unknown` as maximally privileged. Set
+  `ReturnsRows` for a locking read, so that its rows are still shown, and fill
+  `LockingReads` in the runtime contract fixture. The lock must not outlive the
+  statement in auto-commit mode.
   Classification always runs on the **original** SQL, never a rewrapped form.
   A classifier is **required**: see *Trying an engine before it has a
   classifier* below.
