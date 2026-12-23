@@ -1,5 +1,5 @@
 import { errorMessage } from '#/lib/api/errors'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 import { SearchInput } from '#/components/SearchInput'
 import { queryKeys } from '#/lib/api/query-keys'
@@ -22,6 +22,7 @@ import { cn } from '#/lib/utils'
 import { canEditConnectionDetails, hasPermission, permission } from '#/lib/permissions'
 import {
   useIde,
+  connectionNodeKey,
   activeTabId as selectActiveTabId,
   resolveConnectionState,
   type ConnectionState,
@@ -915,18 +916,11 @@ export function ConnectionRow({
   /** Forwarded to this row's schema navigator, keyed by connection id. */
   onFilteringChange?: (connectionId: number, pending: boolean) => void
 }) {
-  const nodeKey = `conn:${connection.id}`
+  const nodeKey = connectionNodeKey(connection.id)
   const navigate = useNavigate()
   const storedExpanded = useIde((s) => s.expandedNodes[nodeKey])
   const setNodeExpanded = useIde((s) => s.setNodeExpanded)
   const expanded = !hideSchemaExpand && (storedExpanded ?? false)
-  const wasConnectedRef = useRef(isConnected)
-  useEffect(() => {
-    if (wasConnectedRef.current && !isConnected) {
-      setNodeExpanded(nodeKey, false)
-    }
-    wasConnectedRef.current = isConnected
-  }, [isConnected, nodeKey, setNodeExpanded])
   const sessionId = useIde((s) => s.sessions[connection.id])
   const connStatus = useIde((s) => s.connectionStatus[connection.id])
   const connState = resolveConnectionState(Boolean(sessionId), connStatus)
@@ -1083,9 +1077,8 @@ export function ConnectionRow({
         </div>
       </ContextMenu>
 
-      {/* A live disconnect auto-collapses this (see the effect above), but a
-          row restored already-expanded from a prior session still renders
-          here so the schema navigator can show its own "Not connected · Connect" hint. */}
+      {/* Disconnect collapses this. After a database session ended by itself it
+          stays open, and the schema navigator shows "Not connected … Connect". */}
       {expanded && (
         <div style={{ marginLeft: connIndent + 14 }} className="border-l border-border/60">
           <SchemaNavigator

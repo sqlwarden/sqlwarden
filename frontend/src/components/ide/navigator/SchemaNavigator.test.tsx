@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createAppQueryClient } from '#/app/query-client'
 import { ContextMenuProvider } from '#/components/ui/context-menu'
 import { IconPackProvider } from '#/lib/icons'
 import { queryKeys } from '#/lib/api/query-keys'
@@ -306,11 +307,11 @@ describe('SchemaNavigator', () => {
   })
 })
 
-/** Drops the listing's own retry policy, which backs off for seconds. */
-function createFailFastQueryClient() {
-  const queryClient = createTestQueryClient()
-  const applyDefaults = queryClient.defaultQueryOptions.bind(queryClient)
-  queryClient.defaultQueryOptions = (options) => ({ ...applyDefaults(options), retry: false })
+/** The app's own retry policy, without the wait between two attempts. */
+function createRetryingQueryClient() {
+  const queryClient = createAppQueryClient()
+  const { queries, ...defaults } = queryClient.getDefaultOptions()
+  queryClient.setDefaultOptions({ ...defaults, queries: { ...queries, retryDelay: 0 } })
   return queryClient
 }
 
@@ -342,7 +343,7 @@ describe('SchemaNavigator listings when a database session opens', () => {
 
   const sessionAnswer = ({ folder, session }: NodeRequest) => {
     if (!session) return problem(409, 'session_required')
-    if (session !== liveSession) return problem(410, 'session_gone')
+    if (session !== liveSession) return problem(410, 'database_session_unavailable')
     return HttpResponse.json(
       folder === 'databases'
         ? listing([], 'databases', [{ kind: 'database', name: 'app' }])
@@ -464,17 +465,83 @@ describe('SchemaNavigator listings when a database session opens', () => {
     expect(nodeRequests.map((r) => r.session)).toEqual([null, 'session-1'])
   })
 
-  it('recovers when the connection is reopened after its session expired', async () => {
+  it('asks to connect at once when the session expired, and loads after reconnecting', async () => {
     store.getState().setSession(7, 'expired')
-    renderConnectable(createFailFastQueryClient())
+    renderConnectable(createRetryingQueryClient())
     await expandDatabases()
 
-    expect(await screen.findByText('Failed to load.')).toBeInTheDocument()
-    await waitFor(() => expect(store.getState().sessions[7]).toBeUndefined())
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+    expect(await screen.findByRole('button', { name: 'Connect to load' })).toBeInTheDocument()
+    expect(screen.getByText(/Not connected\. Showing cached objects\./)).toBeInTheDocument()
+    expect(screen.queryByText('Failed to load.')).not.toBeInTheDocument()
+    expect(store.getState().sessions[7]).toBeUndefined()
+    expect(nodeRequests.map((r) => r.session)).toEqual(['expired'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
 
     expect(await screen.findByText('app')).toBeInTheDocument()
     expect(nodeRequests.map((r) => r.session)).toEqual(['expired', 'session-1'])
+  })
+
+  it('keeps cached folders and asks once per uncached folder when the session expired', async () => {
+    const queryClient = createRetryingQueryClient()
+    queryClient.setQueryData(
+      queryKeys.connectionSchemaNodes('acme', 3, 7, [], 'databases'),
+      listing([], 'databases', [
+        { kind: 'database', name: 'app' },
+        { kind: 'database', name: 'billing' },
+      ]),
+    )
+    const billing: ScopePath = [{ kind: 'database', name: 'billing' }]
+    for (const key of [
+      folderKey([], 'databases'),
+      objectKey(app),
+      folderKey(app, 'schemas'),
+      objectKey(billing),
+      folderKey(billing, 'schemas'),
+    ]) {
+      store.getState().setNodeExpanded(`nav:7:${key}`, true)
+    }
+    store.getState().setSession(7, 'expired')
+    renderConnectable(queryClient)
+
+    expect(await screen.findAllByRole('button', { name: 'Connect to load' })).toHaveLength(2)
+    expect(screen.getByRole('treeitem', { name: /billing/ })).toBeInTheDocument()
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(nodeRequests.map((r) => r.session)).toEqual(['expired', 'expired'])
+  })
+
+  it('keeps the new session when an answer about the expired one arrives late', async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    answer = async (request) => {
+      if (request.session === 'expired') await held
+      return sessionAnswer(request)
+    }
+    store.getState().setSession(7, 'expired')
+    renderConnectable(createRetryingQueryClient())
+    await expandDatabases()
+    await waitFor(() => expect(nodeRequests).toHaveLength(1))
+
+    openSession('session-1')
+    release()
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(store.getState().sessions[7]).toBe('session-1')
+    expect(nodeRequests.map((r) => r.session)).toEqual(['expired', 'session-1'])
+  })
+
+  it.each([
+    ['network', () => HttpResponse.error()],
+    ['server', () => problem(503, 'unavailable')],
+  ])('retries a temporary %s failure', async (_, failure) => {
+    answer = (request) => (nodeRequests.length < 3 ? failure() : sessionAnswer(request))
+    openSession('session-1')
+    renderConnectable(createRetryingQueryClient())
+    await expandDatabases()
+
+    expect(await screen.findByText('app')).toBeInTheDocument()
+    expect(nodeRequests).toHaveLength(3)
+    expect(store.getState().sessions[7]).toBe('session-1')
   })
 
   it('loads after switching to another connection and back while connecting', async () => {
@@ -512,7 +579,7 @@ describe('SchemaNavigator listings when a database session opens', () => {
     let broken = true
     answer = (request) =>
       request.session && broken ? problem(500, 'internal_error') : sessionAnswer(request)
-    renderConnectable(createFailFastQueryClient())
+    renderConnectable()
     await expandDatabases()
     await screen.findByRole('button', { name: 'Connect to load' })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))

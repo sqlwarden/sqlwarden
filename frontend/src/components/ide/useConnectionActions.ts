@@ -14,7 +14,7 @@ export function useConnectionActions(orgSlug: string, workspace: Workspace) {
   const openConsole = useIde((state) => state.openConsole)
   const sessions = useIde((state) => state.sessions)
   const setSession = useIde((state) => state.setSession)
-  const clearSession = useIde((state) => state.clearSession)
+  const disconnectSession = useIde((state) => state.disconnectSession)
   const clearTransactionState = useIde((state) => state.clearTransactionState)
   const setConnectionStatus = useIde((state) => state.setConnectionStatus)
   const queryClient = useQueryClient()
@@ -42,7 +42,7 @@ export function useConnectionActions(orgSlug: string, workspace: Workspace) {
     mutationFn: ({ connection, sessionId }: { connection: Connection; sessionId: string }) =>
       disconnectFromConnection(orgSlug, workspace.id, connection.id, sessionId),
     onSuccess: (_, { connection }) => {
-      clearSession(connection.id)
+      disconnectSession(connection.id)
       clearTransactionState(connection.id)
       setConnectionStatus(connection.id, null)
       invalidateCompletionIndex(connection.id)

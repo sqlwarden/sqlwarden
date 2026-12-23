@@ -1,6 +1,5 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
-import { isSessionRequired } from '#/lib/api/errors'
 import type {
   EngineView,
   GenerateStatementResponse,
@@ -190,8 +189,8 @@ export function isListingErrorOutdated(error: unknown, sessionId: string) {
 /**
  * One folder listing under `path`. Listings are addressed by absolute path, so
  * the key omits the database session: the same listing is valid before and after
- * connecting. A session_required error is terminal for the session that got it;
- * useNavigatorRows reloads it when another session opens.
+ * connecting. An error that says there is no open session is final for the
+ * session that got it; useNavigatorRows reloads it when another session opens.
  */
 export function schemaNodesQueryOptions(
   slug: string,
@@ -217,7 +216,6 @@ export function schemaNodesQueryOptions(
       }
     },
     staleTime: Infinity,
-    retry: (failureCount, error) => !isSessionRequired(error) && failureCount < 2,
   })
 }
 
