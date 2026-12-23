@@ -543,6 +543,15 @@ A statement that only looks like a read gets the class of what it does:
 
 - `SELECT ... INTO` a table is `ddl` on PostgreSQL and SQL Server, also for a temporary
   table.
+- A read that keeps others from changing the data is unknown: `FOR UPDATE`, `FOR SHARE`, and
+  their variants, and on SQL Server the table hints `UPDLOCK`, `XLOCK`, `TABLOCK`,
+  `TABLOCKX`, `HOLDLOCK`, `SERIALIZABLE`, and `REPEATABLEREAD`, in every place where the
+  server accepts a hint. `tableHints` in the SQL Server classifier lists all hints; a hint
+  that is not in the list is unknown too. `TABLOCK` gives its lock back when the statement
+  ends, but a half-read result keeps the statement running.
+- `OPENQUERY`, and `OPENROWSET` with a query, are unknown on SQL Server, also inside a
+  data-changing statement, because the text runs on another server and can change data
+  there.
 - `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
   unknown.
 - A read that contains an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
@@ -550,9 +559,17 @@ A statement that only looks like a read gets the class of what it does:
   whether the comment runs.
 
 The parser must split SQL into words like the server does. The SQL Server parser
-therefore treats a no-break space and other Unicode spaces as spaces. A classifier cannot
-see what a called function does, so a `SELECT` that calls a data-changing function is
-still a read.
+therefore treats NUL, a no-break space, and other Unicode spaces as spaces. Oracle reads
+only NUL, the vertical tab, and the wide space U+3000 as spaces besides the usual ones,
+and its parser does the same outside quotes. A classifier cannot see what a called function
+does or what a view contains, so a `SELECT` that calls a data-changing function, or reads a
+view that was defined with a locking hint or `OPENQUERY`, is still a read.
+
+A statement that is not `dql` normally reports only the number of affected rows. A
+classifier sets `ReturnsRows` when the rows matter although the statement is not a plain
+read. The query service then runs it as an execution without a query cursor and returns
+its rows within the row limits. The SQL Server classifier sets it for a script of
+`SELECT` statements without `INTO`.
 
 Every engine must have
 its own classifier and safety checker; a test over the registered engines enforces
