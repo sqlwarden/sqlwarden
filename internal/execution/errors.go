@@ -55,6 +55,23 @@ func (e *ConnectError) Error() string { return e.Err.Error() }
 
 func (e *ConnectError) Unwrap() error { return e.Err }
 
+// InterruptedError reports what the interrupt of a statement or fetch ended
+// besides the statement. It wraps the error of the statement, and is used only
+// when at least one field is true.
+type InterruptedError struct {
+	Err error
+	// SessionClosed reports that the database session is gone.
+	SessionClosed bool
+	// TransactionRolledBack reports that a transaction from before the statement
+	// is gone. A closed session rolls it back when it ends on the target.
+	TransactionRolledBack bool
+}
+
+func (e *InterruptedError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the error of the statement.
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
 // CursorStoppedError reports a fetch from a cursor that was stopped by other
 // work in its transaction. It matches ErrCursorLost.
 type CursorStoppedError struct {

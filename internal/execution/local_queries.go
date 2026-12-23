@@ -75,6 +75,8 @@ func (r *LocalRuntime) txStatusOf(sess *connection.Session) TxStatus {
 		PendingStatements: st.PendingStatements,
 		Statements:        st.Statements,
 		StoppedCursors:    r.stoppedCursors(sess),
+
+		CancelDiscardsChanges: st.CancelDiscardsChanges,
 	}
 }
 
@@ -83,11 +85,13 @@ func (r *LocalRuntime) txStatusOf(sess *connection.Session) TxStatus {
 // session and its transaction usable. Otherwise the statement may still be
 // running on the target connection, so the session is discarded instead of
 // returning a connection in an unknown state. A statement that had not started
-// (connection.ErrNotStarted) always leaves it usable.
+// (connection.ErrNotStarted) always leaves it usable. An InterruptedError says
+// what the interrupt ended besides the statement.
 func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op operation, err error) error {
 	if err == nil {
 		return nil
 	}
+	closed := false
 	if isContextError(err) || ctx.Err() != nil {
 		if !isContextError(err) {
 			err = errors.Join(ctx.Err(), err)
@@ -97,13 +101,20 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 			if !kept {
 				r.manager.Remove(sess.ID)
 			}
+			closed = !kept || sess.Ended()
 			r.logger.DebugContext(ctx, "statement interrupted",
 				slog.String("session_id", sess.ID),
 				slog.Bool("session_kept", kept),
 				slog.Bool("transaction_open", sess.TransactionStatus().Open))
 		}
 	}
-	return mapError(err, op)
+	var inTransaction *connection.InterruptedError
+	rolledBack := errors.As(err, &inTransaction) && (closed || inTransaction.TransactionEnded)
+	err = mapError(err, op)
+	if closed || rolledBack {
+		return &InterruptedError{Err: err, SessionClosed: closed, TransactionRolledBack: rolledBack}
+	}
+	return err
 }
 
 // Query implements [Queries]. When the driver has no cursors it reads the whole
@@ -235,6 +246,9 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 		if reason := stopReason(record.Cursor); reason != "" {
 			return QueryResult{}, &Failure{Code: FailureCursorLost, Err: &CursorStoppedError{Reason: reason}}
 		}
+		if record.Cursor.InTransaction() && (isContextError(err) || ctx.Err() != nil) {
+			err = &connection.InterruptedError{Err: err, TransactionEnded: !record.ParentSession.TransactionStatus().Open}
+		}
 		return QueryResult{}, r.failed(ctx, record.ParentSession, opFetch, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
@@ -317,11 +331,11 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 // Cancel interrupts the statement or cursor fetch running on the session. When the driver
 // cancels only the running statement, the session and any open transaction
 // survive, the interrupted call fails as cancelled, and cancelling an idle
-// session is a no-op. A driver without that capability cannot stop a
-// statement without losing the connection, so its session is discarded
-// whether or not a statement is running, unless the session is only waiting
-// for a cursor to end. That wait ends for every driver without losing anything. Cancelling an unknown or foreign
-// session is a no-op.
+// session is a no-op, also when the statement finished just before the cancel
+// arrived. A driver without that capability cannot stop a statement without
+// losing the connection, so its session is discarded, unless it is only waiting
+// for a cursor to end. That wait ends for every driver without losing anything.
+// Cancelling an unknown or foreign session is a no-op.
 func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) error {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -333,6 +347,9 @@ func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) er
 	if !sess.CancelsStatements() {
 		if sess.CancelWait() {
 			r.logger.DebugContext(ctx, "wait for a cursor canceled", slog.String("session_id", sess.ID))
+			return nil
+		}
+		if !sess.Busy() {
 			return nil
 		}
 		r.logger.InfoContext(ctx, "statement cancel unsupported by driver, closing session",

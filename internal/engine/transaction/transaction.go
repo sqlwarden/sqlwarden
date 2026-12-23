@@ -41,6 +41,16 @@ type SavepointController interface {
 	RollbackToSavepoint(ctx context.Context, name string) error
 }
 
+// DDLCommitter is implemented by drivers whose target commits the open
+// transaction when a DDL statement runs in it. SQLWarden asks before a cancel
+// that would roll changes back, and must not count changes that are already
+// committed. That question exists only for a driver without
+// cancel.StatementCanceler, so other drivers need not implement it.
+type DDLCommitter interface {
+	// CommitsOnDDL does nothing; it marks the driver.
+	CommitsOnDDL()
+}
+
 // NewSavepointName returns a generated, inert savepoint identifier. Callers
 // must never derive a savepoint name from user input.
 func NewSavepointName(n int) string {

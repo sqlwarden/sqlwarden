@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -82,6 +83,50 @@ func TestExecutionErrorMapping(t *testing.T) {
 			}
 			if strings.Contains(rec.Body.String(), "10.0.0.5") {
 				t.Fatalf("internal error text leaked: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestCancelledQuerySaysWhatElseEnded(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	unconfirmed := fmt.Errorf("%w: %w", execution.ErrStopUnconfirmed, context.Canceled)
+	const (
+		notConfirmed = "Cancel was requested, but the database did not confirm that the query stopped. It may still be running."
+		closed       = " The database session was closed."
+		closedInTx   = " The database session was closed, so its open transaction is rolled back."
+		rolledBack   = " The database also rolled back the open transaction."
+	)
+	tests := []struct {
+		name        string
+		err         error
+		wantCode    string
+		wantMessage string
+		wantDetails map[string]any
+	}{
+		{"nothing", context.Canceled, apiErrorQueryCancelled, "Query was cancelled.", nil},
+		{"transaction", &execution.InterruptedError{TransactionRolledBack: true, Err: context.Canceled}, apiErrorQueryCancelled, "Query was cancelled." + rolledBack, map[string]any{"transaction_rolled_back": true}},
+		{"session", &execution.InterruptedError{SessionClosed: true, Err: unconfirmed}, apiErrorQueryCancelUnconfirmed, notConfirmed + closed, map[string]any{"session_closed": true}},
+		{"session and transaction", &execution.InterruptedError{SessionClosed: true, TransactionRolledBack: true, Err: unconfirmed}, apiErrorQueryCancelUnconfirmed, notConfirmed + closedInTx, map[string]any{"session_closed": true, "transaction_rolled_back": true}},
+		{"write", &execution.InterruptedError{TransactionRolledBack: true, Err: &execution.Failure{Code: execution.FailureExecutionOutcomeUnknown, Err: context.Canceled}}, apiErrorQueryCancelled, "Query was cancelled." + rolledBack, map[string]any{"transaction_rolled_back": true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			app.executionError(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/query", nil), tt.err)
+			var body struct {
+				Error struct {
+					Code    string         `json:"code"`
+					Message string         `json:"message"`
+					Details map[string]any `json:"details"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != statusClientClosedRequest || body.Error.Code != tt.wantCode || body.Error.Message != tt.wantMessage || !maps.Equal(body.Error.Details, tt.wantDetails) {
+				t.Fatalf("answer = %d %+v, want %+v", rec.Code, body.Error, tt)
 			}
 		})
 	}

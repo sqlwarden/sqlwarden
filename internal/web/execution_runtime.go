@@ -87,18 +87,45 @@ func (app *application) databaseSessionUnavailable(w http.ResponseWriter, r *htt
 	app.apiError(w, r, http.StatusGone, apiErrorDatabaseSessionUnavailable, sessionGoneMessage, response.APIError{}, nil)
 }
 
+// interruptedDetails are the error details of a cancelled statement that ended
+// more than itself.
+type interruptedDetails struct {
+	SessionClosed         bool `json:"session_closed,omitempty"`
+	TransactionRolledBack bool `json:"transaction_rolled_back,omitempty"`
+}
+
+// interruption returns the details of an interrupted statement and a sentence
+// about them, or nil and no text when only the statement ended.
+func interruption(err error) (any, string) {
+	var interrupted *execution.InterruptedError
+	if !errors.As(err, &interrupted) {
+		return nil, ""
+	}
+	details := interruptedDetails{SessionClosed: interrupted.SessionClosed, TransactionRolledBack: interrupted.TransactionRolledBack}
+	switch {
+	case details.SessionClosed && details.TransactionRolledBack:
+		return details, " The database session was closed, so its open transaction is rolled back."
+	case details.SessionClosed:
+		return details, " The database session was closed."
+	default:
+		return details, " The database also rolled back the open transaction."
+	}
+}
+
 // queryCancelled answers for an interrupted statement. It says that the query
-// was cancelled only when the target is known to have stopped it.
+// was cancelled only when the target is known to have stopped it, and what else
+// the cancel ended.
 func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, execution.ErrNotStarted) {
 		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Cancelled before it started. The transaction is still open.", response.APIError{}, nil)
 		return
 	}
+	details, ended := interruption(err)
 	if errors.Is(err, execution.ErrStopUnconfirmed) {
-		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelUnconfirmed, "Cancel was requested, but the database did not confirm that the query stopped. It may still be running.", response.APIError{}, nil)
+		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelUnconfirmed, "Cancel was requested, but the database did not confirm that the query stopped. It may still be running."+ended, response.APIError{Details: details}, nil)
 		return
 	}
-	app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Query was cancelled.", response.APIError{}, nil)
+	app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Query was cancelled."+ended, response.APIError{Details: details}, nil)
 }
 
 // executionErrorKind classifies a runtime error for logs without its text,

@@ -152,6 +152,9 @@ func TestOracleCancelDiscardsTheSession(t *testing.T) {
 		return n
 	}
 
+	if status, err := s.rt.Status(ctx, cancelTestScope, s.id); err != nil || !status.CancelDiscardsChanges {
+		t.Fatalf("Status() = %+v, %v, want it to say that a cancel discards the insert", status, err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		_, err := s.rt.Query(ctx, cancelTestScope, execution.QueryRequest{SessionID: s.id, SQL: "SELECT COUNT(*) FROM all_objects a, all_objects b, all_objects c, all_objects d"})
@@ -168,6 +171,8 @@ func TestOracleCancelDiscardsTheSession(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) || !errors.Is(err, execution.ErrStopUnconfirmed) {
 		t.Fatalf("cancelled Query() = %v, want an unconfirmed stop", err)
+	} else if interrupted := new(execution.InterruptedError); !errors.As(err, &interrupted) || !interrupted.SessionClosed || !interrupted.TransactionRolledBack {
+		t.Fatalf("cancelled Query() = %#v, want it to say that the session and the transaction ended", err)
 	}
 	if _, err := s.rt.Get(ctx, cancelTestScope, s.id); err == nil {
 		t.Fatal("the session was kept")
@@ -190,6 +195,27 @@ func TestOracleStatementEndsAHalfReadResult(t *testing.T) {
 	}
 	s.commit(t)
 	s.requireCommitted(t, 2)
+}
+
+// The question before a cancel depends on this: DDL commits the changes before
+// it, and a failed statement leaves none.
+func TestOracleStatusSaysWhetherACancelDiscardsChanges(t *testing.T) {
+	ctx := context.Background()
+	s := newCancelSession(t)
+	run := func(sql string, want bool) {
+		t.Helper()
+		_, err := s.rt.Execute(ctx, cancelTestScope, execution.ExecuteRequest{SessionID: s.id, SQL: sql})
+		status, statusErr := s.rt.Status(ctx, cancelTestScope, s.id)
+		if statusErr != nil || status.CancelDiscardsChanges != want {
+			t.Fatalf("after %q (%v): Status() = %+v, %v, want CancelDiscardsChanges = %v", sql, err, status, statusErr, want)
+		}
+	}
+	run("ALTER TABLE cancel_widgets ADD (name VARCHAR2(10))", false)
+	s.requireCommitted(t, 1)
+	run("SELECT COUNT(*) FROM cancel_widgets", false)
+	run("INSERT INTO cancel_widgets VALUES ('not a number', 'x')", false)
+	run("UPDATE cancel_widgets SET name = 'x'", true)
+	run("SELECT COUNT(*) FROM cancel_widgets", true)
 }
 
 func TestOracleCancelledWaitForAFetchKeepsTheTransaction(t *testing.T) {
