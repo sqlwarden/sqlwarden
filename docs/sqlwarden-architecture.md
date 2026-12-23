@@ -559,7 +559,7 @@ it does:
   is unknown. `COPY ... FROM STDIN` and `COPY ... TO STDOUT` are data changes.
 - `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
   unknown.
-- A read that contains an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
+- Any statement with an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
   MySQL, MariaDB, and TiDB is unknown, because the server's product and version decide
   whether the comment runs.
 

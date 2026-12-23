@@ -20,7 +20,7 @@ var executableComment = regexp.MustCompile(`/\*[MT]?!`)
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
 //
-// SQL with an executable comment is never a read. The product and version of
+// SQL with an executable comment is KindUnknown. The product and version of
 // the server decide whether it runs the text of the comment, so what the parser
 // sees can differ from what runs. For example, MySQL 8.0 skips the comment in
 // SELECT 1 /*!99999 , '*/ INTO OUTFILE "f" -- ' and writes a file, while the
@@ -46,7 +46,7 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 		}
 	}
 	returnsRows := tree.Len() == 1 && isLockingRead(tree.Items[0])
-	if (kind == classifier.KindDQL || returnsRows) && executableComment.MatchString(req.SQL) {
+	if executableComment.MatchString(req.SQL) {
 		kind, returnsRows = classifier.KindUnknown, false
 	}
 	return classifier.Result{
