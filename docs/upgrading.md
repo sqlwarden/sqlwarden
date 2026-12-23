@@ -22,7 +22,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - **Breaking:** several failures have named error codes instead of `http_<status>`. See [Error Codes](#error-codes).
 - **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
-- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints and `OPENQUERY` on SQL Server need `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
+- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints, `OPENQUERY`, and `INSERT ... EXEC` on SQL Server need `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
 - **Breaking:** an Administrator can no longer remove an Owner from the organization or from a team, or delete a team that makes its members owners. See [Authorization Responses](#authorization-responses).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
 
@@ -161,18 +161,22 @@ The editor shows the first 200 rows. In v0.9.6 and earlier, closing the result a
 
 Some statements look like a read but create a table, write a file, lock data, or run a hidden query. Earlier versions ran them for anyone with "Run read queries" (`conn:dql`). They now need another permission, and they cannot be exported or opened as a query cursor. `conn:execute` still covers all of them.
 
+The table also lists data-changing statements that can run other SQL. Earlier versions ran them for anyone with "Run data-change queries" (`conn:dml`).
+
 | Database | Statement | Permission |
 | --- | --- | --- |
 | SQL Server | `SELECT ... INTO`, also into a temporary table (`#name` or `##name`) | `conn:ddl` |
 | SQL Server | A `SELECT` with the table hint `UPDLOCK`, `XLOCK`, `TABLOCK`, `TABLOCKX`, `HOLDLOCK`, `SERIALIZABLE`, or `REPEATABLEREAD`, with or without `WITH` | `conn:execute` |
 | SQL Server | `OPENQUERY`, or `OPENROWSET` with a query, also inside an `INSERT`, `UPDATE`, `DELETE`, or `MERGE` | `conn:execute` |
+| SQL Server | `INSERT ... EXEC` or `INSERT ... EXECUTE`, with SQL text, a variable, a stored procedure, or a linked server | `conn:execute` |
 | Oracle | `FOR UPDATE` written with the wide space U+3000 or a NUL character, which SQLWarden did not recognize before | `conn:execute` |
 | MySQL, TiDB | `TABLE ... INTO OUTFILE`, `INTO DUMPFILE`, or `INTO @variable` | `conn:execute` |
 | MySQL, MariaDB, TiDB | A read that contains an executable comment: `/*! ... */`, `/*M! ... */`, or `/*T! ... */` | `conn:execute` |
 
 For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM prices` created a table for her. Now she gets `403`, and someone with `conn:ddl` can run it. In the same way, `SELECT * FROM prices WITH (UPDLOCK)` in an open transaction kept everyone else from changing those prices. Now it needs `conn:execute`.
 
-- Before you upgrade, check who runs such statements on SQL Server and give them a role with `conn:ddl` or `conn:execute`. Reports that use `WITH (TABLOCK)` or `OPENQUERY` are the most likely ones.
+- Before you upgrade, check who runs such statements on SQL Server and give them a role with `conn:ddl` or `conn:execute`. Reports that use `WITH (TABLOCK)` or `OPENQUERY` are the most likely ones, and scripts that store the result of a procedure with `INSERT ... EXEC`.
+- On SQL Server, `INSERT ... EXEC` can run any SQL. For example, Ben may change data but not tables. `INSERT INTO log EXEC('DROP TABLE prices')` dropped the table for him. Now he gets `403`, as for `EXEC` alone. Someone with `conn:execute` can run it, but no longer sees the number of inserted rows.
 - Hints that do not keep others from changing the data stay reads, for example `NOLOCK`, `READPAST`, `ROWLOCK`, `INDEX`, and `FORCESEEK`. `TABLOCK` is not one of them: while its result is only partly read, nobody can change the table.
 - On SQL Server, a locking read or `OPENQUERY` still shows its rows to someone with `conn:execute`, up to the row limit of the workspace. It is not a query cursor, so there are no further pages to load, and it cannot be exported. When the result is larger than the limit, SQLWarden reads the rest and discards it instead of stopping the query. Add `TOP` or a `WHERE` clause to a large one, or remove the hint.
 - On SQL Server, a script that contains `SELECT ... INTO` no longer returns rows, like any other script that creates a table. This affects `SELECT * INTO #t FROM prices; SELECT * FROM #t` sent as one request. The editor sends statements separated by `;` one at a time. To see the rows, use manual commit mode and send the two statements separately. In auto-commit mode, the temporary table is gone after its own request, as before.
