@@ -13,6 +13,10 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine/classifier"
+	_ "github.com/sqlwarden/internal/engine/engines/mariadb"
+	_ "github.com/sqlwarden/internal/engine/engines/mysql"
+	_ "github.com/sqlwarden/internal/engine/engines/postgres"
+	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
 	"github.com/sqlwarden/internal/engine/errcode"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/result"
@@ -925,6 +929,64 @@ func TestStatementClassRefusalRecordsDenial(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Statements that start like a read and create a table or write a file must be
+// refused with the engines' own classifiers for a principal that may only read.
+func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
+	ctx := context.Background()
+	for _, tt := range []struct{ driver, sql, required string }{
+		{"sqlserver", "SELECT * INTO prices_copy FROM prices", access.PermConnDDL},
+		{"sqlserver", "SELECT * INTO #prices_copy FROM prices", access.PermConnDDL},
+		{"sqlserver", "SELECT 1; WITH p AS (SELECT 1 AS n) SELECT n INTO prices_copy FROM p", access.PermConnDDL},
+		{"sqlserver", "IF 1 = 1 SELECT * INTO prices_copy FROM prices", access.PermConnExecute},
+		{"postgres", "SELECT * INTO prices_copy FROM prices", access.PermConnDDL},
+		{"mysql", "TABLE prices INTO OUTFILE '/tmp/prices'", access.PermConnExecute},
+		{"mariadb", "SELECT 1 /*M! INTO OUTFILE '/tmp/prices' */", access.PermConnExecute},
+	} {
+		t.Run(tt.driver+"/"+tt.sql, func(t *testing.T) {
+			harness := func(account int64) (runtimeHarness, execution.SessionID) {
+				h := newRuntimeHarness()
+				h.svc = New(Deps{
+					Settings:  h.settings,
+					Requirer:  access.NewRequirer(schemaDirectory{driver: tt.driver}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
+					Runtime:   h.runtime,
+					Analyzers: EngineAnalyzers{},
+					Audit:     h.audit,
+				})
+				return h, h.addSession(account)
+			}
+			h, sid := harness(dqlUser)
+			_, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
+			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+				t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
+			}
+			assertSingleDenial(t, h.denials, tt.required)
+
+			h, sid = harness(dqlUser)
+			_, err = h.svc.StartCursor(ctx, principal(dqlUser), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
+			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() = %v, want ErrForbidden without running", err)
+			}
+
+			account := ddlUser
+			if tt.required == access.PermConnExecute {
+				account = userA
+			}
+			h, sid = harness(account)
+			if _, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql})); err != nil || h.runtime.execute == nil {
+				t.Fatalf("Execute() with %s = %v, want it to run", tt.required, err)
+			}
+			if len(h.audit.events) != 1 {
+				t.Fatalf("audit events = %+v, want one", h.audit.events)
+			}
+			var validation *ValidationError
+			_, err = h.svc.StartCursor(ctx, principal(account), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
+			if !errors.As(err, &validation) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() with %s = %v, want a validation error", tt.required, err)
+			}
+		})
+	}
 }
 
 func assertSingleDenial(t *testing.T, rec *recordingDenials, permission string) {
