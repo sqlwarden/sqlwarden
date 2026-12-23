@@ -41,8 +41,11 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 }
 
 func classifySQLServerNode(node ast.Node) classifier.Kind {
-	switch node.(type) {
+	switch n := node.(type) {
 	case *ast.SelectStmt:
+		if selectsInto(n) {
+			return classifier.KindDDL
+		}
 		return classifier.KindDQL
 	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.MergeStmt, *ast.BulkInsertStmt:
 		return classifier.KindDML
@@ -58,6 +61,19 @@ func classifySQLServerNode(node ast.Node) classifier.Kind {
 	default:
 		return classifier.KindUnknown
 	}
+}
+
+// selectsInto reports whether statement creates a table with SELECT ... INTO,
+// which can also be a temporary table.
+func selectsInto(statement *ast.SelectStmt) bool {
+	into := false
+	ast.Inspect(statement, func(node ast.Node) bool {
+		if nested, ok := node.(*ast.SelectStmt); ok && nested.IntoTable != nil {
+			into = true
+		}
+		return !into
+	})
+	return into
 }
 
 func combineSQLServerKinds(left, right classifier.Kind) classifier.Kind {

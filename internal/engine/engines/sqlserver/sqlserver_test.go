@@ -10,6 +10,7 @@ import (
 
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
@@ -590,5 +591,41 @@ func TestSqlServerDDLSQLRenameColumnEscapesQuotes(t *testing.T) {
 	if strings.Contains(statement, "db'o") || strings.Contains(statement, "tab'le") ||
 		strings.Contains(statement, "old'; DROP") || strings.Contains(statement, "new'label") {
 		t.Fatalf("sqlServerDDLSQL rename statement contains an unescaped quote: %q", statement)
+	}
+}
+
+// Every form here creates a table on the server, so none may count as a read.
+func TestSelectIntoCreatesTableAndIsNoRead(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	// The driver drops temporary tables when a connection returns to the pool.
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assert.Close(t, conn)
+	for _, tt := range []struct{ table, sql string }{
+		{"into_plain", "SELECT 1 AS n INTO into_plain"},
+		{"into_cte", "WITH p AS (SELECT 1 AS n) SELECT n INTO into_cte FROM p"},
+		{"into_union", "SELECT 1 AS n INTO into_union UNION ALL SELECT 2"},
+		{"#into_temp", "SELECT 1 AS n INTO #into_temp"},
+		{"##into_temp", "SELECT 1 AS n INTO ##into_temp"},
+		{"into_script", "SELECT 1; SELECT 1 AS n INTO into_script"},
+		{"into_block", "BEGIN SELECT 1 AS n INTO into_block END"},
+		{"into_if", "IF 1 = 1 SELECT 1 AS n INTO into_if"},
+		{"into_comment", "SELECT 1 AS n/**/INTO/* x */into_comment"},
+		{"into_nbsp", "SELECT 1 AS n\u00a0INTO\u00a0into_nbsp"},
+		{"into_return", "SELECT 1 AS n -- note\rINTO into_return"},
+	} {
+		classified, err := d.Classify(ctx, classifier.Request{SQL: tt.sql})
+		if err != nil || classified.Kind == classifier.KindDQL {
+			t.Errorf("Classify(%q) = %+v, %v, want no read", tt.sql, classified, err)
+		}
+		if _, err := conn.ExecContext(ctx, tt.sql); err != nil {
+			t.Fatalf("%q: %v", tt.sql, err)
+		}
+		if _, err := conn.ExecContext(ctx, "DROP TABLE "+tt.table); err != nil {
+			t.Errorf("%q did not create %s: %v", tt.sql, tt.table, err)
+		}
 	}
 }
