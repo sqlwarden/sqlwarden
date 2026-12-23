@@ -634,6 +634,55 @@ func TestSelectIntoCreatesTableAndIsNoRead(t *testing.T) {
 	}
 }
 
+// Every form here runs the SQL in EXEC, so none may count as a plain insert.
+func TestInsertExecRunsAnySQL(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := d.db.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+	}
+	exec("CREATE TABLE exec_log (line VARCHAR(99))")
+	exec("CREATE PROCEDURE drop_exec_prices AS DROP TABLE exec_prices")
+	exec("EXEC sp_addlinkedserver @server = 'exec_other', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = 'localhost', @provstr = 'TrustServerCertificate=yes;Encrypt=no'")
+	exec("EXEC sp_addlinkedsrvlogin 'exec_other', 'false', NULL, 'sa', 'Warden!Test123'")
+	exec("EXEC sp_serveroption 'exec_other', 'rpc out', 'true'")
+	// Without this, the insert needs a distributed transaction.
+	exec("EXEC sp_serveroption 'exec_other', 'remote proc transaction promotion', 'false'")
+	t.Cleanup(func() {
+		_, _ = d.db.ExecContext(context.Background(), "EXEC sp_dropserver 'exec_other', 'droplogins'; DROP PROCEDURE drop_exec_prices; DROP TABLE exec_log; DROP TABLE IF EXISTS exec_prices")
+	})
+	for _, sql := range []string{
+		"INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"INSERT exec_log(line)EXECUTE(N'DROP'+' TABLE exec_prices')",
+		"DECLARE @sql VARCHAR(99) = 'DROP TABLE exec_prices'; INSERT INTO exec_log EXEC(@sql)",
+		"INSERT INTO exec_log EXEC drop_exec_prices",
+		"INSERT INTO exec_log EXEC sp_executesql N'DROP TABLE exec_prices'",
+		"INSERT INTO exec_log EXEC('DROP TABLE master.dbo.exec_prices') AT exec_other",
+		"WITH p AS (SELECT 1 AS n) INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"SELECT 1; INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"BEGIN INSERT INTO exec_log EXEC('DROP TABLE exec_prices') END",
+		"INSERT\u00a0INTO exec_log -- note\rEXEC\x00('DROP TABLE exec_prices')",
+	} {
+		classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+		if err != nil || classified.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown", sql, classified, err)
+		}
+		exec("CREATE TABLE exec_prices (id INT)")
+		exec(sql)
+		var left int
+		if err := d.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sys.tables WHERE name = 'exec_prices'").Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 {
+			t.Errorf("%q did not run the SQL in EXEC", sql)
+			exec("DROP TABLE exec_prices")
+		}
+	}
+}
+
 // lockProbe runs a statement on one connection and tries a write on another.
 type lockProbe struct {
 	reader, writer *sql.Conn

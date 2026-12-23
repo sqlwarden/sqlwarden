@@ -55,7 +55,13 @@ func classifySQLServerNode(node ast.Node) classifier.Kind {
 			return classifier.KindDDL
 		}
 		return classifier.KindDQL
-	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.MergeStmt, *ast.BulkInsertStmt:
+	case *ast.InsertStmt:
+		// EXEC can run any SQL, so it needs the same permission here as alone.
+		if _, executes := n.Source.(*ast.ExecStmt); executes || runsHiddenQuery(n) {
+			return classifier.KindUnknown
+		}
+		return classifier.KindDML
+	case *ast.UpdateStmt, *ast.DeleteStmt, *ast.MergeStmt, *ast.BulkInsertStmt:
 		if runsHiddenQuery(n) {
 			return classifier.KindUnknown
 		}

@@ -230,6 +230,58 @@ func TestClassifyOtherRemoteReads(t *testing.T) {
 	}
 }
 
+// INSERT ... EXEC runs any SQL, so it needs the same permission as EXEC alone.
+func TestClassifyInsertExec(t *testing.T) {
+	for _, exec := range []string{
+		"EXEC('DROP TABLE prices')",
+		"execute ( N'DROP' + ' TABLE prices' )",
+		"EXEC(@sql)",
+		"EXEC @procedure",
+		"EXEC dbo.drop_prices",
+		"EXEC dbo.drop_prices;2",
+		"EXECUTE dbo.drop_prices @id = 1, @out = @x OUTPUT WITH RECOMPILE",
+		"EXEC sp_executesql N'DROP TABLE prices'",
+		"EXEC other.archive.dbo.drop_prices",
+		"EXEC('DROP TABLE prices') AS USER = 'sam'",
+		"EXEC('DROP TABLE prices') AT other",
+		"EXEC('DROP TABLE prices WHERE id = ?', 7) AS LOGIN = 'sam' AT other",
+		"EXEC('DROP TABLE prices') AT DATA_SOURCE other",
+	} {
+		requireKind(t, exec, classifier.KindUnknown)
+		for _, form := range []string{
+			"INSERT INTO log %s",
+			"INSERT log(line)%s",
+			"INSERT[log]%s",
+			"INSERT TOP (1) INTO dbo.log WITH (TABLOCK) (line) %s",
+			"INSERT INTO #log %s",
+			"INSERT INTO @log %s",
+			"INSERT INTO log OUTPUT inserted.line %s",
+			"WITH p AS (SELECT 1 AS n) INSERT INTO log %s",
+			"SELECT 1; INSERT INTO log %s",
+			"DELETE FROM log INSERT INTO log %s",
+			"INSERT INTO log %s; SELECT 1",
+			"INSERT INTO log VALUES (1)\nGO\nINSERT INTO log %s\nGO",
+			"DECLARE @sql VARCHAR(99) = 'DROP TABLE prices'; INSERT INTO log %s",
+			"BEGIN INSERT INTO log %s END",
+			"IF 1 = 1 INSERT INTO log %s",
+			"BEGIN TRY INSERT INTO log %s END TRY BEGIN CATCH END CATCH",
+			"INSERT\n\tINTO/**/log/* a */%s -- done",
+			"INSERT INTO log -- note\r%s",
+			"INSERT\u00a0INTO\u3000log\u00a0%s",
+			"INSERT INTO log\x00%s",
+		} {
+			requireKind(t, strings.Replace(form, "%s", exec, 1), classifier.KindUnknown)
+		}
+	}
+	for _, sql := range []string{
+		"INSERT INTO log VALUES ('EXEC(''DROP TABLE prices'')') -- EXEC('DROP TABLE prices')",
+		"INSERT INTO [exec] ([execute]) SELECT [exec] FROM prices",
+		"INSERT INTO log DEFAULT VALUES",
+	} {
+		requireKind(t, sql, classifier.KindDML)
+	}
+}
+
 func TestClassifyReturnsRows(t *testing.T) {
 	for sql, want := range map[string]bool{
 		"SELECT 1":                                                true,

@@ -1035,25 +1035,14 @@ func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
 		{"mariadb", "SELECT 1 /*M! INTO OUTFILE '/tmp/prices' */", access.PermConnExecute},
 	} {
 		t.Run(tt.driver+"/"+tt.sql, func(t *testing.T) {
-			harness := func(account int64) (runtimeHarness, execution.SessionID) {
-				h := newRuntimeHarness()
-				h.svc = New(Deps{
-					Settings:  h.settings,
-					Requirer:  access.NewRequirer(schemaDirectory{driver: tt.driver}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
-					Runtime:   h.runtime,
-					Analyzers: EngineAnalyzers{},
-					Audit:     h.audit,
-				})
-				return h, h.addSession(account)
-			}
-			h, sid := harness(dqlUser)
+			h, sid := engineHarness(tt.driver, dqlUser)
 			_, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
 			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
 				t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
 			}
 			assertSingleDenial(t, h.denials, tt.required)
 
-			h, sid = harness(dqlUser)
+			h, sid = engineHarness(tt.driver, dqlUser)
 			_, err = h.svc.StartCursor(ctx, principal(dqlUser), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
 			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil {
 				t.Fatalf("StartCursor() = %v, want ErrForbidden without running", err)
@@ -1063,7 +1052,7 @@ func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
 			if tt.required == access.PermConnExecute {
 				account = userA
 			}
-			h, sid = harness(account)
+			h, sid = engineHarness(tt.driver, account)
 			if _, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql})); err != nil || h.runtime.execute == nil {
 				t.Fatalf("Execute() with %s = %v, want it to run", tt.required, err)
 			}
@@ -1085,17 +1074,6 @@ func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
 // conn:execute.
 func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) {
 	ctx := context.Background()
-	harness := func(account int64) (runtimeHarness, execution.SessionID) {
-		h := newRuntimeHarness()
-		h.svc = New(Deps{
-			Settings:  h.settings,
-			Requirer:  access.NewRequirer(schemaDirectory{driver: "sqlserver"}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
-			Runtime:   h.runtime,
-			Analyzers: EngineAnalyzers{},
-			Audit:     h.audit,
-		})
-		return h, h.addSession(account)
-	}
 	for _, sql := range []string{
 		"SELECT * FROM prices WITH (UPDLOCK)",
 		"SELECT * FROM prices (XLOCK)",
@@ -1104,7 +1082,7 @@ func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) 
 	} {
 		t.Run(sql, func(t *testing.T) {
 			for _, account := range []int64{dqlUser, ddlUser} {
-				h, sid := harness(account)
+				h, sid := engineHarness("sqlserver", account)
 				_, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
 				if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
 					t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
@@ -1112,7 +1090,7 @@ func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) 
 				assertSingleDenial(t, h.denials, access.PermConnExecute)
 			}
 
-			h, sid := harness(userA)
+			h, sid := engineHarness("sqlserver", userA)
 			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
 			if err != nil || h.runtime.execute == nil || !h.runtime.execute.ReturnsRows {
 				t.Fatalf("Execute() = %v with %+v, want it to run and return rows", err, h.runtime.execute)
@@ -1128,11 +1106,53 @@ func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) 
 		})
 	}
 
-	h, sid := harness(dqlUser)
+	h, sid := engineHarness("sqlserver", dqlUser)
 	sql := "SELECT * FROM prices WITH (NOLOCK)"
 	if _, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.query == nil {
 		t.Fatalf("Execute(%q) = %v, want it to run as a read", sql, err)
 	}
+}
+
+// SQL Server runs any SQL through INSERT ... EXEC, so the permission to change
+// data does not cover it.
+func TestDataChangePermissionDoesNotCoverInsertExec(t *testing.T) {
+	ctx := context.Background()
+	for _, sql := range []string{
+		"INSERT INTO log EXEC('DROP TABLE prices')",
+		"SELECT 1; INSERT INTO log EXECUTE dbo.drop_prices",
+	} {
+		h, sid := engineHarness("sqlserver", dmlUser)
+		_, err := h.svc.Execute(ctx, principal(dmlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+		if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+			t.Fatalf("Execute(%q) = %v, want ErrForbidden without running", sql, err)
+		}
+		assertSingleDenial(t, h.denials, access.PermConnExecute)
+
+		h, sid = engineHarness("sqlserver", userA)
+		if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.execute == nil {
+			t.Fatalf("Execute(%q) with conn:execute = %v, want it to run", sql, err)
+		}
+	}
+
+	h, sid := engineHarness("sqlserver", dmlUser)
+	sql := "INSERT INTO log SELECT * FROM prices"
+	if _, err := h.svc.Execute(ctx, principal(dmlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.execute == nil {
+		t.Fatalf("Execute(%q) = %v, want it to run", sql, err)
+	}
+}
+
+// engineHarness classifies with the engine registered as driver and has one
+// session, which belongs to account.
+func engineHarness(driver string, account int64) (runtimeHarness, execution.SessionID) {
+	h := newRuntimeHarness()
+	h.svc = New(Deps{
+		Settings:  h.settings,
+		Requirer:  access.NewRequirer(schemaDirectory{driver: driver}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
+		Runtime:   h.runtime,
+		Analyzers: EngineAnalyzers{},
+		Audit:     h.audit,
+	})
+	return h, h.addSession(account)
 }
 
 func assertSingleDenial(t *testing.T, rec *recordingDenials, permission string) {
