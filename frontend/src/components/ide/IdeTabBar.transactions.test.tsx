@@ -163,7 +163,7 @@ describe('closing editor tabs with an open transaction', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('closes without a question in manual mode without a transaction', async () => {
+  it('closes without a question in manual commit mode without a transaction', async () => {
     const ui = setup([consoleTab(1, 42)], [])
     await ui.close('Console 1')
     expect(ui.openIds()).toEqual([])

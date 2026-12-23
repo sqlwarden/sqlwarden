@@ -44,10 +44,10 @@ func (d *mockTxDriver) txDead() bool {
 	return d.beginCtx != nil && d.beginCtx.Err() != nil
 }
 
-// Commit/Rollback unset inTx even on failure, matching every real driver
-// (postgres/mysql/sqlite): a *sql.Tx is unusable after Commit/Rollback
-// regardless of whether the call errored, so the driver can't keep treating
-// it as open even when the failure came from a dead connection.
+// Commit/Rollback unset inTx even on failure, matching every real driver: a
+// *sql.Tx is unusable after Commit/Rollback regardless of whether the call
+// errored, so the driver can't keep treating it as open even when the failure
+// came from a dead connection.
 func (d *mockTxDriver) Commit(ctx context.Context) error {
 	if !d.inTx {
 		return transaction.ErrNoOpenTransaction
@@ -142,7 +142,7 @@ func TestSetTransactionMode_AutoBlockedWhileOpen(t *testing.T) {
 	}
 }
 
-func TestManualMode_LazyBeginAndPendingCount(t *testing.T) {
+func TestManualCommitMode_LazyBeginAndPendingCount(t *testing.T) {
 	s, driver := newTxSession(t)
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -151,7 +151,7 @@ func TestManualMode_LazyBeginAndPendingCount(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 	if !driver.inTx {
-		t.Fatal("driver.BeginTx was not called on first manual-mode statement")
+		t.Fatal("driver.BeginTx was not called on the first statement in manual commit mode")
 	}
 	status := s.TransactionStatus()
 	if status.PendingStatements != 1 {
@@ -166,16 +166,16 @@ func TestManualMode_LazyBeginAndPendingCount(t *testing.T) {
 	}
 }
 
-// TestManualMode_BeginTxOutlivesTriggeringRequest reproduces a production bug:
-// a manual-mode transaction is begun during one HTTP request and used again
-// during a later, separate request. If BeginTx is called with that first
+// TestManualCommitMode_BeginTxOutlivesTriggeringRequest reproduces a production bug:
+// a transaction in manual commit mode is begun during one HTTP request and used
+// again during a later, separate request. If BeginTx is called with that first
 // request's context, database/sql ties the *sql.Tx's lifetime to it and rolls
 // it back in the background the moment the request's context is canceled
 // (net/http cancels r.Context() once the handler returns) — but the driver's
 // own bookkeeping (currentTx/InTransaction) has no way to observe that
 // out-of-band rollback, so the next statement wrongly reuses the dead
 // transaction instead of beginning a new one.
-func TestManualMode_BeginTxOutlivesTriggeringRequest(t *testing.T) {
+func TestManualCommitMode_BeginTxOutlivesTriggeringRequest(t *testing.T) {
 	s, _ := newTxSession(t)
 	_ = s.SetTransactionMode(context.Background(), TxModeManual)
 
@@ -191,7 +191,7 @@ func TestManualMode_BeginTxOutlivesTriggeringRequest(t *testing.T) {
 	}
 }
 
-func TestManualMode_TransactionStatusListsStatementText(t *testing.T) {
+func TestManualCommitMode_TransactionStatusListsStatementText(t *testing.T) {
 	s, _ := newTxSession(t)
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -217,7 +217,7 @@ func TestManualMode_TransactionStatusListsStatementText(t *testing.T) {
 	}
 }
 
-func TestManualMode_StatementFailureRollsBackToSavepoint(t *testing.T) {
+func TestManualCommitMode_StatementFailureRollsBackToSavepoint(t *testing.T) {
 	s, driver := newTxSession(t)
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -240,13 +240,13 @@ func TestManualMode_StatementFailureRollsBackToSavepoint(t *testing.T) {
 	}
 }
 
-// TestManualMode_SavepointRollbackFailureFullyClosesTransaction covers a
+// TestManualCommitMode_SavepointRollbackFailureFullyClosesTransaction covers a
 // harsher variant of the connection-death bug: the connection dies *during*
 // per-statement savepoint recovery, not at Commit/Rollback time. Without
 // discarding the transaction here, the session would report Open=true
 // indefinitely — a plain Rollback/Commit later would fail the same way a
 // savepoint operation just did, and the user would have no path out.
-func TestManualMode_SavepointRollbackFailureFullyClosesTransaction(t *testing.T) {
+func TestManualCommitMode_SavepointRollbackFailureFullyClosesTransaction(t *testing.T) {
 	s, driver := newTxSession(t)
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -390,7 +390,7 @@ func newTxCursorSession() (*Session, *mockTxCursorDriver) {
 	return &Session{ID: "s1", AccountID: "a1", ConnectionID: "c1", Conn: d}, d
 }
 
-func TestManualMode_StartQueryCursorLazilyBeginsTransaction(t *testing.T) {
+func TestManualCommitMode_StartQueryCursorLazilyBeginsTransaction(t *testing.T) {
 	s, driver := newTxCursorSession()
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -399,7 +399,7 @@ func TestManualMode_StartQueryCursorLazilyBeginsTransaction(t *testing.T) {
 		t.Fatalf("StartQueryCursor: %v", err)
 	}
 	if !driver.inTx {
-		t.Fatal("cursor-backed SELECT did not lazily begin a transaction in manual mode")
+		t.Fatal("cursor-backed SELECT did not lazily begin a transaction in manual commit mode")
 	}
 	status := s.TransactionStatus()
 	if !status.Open || status.PendingStatements != 1 {
@@ -410,7 +410,7 @@ func TestManualMode_StartQueryCursorLazilyBeginsTransaction(t *testing.T) {
 	}
 }
 
-func TestManualMode_FailingCursorRollsBackToSavepointOnly(t *testing.T) {
+func TestManualCommitMode_FailingCursorRollsBackToSavepointOnly(t *testing.T) {
 	s, driver := newTxCursorSession()
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -433,7 +433,7 @@ func TestManualMode_FailingCursorRollsBackToSavepointOnly(t *testing.T) {
 	}
 }
 
-func TestManualMode_NewStatementClosesOpenCursors(t *testing.T) {
+func TestManualCommitMode_NewStatementClosesOpenCursors(t *testing.T) {
 	s, driver := newTxCursorSession()
 	ctx := context.Background()
 	_ = s.SetTransactionMode(ctx, TxModeManual)
@@ -445,7 +445,7 @@ func TestManualMode_NewStatementClosesOpenCursors(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 	if !driver.cursors[0].closed {
-		t.Fatal("expected the open cursor to be closed before the next manual-mode statement")
+		t.Fatal("expected the open cursor to be closed before the next statement in manual commit mode")
 	}
 	if len(s.cursors) != 0 {
 		t.Fatalf("tracked cursors = %d, want 0", len(s.cursors))

@@ -294,7 +294,7 @@ func TestDeleteTeamInvalidatesOrgPolicy(t *testing.T) {
 	}
 }
 
-func TestDeleteTeamRevokesMemberSessions(t *testing.T) {
+func TestDeleteTeamRevokesMemberDatabaseSessions(t *testing.T) {
 	h := newHarness(t)
 	_, status, err := h.svc.DeleteTeam(context.Background(), account(writerID), orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"})
 	if err != nil {
@@ -341,7 +341,7 @@ func TestAddTeamMemberStoreViolations(t *testing.T) {
 	accesstest.AssertNotFound(t, err, "foreign key violation")
 }
 
-func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
+func TestRemoveTeamMemberRevokesDatabaseSessionsInWorkspaces(t *testing.T) {
 	h := newHarness(t)
 	h.revoker.err = errors.New("runtime down")
 	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
@@ -363,7 +363,7 @@ func TestRemoveTeamMemberRevokesWorkspaceSessions(t *testing.T) {
 	}
 }
 
-func TestRemoveTeamMemberRevokesOrgSessionsForOrgWideTeam(t *testing.T) {
+func TestRemoveTeamMemberRevokesDatabaseSessionsInOrgForOrgWideTeam(t *testing.T) {
 	h := newHarness(t)
 	h.teams.scopes[coreTeamID] = database.TeamAccessScope{OrgWide: true, WorkspaceIDs: []int64{70}}
 	_, affected, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
@@ -393,7 +393,7 @@ func TestRemoveTeamMemberReportsPendingRevocation(t *testing.T) {
 	}
 }
 
-func TestRemoveTeamMemberReportsRevokedSessions(t *testing.T) {
+func TestRemoveTeamMemberReportsRevokedDatabaseSessions(t *testing.T) {
 	h := newHarness(t)
 	_, _, status, err := h.svc.RemoveTeamMember(context.Background(), account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	if err != nil {

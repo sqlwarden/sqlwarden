@@ -226,7 +226,7 @@ func TestInstanceSettingsAdmitInstanceAdmins(t *testing.T) {
 	ctx := context.Background()
 	svc := newService(newFakeStore())
 	if _, err := svc.GetInstance(ctx, instanceAdmin(nonMemberID)); err != nil {
-		t.Fatalf("flagged admin: %v", err)
+		t.Fatalf("flagged instance administrator: %v", err)
 	}
 }
 
@@ -502,7 +502,7 @@ func TestUpdateInstancePublishesOnlyStoredChanges(t *testing.T) {
 	inv := &recordingInvalidator{}
 	svc := newPublishingService(newFakeStore(), inv)
 	if _, err := svc.UpdateInstance(ctx, account(writerID), settings.UpdateInstanceInput{InstanceName: ptr("x")}); err == nil {
-		t.Fatal("non-admin update succeeded")
+		t.Fatal("update by an account that is not an instance administrator succeeded")
 	}
 	if _, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{QueryMaxResultRows: ptr(0)}); err == nil {
 		t.Fatal("invalid update succeeded")

@@ -140,7 +140,7 @@ describe('SchemaDiagramView', () => {
     expect(await screen.findByText('No tables to diagram in this schema.')).toBeInTheDocument()
   })
 
-  it('skips the load CTA when the tab was opened explicitly this session', async () => {
+  it('skips the load CTA when the tab was opened explicitly since the page loaded', async () => {
     store.getState().setSession(7, 'session-7')
     schemaHandlers()
     store.getState().openTab(tab)

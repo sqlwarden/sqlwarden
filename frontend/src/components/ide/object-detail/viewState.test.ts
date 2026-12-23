@@ -70,7 +70,7 @@ describe('resolveObjectViewState', () => {
       resolveObjectViewState({ hasSession: true, isLoading: true, error: null, hasData: true }),
     ).toEqual({ kind: 'ready' })
   })
-  it('no session wins over cached data (expired cloud session shows reconnect)', () => {
+  it('no session wins over cached data (expired database session shows reconnect)', () => {
     expect(
       resolveObjectViewState({ hasSession: false, isLoading: false, error: null, hasData: true }),
     ).toEqual({ kind: 'no-session' })

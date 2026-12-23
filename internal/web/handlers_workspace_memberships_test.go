@@ -76,7 +76,7 @@ func findWorkspacePolicyBindingID(t *testing.T, app *application, token, orgSlug
 			return item.BindingID
 		}
 	}
-	t.Fatalf("workspace policy binding not found for subject_type=%s role_name=%s", subjectType, roleName)
+	t.Fatalf("workspace role binding not found for subject_type=%s role_name=%s", subjectType, roleName)
 	return 0
 }
 

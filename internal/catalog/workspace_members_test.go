@@ -35,7 +35,7 @@ func TestAddWorkspaceMemberRequiresOrgMember(t *testing.T) {
 	}
 }
 
-func TestRemoveWorkspaceMemberRevokesSessions(t *testing.T) {
+func TestRemoveWorkspaceMemberRevokesDatabaseSessions(t *testing.T) {
 	f := workspaceFixture()
 	f.workspaces.members[[2]int64{10, 42}] = true
 	status, err := f.service.RemoveWorkspaceMember(context.Background(), f.principal, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42})

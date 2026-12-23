@@ -1757,9 +1757,10 @@ func TestConnectionRuntimePermissionClasses(t *testing.T) {
 	}
 }
 
-// ── list active sessions tests ──────────────────────────────────────────────
+// ── list active database sessions tests
+// ──────────────────────────────────────────────
 
-func TestListActiveSessions_Empty(t *testing.T) {
+func TestListDatabaseSessions_Empty(t *testing.T) {
 	t.Parallel()
 	app, org, ws, tok := setupWorkspaceOwner(t)
 
@@ -1775,7 +1776,7 @@ func TestListActiveSessions_Empty(t *testing.T) {
 	assert.Equal(t, len(payload.Sessions), 0)
 }
 
-func TestListActiveSessions_ShowsSessionAfterConnect(t *testing.T) {
+func TestListDatabaseSessions_ShowsSessionAfterConnect(t *testing.T) {
 	t.Parallel()
 	app, org, ws, tok := setupWorkspaceOwner(t)
 	envID := defaultEnvironmentID(t, app, ws.ID)
@@ -1816,7 +1817,7 @@ func TestListActiveSessions_ShowsSessionAfterConnect(t *testing.T) {
 	}
 }
 
-func TestListActiveSessions_ClearedAfterDisconnect(t *testing.T) {
+func TestListDatabaseSessions_ClearedAfterDisconnect(t *testing.T) {
 	t.Parallel()
 	app, org, ws, tok := setupWorkspaceOwner(t)
 	envID := defaultEnvironmentID(t, app, ws.ID)
@@ -1849,8 +1850,8 @@ func TestListActiveSessions_ClearedAfterDisconnect(t *testing.T) {
 	assert.Equal(t, len(payload.Sessions), 0)
 }
 
-func TestListActiveSessions_OnlyCurrentAccount(t *testing.T) {
-	// Another account's sessions must not appear in the listing.
+func TestListDatabaseSessions_OnlyCurrentAccount(t *testing.T) {
+	// Another account's database sessions must not appear in the listing.
 	t.Parallel()
 	app, org, ws, ownerTok := setupWorkspaceOwner(t)
 	envID := defaultEnvironmentID(t, app, ws.ID)
@@ -1872,7 +1873,7 @@ func TestListActiveSessions_OnlyCurrentAccount(t *testing.T) {
 		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
 
-	// Member's view should be empty (they have no session).
+	// Member's view should be empty (they have no database session).
 	listRes := send(t, newOrgRequest(t, http.MethodGet,
 		fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/sessions", org.Slug, ws.ID), memberTok),
 		app.routes())
@@ -1886,8 +1887,8 @@ func TestListActiveSessions_OnlyCurrentAccount(t *testing.T) {
 	}
 }
 
-func TestListActiveSessions_OnlyCurrentWorkspace(t *testing.T) {
-	// Sessions from a different workspace must not appear.
+func TestListDatabaseSessions_OnlyCurrentWorkspace(t *testing.T) {
+	// Database sessions from a different workspace must not appear.
 	t.Parallel()
 	app, org, ws1, tok := setupWorkspaceOwner(t)
 	ws2 := seedWorkspaceForAccount(t, app, org, seedAccount(t, app, uniqueEmail(t, "ws2-owner"), "WS2 Owner"), "WS2", "")
@@ -1921,7 +1922,7 @@ func TestListActiveSessions_OnlyCurrentWorkspace(t *testing.T) {
 	}
 }
 
-func TestListActiveSessions_RequiresAuth(t *testing.T) {
+func TestListDatabaseSessions_RequiresAuth(t *testing.T) {
 	t.Parallel()
 	app, org, ws, _ := setupWorkspaceOwner(t)
 
@@ -1931,7 +1932,7 @@ func TestListActiveSessions_RequiresAuth(t *testing.T) {
 	assert.Equal(t, res.StatusCode, http.StatusUnauthorized)
 }
 
-func TestListActiveSessions_MultipleConnections(t *testing.T) {
+func TestListDatabaseSessions_MultipleConnections(t *testing.T) {
 	t.Parallel()
 	app, org, ws, tok := setupWorkspaceOwner(t)
 	envID := defaultEnvironmentID(t, app, ws.ID)
@@ -2308,7 +2309,7 @@ func TestDisconnectFromDatabase_WrongAccountLeavesSessionAlive(t *testing.T) {
 	assert.Equal(t, createRes.StatusCode, http.StatusCreated)
 	connID := fmt.Sprintf("%v", createRes.BodyFields["id"])
 
-	// Owner connects and gets a session.
+	// Owner connects and gets a database session.
 	connectRes := send(t, newAuthRequest(t, http.MethodPost,
 		orgConnectionURL(org.Slug, ws.ID, connID)+"/connect", nil, ownerTok), app.routes())
 	assert.Equal(t, connectRes.StatusCode, http.StatusOK)

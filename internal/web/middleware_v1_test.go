@@ -255,7 +255,7 @@ func TestOrgScope_DoesNotCreateOrgAccessSessionWhenRevocationDisabled(t *testing
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 	if count := countOrgAccessSessions(t, app, org.ID, account.ID); count != 0 {
-		t.Fatalf("expected no org access session rows, got %d", count)
+		t.Fatalf("expected no organization access session rows, got %d", count)
 	}
 }
 
@@ -290,7 +290,7 @@ func TestOrgScope_NonMember(t *testing.T) {
 		t.Fatalf("expected 404, got %d", rec.Code)
 	}
 	if count := countOrgAccessSessions(t, app, org.ID, account.ID); count != 0 {
-		t.Fatalf("expected no org access session rows for a non-member, got %d", count)
+		t.Fatalf("expected no organization access session rows for a non-member, got %d", count)
 	}
 }
 
@@ -323,7 +323,7 @@ func TestOrgScope_MemberRecordsPathIDsAndOrgAccessSession(t *testing.T) {
 		t.Fatalf("expected no nested path ids, got %+v", ids)
 	}
 	if count := countOrgAccessSessions(t, app, org.ID, account.ID); count != 1 {
-		t.Fatalf("expected one org access session row, got %d", count)
+		t.Fatalf("expected one organization access session row, got %d", count)
 	}
 }
 
@@ -366,7 +366,7 @@ func TestOrgScope_RejectsRevokedOrgAccessSession(t *testing.T) {
 	}
 	session, found, err := testDB(app).GetOrgAccessSession(ctx, claims.AuthSessionID, org.ID, account.ID)
 	if err != nil || !found {
-		t.Fatalf("expected org access session: found=%v err=%v", found, err)
+		t.Fatalf("expected organization access session: found=%v err=%v", found, err)
 	}
 	if err := testDB(app).RevokeOrgAccessSession(ctx, session.ID, org.ID, &account.ID, "test"); err != nil {
 		t.Fatal(err)

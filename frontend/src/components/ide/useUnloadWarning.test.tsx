@@ -10,7 +10,7 @@ function asksBeforeUnload(): boolean {
 }
 
 describe('useOpenTransactionWarning', () => {
-  it('warns only while a transaction is open on a live session', () => {
+  it('warns only while a transaction is open on a database session', () => {
     const store = createIdeStore('acme', 1, 'ephemeral')
     function wrapper({ children }: PropsWithChildren) {
       return <IdeStoreContext.Provider value={store}>{children}</IdeStoreContext.Provider>
@@ -27,7 +27,7 @@ describe('useOpenTransactionWarning', () => {
     const view = renderHook(() => useOpenTransactionWarning(), { wrapper })
 
     expect(asksBeforeUnload()).toBe(false)
-    setOpen(false) // manual mode without a transaction
+    setOpen(false) // manual commit mode without a transaction
     expect(asksBeforeUnload()).toBe(false)
     setOpen(true)
     expect(asksBeforeUnload()).toBe(true)

@@ -97,7 +97,7 @@ describe('useSchemaEdit', () => {
     )
   })
 
-  it('rejects without a request when there is no live session', async () => {
+  it('rejects without a request when there is no database session', async () => {
     const { result } = renderHook(
       () => useSchemaEdit({ orgSlug: 'acme', workspaceId: 3, connectionId: 7 }),
       { wrapper },

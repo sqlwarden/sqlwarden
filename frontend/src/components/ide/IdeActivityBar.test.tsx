@@ -386,7 +386,7 @@ describe('IdeActivityBar', () => {
     expect(screen.queryByRole('menuitem', { name: 'Workspace settings' })).not.toBeInTheDocument()
   })
 
-  it('shows the session account in the avatar menu and clears authentication state and redirects even when logout fails', async () => {
+  it('shows the signed-in account in the avatar menu and clears authentication state and redirects even when logout fails', async () => {
     server.use(
       http.post('/api/v1/auth/logout', () =>
         HttpResponse.json({ error: { message: 'Unavailable' } }, { status: 503 }),

@@ -45,7 +45,7 @@ type queryCharacterizationRoute struct {
 
 var queryCharacterizationRoutes = []queryCharacterizationRoute{
 	{name: "connect", method: http.MethodPost, path: func(f queryCharacterizationFixture) string { return f.targetURL + "/connect" }, wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberCode: apiErrorNotPermitted},
-	{name: "disconnect session", method: http.MethodDelete, path: func(f queryCharacterizationFixture) string { return f.targetURL + "/session" }, usesSession: true, wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusNoContent, wantNoWSStatus: http.StatusBadRequest, wantNoWSCode: apiErrorBadRequest},
+	{name: "disconnect database session", method: http.MethodDelete, path: func(f queryCharacterizationFixture) string { return f.targetURL + "/session" }, usesSession: true, wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusNoContent, wantNoWSStatus: http.StatusBadRequest, wantNoWSCode: apiErrorBadRequest},
 	{name: "start query cursor", method: http.MethodPost, path: func(f queryCharacterizationFixture) string { return f.targetURL + "/query-cursors" }, body: map[string]any{"sql": "SELECT 1 UNION ALL SELECT 2", "page_size": 1}, usesSession: true, wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberCode: apiErrorNotPermitted},
 	{name: "fetch query cursor", method: http.MethodPost, path: func(f queryCharacterizationFixture) string {
 		return f.targetURL + "/query-cursors/" + f.queryCursorID + "/fetch"
@@ -75,10 +75,10 @@ var queryCharacterizationRoutes = []queryCharacterizationRoute{
 	{name: "delete query favorite", method: http.MethodDelete, path: func(f queryCharacterizationFixture) string {
 		return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/query-favorites/%s", f.org.Slug, f.workspace.ID, f.favoriteID)
 	}, wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberCode: apiErrorNotPermitted},
-	{name: "list sessions", method: http.MethodGet, path: func(f queryCharacterizationFixture) string {
+	{name: "list database sessions", method: http.MethodGet, path: func(f queryCharacterizationFixture) string {
 		return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/sessions", f.org.Slug, f.workspace.ID)
 	}, wantAllowedStatus: http.StatusOK, wantMemberStatus: http.StatusForbidden, wantMemberCode: apiErrorNotPermitted},
-	{name: "revoke session", method: http.MethodDelete, path: func(f queryCharacterizationFixture) string {
+	{name: "revoke database session", method: http.MethodDelete, path: func(f queryCharacterizationFixture) string {
 		return fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/sessions/%s", f.org.Slug, f.workspace.ID, f.ownerSessionID)
 	}, wantAllowedStatus: http.StatusNoContent, wantMemberStatus: http.StatusForbidden, wantMemberCode: apiErrorNotPermitted},
 }
@@ -167,8 +167,8 @@ func TestQueryWorkspaceRoutesRejectForeignWorkspace(t *testing.T) {
 		{"create query favorite", http.MethodPost, base + "/query-favorites", map[string]any{"name": "Foreign", "sql_text": "SELECT 1"}},
 		{"update query favorite", http.MethodPatch, base + "/query-favorites/" + fixture.favoriteID, map[string]any{"name": "Foreign", "sql_text": "SELECT 1"}},
 		{"delete query favorite", http.MethodDelete, base + "/query-favorites/" + fixture.favoriteID, nil},
-		{"list sessions", http.MethodGet, base + "/sessions", nil},
-		{"revoke session", http.MethodDelete, base + "/sessions/" + fixture.ownerSessionID, nil},
+		{"list database sessions", http.MethodGet, base + "/sessions", nil},
+		{"revoke database session", http.MethodDelete, base + "/sessions/" + fixture.ownerSessionID, nil},
 	}
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
@@ -181,8 +181,8 @@ func TestQueryWorkspaceRoutesRejectForeignWorkspace(t *testing.T) {
 }
 
 // A caller permitted on the connection who presents another account's valid
-// session or cursor must not be able to use it or tell it apart from an
-// unknown one, and must leave it intact.
+// database session or cursor must not be able to use it or tell it apart from
+// an unknown one, and must leave it intact.
 func TestQueryRuntimeRoutesHideForeignSessions(t *testing.T) {
 	t.Parallel()
 	fixture := newQueryCharacterizationFixture(t)
@@ -215,7 +215,7 @@ func TestQueryRuntimeRoutesHideForeignSessions(t *testing.T) {
 		{"set transaction mode", http.MethodPost, fixture.targetURL + "/transaction/mode", map[string]any{"mode": "auto"}, http.StatusGone},
 		{"commit transaction", http.MethodPost, fixture.targetURL + "/transaction/commit", nil, http.StatusGone},
 		{"rollback transaction", http.MethodPost, fixture.targetURL + "/transaction/rollback", nil, http.StatusGone},
-		{"disconnect session", http.MethodDelete, fixture.targetURL + "/session", nil, http.StatusNoContent},
+		{"disconnect database session", http.MethodDelete, fixture.targetURL + "/session", nil, http.StatusNoContent},
 	}
 	for _, route := range routes {
 		req := newAuthRequest(t, route.method, route.path, route.body, fixture.differentConnToken)

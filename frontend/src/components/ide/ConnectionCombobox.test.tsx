@@ -84,7 +84,7 @@ describe('ConnectionCombobox', () => {
     expect(onSelectAll).toHaveBeenCalledOnce()
   })
 
-  it('shows the driver badge and live-session dot for the selected connection', async () => {
+  it('shows the engine badge and database session dot for the selected connection', async () => {
     render(
       <ConnectionCombobox
         connections={connections}

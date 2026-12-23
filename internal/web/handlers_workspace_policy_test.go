@@ -329,7 +329,7 @@ func TestCreateWorkspaceRoleByOrgAdmin(t *testing.T) {
 	app := newTestApp(t)
 	slug, wsID, ownerTok := wsSetup(t, app, "wsr-orgadmin@example.com", "WSR OrgAdmin")
 
-	// Seed a second user and promote them to org:admin.
+	// Seed a second user and promote them to the Administrator role.
 	adminAccount, adminTok := seedAccountWithToken(t, app, "wsr-admin@example.com", "Admin")
 	adminID := fmt.Sprintf("%d", adminAccount.ID)
 
@@ -338,7 +338,7 @@ func TestCreateWorkspaceRoleByOrgAdmin(t *testing.T) {
 	send(t, newAuthRequest(t, http.MethodPatch, "/api/v1/orgs/"+slug+"/members/"+adminID,
 		map[string]any{"role": access.BuiltinOrgAdminRole}, ownerTok), app.routes())
 
-	// org:admin can create workspace roles.
+	// An organization administrator can create workspace roles.
 	res := send(t, newAuthRequest(t, http.MethodPost,
 		"/api/v1/orgs/"+slug+"/workspaces/"+wsID+"/roles",
 		map[string]any{

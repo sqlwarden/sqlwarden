@@ -409,7 +409,7 @@ func TestLoginSameErrorForUnknownAccountAndBadPassword(t *testing.T) {
 		}
 	}
 	if len(h.store.sessions) != 0 {
-		t.Fatalf("failed logins created sessions")
+		t.Fatalf("failed logins created sign-in sessions")
 	}
 }
 
@@ -573,7 +573,7 @@ func TestLogoutRevokesSessionWhenTokenRevokeFails(t *testing.T) {
 		t.Fatalf("out = %+v", out)
 	}
 	if h.store.sessions[issued.AuthSessionID].RevocationReason != "logout" {
-		t.Fatal("logout left the auth session live after the token revoke failed")
+		t.Fatal("logout left the sign-in session usable after the token revoke failed")
 	}
 }
 
@@ -706,7 +706,7 @@ func TestInstanceSessionsRequireInstanceAdmin(t *testing.T) {
 	}
 	for name, err := range deny(account(alice)) {
 		if !errors.Is(err, identity.ErrForbidden) {
-			t.Errorf("non-admin %s err = %v", name, err)
+			t.Errorf("account that is not an instance administrator: %s err = %v", name, err)
 		}
 	}
 	if h.store.sessions[target.AuthSessionID].RevokedAt != nil {
@@ -800,7 +800,7 @@ func TestOrgMemberAccessSessionsDenyMatrix(t *testing.T) {
 	}
 	s := h.store.orgSessions["org-session"]
 	if s.RevocationReason != "org_admin_revoked" || s.RevokedByAccountID == nil || *s.RevokedByAccountID != alice {
-		t.Fatalf("org session = %+v", s)
+		t.Fatalf("organization access session = %+v", s)
 	}
 }
 

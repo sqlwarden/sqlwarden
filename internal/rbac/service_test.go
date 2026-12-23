@@ -283,7 +283,8 @@ func (s *fakeStore) ListConnectionIDsInWorkspace(_ context.Context, workspaceID 
 	return ids, nil
 }
 
-// fakeRevoker records the session revocations a revoked binding triggers.
+// fakeRevoker records the database session revocations a revoked binding
+// triggers.
 type fakeRevoker struct {
 	org        []string
 	workspace  []string
@@ -634,7 +635,7 @@ func TestUpdateRoleConcurrentChangeIsRefused(t *testing.T) {
 	}
 }
 
-func TestUpdateRoleRevokesSessionsOnlyWhenPermissionsShrink(t *testing.T) {
+func TestUpdateRoleRevokesDatabaseSessionsOnlyWhenPermissionsShrink(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	in := rbac.UpdateRoleInput{Name: "Custom", Permissions: []string{access.PermPolicyRead, access.PermOrgRead}}
@@ -642,7 +643,7 @@ func TestUpdateRoleRevokesSessionsOnlyWhenPermissionsShrink(t *testing.T) {
 		t.Fatalf("grow: status=%+v err=%v", status, err)
 	}
 	if len(h.revoker.org) != 0 {
-		t.Fatalf("adding a permission revoked sessions: %v", h.revoker.org)
+		t.Fatalf("adding a permission revoked database sessions: %v", h.revoker.org)
 	}
 
 	h.revoker.pending = true

@@ -194,7 +194,7 @@ func seedTestInstanceSettings(t *testing.T, db *database.DB, baseURL string) {
 }
 
 // insertStructuredConnection stores a connection in structured form, the only
-// shape runtime sessions open from.
+// shape database sessions open from.
 func insertStructuredConnection(t *testing.T, app *application, workspaceID int64, environmentID *int64, name, driver string, params map[string]any) database.Connection {
 	t.Helper()
 
@@ -215,7 +215,8 @@ func insertStructuredConnection(t *testing.T, app *application, workspaceID int6
 
 // testAppState holds the infrastructure a test application was built on. The
 // application itself never holds it: handlers reach metadata, secrets,
-// policy, and sessions only through services, so fixtures keep it on the side.
+// policy, and database sessions only through services, so fixtures keep it on
+// the side.
 type testAppState struct {
 	db         *database.DB
 	keyring    *encrypt.Keyring
@@ -267,8 +268,8 @@ type testRuntimeBackends struct {
 	cursors *connection.QueryCursorManager
 }
 
-// testRuntimes maps each test application to the session and cursor managers
-// its runtime runs on, so tests can seed sessions over fake drivers.
+// testRuntimes maps each test application to the database session and cursor
+// managers its runtime runs on, so tests can seed sessions over fake drivers.
 var testRuntimes sync.Map
 
 func installTestRuntime(t *testing.T, app *application) execution.Runtime {

@@ -39,8 +39,8 @@ var authzExemptMethods = map[string]map[string]string{
 		"Service.Refresh":       "public token refresh; the refresh token is the credential and there is no access token yet",
 		"Service.Logout":        "public logout; the refresh token cookie is the credential, so it works after the access token expired",
 		"Service.SignInEnabled": "profile capability checked before the sign-in request is decoded; it reads no account data",
-		"Service.StartSession":  "issues a session for an account another service already verified, such as an accepted invitation",
-		"Service.Setup":         "first-run bootstrap; it runs before any account exists and seals itself once an instance admin exists",
+		"Service.StartSession":  "issues a sign-in session for an account another service already verified, such as an accepted invitation",
+		"Service.Setup":         "first-run bootstrap; it runs before any account exists and seals itself once an instance administrator exists",
 		"Service.SetupStatus":   "public setup state read before anyone can sign in; it reveals only whether setup is done",
 	},
 	"orgs": {

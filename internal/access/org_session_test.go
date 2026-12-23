@@ -71,10 +71,10 @@ func TestRequirerHonorsUsableOrInapplicableOrgSession(t *testing.T) {
 		sessions  fakeOrgSessions
 		wantCalls int
 	}{
-		{"active session", sessionPrincipal(reqAccount), fakeOrgSessions{session: OrgSession{ExpiresAt: now.Add(time.Hour)}, found: true, enforced: true}, 1},
-		{"session not entered yet", sessionPrincipal(reqAccount), fakeOrgSessions{enforced: true}, 1},
+		{"active organization access session", sessionPrincipal(reqAccount), fakeOrgSessions{session: OrgSession{ExpiresAt: now.Add(time.Hour)}, found: true, enforced: true}, 1},
+		{"organization not entered yet", sessionPrincipal(reqAccount), fakeOrgSessions{enforced: true}, 1},
 		{"revocation disabled", sessionPrincipal(reqAccount), fakeOrgSessions{session: revoked, found: true}, 1},
-		{"non-session credential", jobPrincipal, fakeOrgSessions{session: revoked, found: true, enforced: true}, 0},
+		{"credential without a sign-in session", jobPrincipal, fakeOrgSessions{session: revoked, found: true, enforced: true}, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

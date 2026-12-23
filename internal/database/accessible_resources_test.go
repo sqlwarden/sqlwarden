@@ -188,7 +188,7 @@ func TestListAccessibleWorkspaces_WsRoleBinding(t *testing.T) {
 	}
 }
 
-func TestListAccessibleWorkspaces_DirectWsPermBinding(t *testing.T) {
+func TestListAccessibleWorkspaces_WsSinglePermissionRoleBinding(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	e := newEnforcer(t, db)
@@ -251,7 +251,7 @@ func TestListAccessibleWorkspaces_SharedFilePermissionDoesNotRevealChildren(t *t
 	}
 }
 
-func TestListAccessibleWorkspaces_OrgPermBinding(t *testing.T) {
+func TestListAccessibleWorkspaces_OrgSinglePermissionRoleBinding(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	e := newEnforcer(t, db)
@@ -874,7 +874,7 @@ func TestListAccessibleConnections_DirectConnRoleBinding(t *testing.T) {
 	}
 }
 
-func TestListAccessibleConnections_DirectConnPermBinding(t *testing.T) {
+func TestListAccessibleConnections_ConnSinglePermissionRoleBinding(t *testing.T) {
 	db := newTestDB(t)
 	e := newEnforcer(t, db)
 
@@ -1150,7 +1150,7 @@ func envIDs(envs []Environment) []int64 {
 	return ids
 }
 
-func TestListAccessibleConnections_EnvPermBinding(t *testing.T) {
+func TestListAccessibleConnections_EnvSinglePermissionRoleBinding(t *testing.T) {
 	db := newTestDB(t)
 	e := newEnforcer(t, db)
 
@@ -1530,7 +1530,7 @@ func TestListAccessibleWorkspaces_OrgPolicyPermissionPropagatesVisibility(t *tes
 	}
 	ids := wsIDs(wss)
 	if len(ids) != 2 || !contains(ids, ws1.ID) || !contains(ids, ws2.ID) {
-		t.Fatalf("expected both workspaces from org policy binding, got %v", ids)
+		t.Fatalf("expected both workspaces from org role binding, got %v", ids)
 	}
 
 	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})
@@ -1562,7 +1562,7 @@ func TestListAccessibleWorkspaces_WorkspacePolicyPermissionPropagatesVisibility(
 		t.Fatal(err)
 	}
 	if len(wss) != 1 || wss[0].ID != ws1.ID {
-		t.Fatalf("expected only ws1 from workspace policy binding, got %v", wsIDs(wss))
+		t.Fatalf("expected only ws1 from workspace role binding, got %v", wsIDs(wss))
 	}
 
 	ok, err := db.HasAccessibleWorkspace(context.Background(), userID, org.ID, ws1.ID, access.DiscoveryScope{})

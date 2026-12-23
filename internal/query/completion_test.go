@@ -142,7 +142,7 @@ func TestCompleteValidatesInput(t *testing.T) {
 	}
 }
 
-func TestCompleteUsesNavigatorWithLiveSession(t *testing.T) {
+func TestCompleteUsesNavigatorWithDatabaseSession(t *testing.T) {
 	ctx := context.Background()
 	h, fake := newCompletionHarness(navigatorDriver)
 	sql := "\U0001F600 SELECT u"
@@ -153,7 +153,7 @@ func TestCompleteUsesNavigatorWithLiveSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fake.driver != navigatorDriver || !fake.live || fake.view == nil {
-		t.Fatalf("driver = %q live = %v view = %v, want the navigator loader with a live session", fake.driver, fake.live, fake.view)
+		t.Fatalf("driver = %q live = %v view = %v, want the navigator loader with a database session", fake.driver, fake.live, fake.view)
 	}
 	if fake.req.CursorOffset != len(sql) || fake.req.ConnectionID != fmt.Sprint(testConn) || fake.req.TriggerKind != enginecompletion.TriggerAutomatic {
 		t.Fatalf("request = %+v, want byte cursor %d on connection %d", fake.req, len(sql), testConn)

@@ -107,7 +107,7 @@ describe('useTransactionHydration', () => {
     return <IdeStoreContext.Provider value={store}>{children}</IdeStoreContext.Provider>
   }
 
-  it('does nothing without a live connection and session', async () => {
+  it('does nothing without a connection and a database session', async () => {
     const { rerender } = renderHook(
       ({ connectionId, sessionId }: { connectionId?: number; sessionId?: string }) =>
         useTransactionHydration('acme', 3, connectionId, sessionId),
@@ -124,7 +124,7 @@ describe('useTransactionHydration', () => {
     expect(mocks.getConnectionTransactionStatus).not.toHaveBeenCalled()
   })
 
-  it('fetches transaction status once a connection and session are both present', async () => {
+  it('fetches transaction status once a connection and a database session are both present', async () => {
     store.getState().setSession(7, 'session-7')
     mocks.getConnectionTransactionStatus.mockResolvedValue({
       mode: 'manual',

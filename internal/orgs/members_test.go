@@ -29,7 +29,7 @@ func TestRemoveMemberProtectsLastOwner(t *testing.T) {
 	}
 }
 
-func TestRemoveMemberRevokesSessionsAndAudits(t *testing.T) {
+func TestRemoveMemberRevokesDatabaseSessionsAndAudits(t *testing.T) {
 	h := newHarness(t)
 	status, err := h.svc.RemoveMember(context.Background(), account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
 	if err != nil {
@@ -117,7 +117,7 @@ func TestUpdateMemberRoleRequiresPrivilegedPermissionsToGrantOwner(t *testing.T)
 	}
 }
 
-func TestUpdateMemberRoleRevokesSessionsOnlyOnDemotion(t *testing.T) {
+func TestUpdateMemberRoleRevokesDatabaseSessionsOnlyOnDemotion(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	update, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole})
@@ -125,7 +125,7 @@ func TestUpdateMemberRoleRevokesSessionsOnlyOnDemotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(h.revoker.calls) != 0 || update.Revocation.Revoked != 0 {
-		t.Fatalf("promotion revoked sessions: calls=%v status=%+v", h.revoker.calls, update.Revocation)
+		t.Fatalf("promotion revoked database sessions: calls=%v status=%+v", h.revoker.calls, update.Revocation)
 	}
 
 	h.revoker.pending = true
@@ -219,7 +219,7 @@ func TestUpdateMemberRoleRevokesWhenDemotingAdministratorToBaseline(t *testing.T
 		t.Fatal(err)
 	}
 	if len(h.revoker.calls) != 0 {
-		t.Fatalf("promotion revoked sessions: %v", h.revoker.calls)
+		t.Fatalf("promotion revoked database sessions: %v", h.revoker.calls)
 	}
 
 	h.revoker.pending = true
@@ -236,6 +236,6 @@ func TestUpdateMemberRoleRevokesWhenDemotingAdministratorToBaseline(t *testing.T
 		t.Fatal(err)
 	}
 	if len(h.revoker.calls) != 0 {
-		t.Fatalf("same-role change revoked sessions: %v", h.revoker.calls)
+		t.Fatalf("same-role change revoked database sessions: %v", h.revoker.calls)
 	}
 }

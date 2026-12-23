@@ -45,7 +45,7 @@ func TestEnterOrgResolvesMemberWithoutSessionWhenRevocationOff(t *testing.T) {
 		t.Fatalf("entry = %+v, err = %v", entry, err)
 	}
 	if len(h.store.orgSessions) != 0 {
-		t.Fatalf("org access sessions created with revocation off: %d", len(h.store.orgSessions))
+		t.Fatalf("organization access sessions created with revocation off: %d", len(h.store.orgSessions))
 	}
 }
 
@@ -56,7 +56,7 @@ func TestEnterOrgDenials(t *testing.T) {
 	accesstest.AssertNotFound(t, accesstest.Err(h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "other"})), "non-member")
 	accesstest.AssertForbidden(t, accesstest.Err(h.svc.EnterOrg(ctx, account(0), identity.EnterOrgInput{Slug: "acme"})), "anonymous")
 	if _, err := h.svc.EnterOrg(ctx, account(alice), identity.EnterOrgInput{Slug: "acme", RevocationEnabled: true}); !errors.Is(err, identity.ErrAuthSessionRequired) {
-		t.Fatalf("missing auth session err = %v", err)
+		t.Fatalf("missing sign-in session err = %v", err)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestEnterOrgBindsAndChecksAccessSession(t *testing.T) {
 		t.Fatalf("enter: %v", err)
 	}
 	if len(h.store.orgSessions) != 1 {
-		t.Fatalf("org access sessions = %d", len(h.store.orgSessions))
+		t.Fatalf("organization access sessions = %d", len(h.store.orgSessions))
 	}
 
 	key := orgSessionKey("sess-1", testOrg, alice)

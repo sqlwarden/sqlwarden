@@ -38,7 +38,7 @@ Not listed as candidates:
 
 - Connection detail: it returns connection parameters, TLS and SSH configuration, and secret state. The list does not.
 - `GET /engines` and `GET /engines/{engine_id}`: the payload carries editor capabilities.
-- Query, cursor, transaction, session, schema, and completion routes: they depend on a live session named by `X-Warden-Session`, and their shapes follow the editor. Publishing them would promise a long-lived IDE session API.
+- Query, cursor, transaction, session, schema, and completion routes: they depend on a database session named by `X-Warden-Session`, and their shapes follow the editor. Publishing them would promise a long-lived IDE session API.
 - All writes, administration, and RBAC routes.
 
 ### Breaking changes
@@ -72,7 +72,7 @@ Each route has exactly one class.
 |---|---|
 | candidate | Listed for a later decision on public routes. No support promise |
 | internal | Used by the web app for account, administration, and resource management. No support promise |
-| ide | Used by the SQL editor: live sessions, schema, files, jobs, history. No support promise |
+| ide | Used by the SQL editor: database sessions, schema, files, jobs, history. No support promise |
 | protocol | Setup, sign-in, and invitation flows. Not REST resources |
 | alias | A second path to a handler that another route already serves |
 | probe | Health probe that the deployment calls. Not REST |
@@ -179,7 +179,7 @@ Base path: `/api/v1`. Owner: `identity.Service`. Authentication: Bearer.
 | PATCH | `/account` | `updateAccountProfile` | internal | 200 Account | 200, 401, 422 | `handlers_auth_test.go` `TestUpdateAccount`; `handlers_auth_characterization_test.go` |
 | PATCH | `/account/password` | `updateAccountPassword` | internal | 204 | 204, 401, 422 | `handlers_auth_test.go` `TestUpdateAccountPassword`; `handlers_auth_characterization_test.go` |
 | GET | `/account/orgs` | `accountOrganizationsQueryOptions` | candidate | 200 Page of AccountOrganization | 200, 401 | `handlers_auth_test.go` `TestGetAccountOrgs`; `handlers_auth_characterization_test.go` |
-| GET | `/account/sessions` | none | internal | 200 Page of auth sessions | 200, 401 | `handlers_auth_test.go` `TestAccountSessionsListAndRevoke`; `handlers_auth_characterization_test.go` |
+| GET | `/account/sessions` | none | internal | 200 Page of sign-in sessions | 200, 401 | `handlers_auth_test.go` `TestAccountSessionsListAndRevoke`; `handlers_auth_characterization_test.go` |
 | DELETE | `/account/sessions` | none | internal | 204 | 204, 401 | `handlers_auth_characterization_test.go` `TestAuthRefreshAndLogoutCharacterization` |
 | DELETE | `/account/sessions/{session_id}` | none | internal | 204 | 204, 401, 404 | `handlers_auth_characterization_test.go` `TestAuthAccountRoutesCharacterization` |
 | GET | `/session` | `sessionQueryOptions` | internal | 200 `{account, organizations, is_instance_admin}` | 200, 401 | `handlers_auth_test.go` `TestGetSession`; `handlers_auth_characterization_test.go` |
@@ -197,7 +197,7 @@ Base path: `/api/v1/engines`. Owner: `catalog.Service`; vocabulary: `query.Servi
 
 ### Instance administration
 
-Base path: `/api/v1/instance`. Owner: `identity.Service`; settings: `settings.Service`; rotate: `keyrotation.Service`; capabilities and configuration: the handler. Authentication: Bearer; instance admin, except `capabilities` (any account).
+Base path: `/api/v1/instance`. Owner: `identity.Service`; settings: `settings.Service`; rotate: `keyrotation.Service`; capabilities and configuration: the handler. Authentication: Bearer; instance administrator, except `capabilities` (any account).
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
@@ -208,7 +208,7 @@ Base path: `/api/v1/instance`. Owner: `identity.Service`; settings: `settings.Se
 | GET | `/orgs` | `instanceOrganizationsQueryOptions` | internal | 200 Page of Organization | 200, 403 | `handlers_instance_test.go` `TestListOrganizations`; `handlers_orgs_characterization_test.go` |
 | GET | `/accounts` | `instanceAccountsQueryOptions` | internal | 200 Page of Account | 200, 403 | `handlers_instance_test.go` `TestListInstanceAccounts`; `handlers_orgs_characterization_test.go` |
 | POST | `/accounts` | `createInstanceAccount` | internal | 201 Account | 201, 403, 422 | `handlers_instance_test.go` `TestCreateInstanceAccount`; `handlers_orgs_characterization_test.go` |
-| GET | `/accounts/{account_id}/sessions` | none | internal | 200 Page of auth sessions | 200, 403, 404 | `handlers_orgs_characterization_test.go` |
+| GET | `/accounts/{account_id}/sessions` | none | internal | 200 Page of sign-in sessions | 200, 403, 404 | `handlers_orgs_characterization_test.go` |
 | DELETE | `/accounts/{account_id}/sessions` | none | internal | 204 | 204, 403, 404 | `handlers_orgs_characterization_test.go` |
 | DELETE | `/accounts/{account_id}/sessions/{session_id}` | none | internal | 204 | 403, 404 | `handlers_orgs_characterization_test.go` |
 | GET | `/admins` | `instanceAdminsQueryOptions` | internal | 200 Page of InstanceAdmin | 200, 403 | `handlers_instance_test.go` `TestAddInstanceAdmin`; `handlers_orgs_characterization_test.go` |
@@ -218,7 +218,7 @@ Base path: `/api/v1/instance`. Owner: `identity.Service`; settings: `settings.Se
 
 ### Organizations and members
 
-Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Service`; runtime settings and purges: `settings.Service`. Authentication: Bearer + org membership, except `POST /orgs` (instance admin).
+Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Service`; runtime settings and purges: `settings.Service`. Authentication: Bearer + org membership, except `POST /orgs` (instance administrator).
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
@@ -235,7 +235,7 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | PATCH | `/{org_slug}/members/{account_id}` | `updateOrgMemberRole` | internal | 200 or 202 OrgMember; unreadable: 204 or 202 R | 200, 202, 204, 403, 404, 422 | `handlers_orgs_test.go` `TestListOrgMembers_SupportsPaginationSearchFilterAndSort`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/members/{account_id}` | none | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/teams` | `orgMemberTeamsQueryOptions` | internal | 200 Page of Team | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
-| GET | `/{org_slug}/members/{account_id}/sessions` | none | internal | 200 Page of org access sessions | 200, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
+| GET | `/{org_slug}/members/{account_id}/sessions` | none | internal | 200 Page of organization access sessions | 200, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/members/{account_id}/sessions/{session_id}` | none | internal | 204 | 204, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/invitations` | `orgInvitationsQueryOptions` | internal | 200 Page of OrganizationInvitation | 200, 403 | `handlers_invitations_test.go` `TestOrganizationInvitationListResendAndRevoke`; `handlers_orgs_characterization_test.go` |
 | POST | `/{org_slug}/invitations` | `inviteOrgUser` | internal | 201 `{invitation, invite_url?, delivery_status}` | 201, 400, 403, 404, 422 | `handlers_gap_characterization_test.go` `TestInvitationAcceptUnavailableCharacterization`; `handlers_orgs_characterization_test.go` |
@@ -311,10 +311,10 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: users and teams:
 | GET | `/roles/{role_id}` | `orgWorkspaceRoleQueryOptions` | internal | 200 Role | 200, 403, 404 | `handlers_workspace_policy_test.go` `TestGetWorkspaceRole`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/roles/{role_id}` | `updateWorkspaceRole` | internal | 200 or 202 Role | 200, 403, 404, 422 | `handlers_workspace_policy_test.go` `TestUpdateWorkspaceRole`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/roles/{role_id}` | `deleteWorkspaceRole` | internal | 204 | 204, 403, 404, 409 | `handlers_workspace_policy_test.go` `TestDeleteWorkspaceRole`; `handlers_orgs_characterization_test.go` |
-| GET | `/policies` | `orgWorkspacePoliciesQueryOptions` | internal | 200 Page of PolicyBinding | 200, 403, 404 | `handlers_access_test.go` `TestGrantConnectionPolicyBinding`; `handlers_orgs_characterization_test.go` |
+| GET | `/policies` | `orgWorkspacePoliciesQueryOptions` | internal | 200 Page of PolicyBinding | 200, 403, 404 | `handlers_access_test.go` `TestGrantConnectionRoleBinding`; `handlers_orgs_characterization_test.go` |
 | POST | `/policies` | `createWorkspacePolicy` | internal | 204 | 204, 400, 403, 404, 422 | `handlers_access_test.go` `TestEnvScopedRoleFiltersEnvironmentList`; `handlers_exports_characterization_test.go` |
 | GET | `/policies/{binding_id}` | `orgWorkspacePolicyQueryOptions` | internal | 200 PolicyBinding | 200, 403, 404 | `handlers_orgs_characterization_test.go` |
-| DELETE | `/policies/{binding_id}` | `deleteWorkspacePolicy` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_access_test.go` `TestRevokeWorkspacePermissionBinding`; `handlers_orgs_characterization_test.go` |
+| DELETE | `/policies/{binding_id}` | `deleteWorkspacePolicy` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_access_test.go` `TestRevokeWorkspaceRoleBindingRemovesAccess`; `handlers_orgs_characterization_test.go` |
 
 ### Workspace sessions, jobs, history and favorites
 
@@ -322,7 +322,7 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: sessions, histor
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
-| GET | `/sessions` | `workspaceSessionsQueryOptions` | ide | 200 `{items}` | 200, 403, 404 | `handlers_connections_test.go` `TestListActiveSessions_ClearedAfterDisconnect`; `handlers_query_characterization_test.go` |
+| GET | `/sessions` | `workspaceSessionsQueryOptions` | ide | 200 `{items}` | 200, 403, 404 | `handlers_connections_test.go` `TestListDatabaseSessions_ClearedAfterDisconnect`; `handlers_query_characterization_test.go` |
 | DELETE | `/sessions/{session_id}` | none | ide | 204 | 204, 403, 404 | `handlers_connections_test.go` `TestRevokeWorkspaceDatabaseSession_AdminCanRevokeWorkspaceSession`; `handlers_query_characterization_test.go` |
 | GET | `/jobs` | `orgWorkspaceJobsQueryOptions` | ide | 200 Page of JobRecord | 200, 403, 422 | `handlers_jobs_characterization_test.go` `TestJobRoutesCharacterization` |
 | GET | `/jobs/{job_id}` | none | ide | 200 JobRecord | 200, 403, 404 | `handlers_jobs_characterization_test.go` `TestJobRoutesCharacterization` |

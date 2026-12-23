@@ -10,7 +10,7 @@ func instanceRouteCases() []accessCase {
 	return []accessCase{
 		{name: "empty bearer token", who: "", want: expectInvalidToken},
 		{name: "no authorization header", who: "anonymous", want: accessExpect{http.StatusUnauthorized, apiErrorAuthenticationRequired}},
-		{name: "org member who is not an instance admin", who: "member", want: expectNotPermitted},
+		{name: "org member who is not an instance administrator", who: "member", want: expectNotPermitted},
 		{name: "account outside every org", who: "nonMember", want: expectNotPermitted},
 	}
 }
@@ -36,7 +36,7 @@ func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one d
 	}
 
 	routes := []accessRoute{
-		{name: "list instance admins", method: http.MethodGet, path: instancePath("/admins"), skipStandard: true, extra: instanceRouteCases(), allow: expectStatus(http.StatusOK)},
+		{name: "list instance administrators", method: http.MethodGet, path: instancePath("/admins"), skipStandard: true, extra: instanceRouteCases(), allow: expectStatus(http.StatusOK)},
 		{name: "list instance accounts", method: http.MethodGet, path: instancePath("/accounts"), skipStandard: true, extra: instanceRouteCases(), allow: expectStatus(http.StatusOK)},
 		{name: "list instance organizations", method: http.MethodGet, path: instancePath("/orgs"), skipStandard: true, extra: instanceRouteCases(), allow: expectStatus(http.StatusOK)},
 		{name: "get instance settings", method: http.MethodGet, path: instancePath("/settings"), skipStandard: true, extra: instanceRouteCases(), allow: expectStatus(http.StatusOK)},
@@ -46,7 +46,7 @@ func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one d
 			extra: []accessCase{
 				{name: "empty bearer token", who: "", want: expectInvalidToken},
 				{name: "no authorization header", who: "anonymous", want: accessExpect{http.StatusUnauthorized, apiErrorAuthenticationRequired}},
-				{name: "org member who is not an instance admin", who: "member", want: expectStatus(http.StatusOK)},
+				{name: "org member who is not an instance administrator", who: "member", want: expectStatus(http.StatusOK)},
 				{name: "account outside every org", who: "nonMember", want: expectStatus(http.StatusOK)},
 			},
 			allow: expectStatus(http.StatusOK),
@@ -78,7 +78,7 @@ func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one d
 			allow: expectStatus(http.StatusCreated),
 		},
 		{
-			name: "add instance admin", method: http.MethodPost, path: instancePath("/admins"), skipStandard: true,
+			name: "add instance administrator", method: http.MethodPost, path: instancePath("/admins"), skipStandard: true,
 			body: func(f *accessCharacterizationFixture) map[string]any { return map[string]any{"email": f.member.Email} },
 			extra: withInstanceCases(
 				accessCase{name: "missing email", who: "owner", body: staticBody(map[string]any{}), want: expectValidation},
@@ -87,7 +87,7 @@ func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one d
 			allow: expectStatus(http.StatusNoContent),
 		},
 		{
-			name: "remove instance admin", method: http.MethodDelete, skipStandard: true,
+			name: "remove instance administrator", method: http.MethodDelete, skipStandard: true,
 			path: func(f *accessCharacterizationFixture) string {
 				return "/api/v1/instance/admins/" + strconv.FormatInt(f.otherOwner.ID, 10)
 			},
@@ -97,17 +97,17 @@ func TestInstanceRoutesCharacterization(t *testing.T) { //nolint:funlen // one d
 			allow: expectStatus(http.StatusNoContent),
 		},
 		{
-			name: "list account sessions", method: http.MethodGet, path: accountSessions, skipStandard: true,
+			name: "list account sign-in sessions", method: http.MethodGet, path: accountSessions, skipStandard: true,
 			extra: withInstanceCases(badAccount("/sessions"), unknownAccount("/sessions")),
 			allow: expectStatus(http.StatusOK),
 		},
 		{
-			name: "revoke all account sessions", method: http.MethodDelete, path: accountSessions, skipStandard: true,
+			name: "revoke all account sign-in sessions", method: http.MethodDelete, path: accountSessions, skipStandard: true,
 			extra: withInstanceCases(badAccount("/sessions"), unknownAccount("/sessions")),
 			allow: expectStatus(http.StatusNoContent),
 		},
 		{
-			name: "revoke one account session", method: http.MethodDelete, skipStandard: true,
+			name: "revoke one account sign-in session", method: http.MethodDelete, skipStandard: true,
 			path: func(f *accessCharacterizationFixture) string { return accountSessions(f) + "/does-not-exist" },
 			extra: withInstanceCases(
 				badAccount("/sessions/x"), unknownAccount("/sessions/x"),
@@ -130,11 +130,11 @@ func TestInstanceLastAdminRemovalCharacterization(t *testing.T) {
 		return send(t, newAuthRequest(t, http.MethodDelete, "/api/v1/instance/admins/"+strconv.FormatInt(accountID, 10), nil, token), f.app.routes())
 	}
 	if res := remove(f.otherOwner.ID, f.tokens["owner"]); res.StatusCode != http.StatusNoContent {
-		t.Fatalf("removing a non-last admin = %d, want 204", res.StatusCode)
+		t.Fatalf("removing a non-last instance administrator = %d, want 204", res.StatusCode)
 	}
 	res := remove(f.owner.ID, f.tokens["owner"])
 	if res.StatusCode != http.StatusUnprocessableEntity || res.ErrorCode() != apiErrorValidationFailed {
-		t.Fatalf("removing the last admin = %d %q, want 422 %q", res.StatusCode, res.ErrorCode(), apiErrorValidationFailed)
+		t.Fatalf("removing the last instance administrator = %d %q, want 422 %q", res.StatusCode, res.ErrorCode(), apiErrorValidationFailed)
 	}
 }
 
