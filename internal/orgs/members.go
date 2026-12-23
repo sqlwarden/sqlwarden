@@ -151,8 +151,9 @@ type MemberRoleUpdate struct {
 
 // UpdateMemberRole replaces the member's builtin organization role with role.
 // The caller must be able to transfer ownership, and granting a role with
-// owner-level permissions requires the caller to hold each of them. The last
-// owner cannot be demoted.
+// owner-level permissions requires the caller to hold each of them. So does
+// taking them from someone else, which is refused with ErrPrivilegedPolicy. The
+// last owner cannot be demoted.
 //
 // Database sessions of a member who loses permissions are closed.
 func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (MemberRoleUpdate, error) {
@@ -199,12 +200,12 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 		return MemberRoleUpdate{}, err
 	}
 
-	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID)
+	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, s.accessActor(ctx, p, orgID))
 	if errors.Is(err, database.ErrNotOrgMember) {
 		return MemberRoleUpdate{}, ErrNotFound
 	}
 	if err != nil {
-		return MemberRoleUpdate{}, lastOwnerError(err)
+		return MemberRoleUpdate{}, s.removalError(ctx, p, orgID, err)
 	}
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
@@ -311,9 +312,12 @@ func (s *Service) accessActor(ctx context.Context, p access.Principal, orgID int
 // removalError reports the store's refusals as ErrLastOwner and
 // ErrPrivilegedPolicy, and records the latter as a denial.
 func (s *Service) removalError(ctx context.Context, p access.Principal, orgID int64, err error) error {
+	if errors.Is(err, database.ErrLastOrgOwner) {
+		return ErrLastOwner
+	}
 	var refusal *database.PrivilegedRemovalError
 	if !errors.As(err, &refusal) {
-		return lastOwnerError(err)
+		return err
 	}
 	// The caller may have lost the permission a moment ago, so the denial is
 	// decided on current access and not on what is cached.
@@ -325,12 +329,4 @@ func (s *Service) removalError(ctx context.Context, p access.Principal, orgID in
 		}
 	}
 	return ErrPrivilegedPolicy
-}
-
-// lastOwnerError reports the store's last-owner refusal as ErrLastOwner.
-func lastOwnerError(err error) error {
-	if errors.Is(err, database.ErrLastOrgOwner) {
-		return ErrLastOwner
-	}
-	return err
 }

@@ -50,8 +50,9 @@ type Store interface {
 	// ReplaceOrgMemberBuiltinRole removes the account's org bindings to
 	// replacedRoleIDs and binds roleID in one transaction, and returns the
 	// member read in it. It returns database.ErrNotOrgMember when the account
-	// does not belong to the organization.
-	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (database.OrgMemberListItem, error)
+	// does not belong to the organization, and refuses to take owner-level
+	// permissions like RemoveOrgMemberAccess.
+	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor database.AccessActor) (database.OrgMemberListItem, error)
 }
 
 // TeamStore is the team metadata the service reads and writes. Teams are

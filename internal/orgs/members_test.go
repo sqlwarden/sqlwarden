@@ -112,7 +112,7 @@ func TestUpdateMemberRoleRequiresPrivilegedPermissionsToGrantOwner(t *testing.T)
 	if _, err := h.svc.UpdateMemberRole(ctx, account(ownerID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgOwnerRole}); err != nil {
 		t.Fatalf("owner grants owner = %v", err)
 	}
-	if _, err := h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: readerID, Role: access.BuiltinOrgAdminRole}); err != nil {
+	if _, err := h.svc.UpdateMemberRole(ctx, account(transferID), orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: writerID, Role: access.BuiltinOrgAdminRole}); err != nil {
 		t.Fatalf("grant admin with org:transfer_ownership = %v", err)
 	}
 }
@@ -258,6 +258,9 @@ func TestTakingOwnerLevelPermissionsIsRefusedWithoutEffect(t *testing.T) {
 		}},
 		"DeleteTeam": {writerID, func(h *harness, p access.Principal) error {
 			return accesstest.Err2(h.svc.DeleteTeam(ctx, p, orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"}))
+		}},
+		"UpdateMemberRole": {transferID, func(h *harness, p access.Principal) error {
+			return accesstest.Err(h.svc.UpdateMemberRole(ctx, p, orgs.UpdateMemberRoleInput{OrgID: testOrg, AccountID: ownerID, Role: access.BuiltinOrgAdminRole}))
 		}},
 	}
 	for name, tc := range cases {

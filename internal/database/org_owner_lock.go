@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -311,25 +312,21 @@ func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID in
 }
 
 // ReplaceOrgMemberBuiltinRole deletes the account's organization bindings to
-// replacedRoleIDs and binds roleID on the organization, granted by grantorID.
+// replacedRoleIDs and binds roleID on the organization, granted by actor.
 // It returns the member as saved. It changes nothing and returns
 // ErrLastOrgOwner when the replacement would leave the organization without an
-// owner, or ErrNotOrgMember when the account does not belong to it. The caller
-// drops cached policy.
-func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (OrgMemberListItem, error) {
+// owner, ErrNotOrgMember when the account does not belong to it, or a
+// PrivilegedRemovalError when the replacement would take owner-level
+// permissions that actor does not hold from someone else. The caller drops
+// cached policy.
+func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor AccessActor) (OrgMemberListItem, error) {
 	var member OrgMemberListItem
 	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if len(replacedRoleIDs) > 0 {
-			if _, err := tx.NewDelete().
-				Model((*RoleBinding)(nil)).
-				Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
-					orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
-				Exec(ctx); err != nil {
-				return err
-			}
+		if err := db.replaceOrgBindings(ctx, tx, orgID, accountID, roleID, replacedRoleIDs, actor); err != nil {
+			return err
 		}
 		binding := RoleBinding{
 			OrgID:        orgID,
@@ -338,7 +335,7 @@ func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID,
 			SubjectID:    accountID,
 			ResourceType: "org",
 			ResourceID:   orgID,
-			CreatedBy:    &grantorID,
+			CreatedBy:    &actor.AccountID,
 			CreatedAt:    time.Now(),
 		}
 		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
@@ -361,4 +358,46 @@ func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID,
 		return OrgMemberListItem{}, err
 	}
 	return member, nil
+}
+
+// replaceOrgBindings deletes the account's organization bindings to
+// replacedRoleIDs, which roleID takes the place of. It returns a
+// PrivilegedRemovalError when that takes owner-level permissions that actor
+// does not hold from someone else.
+func (db *DB) replaceOrgBindings(ctx context.Context, tx bun.Tx, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor AccessActor) error {
+	if len(replacedRoleIDs) == 0 {
+		return nil
+	}
+	var deleted []RoleBinding
+	if _, err := tx.NewDelete().
+		Model(&deleted).
+		Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
+			orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
+		Returning("role_id, expires_at").
+		Exec(ctx); err != nil {
+		return err
+	}
+	if actor.AccountID == accountID {
+		return nil
+	}
+	kept, err := db.rolePrivileged(ctx, tx, orgID, roleID)
+	if err != nil {
+		return err
+	}
+	var taken []string
+	for _, binding := range deleted {
+		if binding.ExpiresAt != nil && !time.Now().Before(*binding.ExpiresAt) {
+			continue
+		}
+		permissions, err := db.rolePrivileged(ctx, tx, orgID, binding.RoleID)
+		if err != nil {
+			return err
+		}
+		for _, permission := range permissions {
+			if !slices.Contains(kept, permission) && !slices.Contains(taken, permission) {
+				taken = append(taken, permission)
+			}
+		}
+	}
+	return db.requirePrivileged(ctx, tx, orgID, actor, taken)
 }
