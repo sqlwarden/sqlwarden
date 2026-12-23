@@ -233,7 +233,7 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | GET | `/{org_slug}/members` | `orgMembersQueryOptions` | internal | 200 Page of OrgMember | 200 | `handlers_orgs_test.go` `TestListOrgMembers`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}` | `orgMemberQueryOptions` | internal | 200 OrgMember | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/{org_slug}/members/{account_id}` | `updateOrgMemberRole` | internal | 200 or 202 OrgMember; unreadable: 204 or 202 R | 200, 202, 204, 403, 404, 422 | `handlers_orgs_test.go` `TestListOrgMembers_SupportsPaginationSearchFilterAndSort`; `handlers_orgs_characterization_test.go` |
-| DELETE | `/{org_slug}/members/{account_id}` | none | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
+| DELETE | `/{org_slug}/members/{account_id}` | `removeOrgMember` | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/teams` | `orgMemberTeamsQueryOptions` | internal | 200 Page of Team | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/sessions` | none | internal | 200 Page of organization access sessions | 200, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/members/{account_id}/sessions/{session_id}` | none | internal | 204 | 204, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
@@ -252,7 +252,7 @@ Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authenticatio
 | POST | `(base)` | `createOrgTeam` | internal | 201 Team | 201, 400, 403, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}` | `orgTeamQueryOptions` | internal | 200 Team | 200, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/{team_slug}` | `updateOrgTeam` | internal | 200 Team; unreadable: 204 | 200, 204, 403, 404, 422 | `handlers_updates_test.go` `TestEveryRecordUpdateReturnsTheRecord`; `handlers_orgs_characterization_test.go` |
-| DELETE | `/{team_slug}` | none | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
+| DELETE | `/{team_slug}` | `deleteOrgTeam` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}/members` | `orgTeamMembersQueryOptions` | internal | 200 Page of TeamMember | 200, 403, 404 | `handlers_teams_test.go` `TestAddTeamMemberRejectsNonOrgMember`; `handlers_orgs_characterization_test.go` |
 | POST | `/{team_slug}/members` | `addOrgTeamMember` | internal | 204 | 204, 403, 404, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{team_slug}/members/{account_id}` | `removeOrgTeamMember` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestTeamMemberManagement`; `handlers_orgs_characterization_test.go` |

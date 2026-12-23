@@ -60,6 +60,26 @@ const removals: Removal[] = [
     leavesTo: '/',
   },
   {
+    name: 'member',
+    page: '/orgs/acme/users/7',
+    reads: {
+      [`${org}/members/7`]: { ...account, org_id: 1, role: 'Member', joined_at: createdAt },
+    },
+    route: `${org}/members/7`,
+    buttons: ['Remove from organization', 'Remove from organization'],
+    message: 'Member removed',
+    leavesTo: '/orgs/acme/users',
+  },
+  {
+    name: 'team',
+    page: '/orgs/acme/teams/data',
+    reads: { [`${org}/teams/data`]: team },
+    route: `${org}/teams/data`,
+    buttons: ['Delete team', 'Delete team'],
+    message: 'Team deleted',
+    leavesTo: '/orgs/acme/teams',
+  },
+  {
     name: 'team member, from the team',
     page: '/orgs/acme/teams/data',
     reads: { [`${org}/teams/data`]: team, [`${org}/teams/data/members`]: list(account) },

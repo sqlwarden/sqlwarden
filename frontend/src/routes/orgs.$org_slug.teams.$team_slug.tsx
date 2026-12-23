@@ -21,6 +21,7 @@ import {
 } from '#/lib/api/query'
 import type { OrgMember, TeamMember } from '#/lib/api/types'
 import { hasPermission, permission } from '#/lib/permissions'
+import { DeleteTeamDialog } from '#/components/access-control/DeleteTeamDialog'
 import { InfoBlock } from '#/components/InfoBlock'
 import { entityColor } from '#/lib/entity-colors'
 import { getInitials } from '#/lib/initials'
@@ -276,51 +277,54 @@ function OrganizationTeamContextPage() {
           </div>
 
           {team.data && canManageTeam ? (
-            <Dialog
-              open={isEditingTeam}
-              onOpenChange={(open) => {
-                setIsEditingTeam(open)
-                if (open) openEditTeam()
-              }}
-            >
-              <DialogTrigger render={<Button variant="outline" />}>Edit</DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Edit team</DialogTitle>
-                  <DialogDescription>Update the name shown for this team.</DialogDescription>
-                </DialogHeader>
-                <form className="mt-6 flex flex-col gap-4" onSubmit={submitEditTeam}>
-                  <div className="flex flex-col gap-2">
-                    <Label htmlFor="edit-team-name">Name</Label>
-                    <Input
-                      id="edit-team-name"
-                      value={editName}
-                      onChange={(event) => {
-                        setEditName(event.target.value)
-                        setEditNameError(undefined)
-                      }}
-                      aria-invalid={editNameError ? true : undefined}
-                      disabled={updateTeam.isPending}
-                    />
-                    {editNameError ? (
-                      <p className="text-sm text-destructive">{editNameError}</p>
-                    ) : null}
-                  </div>
-                  <DialogFooter>
-                    <DialogClose
-                      render={
-                        <Button type="button" variant="ghost" disabled={updateTeam.isPending} />
-                      }
-                    >
-                      Cancel
-                    </DialogClose>
-                    <Button type="submit" disabled={updateTeam.isPending}>
-                      {updateTeam.isPending ? 'Saving...' : 'Save'}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
+            <div className="flex shrink-0 gap-2">
+              <Dialog
+                open={isEditingTeam}
+                onOpenChange={(open) => {
+                  setIsEditingTeam(open)
+                  if (open) openEditTeam()
+                }}
+              >
+                <DialogTrigger render={<Button variant="outline" />}>Edit</DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Edit team</DialogTitle>
+                    <DialogDescription>Update the name shown for this team.</DialogDescription>
+                  </DialogHeader>
+                  <form className="mt-6 flex flex-col gap-4" onSubmit={submitEditTeam}>
+                    <div className="flex flex-col gap-2">
+                      <Label htmlFor="edit-team-name">Name</Label>
+                      <Input
+                        id="edit-team-name"
+                        value={editName}
+                        onChange={(event) => {
+                          setEditName(event.target.value)
+                          setEditNameError(undefined)
+                        }}
+                        aria-invalid={editNameError ? true : undefined}
+                        disabled={updateTeam.isPending}
+                      />
+                      {editNameError ? (
+                        <p className="text-sm text-destructive">{editNameError}</p>
+                      ) : null}
+                    </div>
+                    <DialogFooter>
+                      <DialogClose
+                        render={
+                          <Button type="button" variant="ghost" disabled={updateTeam.isPending} />
+                        }
+                      >
+                        Cancel
+                      </DialogClose>
+                      <Button type="submit" disabled={updateTeam.isPending}>
+                        {updateTeam.isPending ? 'Saving...' : 'Save'}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+              <DeleteTeamDialog orgSlug={orgSlug} team={team.data} />
+            </div>
           ) : null}
         </div>
       </div>
