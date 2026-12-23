@@ -21,6 +21,7 @@ import (
 	_ "github.com/sqlwarden/internal/engine/engines/mysql"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
 	_ "github.com/sqlwarden/internal/engine/engines/sqlite"
+	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/files"
@@ -740,6 +741,9 @@ func TestClassifierLookupByDriver(t *testing.T) {
 		{driver: "sqlite", sql: "WITH value AS (SELECT 1 AS n) SELECT n FROM value"},
 		{driver: "sqlite", sql: "DELETE FROM widgets", want: errNotReadQuery},
 		{driver: "sqlite", sql: "SELECT 1; SELECT 2", want: errMultiStatement},
+		{driver: "sqlserver", sql: "SELECT 1"},
+		{driver: "sqlserver", sql: "SELECT * INTO widgets_copy FROM widgets", want: errNotReadQuery},
+		{driver: "mysql", sql: "TABLE widgets INTO OUTFILE '/tmp/widgets'", want: errNotReadQuery},
 		{driver: "driver-with-no-engine", sql: "SELECT 1", want: ErrClassifierUnavailable},
 	}
 	for _, tt := range tests {
