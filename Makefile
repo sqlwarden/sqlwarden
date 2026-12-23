@@ -65,6 +65,11 @@ test:
 	go test $(if $(VERBOSE),-v) -race -buildvcs ./...
 	go test $(if $(VERBOSE),-v) -race -tags engine_onboarding $(ONBOARDING_PACKAGES)
 
+## test/enterprise: run the tests that differ in the enterprise build; `make test` covers the rest
+.PHONY: test/enterprise
+test/enterprise:
+	packages=$$(./scripts/enterprise-test-packages.sh) && go test $(if $(VERBOSE),-v) -tags enterprise -race -buildvcs $$packages
+
 ## test/cover: run all tests and display coverage (use VERBOSE=1 for verbose output)
 .PHONY: test/cover
 test/cover:
