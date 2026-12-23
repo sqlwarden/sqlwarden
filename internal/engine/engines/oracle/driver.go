@@ -177,14 +177,37 @@ func (d *oracleDriver) Query(ctx context.Context, query string, args ...any) (*r
 
 // QueryWithOptions implements [cursor.ResultLimitDriver]. It strips a trailing
 // semicolon, which Oracle rejects.
+//
+// go-ora does not commit after a query in auto-commit mode. The locks of a
+// locking read would stay on the pooled connection, so it runs in its own
+// transaction, which ends after the rows were read.
 func (d *oracleDriver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// go-ora rejects a trailing statement terminator on a lone statement (ORA-00933);
 	// editor-resolved single statements keep their trailing ";", so strip it here
 	// rather than relying on every caller to have already done so.
 	query = trimTrailingSemicolon(query)
+	if d.currentTx != nil || !d.locksRows(query) {
+		return queryRows(ctx, d.conn(), query, opts, args...)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("oracle: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rs, err := queryRows(ctx, tx, query, opts, args...)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("oracle: commit: %w", err)
+	}
+	return rs, nil
+}
+
+func queryRows(ctx context.Context, conn execer, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	rows, err := d.conn().QueryContext(ctx, query, args...)
+	rows, err := conn.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: query: %w", err)
 	}

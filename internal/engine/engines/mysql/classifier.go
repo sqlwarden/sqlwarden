@@ -45,14 +45,36 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 			kind = combineMySQLKinds(kind, statementKind)
 		}
 	}
-	if kind == classifier.KindDQL && executableComment.MatchString(req.SQL) {
-		kind = classifier.KindUnknown
+	returnsRows := tree.Len() == 1 && isLockingRead(tree.Items[0])
+	if (kind == classifier.KindDQL || returnsRows) && executableComment.MatchString(req.SQL) {
+		kind, returnsRows = classifier.KindUnknown, false
 	}
 	return classifier.Result{
 		Kind:           kind,
 		Source:         "omni",
 		StatementCount: tree.Len(),
+		ReturnsRows:    returnsRows,
 	}, nil
+}
+
+// isLockingRead reports whether node is a SELECT that locks rows and does not
+// send them to a file or a variable.
+func isLockingRead(node ast.Node) bool {
+	if _, ok := node.(*ast.SelectStmt); !ok {
+		return false
+	}
+	locks, diverted := false, false
+	ast.Inspect(node, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.SelectStmt:
+			locks = locks || n.ForUpdate != nil
+			diverted = diverted || n.Into != nil
+		case *ast.TableStmt:
+			diverted = diverted || n.Into != nil
+		}
+		return !diverted
+	})
+	return locks && !diverted
 }
 
 func classifyMySQLNode(node ast.Node) classifier.Kind {

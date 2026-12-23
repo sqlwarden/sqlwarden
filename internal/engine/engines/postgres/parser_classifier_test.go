@@ -133,3 +133,38 @@ func TestPostgresClassifyLockingReads(t *testing.T) {
 		}
 	}
 }
+
+// Only a statement that is nothing but a locking read shows its rows. The other
+// statements stay as they were.
+func TestPostgresClassifyReturnsRows(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"SELECT * FROM prices WHERE id = 7 FOR UPDATE;":              true,
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":      true,
+		"SELECT * FROM prices FOR NO KEY UPDATE":                     true,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                      true,
+		"SELECT * FROM prices FOR KEY SHARE":                         true,
+		"SELECT * FROM a, b FOR UPDATE OF a FOR SHARE OF b":          true,
+		"SELECT * FROM prices FOR UPDATE LIMIT 1":                    true,
+		"TABLE prices FOR UPDATE":                                    true,
+		"(SELECT * FROM prices) FOR UPDATE":                          true,
+		"SELECT 1 UNION (SELECT id FROM prices FOR SHARE)":           true,
+		"SELECT * FROM (SELECT * FROM prices FOR UPDATE) AS p":       true,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p": true,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices FOR SHARE)":     true,
+
+		"SELECT * INTO prices_copy FROM prices FOR UPDATE":                          false,
+		"WITH d AS (DELETE FROM log RETURNING id) SELECT * FROM prices FOR UPDATE":  false,
+		"WITH d AS (DELETE FROM log RETURNING id) SELECT * INTO prices_copy FROM d": false,
+		"EXPLAIN SELECT * FROM prices FOR UPDATE":                                   false,
+		"DECLARE c CURSOR FOR SELECT * FROM prices FOR UPDATE":                      false,
+		"SELECT 1; SELECT * FROM prices FOR UPDATE":                                 false,
+		"SELECT * FROM prices FOR UPDATE; DELETE FROM prices":                       false,
+		"LOCK TABLE prices":        false,
+		"SELECT 'FOR UPDATE' FROM": false,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.ReturnsRows != want || got.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown and ReturnsRows %v", sql, got, err, want)
+		}
+	}
+}

@@ -13,10 +13,16 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine/classifier"
+	_ "github.com/sqlwarden/internal/engine/engines/cockroachdb"
 	_ "github.com/sqlwarden/internal/engine/engines/mariadb"
 	_ "github.com/sqlwarden/internal/engine/engines/mysql"
+	_ "github.com/sqlwarden/internal/engine/engines/neon"
+	_ "github.com/sqlwarden/internal/engine/engines/oracle"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
 	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
+	_ "github.com/sqlwarden/internal/engine/engines/supabase"
+	_ "github.com/sqlwarden/internal/engine/engines/tidb"
+	_ "github.com/sqlwarden/internal/engine/engines/yugabyte"
 	"github.com/sqlwarden/internal/engine/errcode"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/result"
@@ -1068,30 +1074,38 @@ func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
 	}
 }
 
-// SQL Server locks rows through table hints and runs hidden text through
-// OPENQUERY. Both must be refused with the engine's own classifier for a
-// principal that may only read, and still show their rows to one with
-// conn:execute.
-func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) {
+// Reads that lock rows or run hidden text must be refused with the engines' own
+// classifiers for a principal that may only read, and still show their rows to
+// one with conn:execute.
+func TestReadPermissionDoesNotCoverLocksAndHiddenQueries(t *testing.T) {
 	ctx := context.Background()
-	for _, sql := range []string{
-		"SELECT * FROM prices WITH (UPDLOCK)",
-		"SELECT * FROM prices (XLOCK)",
-		"SELECT * FROM OPENQUERY(other, 'DELETE FROM orders')",
-		"SELECT * FROM OPENROWSET('MSOLEDBSQL', 'Server=other', 'DELETE FROM orders') AS q",
+	for _, tt := range []struct{ driver, sql string }{
+		{"sqlserver", "SELECT * FROM prices WITH (UPDLOCK)"},
+		{"sqlserver", "SELECT * FROM prices (XLOCK)"},
+		{"sqlserver", "SELECT * FROM OPENQUERY(other, 'DELETE FROM orders')"},
+		{"sqlserver", "SELECT * FROM OPENROWSET('MSOLEDBSQL', 'Server=other', 'DELETE FROM orders') AS q"},
+		{"postgres", "SELECT * FROM prices WHERE id = 7 FOR UPDATE"},
+		{"cockroachdb", "SELECT * FROM prices FOR UPDATE"},
+		{"neon", "SELECT * FROM prices FOR NO KEY UPDATE"},
+		{"supabase", "SELECT * FROM prices FOR SHARE"},
+		{"yugabyte", "SELECT * FROM prices FOR KEY SHARE"},
+		{"mysql", "SELECT * FROM prices FOR UPDATE"},
+		{"mariadb", "SELECT * FROM prices LOCK IN SHARE MODE"},
+		{"tidb", "SELECT * FROM prices FOR UPDATE NOWAIT"},
+		{"oracle", "SELECT * FROM prices FOR UPDATE WAIT 3"},
 	} {
-		t.Run(sql, func(t *testing.T) {
+		t.Run(tt.driver+"/"+tt.sql, func(t *testing.T) {
 			for _, account := range []int64{dqlUser, ddlUser} {
-				h, sid := engineHarness("sqlserver", account)
-				_, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+				h, sid := engineHarness(tt.driver, account)
+				_, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
 				if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
 					t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
 				}
 				assertSingleDenial(t, h.denials, access.PermConnExecute)
 			}
 
-			h, sid := engineHarness("sqlserver", userA)
-			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+			h, sid := engineHarness(tt.driver, userA)
+			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
 			if err != nil || h.runtime.execute == nil || !h.runtime.execute.ReturnsRows {
 				t.Fatalf("Execute() = %v with %+v, want it to run and return rows", err, h.runtime.execute)
 			}
@@ -1099,7 +1113,7 @@ func TestReadPermissionDoesNotCoverSQLServerLocksAndHiddenQueries(t *testing.T) 
 				t.Fatalf("audit events = %+v, want one", h.audit.events)
 			}
 			var validation *ValidationError
-			_, err = h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: sql}})
+			_, err = h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
 			if !errors.As(err, &validation) || h.runtime.query != nil {
 				t.Fatalf("StartCursor() = %v, want a validation error", err)
 			}

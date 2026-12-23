@@ -174,3 +174,42 @@ func TestMySQLClassifyLockingReads(t *testing.T) {
 		}
 	}
 }
+
+// Only a statement that is nothing but a locking read shows its rows. The other
+// statements stay as they were.
+func TestMySQLClassifyReturnsRows(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"SELECT * FROM prices WHERE id = 7 FOR UPDATE;":                   true,
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":           true,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                           true,
+		"SELECT * FROM prices LOCK IN SHARE MODE":                         true,
+		"SELECT * FROM prices LIMIT 1 FOR UPDATE":                         true,
+		"(SELECT * FROM prices) FOR UPDATE":                               true,
+		"SELECT 1 UNION (SELECT id FROM prices FOR SHARE)":                true,
+		"SELECT * FROM (SELECT * FROM prices FOR UPDATE) AS p":            true,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p":      true,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices LOCK IN SHARE MODE)": true,
+		"SELECT '/* INTO OUTFILE */' FROM prices FOR UPDATE":              true,
+
+		"SELECT * FROM prices INTO OUTFILE '/tmp/prices' FOR UPDATE":                  false,
+		"SELECT * FROM prices FOR UPDATE INTO OUTFILE '/tmp/prices'":                  false,
+		"SELECT * FROM prices LIMIT 1 INTO DUMPFILE '/tmp/prices' LOCK IN SHARE MODE": false,
+		"SELECT id INTO @id FROM prices FOR UPDATE":                                   false,
+		"SELECT * FROM prices INTO OUTFILE '/tmp/prices'":                             false,
+		"TABLE prices INTO OUTFILE '/tmp/prices'":                                     false,
+		"SELECT * FROM prices FOR UPDATE /*! INTO OUTFILE '/tmp/prices' */":           false,
+		"SELECT /*!40001 SQL_NO_CACHE */ * FROM prices FOR UPDATE":                    false,
+		"SELECT /*!40001 SQL_NO_CACHE */ * FROM prices":                               false,
+		"SELECT 1 /*M! INTO OUTFILE '/tmp/prices' */ FROM prices FOR UPDATE":          false,
+		"EXPLAIN SELECT * FROM prices FOR UPDATE":                                     false,
+		"SELECT 1; SELECT * FROM prices FOR UPDATE":                                   false,
+		"SELECT * FROM prices FOR UPDATE; DELETE FROM prices":                         false,
+		"LOCK TABLES prices READ":                                                     false,
+		"CALL prices_for_update()":                                                    false,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.ReturnsRows != want || got.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown and ReturnsRows %v", sql, got, err, want)
+		}
+	}
+}
