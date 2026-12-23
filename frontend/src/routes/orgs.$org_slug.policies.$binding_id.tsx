@@ -14,7 +14,6 @@ import {
   orgPermissionsQueryOptions,
   orgPolicyQueryOptions,
   orgRoleQueryOptions,
-  orgTeamMembersQueryOptions,
   deleteOrgPolicy,
 } from '#/lib/api/query'
 import type { PermissionDefinition, TeamMember } from '#/lib/api/types'
@@ -52,6 +51,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
 import { UserAvatar } from '#/components/UserAvatar'
 import { RoutePending } from '#/components/RoutePending'
 import { Skeleton } from '#/components/ui/skeleton'
+import { useAssignedTeamMembers } from '#/components/access-control/use-assigned-team-members'
 import { InfoBlock } from '#/components/InfoBlock'
 import {
   groupPermissions,
@@ -93,14 +93,7 @@ function PolicyContextPage() {
     enabled: !!binding.data?.role_id,
   })
 
-  // Fetch team members when subject is a team
-  // We pass subject_id (numeric) as the team identifier — backends that accept either slug or ID will work
-  const teamMembers = useQuery({
-    ...orgTeamMembersQueryOptions(orgSlug, String(binding.data?.subject_id ?? ''), {
-      page_size: 100,
-    }),
-    enabled: binding.data?.subject_type === 'team' && !!binding.data?.subject_id,
-  })
+  const teamMembers = useAssignedTeamMembers(orgSlug, binding.data)
 
   const pageTitle = binding.data
     ? `${subjectDisplayName(binding.data)} → ${binding.data.role_name ? binding.data.role_name : 'Role assignment'}`
