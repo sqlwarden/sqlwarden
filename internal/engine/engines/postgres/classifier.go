@@ -70,8 +70,13 @@ func classifyPostgresNode(node ast.Node) classifier.Kind {
 		return classifier.KindDQL
 	case *ast.ExplainStmt:
 		return classifyPostgresNode(n.Query)
+	case *ast.CopyStmt:
+		if n.IsProgram || n.Filename != "" {
+			return classifier.KindUnknown
+		}
+		return classifier.KindDML
 	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt, *ast.MergeStmt,
-		*ast.CopyStmt, *ast.RefreshMatViewStmt:
+		*ast.RefreshMatViewStmt:
 		return classifier.KindDML
 	case *ast.CreateStmt, *ast.DropStmt, *ast.AlterTableStmt,
 		*ast.CreateTableAsStmt, *ast.CreateSeqStmt, *ast.CreateSchemaStmt,

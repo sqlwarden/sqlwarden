@@ -1127,22 +1127,22 @@ func TestReadPermissionDoesNotCoverLocksAndHiddenQueries(t *testing.T) {
 	}
 }
 
-// SQL Server runs any SQL through INSERT ... EXEC, so the permission to change
-// data does not cover it.
-func TestDataChangePermissionDoesNotCoverInsertExec(t *testing.T) {
+func TestDataChangePermissionDoesNotCoverServerCommands(t *testing.T) {
 	ctx := context.Background()
-	for _, sql := range []string{
-		"INSERT INTO log EXEC('DROP TABLE prices')",
-		"SELECT 1; INSERT INTO log EXECUTE dbo.drop_prices",
+	for _, tt := range []struct{ driver, sql string }{
+		{"sqlserver", "INSERT INTO log EXEC('DROP TABLE prices')"},
+		{"sqlserver", "SELECT 1; INSERT INTO log EXECUTE dbo.drop_prices"},
+		{"postgres", "COPY prices TO PROGRAM 'cat'"},
 	} {
-		h, sid := engineHarness("sqlserver", dmlUser)
+		sql := tt.sql
+		h, sid := engineHarness(tt.driver, dmlUser)
 		_, err := h.svc.Execute(ctx, principal(dmlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
 		if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
 			t.Fatalf("Execute(%q) = %v, want ErrForbidden without running", sql, err)
 		}
 		assertSingleDenial(t, h.denials, access.PermConnExecute)
 
-		h, sid = engineHarness("sqlserver", userA)
+		h, sid = engineHarness(tt.driver, userA)
 		if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.execute == nil {
 			t.Fatalf("Execute(%q) with conn:execute = %v, want it to run", sql, err)
 		}

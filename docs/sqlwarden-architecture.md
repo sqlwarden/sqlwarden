@@ -555,6 +555,8 @@ it does:
   there.
 - `INSERT ... EXEC` is unknown on SQL Server, like `EXEC` alone, because it runs any SQL
   text or stored procedure.
+- On PostgreSQL and engines based on it, `COPY` to or from a program or a server file
+  is unknown. `COPY ... FROM STDIN` and `COPY ... TO STDOUT` are data changes.
 - `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
   unknown.
 - A read that contains an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
