@@ -145,12 +145,33 @@ func (s *fakeStore) leavesNoOwner(accountID int64) bool {
 	return s.owners[accountID] && len(s.owners) == 1
 }
 
-func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, revokedBy *int64, _ string) error {
+// refuseTaking mirrors the store's rule for a change that takes the owner role
+// from accountID.
+func refuseTaking(actor database.AccessActor, accountID int64, takesOwner bool) error {
+	if !takesOwner || actor.AccountID == accountID {
+		return nil
+	}
+	var missing []string
+	for _, permission := range []string{access.PermOrgDelete, access.PermOrgTransferOwnership} {
+		if !slices.Contains(actor.Privileged, permission) {
+			missing = append(missing, permission)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return &database.PrivilegedRemovalError{Missing: missing}
+}
+
+func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, actor database.AccessActor, _ string) error {
+	if err := refuseTaking(actor, accountID, s.owners[accountID]); err != nil {
+		return err
+	}
 	if s.leavesNoOwner(accountID) {
 		return database.ErrLastOrgOwner
 	}
 	s.removed = append(s.removed, accountID)
-	s.removedRevokedBy = revokedBy
+	s.removedRevokedBy = &actor.AccountID
 	delete(s.members, accountID)
 	delete(s.owners, accountID)
 	return nil
@@ -321,6 +342,8 @@ type harness struct {
 	invites *fakeInvitationStore
 	mailer  *fakeMailer
 	events  []audit.Event
+	// record observes the denials of the requirer when it is set.
+	record func(access.Denial)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -336,7 +359,7 @@ func newHarnessWith(t *testing.T, invitations orgs.InvitationPolicy) *harness {
 	h.svc = orgs.New(orgs.Deps{
 		Store:            h.store,
 		Teams:            h.teams,
-		Requirer:         access.NewRequirer(fakeDirectory{store: h.store}, fakePolicy{}),
+		Requirer:         access.NewRequirer(fakeDirectory{store: h.store}, fakePolicy{}, access.WithDenialRecorder(h)),
 		Cache:            h.cache,
 		Revoker:          h.revoker,
 		Invitations:      h.invites,
@@ -684,4 +707,15 @@ func TestAuditFailureDoesNotFailTheChange(t *testing.T) {
 	if _, err := svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg}); err != nil {
 		t.Fatalf("Delete with failing audit: %v", err)
 	}
+}
+
+// RecordDenial implements [access.DenialRecorder].
+func (h *harness) RecordDenial(_ context.Context, d access.Denial) {
+	if h.record != nil {
+		h.record(d)
+	}
+}
+
+func (r *fakeRevoker) count() int {
+	return len(r.calls) + len(r.workspaceCalls) + len(r.connectionCalls)
 }

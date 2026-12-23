@@ -239,3 +239,70 @@ func TestUpdateMemberRoleRevokesWhenDemotingAdministratorToBaseline(t *testing.T
 		t.Fatalf("same-role change revoked database sessions: %v", h.revoker.calls)
 	}
 }
+
+// A refused removal records one denial and has no other effect. The cached
+// access of the caller is dropped, because the store may have seen a newer
+// role than the cache.
+func TestTakingOwnerLevelPermissionsIsRefusedWithoutEffect(t *testing.T) {
+	ctx := context.Background()
+	cases := map[string]struct {
+		caller int64
+		call   func(h *harness, p access.Principal) error
+	}{
+		"RemoveMember": {writerID, func(h *harness, p access.Principal) error {
+			return accesstest.Err(h.svc.RemoveMember(ctx, p, orgs.RemoveMemberInput{OrgID: testOrg, AccountID: ownerID}))
+		}},
+		"RemoveTeamMember": {writerID, func(h *harness, p access.Principal) error {
+			_, _, _, err := h.svc.RemoveTeamMember(ctx, p, orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+			return err
+		}},
+		"DeleteTeam": {writerID, func(h *harness, p access.Principal) error {
+			return accesstest.Err2(h.svc.DeleteTeam(ctx, p, orgs.DeleteTeamInput{OrgID: testOrg, Slug: "core"}))
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.store.owners[coOwnerID] = true
+			h.store.members[coOwnerID] = true
+			h.teams.ownerTeam = true
+			var denials []access.Denial
+			h.record = func(d access.Denial) { denials = append(denials, d) }
+
+			if err := tc.call(h, account(tc.caller)); !errors.Is(err, orgs.ErrPrivilegedPolicy) {
+				t.Fatalf("err = %v, want ErrPrivilegedPolicy", err)
+			}
+			if len(denials) != 1 || denials[0].Principal.Subject.ID != tc.caller || denials[0].Permission != access.PermOrgDelete {
+				t.Fatalf("denials = %+v, want one for org:delete", denials)
+			}
+			if h.revoker.count() != 0 || len(h.events) != 0 || len(h.store.removed)+len(h.store.replaced)+h.teams.writes() != 0 {
+				t.Fatal("a refused removal had side effects")
+			}
+			if !slices.Equal(h.cache.principals, [][2]int64{{testOrg, tc.caller}}) {
+				t.Fatalf("principal invalidations = %v, want the caller", h.cache.principals)
+			}
+
+			denials = nil
+			if err := tc.call(h, account(coOwnerID)); err != nil {
+				t.Fatalf("by a co-owner: %v", err)
+			}
+			if len(denials) != 0 {
+				t.Fatalf("an allowed change recorded denials: %+v", denials)
+			}
+		})
+	}
+}
+
+// The permission the caller lacks counts even when its role grants it, for a
+// credential with a smaller ceiling.
+func TestTakingOwnerLevelPermissionsHonorsTheCeiling(t *testing.T) {
+	h := newHarness(t)
+	h.store.owners[coOwnerID] = true
+	h.store.members[coOwnerID] = true
+	p := account(ownerID)
+	p.Ceiling = &access.ScopeSet{Permissions: []string{access.PermOrgWrite, access.PermOrgDelete}}
+	_, err := h.svc.RemoveMember(context.Background(), p, orgs.RemoveMemberInput{OrgID: testOrg, AccountID: coOwnerID})
+	if !errors.Is(err, orgs.ErrPrivilegedPolicy) {
+		t.Fatalf("err = %v, want ErrPrivilegedPolicy", err)
+	}
+}

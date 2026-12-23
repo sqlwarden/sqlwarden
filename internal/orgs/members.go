@@ -113,6 +113,8 @@ type RemoveMemberInput struct {
 // RemoveMember removes the account from the organization, revokes the access
 // it held there, and closes its database sessions. Removing an account that is
 // not a member succeeds without effect. The last owner cannot be removed.
+// Removing someone else who holds owner-level permissions requires the caller
+// to hold each of them and is refused with ErrPrivilegedPolicy otherwise.
 func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in RemoveMemberInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
@@ -120,9 +122,8 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return revocation.Status{}, err
 	}
-	actorID := p.Subject.ID
-	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, &actorID, MemberRemovalReason); err != nil {
-		return revocation.Status{}, lastOwnerError(err)
+	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, s.accessActor(ctx, p, orgID), MemberRemovalReason); err != nil {
+		return revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
 	// Dropped first: closing the sessions can take a while, in which the account
 	// could otherwise connect again on the cached access.
@@ -292,6 +293,38 @@ func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) err
 		return ErrNotFound
 	}
 	return nil
+}
+
+// accessActor returns the caller with the owner-level permissions it holds. The
+// store decides under its lock whether the change needs one, so nothing is
+// recorded as a denial here.
+func (s *Service) accessActor(ctx context.Context, p access.Principal, orgID int64) database.AccessActor {
+	actor := database.AccessActor{AccountID: p.Subject.ID}
+	for _, permission := range rbac.PrivilegedPermissions(database.Role{Permissions: access.AllPermissions()}) {
+		if s.requirer.Can(ctx, p, orgID, "org", "org", orgID, permission) {
+			actor.Privileged = append(actor.Privileged, permission)
+		}
+	}
+	return actor
+}
+
+// removalError reports the store's refusals as ErrLastOwner and
+// ErrPrivilegedPolicy, and records the latter as a denial.
+func (s *Service) removalError(ctx context.Context, p access.Principal, orgID int64, err error) error {
+	var refusal *database.PrivilegedRemovalError
+	if !errors.As(err, &refusal) {
+		return lastOwnerError(err)
+	}
+	// The caller may have lost the permission a moment ago, so the denial is
+	// decided on current access and not on what is cached.
+	s.invalidateOrgPolicy(orgID)
+	s.invalidatePrincipals(orgID, p.Subject.ID)
+	for _, permission := range refusal.Missing {
+		if s.requirer.Authorize(ctx, p, orgID, "org", "org", orgID, permission) != nil {
+			break
+		}
+	}
+	return ErrPrivilegedPolicy
 }
 
 // lastOwnerError reports the store's last-owner refusal as ErrLastOwner.

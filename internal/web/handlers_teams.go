@@ -122,7 +122,12 @@ func (app *application) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := contextGetPathIDs(r)
-	team, status, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: ids.OrgID, Slug: chi.URLParam(r, "team_slug")})
+	slug := chi.URLParam(r, "team_slug")
+	team, status, err := app.services.Orgs.DeleteTeam(r.Context(), principal, orgs.DeleteTeamInput{OrgID: ids.OrgID, Slug: slug})
+	if app.privilegedRemovalRefused(w, r, err, "This team lets its members delete the organization or transfer its ownership. To delete it, you need the same permissions.",
+		slog.String("operation", "delete_team"), slog.Int64("org_id", ids.OrgID), slog.String("team_slug", slug)) {
+		return
+	}
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return
@@ -211,6 +216,10 @@ func (app *application) removeTeamMember(w http.ResponseWriter, r *http.Request)
 	}
 
 	team, affected, revoked, err := app.services.Orgs.RemoveTeamMember(r.Context(), principal, orgs.RemoveTeamMemberInput{OrgID: ids.OrgID, Slug: slug, AccountID: accountID})
+	if app.privilegedRemovalRefused(w, r, err, "This team lets its members delete the organization or transfer its ownership. To remove a member from it, you need the same permissions.",
+		slog.String("operation", "remove_team_member"), slog.Int64("org_id", ids.OrgID), slog.String("team_slug", slug), slog.Int64("target_account_id", accountID)) {
+		return
+	}
 	if err != nil {
 		app.orgError(w, r, err, "")
 		return

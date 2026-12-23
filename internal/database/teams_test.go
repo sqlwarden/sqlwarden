@@ -137,7 +137,7 @@ func TestTeamMembership(t *testing.T) {
 		t.Fatalf("expected 1 member with account_id %d", acc.ID)
 	}
 
-	_, err = db.RemoveTeamMember(context.Background(), team.ID, acc.ID)
+	_, err = db.RemoveTeamMember(context.Background(), org.ID, team.ID, acc.ID, AccessActor{AccountID: acc.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestGetAccountTeamsAndDeleteTeam(t *testing.T) {
 				t.Fatalf("expected 2 account teams, got %d", len(teams))
 			}
 
-			if err := db.DeleteTeam(ctx, teamA.ID, org.ID); err != nil {
+			if err := db.DeleteTeam(ctx, teamA.ID, org.ID, AccessActor{}); err != nil {
 				t.Fatal(err)
 			}
 

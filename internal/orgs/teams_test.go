@@ -27,6 +27,8 @@ type fakeTeamStore struct {
 	addErr    error
 	// vanished makes UpdateTeam find no row, like a concurrent delete.
 	vanished bool
+	// ownerTeam makes the team hold the owner role.
+	ownerTeam bool
 
 	inserted []string
 	updated  []string
@@ -83,7 +85,10 @@ func (s *fakeTeamStore) UpdateTeam(_ context.Context, id, orgID int64, name stri
 	return database.Team{ID: id, OrgID: orgID, Slug: "core", Name: name}, !s.vanished, nil
 }
 
-func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64) error {
+func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64, actor database.AccessActor) error {
+	if err := refuseTaking(actor, 0, s.ownerTeam); err != nil {
+		return err
+	}
 	s.deleted = append(s.deleted, id)
 	return nil
 }
@@ -101,7 +106,10 @@ func (s *fakeTeamStore) AddTeamMember(_ context.Context, teamID, accountID int64
 	return nil
 }
 
-func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, teamID, accountID int64) (bool, error) {
+func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, _, teamID, accountID int64, actor database.AccessActor) (bool, error) {
+	if err := refuseTaking(actor, accountID, s.ownerTeam); err != nil {
+		return false, err
+	}
 	s.removed = append(s.removed, [2]int64{teamID, accountID})
 	present := s.members[teamID][accountID]
 	delete(s.members[teamID], accountID)
