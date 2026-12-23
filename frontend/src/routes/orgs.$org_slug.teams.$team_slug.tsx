@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import {
@@ -172,8 +173,8 @@ function OrganizationTeamContextPage() {
 
   const removeMember = useMutation({
     mutationFn: async (accountID: number) => removeOrgTeamMember(orgSlug, teamSlug, accountID),
-    onSuccess: async (_, accountID) => {
-      toast.success('Done')
+    onSuccess: async (removal, accountID) => {
+      toastAccessChange('Done', removal)
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: queryKeys.orgTeamMembersScope(orgSlug, teamSlug),

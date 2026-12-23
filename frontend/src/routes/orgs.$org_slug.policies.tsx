@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, createFileRoute, useNavigate, useRouterState } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import { isApiError } from '#/lib/api/errors'
 import {
@@ -224,8 +225,8 @@ function OrganizationPoliciesPage({ orgSlug }: { orgSlug: string }) {
 
   const revokePolicy = useMutation({
     mutationFn: async (bindingId: number) => deleteOrgPolicy(orgSlug, bindingId),
-    onSuccess: async () => {
-      toast.success('Role assignment revoked')
+    onSuccess: async (removal) => {
+      toastAccessChange('Role assignment revoked', removal)
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgPoliciesScope(orgSlug) })
     },
     onError: (error) => {

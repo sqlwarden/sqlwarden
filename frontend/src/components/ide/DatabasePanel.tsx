@@ -7,6 +7,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import {
   orgEffectivePermissionsQueryOptions,
   orgEnvironmentsQueryOptions,
@@ -945,9 +946,9 @@ export function ConnectionRow({
   )
   const deleteConnection = useMutation({
     mutationFn: () => deleteWorkspaceConnection(orgSlug, connection.workspace_id, connection.id),
-    onSuccess: async () => {
+    onSuccess: async (removal) => {
       setDeleteOpen(false)
-      toast.success('Connection deleted')
+      toastAccessChange('Connection deleted', removal)
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspaceConnectionsScope(orgSlug, connection.workspace_id),
       })

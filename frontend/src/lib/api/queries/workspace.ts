@@ -1,6 +1,6 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
-import { sendRecordUpdate } from '#/lib/api/record-update'
+import { sendRecordUpdate, sendRemoval } from '#/lib/api/access-change'
 import type {
   Connection,
   ConnectionDetail,
@@ -269,7 +269,7 @@ export function updateOrgWorkspace(
 }
 
 export function deleteOrgWorkspace(slug: string, workspaceId: string | number) {
-  return api.delete<void>(workspaceBase(slug, workspaceId))
+  return sendRemoval((options) => api.delete(workspaceBase(slug, workspaceId), options))
 }
 
 export function addWorkspaceUser(slug: string, workspaceId: string | number, accountId: number) {
@@ -281,7 +281,9 @@ export function removeWorkspaceUser(
   workspaceId: string | number,
   accountId: string | number,
 ) {
-  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/users/${accountId}`)
+  return sendRemoval((options) =>
+    api.delete(`${workspaceBase(slug, workspaceId)}/users/${accountId}`, options),
+  )
 }
 
 export function addWorkspaceTeam(slug: string, workspaceId: string | number, teamId: number) {
@@ -293,7 +295,9 @@ export function removeWorkspaceTeam(
   workspaceId: string | number,
   teamId: string | number,
 ) {
-  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/teams/${teamId}`)
+  return sendRemoval((options) =>
+    api.delete(`${workspaceBase(slug, workspaceId)}/teams/${teamId}`, options),
+  )
 }
 
 export function createWorkspaceRole(
@@ -336,7 +340,9 @@ export function deleteWorkspacePolicy(
   workspaceId: string | number,
   bindingId: string | number,
 ) {
-  return api.delete<void>(`${workspaceBase(slug, workspaceId)}/policies/${bindingId}`)
+  return sendRemoval((options) =>
+    api.delete(`${workspaceBase(slug, workspaceId)}/policies/${bindingId}`, options),
+  )
 }
 
 export function deleteWorkspaceConnection(
@@ -344,7 +350,9 @@ export function deleteWorkspaceConnection(
   workspaceId: string | number,
   connectionId: string | number,
 ) {
-  return api.delete<void>(`${connectionsBase(slug, workspaceId)}/${connectionId}`)
+  return sendRemoval((options) =>
+    api.delete(`${connectionsBase(slug, workspaceId)}/${connectionId}`, options),
+  )
 }
 
 export function createWorkspaceEnvironment(

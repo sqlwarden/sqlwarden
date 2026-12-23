@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import {
@@ -159,8 +160,8 @@ function WorkspaceUsersPage() {
 
   const removeUser = useMutation({
     mutationFn: async (accountId: number) => removeWorkspaceUser(orgSlug, workspaceId, accountId),
-    onSuccess: async () => {
-      toast.success('Workspace member removed')
+    onSuccess: async (removal) => {
+      toastAccessChange('Workspace member removed', removal)
       await invalidateWorkspaceUserQueries(queryClient, orgSlug, workspaceId)
     },
     onError: (error) => {

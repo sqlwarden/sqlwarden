@@ -1,6 +1,6 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api } from '#/lib/api/client'
-import { sendRecordUpdate } from '#/lib/api/record-update'
+import { sendRecordUpdate, sendRemoval } from '#/lib/api/access-change'
 import type {
   EffectivePermissions,
   ListQuery,
@@ -194,7 +194,7 @@ export function updateOrganization(
 }
 
 export function deleteOrganization(slug: string) {
-  return api.delete<void>(`/api/v1/orgs/${slug}`)
+  return sendRemoval((options) => api.delete(`/api/v1/orgs/${slug}`, options))
 }
 
 export function updateOrgRuntimeSettings(slug: string, patch: OrganizationRuntimeSettingsPatch) {
@@ -224,7 +224,9 @@ export function addOrgTeamMember(slug: string, teamSlug: string, accountId: numb
 }
 
 export function removeOrgTeamMember(slug: string, teamSlug: string, accountId: string | number) {
-  return api.delete<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}/members/${accountId}`)
+  return sendRemoval((options) =>
+    api.delete(`/api/v1/orgs/${slug}/teams/${teamSlug}/members/${accountId}`, options),
+  )
 }
 
 export function updateOrgMemberRole(slug: string, accountId: string | number, role: string) {
@@ -279,5 +281,5 @@ export function createOrgPolicy(slug: string, body: Record<string, unknown>) {
 }
 
 export function deleteOrgPolicy(slug: string, bindingId: string | number) {
-  return api.delete<void>(`/api/v1/orgs/${slug}/policies/${bindingId}`)
+  return sendRemoval((options) => api.delete(`/api/v1/orgs/${slug}/policies/${bindingId}`, options))
 }

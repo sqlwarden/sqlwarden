@@ -361,10 +361,11 @@ Small non-paginated list endpoints must still avoid top-level arrays and use the
 Every `PATCH` that updates a record returns 200 with the record as this update saved it, in the shape a read of that record returns. `TestEveryRecordUpdateReturnsTheRecord` lists every `PATCH` route and fails when one returns an empty success or is not listed.
 
 - A connection in a response never contains secret values. It includes the new `version`, which the next update can send as `expected_version`.
-- When an update leaves session revocation pending, the response is 202 instead of 200, with the same record as its body. This applies to connections, organization member roles, and roles. The web app then says that some database sessions are still open.
+- When an update leaves session revocation pending, the response is 202 instead of 200, with the same record as its body. This applies to connections, organization member roles, and roles.
 - A caller who may update a record but not read it gets an empty 204, or 202 with only `session_revocation`. This occurs for a team or member role without `org:read`, and for a connection without `conn:read`. Permission to update a workspace or environment also makes it visible, so those updates return the record.
 - Changing the account password is an action without a record and returns an empty 204.
 - A removal returns an empty 204, or 202 with `session_revocation` when session revocation is pending.
+- After a 202 from such an update or removal, the web app adds "Some database sessions are still open. SQLWarden is ending them." to its message. API functions send these requests with `sendRecordUpdate` or `sendRemoval`, and the page confirms them with `toastAccessChange`. `route-paths.test.ts` fails when a call to a route that can answer this way skips one of them. Other 202 answers, such as a started background export, do not show this notice.
 
 Job events page by cursor (`after_id`, `next_after_id`) because clients follow them as they are appended. `POST .../schema/objects` returns `objects`, an editor-specific body for a requested set of refs, not a list.
 

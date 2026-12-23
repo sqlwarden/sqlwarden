@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { isApiError } from '#/lib/api/errors'
 import {
   orgEffectivePermissionsQueryOptions,
@@ -93,8 +94,8 @@ function WorkspaceSettingsPage() {
 
   const deleteWorkspace = useMutation({
     mutationFn: async () => deleteOrgWorkspace(orgSlug, workspaceId),
-    onSuccess: async () => {
-      toast.success('Workspace deleted')
+    onSuccess: async (removal) => {
+      toastAccessChange('Workspace deleted', removal)
       await queryClient.invalidateQueries({ queryKey: queryKeys.orgWorkspaces(orgSlug) })
       await navigate({
         to: '/orgs/$org_slug/workspaces',

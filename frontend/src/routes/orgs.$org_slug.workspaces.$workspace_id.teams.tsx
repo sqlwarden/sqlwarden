@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import { Icon } from '#/lib/icons'
 import { toast } from 'sonner'
+import { toastAccessChange } from '#/lib/toast-access-change'
 import { useDebouncedQueryText } from '#/hooks/use-debounced-query-text'
 import { useListPageState } from '#/hooks/use-list-page-state'
 import {
@@ -145,8 +146,8 @@ function WorkspaceTeamsPage() {
 
   const removeTeam = useMutation({
     mutationFn: async (teamId: number) => removeWorkspaceTeam(orgSlug, workspaceId, teamId),
-    onSuccess: async () => {
-      toast.success('Team removed')
+    onSuccess: async (removal) => {
+      toastAccessChange('Team removed', removal)
       await queryClient.invalidateQueries({
         queryKey: queryKeys.orgWorkspaceTeamsScope(orgSlug, workspaceId),
       })
