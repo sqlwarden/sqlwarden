@@ -20,6 +20,8 @@ export interface SearchableComboboxItem {
   value: string
   label: string
   sublabel?: string
+  /** Shows the item without letting the user choose it, with this text instead of `sublabel`. */
+  disabledReason?: string
 }
 
 interface SearchableComboboxProps<T extends SearchableComboboxItem> {
@@ -121,11 +123,20 @@ export function SearchableCombobox<T extends SearchableComboboxItem>({
                 <ComboboxItem
                   key={item.value}
                   value={item}
-                  className={item.sublabel ? 'h-auto min-h-8 py-1.5' : undefined}
+                  disabled={item.disabledReason !== undefined}
+                  className={
+                    item.sublabel || item.disabledReason ? 'h-auto min-h-8 py-1.5' : undefined
+                  }
                 >
                   <span className="flex min-w-0 flex-1 flex-col items-start">
-                    <span className="w-full truncate">{item.label}</span>
-                    {item.sublabel ? (
+                    <span className={cn('w-full truncate', item.disabledReason && 'opacity-60')}>
+                      {item.label}
+                    </span>
+                    {item.disabledReason ? (
+                      <span className="w-full text-[10px] text-muted-foreground">
+                        {item.disabledReason}
+                      </span>
+                    ) : item.sublabel ? (
                       <span className="w-full truncate text-[10px] text-muted-foreground">
                         {item.sublabel}
                       </span>
