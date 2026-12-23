@@ -796,6 +796,22 @@ The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. E
 
 Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
 
+#### Taking Owner-Level Permissions
+
+The same rule applies in the other direction: nobody can take `org:delete` or `org:transfer_ownership` from someone else without holding it. For example, an Administrator cannot remove an Owner from the organization. The rule covers:
+
+| Change | What it takes |
+| --- | --- |
+| Revoke a role assignment, or remove the permission from a custom role | What the role grants |
+| Remove a member from the organization | What the member holds directly, through teams, and through roles bound to all members |
+| Remove a member from a team | What the team's roles grant |
+| Delete a team | What the team's roles grant, also when the team has no members |
+| Change a member's built-in role | What the replaced roles grant and the new role does not |
+
+Expired bindings count for nothing in the last four rows. The rule does not apply to what you take from yourself: leaving the organization or a team, or lowering your own role, needs the same permission as before. The last-owner rule still applies.
+
+For the last four changes, the application database decides inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. It locks and reads each affected role, so a grant, a revoke, or a role update in progress is seen. The caller must hold each permission twice: by its role bindings at that moment, and by the `Requirer`, which also applies the credential ceiling and edition decorators. A refusal changes nothing, closes no database sessions, records `access.denied`, and answers `403` with `rbac.ErrPrivilegedPolicy`.
+
 ## Personal Spaces
 
 Personal spaces were removed. The `/api/v1/me/workspaces` routes and the `personal_spaces_enabled` setting no longer exist. Migration 000047 deletes any remaining `owner_type = "space"` workspaces with their environments, connections, files, roles, and bindings. File content blobs of deleted personal-space files are not deleted: they stay under `objects/<workspace_id>/` in the file store, and the operator can remove directories whose workspace id no longer exists. `GET /api/v1/account` returns the current account; `GET /api/v1/me` was removed. Desktop uses the seeded local organization and normal org routes.
@@ -1524,7 +1540,7 @@ Current implemented controls:
 - Org membership gate before org-scoped RBAC.
 - Service-level authorization on every request-facing method, enforced by an architecture contract test.
 - Web layer cannot reach the application database, keyring, or engines directly (import rule and `.db` ratchet at 0).
-- Policy grant guard for owner-level org permissions.
+- Guard for owner-level org permissions: nobody can grant them, or take them from someone else, without holding them.
 - Auth/session revocation.
 - Query cancellation.
 - Workspace private/shared file scoping.
