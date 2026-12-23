@@ -122,6 +122,7 @@ The editor shows the first 200 rows. In v0.9.5, closing the result at that point
 ### Open Transactions In The Editor
 
 - Closing the last editor tab of a connection with an open transaction asks you to commit, roll back, or cancel. A tab on the same connection in another pane or browser window counts, so there is no question then.
+- Switching that last tab to another connection asks the same question. If you cancel, the tab stays on its connection.
 - Closing or reloading the browser page while a transaction is open shows the browser's own warning. After a reload the transaction is still open, and you can commit or roll it back.
 
 ### Authorization Responses
