@@ -148,3 +148,29 @@ func TestMySQLClassify(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLClassifyLockingReads(t *testing.T) {
+	for sql, want := range map[string]classifier.Kind{
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":           classifier.KindUnknown,
+		"SELECT * FROM prices FOR SHARE":                                  classifier.KindUnknown,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                           classifier.KindUnknown,
+		"SELECT * FROM prices LOCK IN SHARE MODE":                         classifier.KindUnknown,
+		"SELECT * FROM prices LOCK\nIN/**/SHARE MODE":                     classifier.KindUnknown,
+		"SELECT * FROM prices FOR UPDATE WAIT 5":                          classifier.KindUnknown,
+		"(SELECT * FROM prices) FOR UPDATE":                               classifier.KindUnknown,
+		"SELECT 1 UNION SELECT id FROM prices FOR UPDATE":                 classifier.KindUnknown,
+		"SELECT 1 UNION (SELECT id FROM prices FOR SHARE)":                classifier.KindUnknown,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p":      classifier.KindUnknown,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices LOCK IN SHARE MODE)": classifier.KindUnknown,
+		"SELECT (SELECT id FROM prices FOR UPDATE)":                       classifier.KindUnknown,
+		"TABLE prices FOR UPDATE":                                         classifier.KindUnknown,
+		"TABLE prices LOCK IN SHARE MODE":                                 classifier.KindUnknown,
+		"SELECT 1; SELECT * FROM prices FOR SHARE":                        classifier.KindUnknown,
+		"LOCK TABLES prices READ":                                         classifier.KindUnknown,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.Kind != want {
+			t.Errorf("Classify(%q) = %+v, %v, want %v", sql, got, err, want)
+		}
+	}
+}
