@@ -1,84 +1,141 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatDateGroup, formatExactTime, formatRelativeTime } from './relativeTime'
 
-describe('formatRelativeTime', () => {
-  const now = new Date('2026-08-20T12:00:00.000Z')
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(now)
+const timeZones = [
+  { zone: 'UTC', january: 0 },
+  { zone: 'America/Los_Angeles', january: 480 },
+  { zone: 'Asia/Kathmandu', january: -345 },
+  { zone: 'Pacific/Kiritimati', january: -840 },
+]
+
+/** Loads the module after the time zone is set, because its formatters keep the zone they start with. */
+async function loadIn(zone: string) {
+  vi.stubEnv('TZ', zone)
+  vi.resetModules()
+  return import('./relativeTime')
+}
+
+/** An ISO timestamp for a wall-clock time in the current time zone. Months count from 1. */
+function local(year: number, month: number, day: number, hour = 0, minute = 0, second = 0): string {
+  return new Date(year, month - 1, day, hour, minute, second).toISOString()
+}
+
+/** The short date a user of this machine's locale sees for a calendar day. */
+function shortDate(year: number, month: number, day: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(Date.UTC(year, month - 1, day))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
+
+describe.each(timeZones)('in $zone', ({ zone, january }) => {
+  let relativeTime: typeof import('./relativeTime')
+
+  beforeEach(async () => {
+    relativeTime = await loadIn(zone)
   })
 
-  afterEach(() => {
-    vi.useRealTimers()
+  it('runs in the requested time zone', () => {
+    expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(january)
   })
 
-  it('shows "Just now" for timestamps under a minute old', () => {
-    expect(formatRelativeTime(new Date(now.getTime() - 30_000).toISOString())).toBe('Just now')
+  describe('formatRelativeTime', () => {
+    const now = new Date('2026-08-20T12:00:00.000Z')
+    const ago = (ms: number) =>
+      relativeTime.formatRelativeTime(new Date(now.getTime() - ms).toISOString())
+
+    beforeEach(() => {
+      vi.setSystemTime(now)
+    })
+
+    it('shows elapsed time for timestamps under a week old', () => {
+      expect(ago(30_000)).toBe('Just now')
+      expect(ago(5 * MINUTE)).toBe('5m ago')
+      expect(ago(3 * HOUR)).toBe('3h ago')
+      expect(ago(2 * DAY)).toBe('2d ago')
+      expect(ago(7 * DAY - 1)).toBe('6d ago')
+    })
+
+    it('falls back to the local short date for timestamps a week or older', () => {
+      expect(relativeTime.formatRelativeTime(local(2026, 8, 1, 0, 0, 1))).toBe(
+        shortDate(2026, 8, 1),
+      )
+      expect(relativeTime.formatRelativeTime(local(2026, 8, 1, 23, 59, 59))).toBe(
+        shortDate(2026, 8, 1),
+      )
+    })
   })
 
-  it('shows minutes for timestamps under an hour old', () => {
-    expect(formatRelativeTime(new Date(now.getTime() - 5 * 60_000).toISOString())).toBe('5m ago')
+  describe('formatExactTime', () => {
+    it('shows the local date and time', () => {
+      const wallClock = new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'medium',
+        timeZone: 'UTC',
+      }).format(Date.UTC(2026, 7, 1, 12, 34, 56))
+      expect(relativeTime.formatExactTime(local(2026, 8, 1, 12, 34, 56))).toBe(wallClock)
+    })
   })
 
-  it('shows hours for timestamps under a day old', () => {
-    expect(formatRelativeTime(new Date(now.getTime() - 3 * 3_600_000).toISOString())).toBe('3h ago')
-  })
+  describe('formatDateGroup', () => {
+    it.each([
+      ['just after midnight', [0, 0, 1]],
+      ['at midday', [12, 0, 0]],
+      ['just before midnight', [23, 59, 59]],
+    ] as const)('groups by local calendar day %s', (_label, [hour, minute, second]) => {
+      vi.setSystemTime(local(2026, 8, 20, hour, minute, second))
 
-  it('shows days for timestamps under a week old', () => {
-    expect(formatRelativeTime(new Date(now.getTime() - 2 * 86_400_000).toISOString())).toBe(
-      '2d ago',
-    )
-  })
-
-  it('falls back to a short date for timestamps a week or older', () => {
-    expect(formatRelativeTime(new Date('2026-08-01T12:00:00.000Z').toISOString())).toBe(
-      'Aug 1, 2026',
-    )
+      expect(relativeTime.formatDateGroup(local(2026, 8, 20))).toBe('Today')
+      expect(relativeTime.formatDateGroup(local(2026, 8, 20, 23, 59, 59))).toBe('Today')
+      expect(relativeTime.formatDateGroup(local(2026, 8, 19, 23, 59, 59))).toBe('Yesterday')
+      expect(relativeTime.formatDateGroup(local(2026, 8, 19))).toBe('Yesterday')
+      expect(relativeTime.formatDateGroup(local(2026, 8, 18, 23, 59, 59))).toBe(
+        shortDate(2026, 8, 18),
+      )
+    })
   })
 
   it('returns a placeholder for an invalid timestamp', () => {
-    expect(formatRelativeTime('not-a-date')).toBe('Unknown')
+    expect(relativeTime.formatRelativeTime('not-a-date')).toBe('Unknown')
+    expect(relativeTime.formatExactTime('not-a-date')).toBe('Unknown')
+    expect(relativeTime.formatDateGroup('not-a-date')).toBe('Unknown')
   })
 })
 
-describe('formatExactTime', () => {
-  it('includes the full date and time', () => {
-    const formatted = formatExactTime('2026-08-01T12:34:56.000Z')
-    expect(formatted).toContain('2026')
-    expect(formatted).toMatch(/\d{1,2}:\d{2}/)
-  })
+describe('formatDateGroup across daylight saving changes in America/Los_Angeles', () => {
+  it.each([
+    { change: 'the 23-hour day', month: 3, day: 8, hours: 23 },
+    { change: 'the 25-hour day', month: 11, day: 1, hours: 25 },
+  ])('counts $change as one calendar day', async ({ month, day, hours }) => {
+    const { formatDateGroup } = await loadIn('America/Los_Angeles')
+    const start = new Date(2026, month - 1, day)
+    const next = new Date(2026, month - 1, day + 1)
+    expect(next.getTime() - start.getTime()).toBe(hours * HOUR)
 
-  it('returns a placeholder for an invalid timestamp', () => {
-    expect(formatExactTime('not-a-date')).toBe('Unknown')
-  })
-})
+    vi.setSystemTime(local(2026, month, day, 23, 59, 59))
+    expect(formatDateGroup(local(2026, month, day))).toBe('Today')
+    expect(formatDateGroup(local(2026, month, day - 1, 23, 59, 59))).toBe('Yesterday')
 
-describe('formatDateGroup', () => {
-  const now = new Date('2026-08-20T09:00:00.000Z')
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(now)
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('labels timestamps from today as "Today", even earlier in the day', () => {
-    expect(formatDateGroup('2026-08-20T01:00:00.000Z')).toBe('Today')
-  })
-
-  it('labels timestamps from the calendar day before as "Yesterday"', () => {
-    expect(formatDateGroup('2026-08-19T23:00:00.000Z')).toBe('Yesterday')
-  })
-
-  it('falls back to a short date for anything older', () => {
-    expect(formatDateGroup('2026-08-01T12:00:00.000Z')).toBe('Aug 1, 2026')
-  })
-
-  it('returns a placeholder for an invalid timestamp', () => {
-    expect(formatDateGroup('not-a-date')).toBe('Unknown')
+    vi.setSystemTime(local(2026, month, day + 1, 0, 0, 1))
+    expect(formatDateGroup(local(2026, month, day))).toBe('Yesterday')
+    expect(formatDateGroup(local(2026, month, day, 23, 59, 59))).toBe('Yesterday')
+    const twoDaysBefore = new Date(2026, month - 1, day - 1)
+    expect(formatDateGroup(twoDaysBefore.toISOString())).toBe(
+      shortDate(2026, twoDaysBefore.getMonth() + 1, twoDaysBefore.getDate()),
+    )
   })
 })

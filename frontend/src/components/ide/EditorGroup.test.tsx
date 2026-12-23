@@ -329,7 +329,10 @@ describe('EditorGroup', () => {
     )
 
     expect(screen.getByText('CSV is too large to preview')).toBeInTheDocument()
-    expect(screen.getByText(/Browser previews are limited to 10 MB/)).toBeInTheDocument()
+    const limit = `${(10).toLocaleString()} MB`
+    expect(
+      screen.getByText(`Browser previews are limited to ${limit}`, { exact: false }),
+    ).toBeInTheDocument()
     expect(mocks.fileContentHook).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: false }),
     )
