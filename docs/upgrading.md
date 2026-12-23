@@ -23,7 +23,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - **Breaking:** several failures have named error codes instead of `http_<status>`. See [Error Codes](#error-codes).
 - **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
-- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints, `OPENQUERY`, and `INSERT ... EXEC` on SQL Server need `conn:execute`. On PostgreSQL, `COPY` with a program or a server file also needs `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
+- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints, `OPENQUERY`, and `INSERT ... EXEC` on SQL Server need `conn:execute`. On PostgreSQL, `COPY` with a program or a server file also needs `conn:execute`. On MySQL, MariaDB, and TiDB, every statement with an executable comment needs `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
 - **Breaking:** an Administrator can no longer remove an Owner from the organization or from a team, or delete a team that makes its members owners. See [Authorization Responses](#authorization-responses).
 - **Breaking:** a request that puts `org:delete` or `org:transfer_ownership` in a custom role, or assigns a custom role that has one, gets `422`, also from an owner. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
@@ -204,7 +204,7 @@ The table also lists data-changing statements that can run other SQL, start a pr
 | PostgreSQL and engines based on it | `COPY` to or from a program (`PROGRAM`) or a file on the database server | `conn:execute` |
 | Oracle | `FOR UPDATE` written with the wide space U+3000 or a NUL character, which SQLWarden did not recognize before | `conn:execute` |
 | MySQL, TiDB | `TABLE ... INTO OUTFILE`, `INTO DUMPFILE`, or `INTO @variable` | `conn:execute` |
-| MySQL, MariaDB, TiDB | A read that contains an executable comment: `/*! ... */`, `/*M! ... */`, or `/*T! ... */` | `conn:execute` |
+| MySQL, MariaDB, TiDB | Any statement with an executable comment: `/*! ... */`, `/*M! ... */`, or `/*T! ... */` | `conn:execute` |
 
 For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM prices` created a table for her. Now she gets `403`, and someone with `conn:ddl` can run it. In the same way, `SELECT * FROM prices WITH (UPDLOCK)` in an open transaction kept everyone else from changing those prices. Now it needs `conn:execute`.
 
@@ -217,7 +217,7 @@ For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM pric
   - A few forms that the database accepts but SQLWarden's parser does not know still show no rows: `TABLE ... FOR UPDATE` on MySQL, and `FOR UPDATE WAIT 5` or `LOCK IN SHARE MODE NOWAIT` on MariaDB and TiDB.
 - A locking read, or `OPENQUERY` on SQL Server, shows its rows up to the row limit of the workspace. It is not a query cursor, so there are no further pages to load, and it cannot be exported. When the result is larger than the limit, SQLWarden reads the rest and discards it instead of stopping the query, except on Oracle. Add `TOP`, `LIMIT`, or a `WHERE` clause to a large one, or remove the lock. All rows of the result are locked, not only the ones you see. On Oracle with `SKIP LOCKED`, only the rows that were read are locked.
 - On SQL Server, a script that contains `SELECT ... INTO` no longer returns rows, like any other script that creates a table. This affects `SELECT * INTO #t FROM prices; SELECT * FROM #t` sent as one request. The editor sends statements separated by `;` one at a time. To see the rows, use manual commit mode and send the two statements separately. In auto-commit mode, the temporary table is gone after its own request, as before.
-- Executable comments are also refused when they are harmless, such as `SELECT /*!40001 SQL_NO_CACHE */ * FROM prices`. Remove the comment to run the statement as a read.
+- Even harmless executable comments need `conn:execute`. This includes lines from `mysqldump` files such as `CREATE TABLE prices (id int) /*!50100 ENGINE=InnoDB */`. To run `SELECT /*!40001 SQL_NO_CACHE */ * FROM prices` as a read, remove the comment.
 - On SQL Server, a no-break space, which often comes with SQL copied from a web page, and other Unicode spaces now count as spaces when SQLWarden checks a statement. A NUL character does too; before, it hid the rest of the script from the check. Some reads that needed `conn:execute` for this reason now need only `conn:dql`.
 
 ### Open Transactions In The Editor

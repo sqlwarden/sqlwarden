@@ -1133,6 +1133,7 @@ func TestDataChangePermissionDoesNotCoverServerCommands(t *testing.T) {
 		{"sqlserver", "INSERT INTO log EXEC('DROP TABLE prices')"},
 		{"sqlserver", "SELECT 1; INSERT INTO log EXECUTE dbo.drop_prices"},
 		{"postgres", "COPY prices TO PROGRAM 'cat'"},
+		{"mysql", "/*!99999 INSERT INTO log VALUES(1) -- */ DROP TABLE prices"},
 	} {
 		sql := tt.sql
 		h, sid := engineHarness(tt.driver, dmlUser)
