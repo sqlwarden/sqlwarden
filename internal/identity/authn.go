@@ -20,7 +20,7 @@ type Account = database.Account
 // AuthSession is a stored sign-in session.
 type AuthSession = database.AuthSession
 
-// SessionAuth records how a session was authenticated.
+// SessionAuth records how a sign-in session was authenticated.
 type SessionAuth = database.SessionAuth
 
 // Organization is an organization an account belongs to.
@@ -79,11 +79,12 @@ type InstanceAdminLookup interface {
 }
 
 // Chain authenticates with the first matching authenticator, then resolves
-// the instance admin flag, collects posture and evaluates request policies.
+// the instance administrator flag, collects posture and evaluates request
+// policies.
 type Chain struct {
 	Authenticators []Authenticator
 	// InstanceAdmins is the only source of Principal.InstanceAdmin. A nil
-	// lookup leaves every principal without instance admin rights.
+	// lookup leaves every principal without instance administrator rights.
 	InstanceAdmins InstanceAdminLookup
 	Posture        []PostureProvider
 	Policies       []RequestPolicy
@@ -100,7 +101,7 @@ func (c Chain) Authenticate(ctx context.Context, p Presented) (Authenticated, er
 			return Authenticated{}, err
 		}
 		result.Principal.Request = p.Request
-		// Authenticators never decide instance admin rights; the flag is
+		// Authenticators never decide instance administrator rights; the flag is
 		// looked up per request so a grant or removal applies immediately.
 		result.Principal.InstanceAdmin = false
 		if c.InstanceAdmins != nil && result.Principal.Subject.Kind == access.SubjectAccount && result.Principal.Subject.ID != 0 {

@@ -27,7 +27,7 @@ const (
 	OperationCreateIndex  Operation = "create_index"
 )
 
-// ErrUnsupported reports an operation that the driver does not offer.
+// ErrUnsupported reports an operation that the engine does not offer.
 var ErrUnsupported = errors.New("DDL is not supported")
 
 // ColumnDefinition describes a column to create. Default is an SQL expression.
@@ -96,7 +96,7 @@ type Executor interface {
 	ApplyDDL(context.Context, Request) error
 }
 
-// Supports reports whether the driver offers operation.
+// Supports reports whether the engine offers operation.
 func (s Spec) Supports(operation Operation) bool {
 	for _, candidate := range s.Operations {
 		if candidate == operation {
@@ -119,7 +119,7 @@ func (s Spec) SupportsScopeKind(kind string) bool {
 
 // Summary renders a short, human-readable label for the request, for display
 // in places (e.g. the pending-statements list of an open transaction) that
-// show what ran without exposing the driver's generated SQL.
+// show what ran without exposing the engine's generated SQL.
 func (r Request) Summary() string {
 	switch r.Operation {
 	case OperationCreateTable:
@@ -346,7 +346,7 @@ func validateDropMember(request Request, spec Spec) error {
 }
 
 // validateDefault checks the defaults capability and rejects empty expressions
-// or NUL. Each driver remains responsible for validating its SQL grammar.
+// or NUL. Each engine remains responsible for validating its SQL grammar.
 func validateDefault(value *string, spec Spec) error {
 	if value == nil {
 		return nil
@@ -369,7 +369,7 @@ func validateObjectScope(ref *metadata.ObjectRef, spec Spec) error {
 }
 
 // ValidateIdentifier checks a name before it is quoted. The error starts with
-// label, which names the field. Length and quoting rules are the driver's
+// label, which names the field. Length and quoting rules are the engine's
 // responsibility.
 func ValidateIdentifier(value, label string) error {
 	if value == "" || strings.TrimSpace(value) != value {
@@ -406,7 +406,7 @@ func validateRef(ref *metadata.ObjectRef, label string) error {
 	return ValidateIdentifier(ref.Name, label+" name")
 }
 
-// validateTableRef checks a table's identity and the driver's supported scope
+// validateTableRef checks a table's identity and the engine's supported scope
 // kinds before operation-specific validation.
 func validateTableRef(ref *metadata.ObjectRef, spec Spec) error {
 	if err := validateRef(ref, "table"); err != nil {

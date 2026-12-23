@@ -13,8 +13,8 @@ import (
 )
 
 // authenticateV1 authenticates the Authorization header through the identity
-// chain and sets the account, auth session and principal on context.
-// Continues without error if no credential is present; use requireAccount to enforce auth.
+// chain and sets the account, sign-in session and principal on context. Continues without
+// error if no credential is present; use requireAccount to enforce auth.
 func (app *application) authenticateV1(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")

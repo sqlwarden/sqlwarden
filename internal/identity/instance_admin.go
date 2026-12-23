@@ -23,8 +23,9 @@ const (
 	ActionInstanceAccountAdded = "instance_account.added"
 )
 
-// ErrLastInstanceAdmin rejects removing the only remaining instance admin,
-// which would leave the instance without anyone able to administer it.
+// ErrLastInstanceAdmin rejects removing the only remaining instance
+// administrator, which would leave the instance without anyone able to
+// administer it.
 var ErrLastInstanceAdmin = errors.New("identity: cannot remove the last instance admin")
 
 // ListQuery is a validated paginated list request. Sort names a column the
@@ -38,13 +39,14 @@ type ListQuery struct {
 }
 
 // RequireInstanceAdmin admits only principals the authentication chain marked
-// as instance admins. Instance routes that have no service of their own use it
-// to authorize.
+// as instance administrators. Instance routes that have no service of their own
+// use it to authorize.
 func (s *Service) RequireInstanceAdmin(_ context.Context, p access.Principal) error {
 	return access.RequireInstanceAdmin(p)
 }
 
-// ListInstanceAdmins lists the instance admins to an instance admin.
+// ListInstanceAdmins lists the instance administrators to an instance
+// administrator.
 func (s *Service) ListInstanceAdmins(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.InstanceAdmin], error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.InstanceAdmin]{}, err
@@ -62,7 +64,7 @@ type ListOrganizationsInput struct {
 }
 
 // ListOrganizations lists every organization on the instance to an instance
-// admin. A non-empty slug restricts the list to that slug.
+// administrator. A non-empty slug restricts the list to that slug.
 func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, in ListOrganizationsInput) (pagination.Page[database.OrganizationListItem], error) {
 	q := in.Query
 	slug := in.Slug
@@ -76,7 +78,7 @@ func (s *Service) ListOrganizations(ctx context.Context, p access.Principal, in 
 }
 
 // ListInstanceAccounts lists every account on the instance to an instance
-// admin.
+// administrator.
 func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, q ListQuery) (pagination.Page[database.Account], error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {
 		return pagination.Page[database.Account]{}, err
@@ -86,16 +88,16 @@ func (s *Service) ListInstanceAccounts(ctx context.Context, p access.Principal, 
 	})
 }
 
-// CreateAccountInput describes an account that an instance admin creates.
-// Password is plaintext and must not be logged.
+// CreateAccountInput describes an account that an instance administrator
+// creates. Password is plaintext and must not be logged.
 type CreateAccountInput struct {
 	Name     string
 	Email    string
 	Password string
 }
 
-// CreateInstanceAccount lets an instance admin create a password account
-// directly, without registration or an invitation.
+// CreateInstanceAccount lets an instance administrator create a password
+// account directly, without registration or an invitation.
 func (s *Service) CreateInstanceAccount(ctx context.Context, p access.Principal, in CreateAccountInput) (database.Account, error) {
 	if err := access.RequireInstanceAdmin(p); err != nil {
 		return database.Account{}, err
@@ -139,8 +141,8 @@ type AddInstanceAdminInput struct {
 	Email string
 }
 
-// AddInstanceAdmin makes the account with email an instance admin. Adding an
-// existing admin again succeeds without change.
+// AddInstanceAdmin makes the account with email an instance administrator.
+// Adding an existing instance administrator again succeeds without change.
 func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in AddInstanceAdminInput) (database.Account, error) {
 	email := in.Email
 
@@ -165,13 +167,13 @@ func (s *Service) AddInstanceAdmin(ctx context.Context, p access.Principal, in A
 	return account, nil
 }
 
-// RemoveInstanceAdminInput names the instance admin to demote.
+// RemoveInstanceAdminInput names the instance administrator to demote.
 type RemoveInstanceAdminInput struct {
 	AccountID int64
 }
 
-// RemoveInstanceAdmin revokes instance admin status from an account. The last
-// remaining admin cannot be removed.
+// RemoveInstanceAdmin revokes instance administrator status from an account.
+// The last one cannot be removed.
 func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, in RemoveInstanceAdminInput) error {
 	accountID := in.AccountID
 
@@ -193,9 +195,9 @@ func (s *Service) RemoveInstanceAdmin(ctx context.Context, p access.Principal, i
 	return nil
 }
 
-// publishInstanceAdminChange drops the account's cached instance admin flag.
-// The change already committed, so a caller's cancellation must not suppress
-// it; a lost message is bounded by the cache TTL.
+// publishInstanceAdminChange drops the account's cached instance administrator
+// flag. The change already committed, so a caller's cancellation must not
+// suppress it; a lost message is bounded by the cache TTL.
 func (s *Service) publishInstanceAdminChange(ctx context.Context, accountID int64) {
 	if s.inval == nil {
 		return

@@ -12,38 +12,40 @@ import (
 	"github.com/sqlwarden/internal/token"
 )
 
-// SessionStore loads accounts and authentication sessions.
+// SessionStore loads accounts and sign-in sessions.
 type SessionStore interface {
 	// GetAccount returns the account, or false when it does not exist.
 	GetAccount(ctx context.Context, id int64) (database.Account, bool, error)
-	// GetAuthSession returns the account's session, or false when it does not
-	// exist. Revoked and expired sessions are returned too.
+	// GetAuthSession returns the account's sign-in session, or false when it does
+	// not exist. Revoked and expired sessions are returned too.
 	GetAuthSession(ctx context.Context, id string, accountID int64) (database.AuthSession, bool, error)
-	// TouchAuthSession records that the session was used. Implementations may
-	// skip frequent updates.
+	// TouchAuthSession records that the sign-in session was used. Implementations
+	// may skip frequent updates.
 	TouchAuthSession(ctx context.Context, id string) error
 }
 
-// AuthStore is the metadata request authentication reads: sessions for the
-// bearer token and the instance admin flag for the principal.
+// AuthStore is the metadata request authentication reads: sign-in sessions for
+// the bearer token and the instance administrator flag for the principal.
 type AuthStore interface {
 	SessionStore
 	InstanceAdminLookup
 }
 
 // Authentication builds the store-backed parts of a request authentication
-// Chain: the bearer session authenticator and the instance admin lookup. It
-// lets a transport assemble the chain without holding the AuthStore.
+// Chain: the bearer session authenticator and the instance administrator
+// lookup. It lets a transport assemble the chain without holding the AuthStore.
 type Authentication interface {
 	InstanceAdminLookup
 	// SessionAuthenticator returns an authenticator for bearer tokens signed
-	// with secret. It checks the stored session while revocation reports true.
+	// with secret. It checks the stored sign-in session while revocation reports
+	// true.
 	SessionAuthenticator(secret string, revocation RevocationSetting, now func() time.Time) Authenticator
 }
 
 // NewAuthentication returns the Authentication backed by store. With an
-// invalidator, instance admin lookups are cached for a short TTL and dropped
-// on invalidate.TopicInstanceAdmin; with nil, every lookup reads the store.
+// invalidator, instance administrator lookups are cached for a short TTL and
+// dropped on invalidate.TopicInstanceAdmin; with nil, every lookup reads the
+// store.
 func NewAuthentication(store AuthStore, inv invalidate.Invalidator) Authentication {
 	var admins InstanceAdminLookup = store
 	if inv != nil {
@@ -67,7 +69,8 @@ func (a authentication) SessionAuthenticator(secret string, revocation Revocatio
 	return NewSessionAuthenticator(a.store, secret, revocation, now)
 }
 
-// RevocationSetting reports whether auth sessions are checked on each request.
+// RevocationSetting reports whether sign-in sessions are checked on each
+// request.
 type RevocationSetting func(ctx context.Context) bool
 
 type sessionAuthenticator struct {
@@ -77,7 +80,8 @@ type sessionAuthenticator struct {
 	now        func() time.Time
 }
 
-// NewSessionAuthenticator creates an authenticator for bearer session tokens.
+// NewSessionAuthenticator creates an authenticator for the bearer access tokens
+// of sign-in sessions.
 func NewSessionAuthenticator(store SessionStore, secret string, revocation RevocationSetting, now func() time.Time) Authenticator {
 	return sessionAuthenticator{store: store, secret: secret, revocation: revocation, now: now}
 }
@@ -115,8 +119,8 @@ func (a sessionAuthenticator) Authenticate(ctx context.Context, p Presented) (Au
 		return Authenticated{}, true, reject("account_inactive", account.ID)
 	}
 
-	// Without revocation no session row is loaded, so the method and assurance
-	// fall back to the password defaults.
+	// Without revocation no sign-in session row is loaded, so the method and
+	// assurance fall back to the password defaults.
 	result := Authenticated{
 		Account: account,
 		Principal: access.Principal{

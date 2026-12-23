@@ -19,7 +19,7 @@ type refreshGroup struct {
 
 // Refresh reloads every cached listing at root and below it, drops what no
 // longer exists, and tells the other processes. It returns the reloaded
-// listings and needs a live session. Folders that were never listed are not
+// listings and needs a database session. Folders that were never listed are not
 // loaded.
 func (n *Navigator) Refresh(ctx context.Context, conn Connection, tree metadata.Tree, live Live, root metadata.ScopePath) ([]Listing, error) {
 	if live == nil {

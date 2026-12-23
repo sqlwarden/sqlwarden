@@ -9,7 +9,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// RefreshToken is one refresh token of an auth session. Only its hash is
+// RefreshToken is one refresh token of a sign-in session. Only its hash is
 // stored. Tokens created by rotating one another share a Family, so reuse of an
 // old token can revoke them all.
 type RefreshToken struct {
@@ -25,7 +25,7 @@ type RefreshToken struct {
 	IPAddress     string     `bun:",nullzero"       json:"-"`
 }
 
-// InsertRefreshToken stores a token hash for an existing auth session.
+// InsertRefreshToken stores a token hash for an existing sign-in session.
 func (db *DB) InsertRefreshToken(ctx context.Context, accountID int64, authSessionID, tokenHash, family string, expiresAt time.Time, ua, ip string) (RefreshToken, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -98,7 +98,7 @@ func (db *DB) RevokeRefreshTokenWithExecutor(ctx context.Context, exec bun.IDB, 
 	return err
 }
 
-// CreateAuthSessionWithRefreshToken atomically creates an auth session and its initial refresh token.
+// CreateAuthSessionWithRefreshToken atomically creates a sign-in session and its initial refresh token.
 func (db *DB) CreateAuthSessionWithRefreshToken(ctx context.Context, accountID int64, expiresAt time.Time, userAgent, ipAddress, refreshTokenHash, refreshTokenFamily string, auth SessionAuth) (AuthSession, RefreshToken, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

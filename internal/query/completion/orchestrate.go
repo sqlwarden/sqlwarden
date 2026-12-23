@@ -17,13 +17,14 @@ const (
 )
 
 // Loader is the completion metadata hook. View reads the cache only; Ensure
-// may query the target and must be a no-op without a live session. Ensure
+// may query the target and must be a no-op without a database session. Ensure
 // receives deduplicated demands and reports in Capped how many it dropped
 // from the tail without attempting them.
 type Loader interface {
 	// View returns the cached metadata without querying the target.
 	View(ctx context.Context) (*metadata.CompletionView, error)
-	// Live reports whether a session is available to load missing metadata.
+	// Live reports whether a database session is available to load missing
+	// metadata.
 	Live() bool
 	// Ensure loads the demanded metadata into the cache and returns when it is
 	// done or ctx ends.
@@ -62,8 +63,8 @@ type Outcome struct {
 }
 
 // CompleteWithMetadata completes against cached metadata, then, while the
-// completer reports demands and a live session exists, loads them within the
-// budget and completes again, for at most maxRounds rounds. A demand Ensure
+// completer reports demands and a database session exists, loads them within
+// the budget and completes again, for at most maxRounds rounds. A demand Ensure
 // attempted is never passed again in the same request, so a failed load is
 // not retried.
 func (c *Coordinator) CompleteWithMetadata(ctx context.Context, driver string, req enginecompletion.Request, loader Loader) (enginecompletion.Result, Outcome, error) {

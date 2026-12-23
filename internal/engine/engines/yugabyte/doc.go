@@ -10,5 +10,5 @@
 // syntax, and object definitions all match what postgres.Driver already
 // produces. The only override is Dialect, which reports
 // engine.DialectPostgres explicitly rather than leaving it to the embedded
-// default, matching the identity this package registers.
+// default, matching the dialect this package registers.
 package yugabyte

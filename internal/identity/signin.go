@@ -23,14 +23,14 @@ type Subject struct {
 }
 
 // Method verifies a primary credential. Begin authenticates the credential and
-// Complete describes the resulting session credential.
+// Complete describes the credential of the resulting sign-in session.
 type Method interface {
-	// Name returns the stable method name recorded in the session.
+	// Name returns the stable method name recorded in the sign-in session.
 	Name() string
 	// Begin verifies c. A rejection is a CredentialError that does not reveal
 	// whether the account exists.
 	Begin(ctx context.Context, c Credentials) (Subject, error)
-	// Complete describes the credential of the session that s is about to
+	// Complete describes the credential of the sign-in session that s is about to
 	// start.
 	Complete(ctx context.Context, s Subject) (access.CredentialInfo, error)
 }
@@ -53,9 +53,9 @@ type FactorPolicy interface {
 	Required(ctx context.Context, s Subject, attrs access.RequestAttributes) []Factor
 }
 
-// SignInPolicy decides whether a verified subject may start a session.
+// SignInPolicy decides whether a verified subject may start a sign-in session.
 type SignInPolicy interface {
-	// Evaluate decides whether s may start a session. An error refuses the
+	// Evaluate decides whether s may start a sign-in session. An error refuses the
 	// sign-in.
 	Evaluate(ctx context.Context, s Subject, attrs access.RequestAttributes) (access.Decision, error)
 }

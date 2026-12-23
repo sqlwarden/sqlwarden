@@ -23,8 +23,8 @@ type InstanceAdmin struct {
 // an administrator.
 var ErrLastInstanceAdmin = errors.New("cannot remove the last instance admin")
 
-// ListInstanceAdminsParams filters, sorts and pages instance admins. Search
-// matches part of the name or email.
+// ListInstanceAdminsParams filters, sorts and pages instance administrators.
+// Search matches part of the name or email.
 type ListInstanceAdminsParams struct {
 	Search   string
 	Sort     string
@@ -44,7 +44,7 @@ func (db *DB) IsInstanceAdmin(ctx context.Context, accountID int64) (bool, error
 	return exists, err
 }
 
-// InsertInstanceAdmin makes the account an instance admin.
+// InsertInstanceAdmin makes the account an instance administrator.
 func (db *DB) InsertInstanceAdmin(ctx context.Context, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -52,7 +52,7 @@ func (db *DB) InsertInstanceAdmin(ctx context.Context, accountID int64) error {
 	return db.InsertInstanceAdminWithExecutor(ctx, db.DB, accountID)
 }
 
-// InsertInstanceAdminWithExecutor inserts an instance admin using exec for transaction composition.
+// InsertInstanceAdminWithExecutor inserts an instance administrator using exec for transaction composition.
 func (db *DB) InsertInstanceAdminWithExecutor(ctx context.Context, exec bun.IDB, accountID int64) error {
 	admin := &InstanceAdmin{AccountID: accountID, CreatedAt: time.Now()}
 	_, err := exec.NewInsert().Model(admin).
@@ -61,8 +61,8 @@ func (db *DB) InsertInstanceAdminWithExecutor(ctx context.Context, exec bun.IDB,
 	return err
 }
 
-// RemoveInstanceAdmin reports whether the account was an instance admin and
-// has been removed.
+// RemoveInstanceAdmin reports whether the account was an instance administrator
+// and has been removed.
 func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -100,8 +100,8 @@ func (db *DB) RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, e
 	return removed, err
 }
 
-// ListInstanceAdminsPage returns one page of the instance admins that match
-// params, with their accounts.
+// ListInstanceAdminsPage returns one page of the instance administrators that
+// match params, with their accounts.
 func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdminsParams) (pagination.Page[InstanceAdmin], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -123,7 +123,7 @@ func (db *DB) ListInstanceAdminsPage(ctx context.Context, params ListInstanceAdm
 	return pagination.PaginateItems(admins, params.Page, params.PageSize), nil
 }
 
-// CountInstanceAdmins returns the number of instance admins.
+// CountInstanceAdmins returns the number of instance administrators.
 func (db *DB) CountInstanceAdmins(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -131,8 +131,8 @@ func (db *DB) CountInstanceAdmins(ctx context.Context) (int, error) {
 	return db.NewSelect().Model((*InstanceAdmin)(nil)).Count(ctx)
 }
 
-// HasAnyInstanceAdmin reports whether an instance admin exists, which is what
-// marks the instance as set up.
+// HasAnyInstanceAdmin reports whether an instance administrator exists, which
+// is what marks the instance as set up.
 func (db *DB) HasAnyInstanceAdmin(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

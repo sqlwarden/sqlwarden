@@ -43,7 +43,7 @@ type ConnectionRef struct {
 	ConnectionID string
 }
 
-// Credentials is everything needed to open a target session.
+// Credentials is everything needed to open a database session.
 type Credentials struct {
 	Driver       string
 	DefaultScope string

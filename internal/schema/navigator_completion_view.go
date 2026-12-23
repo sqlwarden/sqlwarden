@@ -14,7 +14,7 @@ import (
 // CompletionView projects whatever the navigator has cached for conn into the
 // per-request completion input. Listings pass through the same read-time
 // presentation as the tree, and subtrees of items it hides are pruned. The
-// live session, when present, supplies the current scope that fills in the
+// database session, when present, supplies the current scope that fills in the
 // levels the configured default scope leaves open.
 func (n *Navigator) CompletionView(ctx context.Context, conn Connection, tree metadata.Tree, live Live) (*metadata.CompletionView, error) {
 	read := n.decoded.begin(conn.ID, n.now())
@@ -79,7 +79,7 @@ type sessionScopeMemo struct {
 	at    time.Time
 }
 
-// sessionScope returns the live session's current scope, memoized per
+// sessionScope returns the database session's current scope, memoized per
 // connection and session key. Sessions on one connection can sit in different
 // scopes, so a Live without a session key is asked every time. A failed lookup
 // yields no fill-in and is memoized like a result, so a session that cannot

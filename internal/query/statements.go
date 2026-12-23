@@ -10,7 +10,7 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
-// Errors of statement generation. The first concerns the driver, the second one
+// Errors of statement generation. The first concerns the engine, the second one
 // kind of object.
 var (
 	ErrStatementsUnsupported = errors.New("query: statement generation is not supported by this driver")
@@ -35,7 +35,7 @@ type GenerateStatementInput struct {
 }
 
 // GenerateStatement renders a statement for one object, described from the
-// cache or the session.
+// cache or the database session.
 func (s *Service) GenerateStatement(ctx context.Context, p access.Principal, in GenerateStatementInput) (string, error) {
 	ref := in.Ref
 	id := in.ID

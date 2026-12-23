@@ -12,13 +12,14 @@ import (
 type Store interface {
 	// HasAnyInstanceAdmin reports whether the instance is set up.
 	HasAnyInstanceAdmin(ctx context.Context) (bool, error)
-	// ListInstanceAdminsPage returns a page of instance admins with their
+	// ListInstanceAdminsPage returns a page of instance administrators with their
 	// accounts.
 	ListInstanceAdminsPage(ctx context.Context, params database.ListInstanceAdminsParams) (pagination.Page[database.InstanceAdmin], error)
-	// InsertInstanceAdmin makes the account an instance admin.
+	// InsertInstanceAdmin makes the account an instance administrator.
 	InsertInstanceAdmin(ctx context.Context, accountID int64) error
 	// RemoveInstanceAdmin returns database.ErrLastInstanceAdmin instead of
-	// removing the only remaining admin, and reports whether a row was removed.
+	// removing the only remaining instance administrator, and reports whether a
+	// row was removed.
 	RemoveInstanceAdmin(ctx context.Context, accountID int64) (bool, error)
 
 	// ListOrganizationsPage returns a page of all organizations.
@@ -39,8 +40,8 @@ type Store interface {
 	// UpdateAccountName renames the account and returns the updated row.
 	UpdateAccountName(ctx context.Context, id int64, name string) (database.Account, error)
 	// ChangeAccountPassword stores the hashed password and revokes the
-	// account's other sessions in one transaction. The session keepSessionID
-	// stays signed in.
+	// account's other sign-in sessions in one transaction. The sign-in session
+	// keepSessionID stays valid.
 	ChangeAccountPassword(ctx context.Context, accountID int64, hashedPassword, keepSessionID, reason string) error
 	// GetAccountOrgs returns every organization the account belongs to.
 	GetAccountOrgs(ctx context.Context, accountID int64) ([]database.Organization, error)
@@ -48,20 +49,20 @@ type Store interface {
 	// its role in each.
 	ListAccountOrgsPage(ctx context.Context, params database.ListAccountOrgsParams) (pagination.Page[database.AccountOrganizationListItem], error)
 
-	// CreateAuthSessionWithRefreshToken creates a session and its first refresh
-	// token in one transaction. Only the token's hash is stored.
+	// CreateAuthSessionWithRefreshToken creates a sign-in session and its first
+	// refresh token in one transaction. Only the token's hash is stored.
 	CreateAuthSessionWithRefreshToken(ctx context.Context, accountID int64, expiresAt time.Time, userAgent, ipAddress, tokenHash, family string, auth database.SessionAuth) (database.AuthSession, database.RefreshToken, error)
-	// GetAuthSession returns the account's session, including a revoked or
+	// GetAuthSession returns the account's sign-in session, including a revoked or
 	// expired one, or false when it does not exist.
 	GetAuthSession(ctx context.Context, id string, accountID int64) (database.AuthSession, bool, error)
-	// RevokeAuthSession revokes the session and its refresh tokens. Revoking it
-	// again changes nothing.
+	// RevokeAuthSession revokes the sign-in session and its refresh tokens.
+	// Revoking it again changes nothing.
 	RevokeAuthSession(ctx context.Context, id string, revokedBy *int64, reason string) error
-	// RevokeAuthSessionsForAccount revokes every active session and refresh
-	// token of the account.
+	// RevokeAuthSessionsForAccount revokes every active sign-in session and
+	// refresh token of the account.
 	RevokeAuthSessionsForAccount(ctx context.Context, accountID int64, revokedBy *int64, reason string) error
-	// ListAuthSessionsPage returns a page of the account's sessions, including
-	// revoked and expired ones.
+	// ListAuthSessionsPage returns a page of the account's sign-in sessions,
+	// including revoked and expired ones.
 	ListAuthSessionsPage(ctx context.Context, params database.ListAuthSessionsParams) (pagination.Page[database.AuthSession], error)
 
 	// GetRefreshTokenByHash returns the token, including a revoked or expired
@@ -80,16 +81,16 @@ type Store interface {
 	// EnsureOrgAccessSession creates the organization access session or records
 	// its use. It does not renew or report a revoked or expired one.
 	EnsureOrgAccessSession(ctx context.Context, authSessionID string, orgID, accountID int64, expiresAt time.Time) error
-	// GetOrgAccessSession returns the access session the auth session holds for
-	// the organization, including a revoked or expired one.
+	// GetOrgAccessSession returns the organization access session the sign-in
+	// session holds for the organization, including a revoked or expired one.
 	GetOrgAccessSession(ctx context.Context, authSessionID string, orgID, accountID int64) (database.OrgAccessSession, bool, error)
-	// ListOrgAccessSessionsPage returns a page of the member's access sessions,
-	// including revoked and expired ones.
+	// ListOrgAccessSessionsPage returns a page of the member's organization access
+	// sessions, including revoked and expired ones.
 	ListOrgAccessSessionsPage(ctx context.Context, orgID, accountID int64, page, pageSize int) (pagination.Page[database.OrgAccessSession], error)
-	// GetOrgAccessSessionByID returns the member's access session, or false
-	// when it does not exist.
+	// GetOrgAccessSessionByID returns the member's organization access session, or
+	// false when it does not exist.
 	GetOrgAccessSessionByID(ctx context.Context, id string, orgID, accountID int64) (database.OrgAccessSession, bool, error)
-	// RevokeOrgAccessSession revokes one access session of the organization.
+	// RevokeOrgAccessSession revokes one organization access session.
 	// Revoking it again changes nothing.
 	RevokeOrgAccessSession(ctx context.Context, id string, orgID int64, revokedBy *int64, reason string) error
 }

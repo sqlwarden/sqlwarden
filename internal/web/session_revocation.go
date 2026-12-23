@@ -6,7 +6,7 @@ import (
 	"github.com/sqlwarden/internal/web/response"
 )
 
-// sessionRevocationStatusPending reports that some live sessions the change
+// sessionRevocationStatusPending reports that some database sessions the change
 // revoked were still open when the response was written; they are closed in
 // the background.
 const sessionRevocationStatusPending = "pending"
@@ -40,7 +40,7 @@ func writeUpdated[T any](app *application, w http.ResponseWriter, r *http.Reques
 	app.writeChangedWithRevocation(w, r, record, revocationPending)
 }
 
-// writeAccessRemoved answers a committed change that revoked live sessions.
+// writeAccessRemoved answers a committed change that revoked database sessions.
 // A complete revocation keeps the empty 204 response, so existing clients see
 // no change; a pending one answers 202 with
 // {"session_revocation":{"status":"pending"}}.

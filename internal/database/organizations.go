@@ -226,7 +226,7 @@ func (db *DB) UpdateOrgSettings(ctx context.Context, id int64, name *string, sna
 }
 
 // DeleteOrg deletes the organization and everything it owns in one transaction.
-// Live target sessions and authorization caches are the caller's
+// Database sessions and authorization caches are the caller's
 // responsibility.
 func (db *DB) DeleteOrg(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
@@ -325,8 +325,9 @@ func (db *DB) RemoveOrgMember(ctx context.Context, orgID, accountID int64) error
 }
 
 // RemoveOrgMemberAccess removes an account from an organization and atomically
-// clears derived memberships, direct account policy bindings, and org sessions.
-// It returns ErrLastOrgOwner instead of removing the organization's last owner.
+// clears derived memberships, direct account role bindings, and organization
+// access sessions. It returns ErrLastOrgOwner instead of removing the
+// organization's last owner.
 func (db *DB) RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error {
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {

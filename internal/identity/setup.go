@@ -6,7 +6,7 @@ import (
 	"github.com/sqlwarden/internal/orgs"
 )
 
-// Sign-in methods recorded in a session.
+// Sign-in methods recorded in a sign-in session.
 const (
 	MethodPassword = "password"
 	MethodLocal    = "local"

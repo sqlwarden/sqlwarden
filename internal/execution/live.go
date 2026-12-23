@@ -14,9 +14,9 @@ type live struct {
 	tree  metadata.Tree
 }
 
-// NewLive binds one session to the schema navigator's Live view. Folder
-// loaders never cross the runtime boundary: only the node and folder kind
-// strings are sent, resolved from tree against the first parent.
+// NewLive binds one database session to the schema navigator's Live view.
+// Folder loaders never cross the runtime boundary: only the node and folder
+// kind strings are sent, resolved from tree against the first parent.
 func NewLive(md Metadata, scope Scope, id SessionID, tree metadata.Tree) schema.Live {
 	return &live{md: md, scope: scope, id: id, tree: tree}
 }

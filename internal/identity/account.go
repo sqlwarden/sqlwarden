@@ -11,7 +11,8 @@ import (
 	"github.com/sqlwarden/internal/validator"
 )
 
-// PasswordChangedReason is recorded on the sessions a password change ends.
+// PasswordChangedReason is recorded on the sign-in sessions a password change
+// ends.
 const PasswordChangedReason = "password_changed"
 
 // Page selects one page of a list.
@@ -53,8 +54,8 @@ type UpdatePasswordInput struct {
 }
 
 // UpdatePassword changes the calling account's password after verifying the
-// current one, and revokes every other session of the account. The session
-// the request authenticated with stays valid.
+// current one, and revokes every other sign-in session of the account. The
+// sign-in session the request authenticated with stays valid.
 func (s *Service) UpdatePassword(ctx context.Context, p access.Principal, in UpdatePasswordInput) error {
 	if err := requireAccount(p); err != nil {
 		return err
@@ -118,7 +119,7 @@ func (s *Service) Orgs(ctx context.Context, p access.Principal, in ListOrgsInput
 	})
 }
 
-// CurrentSession is the bootstrap view of the calling account.
+// CurrentSession is the bootstrap view of the signed-in account.
 type CurrentSession struct {
 	Account         database.Account
 	Organizations   []database.Organization
@@ -145,7 +146,7 @@ func (s *Service) CurrentSession(ctx context.Context, p access.Principal) (Curre
 	return CurrentSession{Account: account, Organizations: orgs, IsInstanceAdmin: p.InstanceAdmin}, nil
 }
 
-// ListOwnSessions lists the calling account's auth sessions.
+// ListOwnSessions lists the calling account's sign-in sessions.
 func (s *Service) ListOwnSessions(ctx context.Context, p access.Principal, page Page) (pagination.Page[database.AuthSession], error) {
 	if err := requireAccount(p); err != nil {
 		return pagination.Page[database.AuthSession]{}, err
@@ -153,12 +154,12 @@ func (s *Service) ListOwnSessions(ctx context.Context, p access.Principal, page 
 	return s.listSessions(ctx, p.Subject.ID, page)
 }
 
-// RevokeOwnSessionInput names an auth session of the calling account.
+// RevokeOwnSessionInput names a sign-in session of the calling account.
 type RevokeOwnSessionInput struct {
 	SessionID string
 }
 
-// RevokeOwnSession revokes one of the calling account's auth sessions. A
+// RevokeOwnSession revokes one of the calling account's sign-in sessions. A
 // session of another account is reported as not found.
 func (s *Service) RevokeOwnSession(ctx context.Context, p access.Principal, in RevokeOwnSessionInput) error {
 	sessionID := in.SessionID
@@ -169,7 +170,7 @@ func (s *Service) RevokeOwnSession(ctx context.Context, p access.Principal, in R
 	return s.revokeSession(ctx, p.Subject.ID, sessionID, p.Subject.ID, "user_revoked")
 }
 
-// RevokeOwnSessions revokes every auth session of the calling account,
+// RevokeOwnSessions revokes every sign-in session of the calling account,
 // including the current one.
 func (s *Service) RevokeOwnSessions(ctx context.Context, p access.Principal) error {
 	if err := requireAccount(p); err != nil {
@@ -201,7 +202,8 @@ func (s *Service) listSessions(ctx context.Context, accountID int64, page Page) 
 	})
 }
 
-// revokeSession revokes sessionID only when it belongs to accountID.
+// revokeSession revokes the sign-in session sessionID only when it belongs to
+// accountID.
 func (s *Service) revokeSession(ctx context.Context, accountID int64, sessionID string, revokedBy int64, reason string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {

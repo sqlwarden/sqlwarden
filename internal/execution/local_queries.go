@@ -348,10 +348,10 @@ func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) er
 // Stream writes the statement's full result to w in req.Format. It runs as
 // one statement on the session (see connection.Session.Stream): other
 // statements on the session wait until it finishes, Cancel stops it, and in
-// manual mode it reads inside the open transaction. A slow writer therefore
-// holds the session; background exports open a private (Ephemeral) session so
-// they never block the user's. Callers must classify req.SQL as a single read
-// statement beforehand.
+// manual commit mode it reads inside the open transaction. A slow writer
+// therefore holds the session; background exports open a private (Ephemeral)
+// session so they never block the user's. Callers must classify req.SQL as a
+// single read statement beforehand.
 func (r *LocalRuntime) Stream(ctx context.Context, scope Scope, id SessionID, req StreamRequest, w io.Writer) (resultstream.StreamResult, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {

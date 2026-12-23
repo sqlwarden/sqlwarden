@@ -8,7 +8,7 @@ import (
 )
 
 // orgSessionStore is the metadata surface the Requirer reads organization
-// access sessions and the session revocation setting through.
+// access sessions and the sign-in session revocation setting through.
 type orgSessionStore interface {
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
 	GetOrgAccessSession(ctx context.Context, authSessionID string, orgID, accountID int64) (database.OrgAccessSession, bool, error)

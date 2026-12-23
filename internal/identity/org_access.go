@@ -9,16 +9,16 @@ import (
 )
 
 // ErrAuthSessionRequired rejects organization entry while session revocation
-// is on and the caller authenticated without an auth session, because there
+// is on and the caller authenticated without a sign-in session, because there
 // is nothing to bind an organization access session to.
 var ErrAuthSessionRequired = errors.New("identity: organization access requires an auth session")
 
-// EnterOrgInput identifies the organization a request addresses and the auth
+// EnterOrgInput identifies the organization a request addresses and the sign-in
 // session the request authenticated with.
 type EnterOrgInput struct {
 	Slug string
 	// RevocationEnabled binds the entry to an organization access session
-	// that can be revoked independently of the auth session.
+	// that can be revoked independently of the sign-in session.
 	RevocationEnabled    bool
 	AuthSessionID        string
 	AuthSessionExpiresAt time.Time
@@ -46,7 +46,7 @@ func (e *OrgAccessRejection) Unwrap() error { return ErrForbidden }
 // non-member are both ErrNotFound, so a non-member cannot tell whether the
 // organization exists.
 // With revocation on, it ensures the organization access session for the
-// auth session and rejects one that is revoked or expired.
+// sign-in session and rejects one that is revoked or expired.
 func (s *Service) EnterOrg(ctx context.Context, p access.Principal, in EnterOrgInput) (OrgEntry, error) {
 	if err := requireAccount(p); err != nil {
 		return OrgEntry{}, err

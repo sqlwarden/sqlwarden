@@ -12,8 +12,8 @@
 // rqlite/sql's grammar is narrower than the SQLite runtime's: VACUUM, ATTACH,
 // DETACH, data-modifying common table expressions, and a few other forms fail
 // to parse. Such statements classify as Unknown, which the RBAC gate treats as
-// requiring conn:execute — the safe direction. Safety checks fall back to the
-// lexical heuristic for them.
+// requiring conn:execute — the safe direction. Safety checks fall back to a
+// check of the tokens of each statement.
 //
 // SQLite runs in-process against a local file, so there is no integration
 // build tag: the full suite, including live-connection behavior, runs under

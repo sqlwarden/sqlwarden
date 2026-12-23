@@ -18,7 +18,7 @@ import (
 )
 
 // Errors of a Navigator. ErrSessionRequired reports a read that the cache
-// cannot answer without a live session.
+// cannot answer without a database session.
 var (
 	ErrSessionRequired = errors.New("schema: live session required")
 	ErrUnknownFolder   = errors.New("schema: unknown folder")
@@ -107,7 +107,7 @@ type connectionMemory struct {
 const navigatorMemoryTTL = 15 * time.Minute
 
 // Navigator serves lazily loaded navigator listings from memory, then the
-// persistent store, then the caller's live session. It never opens a
+// persistent store, then the caller's database session. It never opens a
 // connection itself.
 type Navigator struct {
 	store  Store
@@ -127,7 +127,7 @@ type Navigator struct {
 	// and group.Forget are only called, while holding mu, so presence here
 	// exactly means a new caller for the key would join an existing load.
 	inflight map[string]struct{}
-	// sessionScopes memoizes live session scopes by connection, then by
+	// sessionScopes memoizes database session scopes by connection, then by
 	// session key.
 	sessionScopes map[int64]map[string]sessionScopeMemo
 
@@ -217,7 +217,7 @@ func (n *Navigator) cachedListing(connID int64, key listingKey) (Listing, bool) 
 }
 
 // ForgetConnection drops this instance's in-memory state for a connection.
-// It is local: it describes this process (for example its last session
+// It is local: it describes this process (for example its last database session
 // closing), not a change to the schema other instances share.
 func (n *Navigator) ForgetConnection(connID int64) {
 	n.mu.Lock()

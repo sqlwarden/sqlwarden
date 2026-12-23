@@ -29,14 +29,15 @@ type AuthSession struct {
 	Assurance          string     `bun:",notnull"  json:"assurance"`
 }
 
-// SessionAuth records how the session's primary credential was established.
+// SessionAuth records how the sign-in session's primary credential was
+// established.
 type SessionAuth struct {
 	Method    string
 	Assurance string
 }
 
-// OrgAccessSession records that an auth session entered an organization, so an
-// organization can end a member's access without ending the sign-in.
+// OrgAccessSession records that a sign-in session entered an organization, so
+// an organization can end a member's access without ending the sign-in.
 type OrgAccessSession struct {
 	ID                 string     `bun:",pk"       json:"id"`
 	AuthSessionID      string     `bun:",notnull"  json:"auth_session_id"`
@@ -50,14 +51,14 @@ type OrgAccessSession struct {
 	RevocationReason   string     `bun:",nullzero" json:"revocation_reason,omitempty"`
 }
 
-// ListAuthSessionsParams selects one page of an account's sessions.
+// ListAuthSessionsParams selects one page of an account's sign-in sessions.
 type ListAuthSessionsParams struct {
 	AccountID int64
 	Page      int
 	PageSize  int
 }
 
-// InsertAuthSession starts a session without a refresh token;
+// InsertAuthSession starts a sign-in session without a refresh token;
 // CreateAuthSessionWithRefreshToken creates both atomically.
 func (db *DB) InsertAuthSession(ctx context.Context, accountID int64, expiresAt time.Time, userAgent, ipAddress string, auth SessionAuth) (AuthSession, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
@@ -66,7 +67,7 @@ func (db *DB) InsertAuthSession(ctx context.Context, accountID int64, expiresAt 
 	return db.InsertAuthSessionWithExecutor(ctx, db.DB, accountID, expiresAt, userAgent, ipAddress, auth)
 }
 
-// InsertAuthSessionWithExecutor inserts an auth session using exec for transaction composition.
+// InsertAuthSessionWithExecutor inserts a sign-in session using exec for transaction composition.
 func (db *DB) InsertAuthSessionWithExecutor(ctx context.Context, exec bun.IDB, accountID int64, expiresAt time.Time, userAgent, ipAddress string, auth SessionAuth) (AuthSession, error) {
 	if auth.Method == "" {
 		return AuthSession{}, errors.New("database: auth session method is required")
@@ -90,8 +91,8 @@ func (db *DB) InsertAuthSessionWithExecutor(ctx context.Context, exec bun.IDB, a
 	return session, nil
 }
 
-// GetAuthSession returns the session if it belongs to the account. It also
-// returns revoked and expired sessions, so callers must check them.
+// GetAuthSession returns the sign-in session if it belongs to the account. It
+// also returns revoked and expired sessions, so callers must check them.
 func (db *DB) GetAuthSession(ctx context.Context, id string, accountID int64) (AuthSession, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -110,8 +111,8 @@ func (db *DB) GetAuthSession(ctx context.Context, id string, accountID int64) (A
 	return session, true, nil
 }
 
-// TouchAuthSession records that the session was used. It writes at most once
-// per update interval, so LastSeenAt is approximate.
+// TouchAuthSession records that the sign-in session was used. It writes at most
+// once per update interval, so LastSeenAt is approximate.
 func (db *DB) TouchAuthSession(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -125,7 +126,7 @@ func (db *DB) TouchAuthSession(ctx context.Context, id string) error {
 	return err
 }
 
-// RevokeAuthSession revokes the session and its refresh tokens in one
+// RevokeAuthSession revokes the sign-in session and its refresh tokens in one
 // transaction. A session that is already revoked keeps its original reason. A
 // nil revokedBy means that no account requested it.
 func (db *DB) RevokeAuthSession(ctx context.Context, id string, revokedBy *int64, reason string) error {
@@ -154,8 +155,8 @@ func (db *DB) RevokeAuthSession(ctx context.Context, id string, revokedBy *int64
 	})
 }
 
-// RevokeAuthSessionsForAccount revokes every active session and refresh token
-// of the account in one transaction.
+// RevokeAuthSessionsForAccount revokes every active sign-in session and refresh
+// token of the account in one transaction.
 func (db *DB) RevokeAuthSessionsForAccount(ctx context.Context, accountID int64, revokedBy *int64, reason string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -183,9 +184,9 @@ func (db *DB) RevokeAuthSessionsForAccount(ctx context.Context, accountID int64,
 }
 
 // ChangeAccountPassword stores a new password hash and revokes every other
-// auth session and refresh token of the account in the same transaction, so a
-// stolen session cannot outlive the password it was opened with. keepSessionID
-// may be empty to revoke all sessions.
+// sign-in session and refresh token of the account in the same transaction, so
+// a stolen session cannot outlive the password it was opened with.
+// keepSessionID may be empty to revoke all sessions.
 func (db *DB) ChangeAccountPassword(ctx context.Context, accountID int64, hashedPassword, keepSessionID, reason string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -224,8 +225,8 @@ func (db *DB) ChangeAccountPassword(ctx context.Context, accountID int64, hashed
 	})
 }
 
-// ListAuthSessionsPage returns one page of the account's sessions, newest
-// first, including revoked and expired ones.
+// ListAuthSessionsPage returns one page of the account's sign-in sessions,
+// newest first, including revoked and expired ones.
 func (db *DB) ListAuthSessionsPage(ctx context.Context, params ListAuthSessionsParams) (pagination.Page[AuthSession], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -249,7 +250,7 @@ func (db *DB) ListAuthSessionsPage(ctx context.Context, params ListAuthSessionsP
 	return pagination.PaginateItems(sessions, params.Page, params.PageSize), nil
 }
 
-// EnsureOrgAccessSession creates the organization access session of an auth
+// EnsureOrgAccessSession creates the organization access session of a sign-in
 // session, or records its use. It never renews a revoked or expired one and
 // reports no error for it, so callers must read the session to learn whether
 // access is allowed.
@@ -291,8 +292,8 @@ func (db *DB) EnsureOrgAccessSession(ctx context.Context, authSessionID string, 
 	return err
 }
 
-// GetOrgAccessSession returns the access session that an auth session holds for
-// the organization, including a revoked or expired one.
+// GetOrgAccessSession returns the organization access session that a sign-in
+// session holds for the organization, including a revoked or expired one.
 func (db *DB) GetOrgAccessSession(ctx context.Context, authSessionID string, orgID, accountID int64) (OrgAccessSession, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -315,8 +316,8 @@ func (db *DB) getOrgAccessSessionWithExecutor(ctx context.Context, executor bun.
 	return session, true, nil
 }
 
-// GetOrgAccessSessionByID returns the access session if it belongs to the
-// account and organization, including a revoked or expired one.
+// GetOrgAccessSessionByID returns the organization access session if it belongs
+// to the account and organization, including a revoked or expired one.
 func (db *DB) GetOrgAccessSessionByID(ctx context.Context, id string, orgID, accountID int64) (OrgAccessSession, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -335,7 +336,7 @@ func (db *DB) GetOrgAccessSessionByID(ctx context.Context, id string, orgID, acc
 	return session, true, nil
 }
 
-// RevokeOrgAccessSession revokes one access session of the organization. A
+// RevokeOrgAccessSession revokes one organization access session. A
 // missing or already revoked session is not an error.
 func (db *DB) RevokeOrgAccessSession(ctx context.Context, id string, orgID int64, revokedBy *int64, reason string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
@@ -351,8 +352,8 @@ func (db *DB) RevokeOrgAccessSession(ctx context.Context, id string, orgID int64
 	return err
 }
 
-// RevokeOrgAccessSessionsForMember revokes every active access session the
-// account holds for the organization.
+// RevokeOrgAccessSessionsForMember revokes every active organization access
+// session the account holds for the organization.
 func (db *DB) RevokeOrgAccessSessionsForMember(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -367,8 +368,8 @@ func (db *DB) RevokeOrgAccessSessionsForMember(ctx context.Context, orgID, accou
 	return err
 }
 
-// ListOrgAccessSessionsPage returns one page of the member's access sessions,
-// newest first, including revoked and expired ones.
+// ListOrgAccessSessionsPage returns one page of the member's organization
+// access sessions, newest first, including revoked and expired ones.
 func (db *DB) ListOrgAccessSessionsPage(ctx context.Context, orgID, accountID int64, page, pageSize int) (pagination.Page[OrgAccessSession], error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()

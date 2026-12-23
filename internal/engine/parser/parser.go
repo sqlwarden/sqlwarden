@@ -52,7 +52,7 @@ type Result struct {
 
 // SyntaxError is a normalized parser error. Offset is a zero-based UTF-8 byte
 // offset. Line and Column are one-based; Column counts bytes so it remains
-// consistent with Offset and with both supported dialect parsers.
+// consistent with Offset and with the parsers of every dialect.
 type SyntaxError struct {
 	Message string
 	Offset  int

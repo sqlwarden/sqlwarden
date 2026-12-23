@@ -53,7 +53,7 @@ func contextGetPrincipal(r *http.Request) (access.Principal, bool) {
 	return p, ok
 }
 
-// Auth session context helpers.
+// Sign-in session context helpers.
 func contextSetAuthSession(r *http.Request, session identity.AuthSession) *http.Request {
 	if meta := contextGetRequestLogContext(r); meta != nil {
 		meta.AuthSessionID = session.ID

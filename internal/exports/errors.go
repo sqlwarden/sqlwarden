@@ -13,11 +13,12 @@ import (
 )
 
 var (
-	// ErrClassifierUnavailable reports a driver without a registered SQL
+	// ErrClassifierUnavailable reports an engine without a registered SQL
 	// classifier. Exports must prove a statement is a single read query, so
 	// there is no heuristic fallback.
 	ErrClassifierUnavailable = errors.New("exports: sql classification is unavailable for this driver")
-	// ErrSessionRequired reports a synchronous download without a session id.
+	// ErrSessionRequired reports a synchronous download without a database session
+	// id.
 	ErrSessionRequired = errors.New("exports: session id is required")
 	// ErrValidation is the error every ValidationError matches.
 	ErrValidation = errors.New("exports: validation failed")
@@ -56,8 +57,9 @@ func validationError(field, message string) *ValidationError {
 	return &ValidationError{Fields: map[string]string{field: message}}
 }
 
-// openError classifies a failure to open the export session. Credential and
-// unexpected errors are returned as-is so the job fails without echoing them.
+// openError classifies a failure to open the export's database session.
+// Credential and unexpected errors are returned as-is so the job fails without
+// echoing them.
 func openError(err error) error {
 	var tunnelErr *execution.TunnelError
 	var connectErr *execution.ConnectError

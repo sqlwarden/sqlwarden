@@ -181,7 +181,8 @@ func (app *application) secureCookies(r *http.Request) bool {
 	return err == nil && strings.EqualFold(baseURL.Scheme, "https")
 }
 
-// readSessionPage reads the page of a session list query.
+// readSessionPage reads the page of a sign-in or organization access session
+// list query.
 func (app *application) readSessionPage(w http.ResponseWriter, r *http.Request) (identity.Page, bool) {
 	q, errs := readListQuery(r.URL.Query(), map[string]string{
 		"created_at": "created_at",

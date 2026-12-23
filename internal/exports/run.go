@@ -20,7 +20,8 @@ import (
 const progressEveryRows int64 = 10000
 
 // jobPrincipal is the owner of a queued export acting through the job runner.
-// It carries no session, so every grant is re-evaluated against current policy.
+// It carries no sign-in session, so every grant is re-evaluated against current
+// policy.
 func jobPrincipal(accountID int64) access.Principal {
 	return access.Principal{
 		Subject:    access.SubjectRef{Kind: access.SubjectAccount, ID: accountID},
@@ -57,7 +58,8 @@ func (s *Service) authorizeJob(ctx context.Context, p access.Principal, input Jo
 }
 
 // RunJob executes a queued export: it re-authorizes the owner, re-classifies
-// the SQL, streams the result through an ephemeral session into an export file.
+// the SQL, streams the result through an ephemeral database session into an
+// export file.
 func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error) {
 	var input JobInput
 	if err := json.Unmarshal([]byte(runtime.Job.InputJSON), &input); err != nil {
@@ -139,7 +141,7 @@ func (s *Service) classifyJob(ctx context.Context, driver, sql string) error {
 	}
 }
 
-// fileTarget is one stream of a session's query result into a stored file.
+// fileTarget is one stream of a query result into a stored file.
 type fileTarget struct {
 	scope     execution.Scope
 	session   execution.SessionID

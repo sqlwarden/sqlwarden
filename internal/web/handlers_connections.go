@@ -447,8 +447,8 @@ func (app *application) listActiveSessions(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-// disconnectFromDatabase is idempotent: a session that is already gone or
-// belongs to another scope answers 204 without being touched.
+// disconnectFromDatabase is idempotent: a database session that is already gone
+// or belongs to another scope answers 204 without being touched.
 func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {
@@ -469,8 +469,8 @@ func (app *application) disconnectFromDatabase(w http.ResponseWriter, r *http.Re
 }
 
 // cancelDatabaseStatement interrupts the statement running on the caller's
-// own session. The interrupted request fails on its own; this one reports 204
-// whether or not a statement was running.
+// own database session. The interrupted request fails on its own; this one
+// reports 204 whether or not a statement was running.
 func (app *application) cancelDatabaseStatement(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {

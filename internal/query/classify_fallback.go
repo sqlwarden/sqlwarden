@@ -9,12 +9,12 @@ import (
 	"github.com/sqlwarden/internal/engine/safety"
 )
 
-// fallbackClassifier serves a driver without a classifier of its own. It never
+// fallbackClassifier serves an engine without a classifier of its own. It never
 // guesses: every statement needs the broad execute permission.
 func fallbackClassifier() classifier.Classifier { return unclassified{} }
 
-// fallbackSafetyChecker serves a driver without a safety checker of its own. It
-// never guesses: every statement needs explicit confirmation.
+// fallbackSafetyChecker serves an engine without a safety checker of its own.
+// It never guesses: every statement needs explicit confirmation.
 func fallbackSafetyChecker() safety.Checker { return unchecked{} }
 
 type unclassified struct{}

@@ -1,2 +1,2 @@
-// Package access defines SQLWarden permissions, roles, policy bindings, and authorization enforcement.
+// Package access defines SQLWarden permissions, roles, role bindings, and authorization enforcement.
 package access

@@ -18,7 +18,7 @@ import (
 
 const actionQueryExecuted = "query.executed"
 
-// ExecuteInput is one statement submitted on a live session.
+// ExecuteInput is one statement submitted on a database session.
 type ExecuteInput struct {
 	Ref       access.ConnRef
 	SessionID execution.SessionID
@@ -39,8 +39,8 @@ type ExecuteOutput struct {
 }
 
 // Execute classifies the statement, enforces the permission its class
-// requires, and runs it on the principal's session. Runtime failures are
-// returned unchanged for the caller to map.
+// requires, and runs it on the principal's database session. Runtime failures
+// are returned unchanged for the caller to map.
 func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInput) (ExecuteOutput, error) {
 	ref := in.Ref
 

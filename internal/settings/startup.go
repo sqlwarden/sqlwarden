@@ -19,8 +19,8 @@ type StartupStore interface {
 }
 
 // InitializeInstanceBaseURL seeds the stored instance base URL from
-// bootstrapBaseURL until an instance admin exists or a base URL is stored.
-// After that the database value is authoritative and only validated.
+// bootstrapBaseURL until an instance administrator exists or a base URL is
+// stored. After that the database value is authoritative and only validated.
 func InitializeInstanceBaseURL(ctx context.Context, store StartupStore, bootstrapBaseURL string) error {
 	current, found, err := store.GetInstanceSettings(ctx)
 	if err != nil {

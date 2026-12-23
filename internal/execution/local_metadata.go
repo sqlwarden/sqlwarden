@@ -36,7 +36,7 @@ func (r *LocalRuntime) LoadChildren(ctx context.Context, scope Scope, id Session
 }
 
 // InspectObjects implements [Metadata]. It returns ErrSchemaUnsupported when
-// the driver cannot inspect objects.
+// the engine cannot inspect objects.
 func (r *LocalRuntime) InspectObjects(ctx context.Context, scope Scope, id SessionID, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -54,7 +54,7 @@ func (r *LocalRuntime) InspectObjects(ctx context.Context, scope Scope, id Sessi
 }
 
 // InspectRelationships implements [Metadata]. It returns
-// ErrRelationshipsUnsupported when the driver cannot inspect relationships.
+// ErrRelationshipsUnsupported when the engine cannot inspect relationships.
 func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id SessionID, path metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -72,7 +72,7 @@ func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id
 }
 
 // InspectDefinition implements [Metadata]. It returns ErrDefinitionUnsupported
-// when the driver cannot inspect definitions.
+// when the engine cannot inspect definitions.
 func (r *LocalRuntime) InspectDefinition(ctx context.Context, scope Scope, id SessionID, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
 	sess, err := r.session(scope, id)
 	if err != nil {
@@ -89,7 +89,7 @@ func (r *LocalRuntime) InspectDefinition(ctx context.Context, scope Scope, id Se
 	return desc, nil
 }
 
-// CurrentScope reports the session's current scope. Drivers that cannot
+// CurrentScope reports the session's current scope. Engines that cannot
 // report one yield an empty path and no error, as do lookups that fail while
 // the caller's context is still live; only cancellation is surfaced.
 func (r *LocalRuntime) CurrentScope(ctx context.Context, scope Scope, id SessionID) (metadata.ScopePath, error) {
@@ -111,7 +111,7 @@ func (r *LocalRuntime) CurrentScope(ctx context.Context, scope Scope, id Session
 	return path, nil
 }
 
-// Capabilities returns the driver's specs by value so callers never need the
+// Capabilities returns the engine's specs by value so callers never need the
 // driver itself.
 func (r *LocalRuntime) Capabilities(ctx context.Context, scope Scope, id SessionID) (SessionCapabilities, error) {
 	sess, err := r.session(scope, id)
@@ -137,7 +137,7 @@ func (r *LocalRuntime) Capabilities(ctx context.Context, scope Scope, id Session
 	return caps, nil
 }
 
-// ApplyDDL validates req against the driver's spec and applies it under the
+// ApplyDDL validates req against the engine's spec and applies it under the
 // session lock. Validation failures match ErrInvalidDDL.
 func (r *LocalRuntime) ApplyDDL(ctx context.Context, scope Scope, id SessionID, req ddl.Request) (TxStatus, error) {
 	sess, err := r.session(scope, id)

@@ -31,7 +31,7 @@ func IssueWithTTL(accountID, email, name, secretKey string, ttl time.Duration) (
 	return IssueWithSessionTTL(accountID, "", email, name, secretKey, ttl)
 }
 
-// IssueWithSessionTTL signs an HS256 access token bound to an auth session.
+// IssueWithSessionTTL signs an HS256 access token bound to a sign-in session.
 // Returns: (tokenString, expiresAt, error)
 func IssueWithSessionTTL(accountID, authSessionID, email, name, secretKey string, ttl time.Duration) (string, time.Time, error) {
 	if ttl <= 0 {

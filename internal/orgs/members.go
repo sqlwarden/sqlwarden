@@ -111,8 +111,8 @@ type RemoveMemberInput struct {
 }
 
 // RemoveMember removes the account from the organization, revokes the access
-// it held there, and closes its live sessions. Removing an account that is not
-// a member succeeds without effect. The last owner cannot be removed.
+// it held there, and closes its database sessions. Removing an account that is
+// not a member succeeds without effect. The last owner cannot be removed.
 func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in RemoveMemberInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
@@ -140,7 +140,7 @@ type UpdateMemberRoleInput struct {
 
 // MemberRoleUpdate is the outcome of UpdateMemberRole. Member is the member as
 // saved, or nil when the principal may not read members. Revocation reports the
-// sessions of a member who lost permissions.
+// database sessions of a member who lost permissions.
 type MemberRoleUpdate struct {
 	Member     *Member
 	Revocation revocation.Status
@@ -151,7 +151,7 @@ type MemberRoleUpdate struct {
 // owner-level permissions requires the caller to hold each of them. The last
 // owner cannot be demoted.
 //
-// Sessions of a member who loses permissions are closed.
+// Database sessions of a member who loses permissions are closed.
 func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (MemberRoleUpdate, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID

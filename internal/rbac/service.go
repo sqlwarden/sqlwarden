@@ -24,7 +24,7 @@ const (
 type Deps struct {
 	Store    Store
 	Requirer *access.Requirer
-	// Revoker closes the live sessions a revoked binding may have allowed. It
+	// Revoker closes the database sessions a revoked binding may have allowed. It
 	// may be nil.
 	Revoker revocation.Revoker
 	// Audit defaults to audit.Discard and Logger to a discarding logger.
@@ -32,7 +32,7 @@ type Deps struct {
 	Logger *slog.Logger
 }
 
-// Service administers roles and policy bindings. Every method authorizes the
+// Service administers roles and role bindings. Every method authorizes the
 // principal itself, so callers need no prior permission check.
 type Service struct {
 	store    Store

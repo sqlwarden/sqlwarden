@@ -291,7 +291,7 @@ func (db *DB) UpdateWorkspace(ctx context.Context, id int64, name, description s
 
 // DeleteWorkspace deletes the workspace with everything in it, including the
 // role bindings on it and its children, in one transaction. Callers must
-// invalidate the cached ancestry and revoke live sessions.
+// invalidate the cached ancestry and revoke database sessions.
 func (db *DB) DeleteWorkspace(ctx context.Context, id int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -307,8 +307,8 @@ func (db *DB) DeleteWorkspace(ctx context.Context, id int64) error {
 			return err
 		}
 
-		// Role bindings are policy assignments, so clean up bindings that target
-		// this workspace or its children before workspace-scoped roles cascade.
+		// A role binding has no foreign key to its resource, so delete the bindings
+		// on this workspace or its children before workspace-scoped roles cascade.
 		if _, err := tx.NewDelete().TableExpr("role_bindings").
 			Where(`(resource_type = 'workspace' AND resource_id = ?)
 			    OR (resource_type = 'environment' AND resource_id IN (SELECT id FROM environments WHERE workspace_id = ?))

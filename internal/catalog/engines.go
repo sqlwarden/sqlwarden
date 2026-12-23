@@ -13,7 +13,7 @@ import (
 // ErrUnknownEngine reports an engine or driver id with no registered engine.
 var ErrUnknownEngine = engine.ErrUnknownEngine
 
-// Params are a connection's driver-specific parameters.
+// Params are a connection's engine-specific parameters.
 type Params = engine.Params
 
 // EngineView describes one registered engine and what it supports.
@@ -35,7 +35,7 @@ type EngineCatalog struct {
 	Items []EngineView `json:"items"`
 }
 
-// ConnectionFields are the connection form fields of a driver.
+// ConnectionFields are the connection form fields of an engine.
 type ConnectionFields struct {
 	Items []engine.FieldSpec `json:"items"`
 }
@@ -99,12 +99,12 @@ func (s *Service) Engine(ctx context.Context, p access.Principal, in EngineInput
 	return engineToView(set), nil
 }
 
-// EngineConnectionFieldsInput names a driver by its registered name.
+// EngineConnectionFieldsInput names an engine by its registered name.
 type EngineConnectionFieldsInput struct {
 	Driver string
 }
 
-// EngineConnectionFields returns the connection form fields of a driver.
+// EngineConnectionFields returns the connection form fields of an engine.
 func (s *Service) EngineConnectionFields(ctx context.Context, p access.Principal, in EngineConnectionFieldsInput) (ConnectionFields, error) {
 	driver := in.Driver
 

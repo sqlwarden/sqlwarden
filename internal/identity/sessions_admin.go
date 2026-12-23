@@ -9,14 +9,14 @@ import (
 	"github.com/sqlwarden/internal/pagination"
 )
 
-// ListInstanceSessionsInput selects a page of any account's auth sessions.
+// ListInstanceSessionsInput selects a page of any account's sign-in sessions.
 type ListInstanceSessionsInput struct {
 	AccountID int64
 	Page      Page
 }
 
-// ListInstanceSessions lists any account's auth sessions to an instance
-// admin.
+// ListInstanceSessions lists any account's sign-in sessions to an instance
+// administrator.
 func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, in ListInstanceSessionsInput) (pagination.Page[database.AuthSession], error) {
 	accountID := in.AccountID
 	page := in.Page
@@ -30,14 +30,14 @@ func (s *Service) ListInstanceSessions(ctx context.Context, p access.Principal, 
 	return s.listSessions(ctx, accountID, page)
 }
 
-// RevokeInstanceSessionInput names one auth session of an account.
+// RevokeInstanceSessionInput names one sign-in session of an account.
 type RevokeInstanceSessionInput struct {
 	AccountID int64
 	SessionID string
 }
 
-// RevokeInstanceSession lets an instance admin revoke one auth session of an
-// account. A session of another account is reported as not found.
+// RevokeInstanceSession lets an instance administrator revoke one sign-in
+// session of an account. A session of another account is reported as not found.
 func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal, in RevokeInstanceSessionInput) error {
 	accountID := in.AccountID
 	sessionID := in.SessionID
@@ -48,13 +48,13 @@ func (s *Service) RevokeInstanceSession(ctx context.Context, p access.Principal,
 	return s.revokeSession(ctx, accountID, sessionID, p.Subject.ID, "instance_admin_revoked")
 }
 
-// RevokeInstanceSessionsInput names an account whose auth sessions all end.
+// RevokeInstanceSessionsInput names an account whose sign-in sessions all end.
 type RevokeInstanceSessionsInput struct {
 	AccountID int64
 }
 
-// RevokeInstanceSessions lets an instance admin revoke every auth session of
-// an account.
+// RevokeInstanceSessions lets an instance administrator revoke every sign-in
+// session of an account.
 func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal, in RevokeInstanceSessionsInput) error {
 	accountID := in.AccountID
 
@@ -71,16 +71,16 @@ func (s *Service) RevokeInstanceSessions(ctx context.Context, p access.Principal
 	return nil
 }
 
-// ListOrgMemberAccessSessionsInput selects a page of a member's access sessions
-// in one organization.
+// ListOrgMemberAccessSessionsInput selects a page of a member's organization
+// access sessions in one organization.
 type ListOrgMemberAccessSessionsInput struct {
 	OrgID     int64
 	AccountID int64
 	Page      Page
 }
 
-// ListOrgMemberAccessSessions lists a member's access sessions for the
-// organization to a caller holding org:write on it.
+// ListOrgMemberAccessSessions lists a member's organization access sessions to
+// a caller holding org:write on it.
 func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Principal, in ListOrgMemberAccessSessionsInput) (pagination.Page[database.OrgAccessSession], error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
@@ -99,15 +99,16 @@ func (s *Service) ListOrgMemberAccessSessions(ctx context.Context, p access.Prin
 	return s.store.ListOrgAccessSessionsPage(ctx, orgID, accountID, page.Page, page.PageSize)
 }
 
-// RevokeOrgMemberAccessSessionInput names one access session of a member.
+// RevokeOrgMemberAccessSessionInput names one organization access session of a
+// member.
 type RevokeOrgMemberAccessSessionInput struct {
 	OrgID     int64
 	AccountID int64
 	SessionID string
 }
 
-// RevokeOrgMemberAccessSession revokes one of a member's access sessions for
-// the organization. It requires org:write; a session of another account or
+// RevokeOrgMemberAccessSession revokes one of a member's organization access
+// sessions. It requires org:write; a session of another account or
 // organization is reported as not found.
 func (s *Service) RevokeOrgMemberAccessSession(ctx context.Context, p access.Principal, in RevokeOrgMemberAccessSessionInput) error {
 	orgID := in.OrgID

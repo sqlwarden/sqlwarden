@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Session revoke kinds select which live target sessions a session_revoke job
+// Session revoke kinds select which database sessions a session_revoke job
 // closes.
 const (
 	SessionRevokeConnection       = "connection"

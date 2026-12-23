@@ -50,8 +50,8 @@ var (
 	_ Runtime      = (*LocalRuntime)(nil)
 )
 
-// NewLocal returns a runtime with no open sessions. A nil Logger, Manager or
-// Cursors in cfg gets a default.
+// NewLocal returns a runtime with no open database sessions. A nil Logger,
+// Manager or Cursors in cfg gets a default.
 func NewLocal(cfg LocalConfig) *LocalRuntime {
 	logger := cfg.Logger
 	if logger == nil {
@@ -75,7 +75,7 @@ func NewLocal(cfg LocalConfig) *LocalRuntime {
 }
 
 // OnConnectionEmpty registers a hook invoked, without internal locks held,
-// after the last live session of a connection is removed.
+// after the last database session of a connection is removed.
 func (r *LocalRuntime) OnConnectionEmpty(hook func(connectionID string)) {
 	r.manager.SetOnConnectionEmpty(hook)
 }

@@ -117,7 +117,7 @@ type RemoveWorkspaceMemberInput struct {
 }
 
 // RemoveWorkspaceMember removes the account's direct workspace membership and
-// closes its live sessions in the workspace. Sessions are revoked even when
+// closes its database sessions in the workspace. Sessions are revoked even when
 // the membership was already gone, so a repeated request finishes a revocation
 // an earlier one left pending; only an actual removal is audited.
 func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal, in RemoveWorkspaceMemberInput) (revocation.Status, error) {
@@ -170,9 +170,9 @@ type AddWorkspaceTeamInput struct {
 }
 
 // AddWorkspaceTeam grants the organization's team the workspace and returns
-// the number of team members affected. Live sessions of those members in the
-// workspace are closed so they reopen under the new grants. A team of another
-// organization is reported as ErrNotFound.
+// the number of team members affected. Database sessions of those members in
+// the workspace are closed so they reopen under the new grants. A team of
+// another organization is reported as ErrNotFound.
 func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in AddWorkspaceTeamInput) (int, error) {
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID
@@ -219,8 +219,8 @@ type RemoveWorkspaceTeamInput struct {
 }
 
 // RemoveWorkspaceTeam revokes the team's workspace grant, closes its members'
-// live sessions in the workspace, and returns the number of members affected
-// and the outcome of the session revocation.
+// database sessions in the workspace, and returns the number of members
+// affected and the outcome of the session revocation.
 func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, in RemoveWorkspaceTeamInput) (int, revocation.Status, error) {
 	orgID := in.OrgID
 	workspaceID := in.WorkspaceID

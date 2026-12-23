@@ -13,7 +13,7 @@ import (
 )
 
 // setup handles POST /api/setup. It works only while the instance has no
-// instance admin; afterwards it returns 409.
+// instance administrator; afterwards it returns 409.
 func (app *application) setup(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name             string `json:"name"`
@@ -67,8 +67,8 @@ func (app *application) setupStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // authorizeInstanceAdmin writes the error response and returns false unless
-// the caller is an instance admin. It serves instance routes whose work has
-// no service of its own to authorize it.
+// the caller is an instance administrator. It serves instance routes whose work
+// has no service of its own to authorize it.
 func (app *application) authorizeInstanceAdmin(w http.ResponseWriter, r *http.Request) bool {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {
@@ -319,7 +319,7 @@ func instanceSettingsResponse(in settings.Instance) map[string]any {
 }
 
 // addInstanceAdmin handles POST /api/v1/instance/admins. It grants instance
-// admin status to an existing account looked up by email.
+// administrator status to an existing account looked up by email.
 func (app *application) addInstanceAdmin(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {
@@ -344,7 +344,7 @@ func (app *application) addInstanceAdmin(w http.ResponseWriter, r *http.Request)
 }
 
 // removeInstanceAdmin handles DELETE /api/v1/instance/admins/{account_id}. The
-// last instance admin cannot be removed.
+// last instance administrator cannot be removed.
 func (app *application) removeInstanceAdmin(w http.ResponseWriter, r *http.Request) {
 	principal, ok := app.requestPrincipal(w, r)
 	if !ok {

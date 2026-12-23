@@ -1,5 +1,5 @@
-// Package revocation closes the live target database sessions that an access
-// change no longer allows. Services call Revoke after the change committed; the
+// Package revocation closes the database sessions that an access change no
+// longer allows. Services call Revoke after the change committed; the
 // Revoker behind it retries a failed revocation in the background and reports
 // that through Status.Pending.
 package revocation
@@ -10,13 +10,13 @@ import (
 	"strconv"
 )
 
-// Status is the outcome of revoking live sessions after an access change.
+// Status is the outcome of revoking database sessions after an access change.
 type Status struct {
-	// Revoked counts the sessions closed synchronously.
+	// Revoked counts the database sessions closed synchronously.
 	Revoked int
-	// Pending reports that some sessions could not be closed synchronously.
-	// A retry was queued for them, or, when even that failed, they close only
-	// when they next fail authorization or expire.
+	// Pending reports that some database sessions could not be closed
+	// synchronously. A retry was queued for them, or, when even that failed, they
+	// close only when they next fail authorization or expire.
 	Pending bool
 }
 
@@ -25,14 +25,15 @@ func (s Status) Merge(other Status) Status {
 	return Status{Revoked: s.Revoked + other.Revoked, Pending: s.Pending || other.Pending}
 }
 
-// Revoker closes live sessions. An error means the sessions are still open and
-// no retry could be arranged.
+// Revoker closes database sessions. An error means the sessions are still open
+// and no retry could be arranged.
 type Revoker interface {
-	// RevokeConnection closes every session on the connection.
+	// RevokeConnection closes every database session on the connection.
 	RevokeConnection(ctx context.Context, connectionID string) (Status, error)
-	// RevokeWorkspaceAccount closes the account's sessions in the workspace.
+	// RevokeWorkspaceAccount closes the account's database sessions in the
+	// workspace.
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (Status, error)
-	// RevokeOrgAccount closes the account's sessions in the organization.
+	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (Status, error)
 }
 
@@ -44,24 +45,24 @@ const (
 	kindOrgAccount
 )
 
-// Target names the live sessions to close.
+// Target names the database sessions to close.
 type Target struct {
 	kind      kind
 	scopeID   int64
 	accountID int64
 }
 
-// Connection targets every live session on a connection.
+// Connection targets every database session on a connection.
 func Connection(connectionID int64) Target {
 	return Target{kind: kindConnection, scopeID: connectionID}
 }
 
-// WorkspaceAccount targets an account's live sessions in a workspace.
+// WorkspaceAccount targets an account's database sessions in a workspace.
 func WorkspaceAccount(workspaceID, accountID int64) Target {
 	return Target{kind: kindWorkspaceAccount, scopeID: workspaceID, accountID: accountID}
 }
 
-// OrgAccount targets an account's live sessions in an organization.
+// OrgAccount targets an account's database sessions in an organization.
 func OrgAccount(orgID, accountID int64) Target {
 	return Target{kind: kindOrgAccount, scopeID: orgID, accountID: accountID}
 }
@@ -94,8 +95,8 @@ func (t Target) logAttrs() []any {
 	}
 }
 
-// Revoke closes the sessions of every target, skipping duplicates. It runs
-// after the access change committed, so the caller's cancellation does not
+// Revoke closes the database sessions of every target, skipping duplicates. It
+// runs after the access change committed, so the caller's cancellation does not
 // skip it, and a failure never fails the change: the target is reported as
 // pending instead. A nil Revoker revokes nothing.
 func Revoke(ctx context.Context, r Revoker, logger *slog.Logger, targets ...Target) Status {

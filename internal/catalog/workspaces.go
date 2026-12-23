@@ -291,7 +291,7 @@ type DeleteWorkspaceInput struct {
 }
 
 // DeleteWorkspace deletes the workspace and everything it owns, and closes
-// every live session on its connections. The returned status reports that
+// every database session on its connections. The returned status reports that
 // revocation.
 func (s *Service) DeleteWorkspace(ctx context.Context, p access.Principal, in DeleteWorkspaceInput) (revocation.Status, error) {
 	orgID := in.OrgID

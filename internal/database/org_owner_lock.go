@@ -15,8 +15,8 @@ import (
 // an account holding its builtin owner role.
 var ErrLastOrgOwner = errors.New("organization must keep an owner")
 
-// instanceAdminsLockID identifies the instance admin set lock. It is distinct
-// from setupLockID and migrationLockID.
+// instanceAdminsLockID identifies the instance administrator set lock. It is
+// distinct from setupLockID and migrationLockID.
 const instanceAdminsLockID int64 = 7238105124099003
 
 // WriteLock serializes the transactions that change one guarded set, so a
@@ -24,7 +24,8 @@ const instanceAdminsLockID int64 = 7238105124099003
 type WriteLock interface {
 	// OrgOwners blocks until tx holds the lock on orgID's owner set.
 	OrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error
-	// InstanceAdmins blocks until tx holds the lock on the instance admin set.
+	// InstanceAdmins blocks until tx holds the lock on the instance administrator
+	// set.
 	InstanceAdmins(ctx context.Context, tx bun.Tx) error
 	// OrgMember reports whether accountID is a member of orgID and, when it
 	// is, keeps the membership from being removed until tx ends.
@@ -63,9 +64,9 @@ type WriteLock interface {
 }
 
 // postgresWriteLock locks the organization row for its owner set, and takes a
-// transaction-scoped advisory lock for the instance admin set, which has no
-// row that is always present. Under READ COMMITTED each statement after the
-// lock sees what the previous holder committed.
+// transaction-scoped advisory lock for the instance administrator set, which
+// has no row that is always present. Under READ COMMITTED each statement after
+// the lock sees what the previous holder committed.
 type postgresWriteLock struct{}
 
 // OrgOwners implements [WriteLock].

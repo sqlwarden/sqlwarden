@@ -1,4 +1,4 @@
-// Package rbac administers role-based access control: custom roles, policy
+// Package rbac administers role-based access control: custom roles, role
 // bindings, and the permission catalog. The access package stays the
 // enforcer; this package writes the rows it evaluates. Its Service authorizes
 // every call against the caller's principal and keeps the RBAC invariants:

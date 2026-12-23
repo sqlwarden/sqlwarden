@@ -15,7 +15,7 @@ var (
 	ErrValidation = errors.New("rbac: validation failed")
 	// ErrBuiltinRole reports an attempt to change or delete a builtin role.
 	ErrBuiltinRole = access.ErrBuiltinRole
-	// ErrRoleInUse reports a role that policy bindings still reference. The
+	// ErrRoleInUse reports a role that role bindings still reference. The
 	// error is an access.RoleInUseError carrying the binding count.
 	ErrRoleInUse = access.ErrRoleInUse
 	// ErrPrivilegedPolicy reports a grant or revoke of a role with owner-level

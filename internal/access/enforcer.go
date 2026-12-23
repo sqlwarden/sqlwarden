@@ -503,8 +503,8 @@ func matchesPrincipal(subjectType string, subjectID, accountID int64, principals
 	return false
 }
 
-// SeedOrg creates the owner and admin builtin roles for a new org and binds ownerAccountID to
-// the owner role. Call this once when creating a new organization.
+// SeedOrg creates the builtin organization roles for a new org and binds ownerAccountID to
+// the Owner role. Call this once when creating a new organization.
 func (e *Enforcer) SeedOrg(ctx context.Context, orgID, ownerAccountID int64) error {
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		return e.SeedOrgWithExecutor(ctx, tx, orgID, ownerAccountID)
@@ -748,7 +748,7 @@ func samePermissionSet(a, b []string) bool {
 	return len(other) == len(set)
 }
 
-// DeleteRole deletes an unbound custom role. Policy bindings must be explicitly
+// DeleteRole deletes an unbound custom role. Role bindings must be explicitly
 // revoked first so deleting a role cannot silently revoke access assignments.
 func (e *Enforcer) DeleteRole(ctx context.Context, roleID, orgID int64) error {
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {

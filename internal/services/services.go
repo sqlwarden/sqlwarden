@@ -43,7 +43,7 @@ type Deps struct {
 	// Policy is the edition-composed policy evaluator. It defaults to
 	// Enforcer.
 	Policy access.PolicyEvaluator
-	// Runtime is the execution runtime. Revoker closes live sessions after
+	// Runtime is the execution runtime. Revoker closes database sessions after
 	// access changes and defaults to Runtime.
 	Runtime execution.Runtime
 	Revoker execution.Revoker
@@ -57,7 +57,7 @@ type Deps struct {
 	Credentials      credentials.Provider
 	CredentialWriter credentials.Writer
 	RevealPolicy     credentials.RevealPolicy
-	// TargetPolicy vets target drivers and DSNs. It defaults to the instance
+	// TargetPolicy vets target engines and DSNs. It defaults to the instance
 	// settings policy over DB.
 	TargetPolicy execution.TargetPolicy
 	// Keyring seals and opens instance secrets such as the SMTP password, and
@@ -358,14 +358,14 @@ func (g graph) newKeyRotation() *keyrotation.Service {
 }
 
 // connectionEmptyNotifier is implemented by runtimes that can report when the
-// last live session of a connection closes.
+// last database session of a connection closes.
 type connectionEmptyNotifier interface {
 	OnConnectionEmpty(func(connectionID string))
 }
 
 // forgetSchemaOnPurge drops a connection's in-memory schema cache when its
-// persisted snapshots are purged or its last live session closes, so the next
-// read reloads from the store or a new session.
+// persisted snapshots are purged or its last database session closes, so the
+// next read reloads from the store or a new session.
 func forgetSchemaOnPurge(o *orgs.Service, navigator *schema.Navigator, runtime execution.Runtime) {
 	o.OnSchemaCachePurged(navigator.PurgeConnection)
 	notifier, ok := runtime.(connectionEmptyNotifier)
@@ -488,7 +488,7 @@ func (p exportPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (
 	return exports.Policy{SyncMaxBytes: e.ExportsSyncMaxBytes, BackgroundMaxBytes: e.ExportsBackgroundMaxBytes}, nil
 }
 
-// queuedRevoker revokes live sessions after an access change. A failed
+// queuedRevoker revokes database sessions after an access change. A failed
 // revocation is queued for retry instead of failing the change that already
 // committed, and is reported to the caller as pending.
 type queuedRevoker struct {

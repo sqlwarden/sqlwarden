@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	// ErrCompletionUnsupported reports a driver without a SQL completer.
+	// ErrCompletionUnsupported reports an engine without a SQL completer.
 	ErrCompletionUnsupported = errors.New("query: SQL completion is not supported for this driver")
 	// ErrCompletionTooLarge reports SQL above the 1 MiB completion limit. Over
 	// HTTP the 1 MiB request body limit usually answers first, so this guard
@@ -57,7 +57,7 @@ type Completer interface {
 	// CompleteWithMetadata completes req and loads the metadata it lacks
 	// through loader, within a time budget.
 	CompleteWithMetadata(ctx context.Context, driver string, req enginecompletion.Request, loader querycompletion.Loader) (enginecompletion.Result, querycompletion.Outcome, error)
-	// Vocabulary returns the keywords and functions of the driver's dialect.
+	// Vocabulary returns the keywords and functions of the engine's dialect.
 	Vocabulary(driver string) (enginecompletion.Vocabulary, error)
 }
 
@@ -126,7 +126,7 @@ func schemaMode(persistent bool) string {
 }
 
 // Complete suggests completions at the cursor. Cached metadata is always
-// used; a live session in the caller's scope also lets it load the metadata
+// used; a database session in the caller's scope also lets it load the metadata
 // the completer demands. A missing or foreign session is not an error.
 func (s *Service) Complete(ctx context.Context, p access.Principal, in CompleteInput) (Completion, error) {
 	ref := in.Ref
@@ -232,14 +232,15 @@ func completerRequest(ref access.ConnRef, in CompleteInput) (enginecompletion.Re
 	}, nil
 }
 
-// CompletionIndexInput asks for the cached metadata of a session's connection.
+// CompletionIndexInput asks for the cached metadata of a connection. SessionID
+// is optional.
 type CompletionIndexInput struct {
 	Ref access.ConnRef
 	ID  execution.SessionID
 }
 
 // CompletionIndex returns the cached completion metadata of the connection.
-// A live session in the caller's scope lets the navigator fill the default
+// A database session in the caller's scope lets the navigator fill the default
 // scope first.
 func (s *Service) CompletionIndex(ctx context.Context, p access.Principal, in CompletionIndexInput) (CompletionIndexView, error) {
 	ref := in.Ref
@@ -308,8 +309,8 @@ func (s *Service) CompletionVocabulary(ctx context.Context, p access.Principal, 
 }
 
 // navigatorCompletionLoader adapts the schema navigator to the completion
-// loader hook. A nil live inspector means there is no usable session, so
-// Ensure never queries the target.
+// loader hook. A nil live inspector means there is no usable database session,
+// so Ensure never queries the target.
 type navigatorCompletionLoader struct {
 	navigator *schema.Navigator
 	logger    *slog.Logger

@@ -17,9 +17,9 @@ import (
 )
 
 // Driver is the PostgreSQL engine.Driver implementation. Fields are
-// unexported; compatible engines (e.g. a future Supabase/Neon/CockroachDB
-// package) embed Driver by value and reach the live connection through DB(),
-// never through the field directly.
+// unexported; compatible engines (e.g. Supabase, Neon, and CockroachDB) embed
+// Driver by value and reach the live connection through DB(), never through the
+// field directly.
 type Driver struct {
 	db           *sql.DB
 	config       *pgx.ConnConfig

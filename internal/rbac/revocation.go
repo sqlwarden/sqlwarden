@@ -9,9 +9,10 @@ import (
 	"github.com/sqlwarden/internal/revocation"
 )
 
-// revokeBindingSessions closes the live sessions the revoked binding may have
-// allowed. Whether the subject keeps access through another binding is not
-// evaluated: a session it still may hold reconnects, one it may not is gone.
+// revokeBindingSessions closes the database sessions the revoked binding may
+// have allowed. Whether the subject keeps access through another binding is not
+// evaluated: a database session it still may hold reconnects, one it may not is
+// gone.
 //
 // Accounts and team members lose their sessions in the binding's scope: the
 // organization for an organization binding, else the binding's workspace.
@@ -30,7 +31,7 @@ func (s *Service) revokeBindingSessions(ctx context.Context, orgID, workspaceID 
 	return revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 }
 
-// revokeRoleSessions closes the live sessions every binding of roleID may
+// revokeRoleSessions closes the database sessions every binding of roleID may
 // have allowed, after the role lost permissions.
 func (s *Service) revokeRoleSessions(ctx context.Context, orgID, roleID int64) revocation.Status {
 	if s.revoker == nil {
@@ -60,7 +61,7 @@ func (s *Service) revokeRoleSessions(ctx context.Context, orgID, roleID int64) r
 
 // bindingWorkspaceID returns the workspace that holds the binding's resource,
 // or 0 for an organization binding. A resource that no longer exists has no
-// sessions left to close and also reports 0.
+// database sessions left to close and also reports 0.
 func (s *Service) bindingWorkspaceID(ctx context.Context, binding Binding) (int64, error) {
 	switch binding.ResourceType {
 	case "workspace":

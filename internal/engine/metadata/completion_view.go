@@ -29,7 +29,7 @@ type CompletionView struct {
 	objects          map[ObjectRef]Object
 }
 
-// NewCompletionView builds the view. sessionScope is the live session's
+// NewCompletionView builds the view. sessionScope is the database session's
 // current scope, or empty when unknown; it never comes from cached listings,
 // whose current flags reflect whichever pooled connection ran the listing.
 func NewCompletionView(tree Tree, defaultScope, sessionScope ScopePath, listings map[ListingKey][]Child, objects map[ObjectRef]Object) *CompletionView {
@@ -64,11 +64,11 @@ func (v *CompletionView) deriveDefaultScope(session ScopePath) ScopePath {
 	return session
 }
 
-// Tree returns the navigator grammar of the connection's driver.
+// Tree returns the navigator grammar of the connection's engine.
 func (v *CompletionView) Tree() Tree { return v.tree }
 
 // DefaultScope is the scope unqualified names resolve against: the
-// configured default scope, extended with the live session's current scope
+// configured default scope, extended with the database session's current scope
 // where the configuration stops short.
 func (v *CompletionView) DefaultScope() ScopePath { return v.effectiveDefault }
 

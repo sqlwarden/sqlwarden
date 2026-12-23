@@ -17,7 +17,7 @@ const migrationLockID int64 = 7238105124099001
 const migrationLockPollInterval = 500 * time.Millisecond
 
 // MigrationLock serializes migration runs across every process that shares one
-// application database, so a rollout that starts several migrate runs applies
+// metadata database, so a rollout that starts several migrate runs applies
 // migrations exactly once.
 //
 // Each database driver supplies its implementation through driverLocksFor,
@@ -100,7 +100,7 @@ func (l *postgresMigrationLock) Acquire(ctx context.Context) (func(context.Conte
 	}
 }
 
-// sqliteMigrationLock is a no-op. Configuration restricts a SQLite application
+// sqliteMigrationLock is a no-op. Configuration restricts a SQLite metadata
 // database to the all process kind, so one serving process migrates it. SQLite
 // serializes individual writers on the file lock, but nothing here stops two
 // separately started migrate runs against the same file from both attempting

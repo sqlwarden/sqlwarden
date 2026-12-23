@@ -37,7 +37,7 @@ type QueryCursorHandle struct {
 	// inTransaction reports whether the statement runs in a manual transaction.
 	inTransaction bool
 	// savepoint is the savepoint the statement was opened under in manual
-	// mode, or empty.
+	// commit mode, or empty.
 	savepoint string
 	// abandoned is done when the session no longer needs the transaction, so
 	// that stopping the statement may cost the connection.
@@ -109,9 +109,9 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 // CloseCursor closes a cursor whose result is no longer wanted and releases it
 // from the session. A read statement that has not finished is stopped on the
 // target, also during a fetch, instead of reading the rest of its result; see
-// interruptible for the exceptions. In manual mode the transaction then returns
-// to the cursor's savepoint if the interrupt aborted it, and it is kept even
-// when the target does not react to the interrupt.
+// interruptible for the exceptions. In manual commit mode the transaction then
+// returns to the cursor's savepoint if the interrupt aborted it, and it is kept
+// even when the target does not react to the interrupt.
 //
 // An unknown or already closed id is not an error. ErrStopUnconfirmed is
 // returned when the target did not confirm that it stopped the statement.
@@ -245,8 +245,8 @@ func (s *Session) forgetCursor(handle *QueryCursorHandle) bool {
 	return true
 }
 
-// dropCursorLocked releases a closed cursor from the session. In manual mode
-// every other statement closes the open cursors first, so the cursor's
+// dropCursorLocked releases a closed cursor from the session. In manual commit
+// mode every other statement closes the open cursors first, so the cursor's
 // savepoint is still the latest and the transaction can return to it. Must be
 // called with s.mu held.
 func (s *Session) dropCursorLocked(handle *QueryCursorHandle) {

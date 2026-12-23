@@ -341,9 +341,9 @@ func (s *Service) GetInvitation(ctx context.Context, plainToken string, viewerAc
 // error is returned unchanged.
 //
 // Accepting is idempotent: a step after the accept (such as starting the new
-// account's session) can fail, so the invitee retrying an accepted invitation
-// gets AlreadyAccepted. Anyone else gets ErrAuthenticationRequired so they
-// sign in as the invitee.
+// account's sign-in session) can fail, so the invitee retrying an accepted
+// invitation gets AlreadyAccepted. Anyone else gets ErrAuthenticationRequired
+// so they sign in as the invitee.
 func (s *Service) AcceptInvitation(ctx context.Context, plainToken string, viewerAccountID int64, readInput func() (AcceptInvitationInput, error)) (AcceptedInvitation, error) {
 	invitation, org, err := s.resolveInvitation(ctx, plainToken)
 	if err != nil {

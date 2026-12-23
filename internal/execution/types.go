@@ -8,16 +8,17 @@ import (
 	"github.com/sqlwarden/internal/engine/statement"
 )
 
-// SessionID is an opaque capability naming one live target-database session.
-// It is unrelated to an HTTP authentication session.
+// SessionID is an opaque capability naming one database session. It is
+// unrelated to an HTTP sign-in session.
 type SessionID string
 
-// CursorID is an opaque capability naming one result cursor owned by a session.
+// CursorID is an opaque capability naming one result cursor owned by a database
+// session.
 type CursorID string
 
-// Scope identifies the principal and catalog resources a session belongs to.
-// IDs are strings so the runtime stays independent of the metadata database's
-// key representation.
+// Scope identifies the principal and catalog resources a database session
+// belongs to. IDs are strings so the runtime stays independent of the metadata
+// database's key representation.
 type Scope struct {
 	OrgID        string
 	WorkspaceID  string
@@ -36,8 +37,8 @@ type Limits struct {
 	MaxBytes int64
 }
 
-// OpenRequest asks for a session on the connection in Scope. An Ephemeral
-// session is private to the caller, who must close it.
+// OpenRequest asks for a database session on the connection in Scope. An
+// Ephemeral session is private to the caller, who must close it.
 type OpenRequest struct {
 	Scope     Scope
 	Ephemeral bool
@@ -46,7 +47,7 @@ type OpenRequest struct {
 	Limits Limits
 }
 
-// SessionInfo describes a live session. A nil TunnelHealthy means that the
+// SessionInfo describes a database session. A nil TunnelHealthy means that the
 // health of an SSH tunnel is not known or that there is none. Reused reports
 // that Open returned an existing session.
 type SessionInfo struct {
@@ -57,20 +58,20 @@ type SessionInfo struct {
 	Reused        bool
 }
 
-// SessionFilter selects sessions. AccountID and WorkspaceID together match one
-// account's sessions in that workspace; AccountID alone matches that account's
-// sessions in every workspace; WorkspaceID alone matches every account's
-// sessions in the workspace (callers must authorize that view). A filter with
-// neither is invalid.
+// SessionFilter selects database sessions. AccountID and WorkspaceID together
+// match one account's sessions in that workspace; AccountID alone matches that
+// account's sessions in every workspace; WorkspaceID alone matches every
+// account's sessions in the workspace (callers must authorize that view). A
+// filter with neither is invalid.
 type SessionFilter struct {
 	AccountID   string
 	WorkspaceID string
 }
 
-// TxMode is "auto" or "manual".
+// TxMode is "auto" (auto-commit) or "manual" (manual commit mode).
 type TxMode string
 
-// The transaction modes of a session.
+// The transaction modes of a database session.
 const (
 	TxModeAuto   TxMode = "auto"
 	TxModeManual TxMode = "manual"
@@ -92,9 +93,9 @@ type StoppedCursor struct {
 	Reason StopReason
 }
 
-// TxStatus is a snapshot of a session's transaction. Statements holds a short
-// label for each pending statement. StoppedCursors holds the cursors of the
-// session that were stopped most recently, newest first; it is limited in
+// TxStatus is a snapshot of a database session's transaction. Statements holds
+// a short label for each pending statement. StoppedCursors holds the cursors of
+// the session that were stopped most recently, newest first; it is limited in
 // length, and a cursor leaves it when it is fetched, closed or idle for long.
 type TxStatus struct {
 	StoppedCursors    []StoppedCursor
@@ -104,9 +105,9 @@ type TxStatus struct {
 	Statements        []string
 }
 
-// QueryRequest is a read statement to run on a session. UseCursor returns one
-// page and keeps the rest available to Fetch. Explain, when set, runs instead
-// of SQL.
+// QueryRequest is a read statement to run on a database session. UseCursor
+// returns one page and keeps the rest available to Fetch. Explain, when set,
+// runs instead of SQL.
 type QueryRequest struct {
 	SessionID SessionID
 	SQL       string
@@ -175,9 +176,9 @@ type ChildrenRequest struct {
 	Parents    []metadata.ScopePath
 }
 
-// SessionCapabilities describes what the session's driver supports. Schema is
-// the driver's static navigator grammar. Objects reports object inspection,
-// which a driver can support without a navigator grammar.
+// SessionCapabilities describes what the session's engine supports. Schema is
+// the engine's static navigator grammar. Objects reports object inspection,
+// which an engine can support without a navigator grammar.
 type SessionCapabilities struct {
 	Schema        *metadata.Tree
 	DDL           *ddl.Spec

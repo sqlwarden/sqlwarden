@@ -155,8 +155,8 @@ type DeleteTeamInput struct {
 }
 
 // DeleteTeam deletes the team together with the role bindings granted to it,
-// and closes the organization sessions of its members. The returned status
-// reports that revocation.
+// and closes the database sessions its members hold in the organization. The
+// returned status reports that revocation.
 func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteTeamInput) (Team, revocation.Status, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -260,7 +260,7 @@ type RemoveTeamMemberInput struct {
 	AccountID int64
 }
 
-// RemoveTeamMember removes the account from the team and closes its live
+// RemoveTeamMember removes the account from the team and closes its database
 // sessions wherever the team grants access: the whole organization when the
 // team holds an organization binding, else every workspace it is attached to
 // or holds a binding in. It returns the team, the number of those workspaces

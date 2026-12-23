@@ -25,7 +25,7 @@ type RelationshipInspector interface {
 	InspectRelationshipsInScope(ctx context.Context, scope ScopePath) (*RelationshipGraph, error)
 }
 
-// SessionScoper is the OPTIONAL capability to report the live session's
+// SessionScoper is the OPTIONAL capability to report the database session's
 // current scope (for example its current database and schema) as a path
 // built from the engine's own tree kinds. It may return a partial path when
 // the session has no current scope at some level. Completion uses it to fill

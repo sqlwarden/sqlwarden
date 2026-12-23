@@ -3,7 +3,7 @@ package config
 // Category groups configuration keys by who owns them and when they may change.
 type Category string
 
-// Configuration categories. Runtime settings live in the application database
+// Configuration categories. Runtime settings live in the metadata database
 // and are not loadable here; the category exists so vocabulary shared with
 // runtime settings can be labelled correctly in diagnostics.
 const (

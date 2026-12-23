@@ -283,8 +283,8 @@ func (r *Requirer) resolveConnection(ctx context.Context, p Principal, ref ConnR
 // ResolveConnection returns the connection and its workspace when the
 // principal is an org member and the connection sits in the routed hierarchy.
 // It checks no permission, for operations whose authorization is owned by the
-// execution runtime, such as continuing a cursor bound to the session that
-// opened it or closing one's own session.
+// execution runtime, such as continuing a cursor bound to the database session
+// that opened it or closing one's own database session.
 func (r *Requirer) ResolveConnection(ctx context.Context, p Principal, ref ConnRef) (Connection, Workspace, error) {
 	return r.resolveConnection(ctx, p, ref)
 }
