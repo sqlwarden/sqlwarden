@@ -17,7 +17,7 @@ func (d *Driver) StartQuery(ctx context.Context, req cursor.QueryRequest) (curso
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: start query: %w", err)
 	}
-	c, err := cursor.NewSQLRowsCursor(rows)
+	c, err := cursor.NewSQLRowsCursorClosing(rows, d.rowsCloser(ctx, req.SQL))
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: start query cursor: %w", err)
 	}

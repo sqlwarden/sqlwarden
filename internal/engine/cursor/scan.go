@@ -34,6 +34,13 @@ type ScanOptions struct {
 // row and byte limits. Zero limits mean unbounded and are intended for tests or
 // direct driver use outside the web runtime.
 func ScanRows(rows *sql.Rows, opts ScanOptions) (*result.ResultSet, error) {
+	return ScanRowsClosing(rows, opts, (*sql.Rows).Close)
+}
+
+// ScanRowsClosing is ScanRows for a driver that must do more than close the
+// rows when they were not all read. closeRows is called instead of rows.Close,
+// also for rows that are already closed, and must close them.
+func ScanRowsClosing(rows *sql.Rows, opts ScanOptions, closeRows func(*sql.Rows) error) (*result.ResultSet, error) {
 	colTypes, err := rows.ColumnTypes()
 	if err != nil {
 		_ = rows.Close()
@@ -46,7 +53,7 @@ func ScanRows(rows *sql.Rows, opts ScanOptions) (*result.ResultSet, error) {
 		if opts.MaxRows > 0 && len(rs.Rows) >= opts.MaxRows {
 			rs.Truncated = true
 			rs.TruncationReason = TruncationReasonMaxRows
-			return finalizeResult(rs, rows, nil)
+			return finalizeResult(rs, rows, closeRows, nil)
 		}
 
 		row, rowBytes, err := scanRow(rows, len(colTypes))
@@ -56,7 +63,7 @@ func ScanRows(rows *sql.Rows, opts ScanOptions) (*result.ResultSet, error) {
 		if opts.MaxBytes > 0 && rs.BytesReturned+rowBytes > opts.MaxBytes {
 			rs.Truncated = true
 			rs.TruncationReason = TruncationReasonMaxBytes
-			return finalizeResult(rs, rows, nil)
+			return finalizeResult(rs, rows, closeRows, nil)
 		}
 
 		rs.Rows = append(rs.Rows, row)
@@ -64,12 +71,12 @@ func ScanRows(rows *sql.Rows, opts ScanOptions) (*result.ResultSet, error) {
 		rs.RowsReturned = len(rs.Rows)
 	}
 
-	return finalizeResult(rs, rows, rows.Err())
+	return finalizeResult(rs, rows, closeRows, rows.Err())
 }
 
-func finalizeResult(rs *result.ResultSet, rows *sql.Rows, err error) (*result.ResultSet, error) {
+func finalizeResult(rs *result.ResultSet, rows *sql.Rows, closeRows func(*sql.Rows) error, err error) (*result.ResultSet, error) {
 	rs.RowsReturned = len(rs.Rows)
-	closeErr := rows.Close()
+	closeErr := closeRows(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -103,24 +110,32 @@ func scanRow(rows *sql.Rows, columnCount int) (result.Row, int64, error) {
 // safe adapter over database/sql rows that yields pages via Fetch and owns
 // closing the underlying rows.
 type SQLRowsCursor struct {
-	rows    *sql.Rows
-	columns []result.Column
-	mu      sync.Mutex
-	closed  bool
+	rows      *sql.Rows
+	closeRows func(*sql.Rows) error
+	columns   []result.Column
+	mu        sync.Mutex
+	closed    bool
 }
 
 // NewSQLRowsCursor adapts database/sql rows into the QueryCursor interface.
 // The caller transfers ownership of rows; the cursor closes them when exhausted
 // or when Close is called.
 func NewSQLRowsCursor(rows *sql.Rows) (*SQLRowsCursor, error) {
+	return NewSQLRowsCursorClosing(rows, (*sql.Rows).Close)
+}
+
+// NewSQLRowsCursorClosing is NewSQLRowsCursor with the closeRows of
+// ScanRowsClosing.
+func NewSQLRowsCursorClosing(rows *sql.Rows, closeRows func(*sql.Rows) error) (*SQLRowsCursor, error) {
 	colTypes, err := rows.ColumnTypes()
 	if err != nil {
 		_ = rows.Close()
 		return nil, fmt.Errorf("column types: %w", err)
 	}
 	return &SQLRowsCursor{
-		rows:    rows,
-		columns: columnsFromTypes(colTypes),
+		rows:      rows,
+		closeRows: closeRows,
+		columns:   columnsFromTypes(colTypes),
 	}, nil
 }
 
@@ -186,7 +201,7 @@ func (c *SQLRowsCursor) closeLocked() error {
 		return nil
 	}
 	c.closed = true
-	return c.rows.Close()
+	return c.closeRows(c.rows)
 }
 
 func cursorPageResult(rs *result.ResultSet, exhausted bool) *result.ResultSet {

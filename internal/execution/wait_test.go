@@ -13,9 +13,9 @@ import (
 	"github.com/sqlwarden/internal/engine/transaction"
 )
 
-// drainingDriver has cursors and transactions, but no statement cancel, like
-// SQL Server and Oracle. Closing a cursor reads the rest of its result, which
-// ends when drained is closed or the statement's context is done.
+// drainingDriver has cursors and transactions, but no statement cancel. Closing
+// a cursor reads the rest of its result, which ends when drained is closed or
+// the statement's context is done.
 type drainingDriver struct {
 	blockingDriver
 	inTx    bool

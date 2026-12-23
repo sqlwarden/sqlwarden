@@ -27,8 +27,8 @@ type StatementCanceler interface {
 	// being read. release must be called exactly once, after the statement and
 	// the reading of its result have finished and before the next statement on
 	// the same connection starts. When ctx is done, release reports whether the
-	// target is known to have stopped the statement. A driver that may close
-	// the connection to end a statement must first check Gentle.
+	// target is known to have stopped the statement. A driver whose interrupt
+	// can cost the connection or the transaction must first check Gentle.
 	StatementContext(ctx context.Context) (stmtCtx context.Context, release func() (stopped bool))
 }
 
@@ -50,15 +50,17 @@ func (c *gentleCause) Unwrap() error { return c.error }
 
 // Gently returns a cause for cancelling the context of a statement whose
 // connection is worth more than a quick stop, such as one in a transaction with
-// uncommitted changes. Until until is done, the driver must not close the
-// connection when it cannot interrupt the statement: it keeps trying, and the
-// statement may run to its end. The returned error matches cause.
+// uncommitted changes. Until until is done, the driver must not give up the
+// connection or its transaction when it cannot interrupt the statement without
+// that: it keeps trying, and the statement may run to its end. The returned
+// error matches cause.
 func Gently(until context.Context, cause error) error {
 	return &gentleCause{error: cause, until: until}
 }
 
 // Gentle reports whether ctx was cancelled with a cause from Gently, and
-// returns the channel that is closed when the driver may close the connection.
+// returns the channel that is closed when the driver may give up the connection
+// and its transaction.
 func Gentle(ctx context.Context) (until <-chan struct{}, ok bool) {
 	var cause *gentleCause
 	if !errors.As(context.Cause(ctx), &cause) {
