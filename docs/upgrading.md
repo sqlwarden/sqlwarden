@@ -1,10 +1,38 @@
-# Upgrading From v0.9.5
+# Upgrading From v0.9.5 Or v0.9.6
 
-This guide covers what changes for operators and API clients when you move a v0.9.5 installation to this release. Back up the application database and the file storage directory before you start. The database migrations are not reversible without data loss.
+This guide covers what changes for operators and API clients when you move a v0.9.5 or v0.9.6 installation to this release. From v0.9.6, start with [Already On v0.9.6](#already-on-v096): most sections below describe changes you already have. Back up the application database and the file storage directory before you start. The database migrations are not reversible without data loss.
+
+## Already On v0.9.6
+
+These changes are new since v0.9.6. Everything else in this guide already applies to your installation.
+
+**Operators**
+
+- Migration 000048 is the only new migration. It rewords two built-in role descriptions.
+- A server on SQLite now enforces foreign keys on every connection to the application database, and checks for rows that reference a missing record at startup. See [Database Migrations](#database-migrations).
+- `/readyz` names the application database, not the metadata database, when it cannot be reached. Check alerts that match this text.
+
+**API clients**
+
+- **Breaking:** `GET /api/v1/me` is removed. Use `GET /api/v1/account`.
+- **Breaking:** routes for one connection no longer exist under `.../environments/{env_id}/connections/{conn_id}`. See [Connections](#connections-1).
+- **Breaking:** a connection update refused with `409` uses `connection_active_sessions` or `connection_changed` instead of `conflict`. See [Connections](#connections-1).
+- **Breaking:** updates return the updated record. See [Update Responses](#update-responses).
+- **Breaking:** file search returns `items` instead of `results`, and `GET /api/v1/engines` returns `items` instead of `engines`. `GET /api/v1/session` no longer returns `feature_flags`.
+- **Breaking:** several failures have named error codes instead of `http_<status>`. See [Error Codes](#error-codes).
+- **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
+- On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
+- An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
+
+**Editor users**
+
+- The editor asks before you leave an open transaction. See [Open Transactions In The Editor](#open-transactions-in-the-editor).
+
+**Go code outside this repository** can no longer import `pkg/result`. See [Go Packages](#go-packages).
 
 ## Before You Upgrade
 
-1. Stop every v0.9.5 process that uses the application database.
+1. Stop every SQLWarden process that uses the application database.
 2. Back up the application database (the SQLite file, or a PostgreSQL dump) and the file storage root (`files.root_dir`, default `~/.sqlwarden/files`).
 3. Keep the same `ENCRYPTION_KEY`, `JWT_SECRET_KEY`, and `COOKIE_SECRET_KEY` values. Connection secrets are encrypted with `ENCRYPTION_KEY`; a different key makes every stored connection unreadable. To change the key, upgrade first, then follow the key rotation steps below.
 
@@ -113,11 +141,11 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 SELECT archive_order(id) FROM orders;
 ```
 
-The editor shows the first 200 rows. In v0.9.5, closing the result at that point still archived all 10 million orders. Now no order is archived. A small result can finish on the database before you close it; its changes then stay. To keep the changes, read the result to the end, or run the function in a statement that returns one row, such as `SELECT count(archive_order(id)) FROM orders`.
+The editor shows the first 200 rows. In v0.9.6 and earlier, closing the result at that point still archived all 10 million orders. Now no order is archived. A small result can finish on the database before you close it; its changes then stay. To keep the changes, read the result to the end, or run the function in a statement that returns one row, such as `SELECT count(archive_order(id)) FROM orders`.
 
 - The editor also closes the results of an editor tab when you close the tab, and a result when it removes the oldest run from a tab's history, and the server closes a result in auto-commit mode when it has not been read for 30 minutes. All of these stop the query in the same way.
 - In manual commit mode, closing the result undoes only that `SELECT`. The transaction stays open and keeps its earlier changes.
-- In manual commit mode, running another statement and committing stop a half-read result too. In v0.9.5 they waited until all rows were read. For example, you raise a price, run the `SELECT` above, look at the first 200 rows, and commit. The new price is saved, but no order is archived. The result keeps its rows and shows "Stopped by the commit" or "Stopped because you ran another statement".
+- In manual commit mode, running another statement and committing stop a half-read result too. In v0.9.6 and earlier they waited until all rows were read. For example, you raise a price, run the `SELECT` above, look at the first 200 rows, and commit. The new price is saved, but no order is archived. The result keeps its rows and shows "Stopped by the commit" or "Stopped because you ran another statement".
 - A transaction status, including `transaction` in a query response, can list the stopped results in the new field `stopped_cursors`.
 - An `INSERT`, `UPDATE`, or `DELETE` that returns rows is never undone by closing its result.
 
