@@ -104,6 +104,13 @@ type Session struct {
 	// ending is set, under runningMu, when the session starts to close. No
 	// statement starts after that.
 	ending atomic.Bool
+	// closing is closed together with ending. It is nil until a call needs it, and
+	// is guarded by runningMu.
+	closing chan struct{}
+	// calls counts the running Detached calls, also abandoned ones.
+	calls sync.WaitGroup
+	// abandonedPanic is the panic of a call that nobody waited for any more.
+	abandonedPanic atomic.Pointer[any]
 }
 
 // SessionMetadata labels a session with the owner and engine it is opened for.
@@ -344,19 +351,22 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 		stmtCtx, finish := s.beginStatement(ctx)
 		return finish(statement(stmtCtx))
 	}
-	if s.txMode != TxModeManual {
-		return run()
-	}
 	controller, ok := s.Conn.(transaction.Controller)
-	if !ok {
-		// Driver has no transaction support at all; manual commit mode behaves like
-		// auto.
+	// A driver without transaction support behaves in manual commit mode like in
+	// auto-commit mode.
+	if s.txMode != TxModeManual || !ok {
+		if !start(ctx, false) {
+			return ErrNotStarted
+		}
 		return run()
 	}
 	if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 		return err
 	}
 	wasOpen := controller.InTransaction()
+	if !start(ctx, wasOpen) {
+		return ErrNotStarted
+	}
 	if !wasOpen {
 		// A transaction in manual commit mode is meant to outlive the request that
 		// opens it — later statements arrive on separate HTTP requests until the
@@ -368,48 +378,45 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 			return err
 		}
 	}
-	savepointController, hasSavepoints := s.Conn.(transaction.SavepointController)
-	if !hasSavepoints {
-		err := run()
-		s.pendingStatements = append(s.pendingStatements, description)
-		if err != nil {
-			rctx, cancelRecovery := recoveryContext(ctx)
-			_ = controller.Rollback(rctx)
-			cancelRecovery()
-			s.transactionEnded()
-			if wasOpen {
-				err = interruptedInTransaction(ctx, controller, err)
-			}
+	savepoints, hasSavepoints := s.Conn.(transaction.SavepointController)
+	var savepoint string
+	if hasSavepoints {
+		var err error
+		if savepoint, err = s.setSavepoint(ctx, savepoints); err != nil {
 			return err
 		}
+	}
+	err := run()
+	s.pendingStatements = append(s.pendingStatements, description)
+	if err == nil {
 		if !s.CancelsStatements() {
 			s.noteChanges(s.kindOf(description))
 		}
 		return nil
 	}
+	if hasSavepoints {
+		s.recoverToSavepoint(ctx, savepoint)
+	} else {
+		rctx, cancelRecovery := recoveryContext(ctx)
+		_ = controller.Rollback(rctx)
+		cancelRecovery()
+		s.transactionEnded()
+	}
+	if wasOpen {
+		err = interruptedInTransaction(ctx, controller, err)
+	}
+	return err
+}
+
+// setSavepoint sets a new savepoint and returns its name. Interrupting it could
+// abort the transaction or lose its connection with nothing to recover to, so it
+// does not end with ctx.
+func (s *Session) setSavepoint(ctx context.Context, savepoints transaction.SavepointController) (string, error) {
 	s.savepointSeq++
 	name := transaction.NewSavepointName(s.savepointSeq)
-	// Interrupting the savepoint itself could abort the transaction or lose
-	// its connection with nothing to recover to.
-	savepointCtx, cancelSavepoint := recoveryContext(ctx)
-	err := savepointController.Savepoint(savepointCtx, name)
-	cancelSavepoint()
-	if err != nil {
-		return err
-	}
-	err = run()
-	s.pendingStatements = append(s.pendingStatements, description)
-	if err != nil {
-		s.recoverToSavepoint(ctx, name)
-		if wasOpen {
-			err = interruptedInTransaction(ctx, controller, err)
-		}
-		return err
-	}
-	if !s.CancelsStatements() {
-		s.noteChanges(s.kindOf(description))
-	}
-	return nil
+	sctx, cancelSavepoint := recoveryContext(ctx)
+	defer cancelSavepoint()
+	return name, savepoints.Savepoint(sctx, name)
 }
 
 func recoveryContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -614,16 +621,25 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok {
+		if !start(ctx, false) {
+			return ErrNotStarted
+		}
 		return fn(s.Conn)
 	}
 	if controller.InTransaction() {
 		if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 			return err
 		}
+		if !start(ctx, true) {
+			return ErrNotStarted
+		}
 		return interruptedInTransaction(ctx, controller, fn(s.Conn))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if !start(ctx, false) {
+		return ErrNotStarted
 	}
 	// A done context would end the transaction before fn has reset what it
 	// changed on the connection.

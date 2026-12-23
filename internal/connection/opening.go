@@ -132,6 +132,9 @@ func (o *Opening) join(ctx context.Context, driver string, open func(ctx context
 			a.waiters++
 			return nil, a, nil
 		}
+		if m.closingOf(o.owner) >= MaxClosingSessions {
+			return nil, nil, ErrTooManyClosing
+		}
 	}
 	attemptCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	a := &attempt{owner: o.owner, driver: driver, cancel: cancel, settled: make(chan struct{}), waiters: 1}

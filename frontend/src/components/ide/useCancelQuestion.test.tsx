@@ -225,7 +225,7 @@ describe('cancelling a query', () => {
     await ui.answer(0, sessionClosed())
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your Oracle database session was closed, so your open transaction and any uncommitted changes are rolled back. After you reconnect, the connection is in auto-commit mode.',
+      'Your Oracle database session was closed. Your open transaction, with any uncommitted changes, is rolled back once Oracle has ended the query, and can hold locks until then. After you reconnect, the connection is in auto-commit mode.',
     )
     expect(screen.getByText(/It may still be running/)).toBeInTheDocument()
     expect(ui.store.getState().sessions[7]).toBeUndefined()

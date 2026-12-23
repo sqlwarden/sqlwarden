@@ -196,6 +196,11 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 			slog.String("connection_id", scope.ConnectionID), slog.Bool("ephemeral", req.Ephemeral))
 		return SessionInfo{}, &Failure{Code: FailureSessionNotFound, Retryable: true, Err: fmt.Errorf("%w: %w", ErrOpenRevoked, err)}
 	}
+	if errors.Is(err, connection.ErrTooManyClosing) {
+		r.logger.InfoContext(ctx, "database session refused while earlier ones are closing",
+			slog.String("connection_id", scope.ConnectionID), slog.String("driver", creds.Driver))
+		return SessionInfo{}, fmt.Errorf("%w: %w", ErrTooManyClosing, err)
+	}
 	if err != nil {
 		return SessionInfo{}, err
 	}

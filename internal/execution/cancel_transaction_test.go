@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,13 @@ type txDriver struct {
 	engine.Driver
 	open    bool
 	started chan struct{}
+	// hold makes a slow statement ignore its context until hold is closed, like a
+	// driver that cannot interrupt a fetch.
+	hold chan struct{}
+	// active counts the running calls, and closedWhile is what it was at Close.
+	active      atomic.Int32
+	closedWhile atomic.Int32
+	closed      atomic.Bool
 }
 
 func newTxDriver() *txDriver { return &txDriver{started: make(chan struct{}, 1)} }
@@ -36,7 +44,6 @@ var (
 )
 
 func (d *txDriver) Connect(context.Context, engine.ConnectionConfig) error     { return nil }
-func (d *txDriver) Close() error                                               { return nil }
 func (d *txDriver) Ping(context.Context) error                                 { return nil }
 func (d *txDriver) CommitsOnDDL()                                              {}
 func (d *txDriver) BeginTx(context.Context) error                              { d.open = true; return nil }
@@ -45,6 +52,12 @@ func (d *txDriver) Rollback(context.Context) error                             {
 func (d *txDriver) InTransaction() bool                                        { return d.open }
 func (d *txDriver) Savepoint(context.Context, string) error                    { return nil }
 func (d *txDriver) RollbackToSavepoint(ctx context.Context, name string) error { return nil }
+
+func (d *txDriver) Close() error {
+	d.closedWhile.Store(d.active.Load())
+	d.closed.Store(true)
+	return nil
+}
 
 func (d *txDriver) Classify(_ context.Context, req classifier.Request) (classifier.Result, error) {
 	kind := classifier.KindUnknown
@@ -60,6 +73,11 @@ func (d *txDriver) Classify(_ context.Context, req classifier.Request) (classifi
 }
 
 func (d *txDriver) Query(ctx context.Context, sql string, _ ...any) (*result.ResultSet, error) {
+	d.active.Add(1)
+	defer d.active.Add(-1)
+	if sql == "SELECT panic" {
+		panic("driver bug")
+	}
 	if sql == "SELECT broken" {
 		return nil, errors.New("no such column")
 	}
@@ -69,6 +87,11 @@ func (d *txDriver) Query(ctx context.Context, sql string, _ ...any) (*result.Res
 	select {
 	case d.started <- struct{}{}:
 	default:
+	}
+	if d.hold != nil {
+		<-d.hold
+		d.open = true // a late write to what the session reads
+		return &result.ResultSet{Rows: []result.Row{{}}}, nil
 	}
 	<-ctx.Done()
 	return nil, ctx.Err()
@@ -133,6 +156,8 @@ func init() {
 
 type txSession struct {
 	r       *LocalRuntime
+	p       *fakeProvider
+	d       *txDriver
 	id      SessionID
 	started <-chan struct{}
 }
@@ -146,15 +171,16 @@ func openTxSession(t *testing.T, driver string, mode TxMode, statements ...strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := txSession{r: r, id: info.ID}
+	s := txSession{r: r, p: p, id: info.ID}
 	switch d := sess.Conn.(type) {
 	case *txDriver:
-		s.started = d.started
+		s.d = d
 	case abortingDriver:
-		s.started = d.started
+		s.d = d.txDriver
 	case keepingDriver:
-		s.started = d.started
+		s.d = d.txDriver
 	}
+	s.started = s.d.started
 	if _, err := r.SetMode(context.Background(), baseScope, s.id, mode); err != nil {
 		t.Fatal(err)
 	}

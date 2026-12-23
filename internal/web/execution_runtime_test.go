@@ -41,6 +41,8 @@ func TestExecutionErrorMapping(t *testing.T) {
 		{name: "request cancelled", err: internal, cancelled: true, wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Query was cancelled."},
 		{name: "target error", err: &execution.TargetError{Err: errors.New(`relation "missing" does not exist`)}, wantStatus: http.StatusUnprocessableEntity, wantMsg: `relation "missing" does not exist`},
 		{name: "cursors unsupported", err: execution.ErrCursorsUnsupported, wantStatus: http.StatusUnprocessableEntity, wantMsg: "This database does not support query cursors."},
+		{name: "not started", err: fmt.Errorf("%w: %w", execution.ErrNotStarted, context.Canceled), wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Cancelled before it started. Nothing was changed, and the database session is kept."},
+		{name: "too many closing sessions", err: execution.ErrTooManyClosing, wantStatus: http.StatusConflict, wantCode: apiErrorTooManyClosingSessions},
 		{name: "transaction open", err: execution.ErrTransactionOpen, wantStatus: http.StatusConflict},
 		{name: "no open transaction", err: execution.ErrNoOpenTransaction, wantStatus: http.StatusConflict},
 		{name: "ddl unsupported", err: execution.ErrDDLUnsupported, wantStatus: http.StatusNotImplemented, wantCode: apiErrorNotSupported},
@@ -95,7 +97,7 @@ func TestCancelledQuerySaysWhatElseEnded(t *testing.T) {
 	const (
 		notConfirmed = "Cancel was requested, but the database did not confirm that the query stopped. It may still be running."
 		closed       = " The database session was closed."
-		closedInTx   = " The database session was closed, so its open transaction is rolled back."
+		closedInTx   = " The database session was closed. Its open transaction is rolled back once the database has ended the query, and can hold locks until then."
 		rolledBack   = " The database also rolled back the open transaction."
 	)
 	tests := []struct {

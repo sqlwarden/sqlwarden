@@ -94,11 +94,14 @@ func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorL
 // are kept. ErrOpenRevoked means that a revocation ended the session while it was
 // being opened: the caller must authorize again before it retries. ErrStillClosing
 // means that revoked sessions can no longer be used but had not all ended when the
-// caller's context did; they go on closing without a retry.
+// caller's context did; they go on closing without a retry. ErrTooManyClosing means
+// that the account must wait until one of its cancelled statements on the
+// connection has ended before it can open another session.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
 	ErrOpenRevoked              = errors.New("execution session was ended while it was being opened")
 	ErrStillClosing             = errors.New("execution sessions are still closing")
+	ErrTooManyClosing           = errors.New("too many execution sessions are still closing")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")

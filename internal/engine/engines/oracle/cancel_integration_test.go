@@ -177,8 +177,50 @@ func TestOracleCancelDiscardsTheSession(t *testing.T) {
 	if _, err := s.rt.Get(ctx, cancelTestScope, s.id); err == nil {
 		t.Fatal("the session was kept")
 	}
+	// The session closes in the background.
+	if _, err := s.rt.RevokeConnection(ctx, cancelTestScope.ConnectionID); err != nil {
+		t.Fatal(err)
+	}
 	if n := running(); n != 0 {
 		t.Fatalf("statements that still run on the server = %d", n)
+	}
+	s.requireCommitted(t, 0)
+}
+
+// go-ora waits for the rows of a running fetch. The user must not.
+func TestOracleCancelDuringAFetchReturnsAtOnce(t *testing.T) {
+	ctx := context.Background()
+	s := newCancelSession(t)
+	cursorID := s.openCursor(t)
+	fetched := make(chan error, 1)
+	go func() {
+		_, err := s.rt.Fetch(ctx, cancelTestScope, execution.FetchRequest{SessionID: s.id, CursorID: cursorID, PageSize: 100})
+		fetched <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	start := time.Now()
+	if err := s.rt.Cancel(ctx, cancelTestScope, s.id); err != nil {
+		t.Fatal(err)
+	}
+	err := <-fetched
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("the cancel took %s", elapsed)
+	}
+	interrupted := new(execution.InterruptedError)
+	if !errors.Is(err, execution.ErrStopUnconfirmed) || !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack {
+		t.Fatalf("Fetch() = %v, want an unconfirmed stop that ended the transaction", err)
+	}
+
+	// The account can go on in a new session, and a revocation still waits for
+	// the old one.
+	if _, err := s.rt.Open(ctx, execution.OpenRequest{Scope: cancelTestScope}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.rt.RevokeConnection(ctx, cancelTestScope.ConnectionID); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 2*time.Second {
+		t.Fatalf("the revocation returned after %s, want it to wait for the fetch", elapsed)
 	}
 	s.requireCommitted(t, 0)
 }

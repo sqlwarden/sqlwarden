@@ -294,6 +294,9 @@ func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) 
 	if err := ctx.Err(); err != nil {
 		return nil, cursor.QueryCursorState{}, err
 	}
+	if !start(ctx, h.inTransaction) {
+		return nil, cursor.QueryCursorState{}, ErrNotStarted
+	}
 	page, err := h.read(ctx, func(stmtCtx context.Context) (CursorPage, error) {
 		rs, state, err := h.Cursor.Fetch(stmtCtx, opts)
 		return CursorPage{Result: rs, State: state}, err

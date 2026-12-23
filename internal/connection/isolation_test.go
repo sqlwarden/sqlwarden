@@ -89,7 +89,12 @@ var probeMetadata = SessionMetadata{OrgID: "org", WorkspaceID: "ws", Driver: "mo
 // sessionEndings is every way the manager ends the session that
 // openProbeSession opened.
 var sessionEndings = map[string]func(m *Manager, sess *Session){
-	"Remove":              func(m *Manager, s *Session) { m.Remove(s.ID) },
+	"Remove": func(m *Manager, s *Session) { m.Remove(s.ID) },
+	"RemoveInBackground": func(m *Manager, s *Session) {
+		m.RemoveInBackground(s.ID)
+		// The other removals wait for a session that is already closing.
+		_, _ = m.RemoveForConnection(context.Background(), s.ConnectionID)
+	},
 	"RemoveForConnection": func(m *Manager, s *Session) { _, _ = m.RemoveForConnection(context.Background(), s.ConnectionID) },
 	"RemoveForAccount":    func(m *Manager, s *Session) { _, _ = m.RemoveForAccount(context.Background(), s.AccountID) },
 	"RemoveForWorkspaceAccount": func(m *Manager, s *Session) {
