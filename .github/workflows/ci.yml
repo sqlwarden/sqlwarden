@@ -94,11 +94,15 @@ jobs:
             oracle:
               - 'internal/engine/engines/oracle/**'
               # Shared code that these tests run: everything in internal/engine
-              # except the other engines, and schema loading for completion.
+              # except the other engines, database sessions, and schema loading
+              # for completion.
               # internal/schema also imports internal/database, but these tests
               # use only its row types, which Go Quality compiles.
               - 'internal/engine/*.go'
               - 'internal/engine/!(engines)/**'
+              - 'internal/connection/**'
+              - 'internal/credentials/**'
+              - 'internal/execution/**'
               - 'internal/query/completion/**'
               - 'internal/schema/**'
               - 'internal/assert/**'
