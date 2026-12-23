@@ -117,6 +117,14 @@ func (m *QueryCursorManager) Remove(id string) (bool, error) {
 	return qc.close((*Session).CloseCursor)
 }
 
+// Forget unregisters a cursor record without closing its cursor, which ends
+// with its session. It is for a cursor of a session that is closing: closing the
+// cursor as well would wait for whatever the session still waits for.
+func (m *QueryCursorManager) Forget(id string) bool {
+	_, ok := m.take(id)
+	return ok
+}
+
 // Close stops the idle reaper and closes all remaining cursor records.
 func (m *QueryCursorManager) Close() {
 	m.closeOnce.Do(func() {

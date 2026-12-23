@@ -64,6 +64,8 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 	switch {
 	case errors.As(err, &target):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, target.Error(), nil)
+	case errors.Is(err, execution.ErrTooManyClosing):
+		app.apiError(w, r, http.StatusConflict, apiErrorTooManyClosingSessions, "The database is still busy with several queries that you cancelled on this connection. Wait until one of them has ended, then connect again.", response.APIError{}, nil)
 	case errors.Is(err, execution.ErrCursorsUnsupported):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "This database does not support query cursors.", nil)
 	case errors.Is(err, execution.ErrTransactionOpen):
@@ -104,7 +106,7 @@ func interruption(err error) (any, string) {
 	details := interruptedDetails{SessionClosed: interrupted.SessionClosed, TransactionRolledBack: interrupted.TransactionRolledBack}
 	switch {
 	case details.SessionClosed && details.TransactionRolledBack:
-		return details, " The database session was closed, so its open transaction is rolled back."
+		return details, " The database session was closed. Its open transaction is rolled back once the database has ended the query, and can hold locks until then."
 	case details.SessionClosed:
 		return details, " The database session was closed."
 	default:
@@ -117,7 +119,7 @@ func interruption(err error) (any, string) {
 // the cancel ended.
 func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, execution.ErrNotStarted) {
-		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Cancelled before it started. The transaction is still open.", response.APIError{}, nil)
+		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Cancelled before it started. Nothing was changed, and the database session is kept.", response.APIError{}, nil)
 		return
 	}
 	details, ended := interruption(err)

@@ -44,7 +44,7 @@ export function cancelEffectText(effect: CancelEffect, product?: string): string
   }
   const session = product ? `Your ${product} database session` : 'Your database session'
   const closed = effect.transactionRolledBack
-    ? `${session} was closed, so your open transaction and any uncommitted changes are rolled back.`
+    ? `${session} was closed. Your open transaction, with any uncommitted changes, is rolled back once ${product ?? 'the database'} has ended the query, and can hold locks until then.`
     : `${session} was closed.`
   return effect.wasManual
     ? `${closed} After you reconnect, the connection is in auto-commit mode.`

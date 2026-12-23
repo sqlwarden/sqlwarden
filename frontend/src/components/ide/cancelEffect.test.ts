@@ -19,7 +19,7 @@ describe('cancelEffectText', () => {
     [
       { sessionClosed: true, transactionRolledBack: true, wasManual: true },
       'Oracle',
-      'Your Oracle database session was closed, so your open transaction and any uncommitted changes are rolled back. After you reconnect, the connection is in auto-commit mode.',
+      'Your Oracle database session was closed. Your open transaction, with any uncommitted changes, is rolled back once Oracle has ended the query, and can hold locks until then. After you reconnect, the connection is in auto-commit mode.',
     ],
   ])('describes %j on %s', (effect, product, text) => {
     expect(cancelEffectText(effect, product)).toBe(text)

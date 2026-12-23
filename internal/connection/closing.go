@@ -15,6 +15,16 @@ import (
 // closes of one operation never hold up another.
 const maxParallelCloses = 32
 
+// MaxClosingSessions is how many sessions of one account on one connection may
+// be closing when the account opens another. A session of a driver that cannot
+// interrupt a statement closes in the background after a cancel, and until then
+// it uses a connection of the target.
+const MaxClosingSessions = 3
+
+// ErrTooManyClosing is returned for a session that would exceed
+// MaxClosingSessions.
+var ErrTooManyClosing = errors.New("connection: too many database sessions are still closing")
+
 // ErrStillClosing is returned when the caller stopped waiting before every
 // session had ended. The sessions can no longer be used, and they go on closing.
 var ErrStillClosing = errors.New("connection: database sessions are still closing")
@@ -112,16 +122,42 @@ func inParallel[T any](items []T, fn func(T)) {
 
 // Remove closes and removes a session by ID and returns when it has ended.
 func (m *Manager) Remove(sessionID string) {
+	if c := m.startRemoval(sessionID); c != nil {
+		<-c.done
+	}
+}
+
+// RemoveInBackground removes a session by ID and returns once its statements are
+// interrupted and nobody can find it. The session then closes in the background.
+// The RemoveFor methods and Close still wait for it.
+func (m *Manager) RemoveInBackground(sessionID string) {
+	m.startRemoval(sessionID)
+}
+
+// startRemoval starts to close a session and returns nil if there is none.
+func (m *Manager) startRemoval(sessionID string) *closing {
 	m.mu.Lock()
 	sess, ok := m.byID[sessionID]
 	if !ok {
 		m.mu.Unlock()
-		return
+		return nil
 	}
 	c := m.unlinkLocked(sess)
 	m.mu.Unlock()
 	m.closeAll([]*closing{c})
-	<-c.done
+	return c
+}
+
+// closingOf counts the sessions of owner that are closing. Private sessions are
+// not counted. Must be called with m.mu held.
+func (m *Manager) closingOf(owner Owner) int {
+	n := 0
+	for c := range m.closing {
+		if !c.sess.private && c.sess.owner().key() == owner.key() {
+			n++
+		}
+	}
+	return n
 }
 
 // CountForConnection returns the number of accounts that have a user-visible
@@ -266,7 +302,12 @@ func (m *Manager) reapIdle() {
 // interrupt stops the running statements and keeps new ones from starting.
 func (s *Session) interrupt() {
 	s.runningMu.Lock()
-	s.ending.Store(true)
+	if !s.ending.Swap(true) {
+		if s.closing == nil {
+			s.closing = make(chan struct{})
+		}
+		close(s.closing)
+	}
 	s.runningMu.Unlock()
 	s.CancelStatement()
 }
@@ -279,6 +320,12 @@ func (s *Session) close() error {
 	// to finish on its own.
 	s.interrupt()
 	return errors.Join(
+		recovered("finishing the abandoned work of a database session", func() {
+			s.calls.Wait()
+			if v := s.abandonedPanic.Load(); v != nil {
+				panic(*v)
+			}
+		}),
 		recovered("ending the work of a database session", s.endWork),
 		recovered("closing a database session", func() { _ = s.Conn.Close() }),
 		recovered("closing the tunnel of a database session", func() {
