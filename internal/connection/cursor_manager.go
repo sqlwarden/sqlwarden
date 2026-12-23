@@ -1,6 +1,8 @@
 package connection
 
 import (
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,6 +87,23 @@ func (m *QueryCursorManager) Get(id string) (*QueryCursorRecord, bool) {
 	qc, ok := m.cursors[id]
 	m.mu.RUnlock()
 	return qc, ok
+}
+
+// Stopped returns the records of the session's cursors that were stopped by
+// other work in their transaction (QueryCursorHandle.StoppedBy), newest first
+// and at most limit of them.
+func (m *QueryCursorManager) Stopped(session *Session, limit int) []*QueryCursorRecord {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var stopped []*QueryCursorRecord
+	for _, qc := range m.cursors {
+		if qc.ParentSession == session && qc.Cursor.StoppedBy() != nil {
+			stopped = append(stopped, qc)
+		}
+	}
+	// Record ids are ULIDs, which sort by creation time.
+	slices.SortFunc(stopped, func(a, b *QueryCursorRecord) int { return strings.Compare(b.ID, a.ID) })
+	return stopped[:min(len(stopped), limit)]
 }
 
 // Remove unregisters a cursor record and closes its cursor like

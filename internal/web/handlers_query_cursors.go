@@ -161,6 +161,24 @@ func (app *application) writeQueryCursorPage(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-func (app *application) queryCursorUnavailable(w http.ResponseWriter, r *http.Request) {
-	app.apiError(w, r, http.StatusGone, apiErrorQueryCursorUnavailable, "Query cursor is no longer available. Run the query again.", response.APIError{}, nil)
+// stoppedCursorDetails are the error details of a cursor that was stopped by
+// other work in its transaction. StoppedBy is "statement" or "commit".
+type stoppedCursorDetails struct {
+	StoppedBy string `json:"stopped_by"`
+}
+
+// queryCursorUnavailable answers for a cursor that ended or never existed, and
+// says what stopped it when that is known.
+func (app *application) queryCursorUnavailable(w http.ResponseWriter, r *http.Request, err error) {
+	message := "Query cursor is no longer available. Run the query again."
+	var body response.APIError
+	var stopped *execution.CursorStoppedError
+	if errors.As(err, &stopped) {
+		body.Details = stoppedCursorDetails{StoppedBy: string(stopped.Reason)}
+		message = "Stopped because you ran another statement."
+		if stopped.Reason == execution.StoppedByCommit {
+			message = "Stopped by the commit."
+		}
+	}
+	app.apiError(w, r, http.StatusGone, apiErrorQueryCursorUnavailable, message, body, nil)
 }

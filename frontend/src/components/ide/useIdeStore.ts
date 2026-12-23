@@ -5,13 +5,16 @@ import { get as idbGet } from 'idb-keyval'
 import type { ExplainMode } from '#/lib/api/queries/database'
 import type {
   Connection,
+  CursorStopper,
   ObjectRef,
   ResultSet,
+  StoppedCursor,
   TransactionMode,
   UnsafeStatement,
   Workspace,
   WorkspaceFile,
 } from '#/lib/api/types'
+import { stopResult } from './cursorPaging'
 import { makeRoleGatedStorage, electPrimary, type WindowRole } from './windowRole'
 import {
   createGroup,
@@ -46,6 +49,9 @@ export type QueryResult =
       connectionId?: number
       isFetchingNextPage?: boolean
       cursorMessage?: string
+      /** Set when other work in the transaction stopped the query before all
+       *  rows were loaded. */
+      stoppedBy?: CursorStopper
       /** Duration of the most recently fetched cursor page, set once a
        *  second page has been merged in. Lets the status bar show the
        *  latest page's cost alongside the cumulative `durationMs`. */
@@ -323,7 +329,8 @@ export type IdeActions = {
     driver?: string,
     title?: string,
   ) => void
-  /** Sets (or replaces) a connection's transaction state from a backend response. */
+  /** Sets (or replaces) a connection's transaction state from a backend
+   *  response, and marks the results that the response reports as stopped. */
   setTransactionState: (connectionId: number, state: TransactionState) => void
   /** Clears a connection's transaction state, e.g. on disconnect. */
   clearTransactionState: (connectionId: number) => void
@@ -376,6 +383,31 @@ export type TransactionState = {
   open: boolean
   pendingStatements: number
   statements: string[]
+  stoppedCursors?: StoppedCursor[]
+}
+
+/** Marks the results whose query the server reports as stopped. */
+function stoppedResultsPatch(
+  s: IdeState,
+  stoppedCursors: StoppedCursor[] | undefined,
+): Partial<IdeState> {
+  if (!stoppedCursors?.length) return {}
+  const stopperOf = new Map(stoppedCursors.map((c) => [c.query_cursor_id, c.stopped_by]))
+  let changed = false
+  const stopIn = (run: ResultRun): ResultRun => ({
+    ...run,
+    results: run.results.map((result) => {
+      if (result.status !== 'ok' || !result.data.query_cursor_id) return result
+      const stoppedBy = stopperOf.get(result.data.query_cursor_id)
+      if (!stoppedBy) return result
+      changed = true
+      return stopResult(result, stoppedBy)
+    }),
+  })
+  const resultRuns = Object.fromEntries(
+    Object.entries(s.resultRuns).map(([tabId, runs]) => [tabId, runs.map(stopIn)]),
+  )
+  return changed ? { resultRuns } : {}
 }
 
 /** A node's expanded state: the stored value, or `fallback` when there's no record. */
@@ -762,7 +794,10 @@ export function createIdeStore(orgSlug: string, accountId: number, role: WindowR
           }),
 
         setTransactionState: (connectionId, state) =>
-          set((s) => ({ transactions: { ...s.transactions, [connectionId]: state } })),
+          set((s) => ({
+            transactions: { ...s.transactions, [connectionId]: state },
+            ...stoppedResultsPatch(s, state.stoppedCursors),
+          })),
 
         clearTransactionState: (connectionId) =>
           set((s) => {

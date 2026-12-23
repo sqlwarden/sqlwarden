@@ -155,6 +155,8 @@ export function FilesPanel({ orgSlug, workspace, maximized, onMaximizedChange }:
         </div>
       </SidebarPane>
 
+      {privateActions.tabCloseDialog}
+
       {dialogState && (
         <CreateItemDialog
           open={true}
@@ -254,9 +256,7 @@ function FilesSection({
               onSaveAs={actions.saveAs}
               onCreateFile={onCreateFile}
               onCreateFolder={onCreateFolder}
-              onDelete={
-                visibility === 'private' ? (id) => actions.deleteFile.mutate(id) : undefined
-              }
+              onDelete={visibility === 'private' ? actions.requestDelete : undefined}
               onRename={onRename}
               onDuplicate={onDuplicate}
               renameControls={renameControls}
@@ -270,9 +270,7 @@ function FilesSection({
               onOpen={() => actions.open(file)}
               onOpenToSide={() => actions.openToSide(file)}
               onSaveAs={() => actions.saveAs(file)}
-              onDelete={
-                visibility === 'private' ? () => actions.deleteFile.mutate(file.id) : undefined
-              }
+              onDelete={visibility === 'private' ? () => actions.requestDelete(file.id) : undefined}
               onRename={onRename ? () => onRename(file) : undefined}
               onDuplicate={onDuplicate ? () => onDuplicate(file) : undefined}
             >

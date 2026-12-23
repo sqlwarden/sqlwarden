@@ -18,6 +18,14 @@ type transactionStatusView struct {
 	Open              bool     `json:"open"`
 	PendingStatements int      `json:"pending_statements"`
 	Statements        []string `json:"statements"`
+	// StoppedCursors holds the result cursors that other work in their
+	// transaction stopped most recently.
+	StoppedCursors []stoppedCursorView `json:"stopped_cursors,omitempty"`
+}
+
+type stoppedCursorView struct {
+	QueryCursorID string `json:"query_cursor_id"`
+	StoppedBy     string `json:"stopped_by"`
 }
 
 func newTransactionStatusView(status execution.TxStatus) transactionStatusView {
@@ -25,11 +33,16 @@ func newTransactionStatusView(status execution.TxStatus) transactionStatusView {
 	if statements == nil {
 		statements = []string{}
 	}
+	var stopped []stoppedCursorView
+	for _, cursor := range status.StoppedCursors {
+		stopped = append(stopped, stoppedCursorView{QueryCursorID: string(cursor.ID), StoppedBy: string(cursor.Reason)})
+	}
 	return transactionStatusView{
 		Mode:              string(status.Mode),
 		Open:              status.Open,
 		PendingStatements: status.PendingStatements,
 		Statements:        statements,
+		StoppedCursors:    stopped,
 	}
 }
 

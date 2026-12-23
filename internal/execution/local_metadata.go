@@ -154,5 +154,5 @@ func (r *LocalRuntime) ApplyDDL(ctx context.Context, scope Scope, id SessionID, 
 	if err := sess.ApplyDDL(ctx, req); err != nil {
 		return TxStatus{}, mapError(err, opDDL)
 	}
-	return txSnapshot(sess), nil
+	return r.txSnapshot(sess), nil
 }

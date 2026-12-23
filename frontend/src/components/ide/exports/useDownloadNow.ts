@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiError } from '#/lib/api/errors'
 import { downloadExport } from '#/lib/api/exports'
 import { useEnsureSession } from '../sessionErrors'
 import { saveBlobAs } from '../saveFile'
+import { useUnloadWarning } from '../useUnloadWarning'
 import { registerActiveDownload } from './activeDownloads'
 
 export interface DownloadNowState {
@@ -18,15 +19,7 @@ export function useDownloadNow(orgSlug: string, workspaceId: number) {
   const controllerRef = useRef<AbortController | null>(null)
   const ensureSession = useEnsureSession(orgSlug, workspaceId)
 
-  useEffect(() => {
-    if (!state.isDownloading) return
-    function warnBeforeUnload(e: BeforeUnloadEvent) {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', warnBeforeUnload)
-    return () => window.removeEventListener('beforeunload', warnBeforeUnload)
-  }, [state.isDownloading])
+  useUnloadWarning(state.isDownloading)
 
   const download = useCallback(
     async (connectionId: number, sql: string, filename?: string) => {

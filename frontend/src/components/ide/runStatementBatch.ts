@@ -1,6 +1,7 @@
 import { errorMessage, isApiError } from '#/lib/api/errors'
 import type { ExplainMode } from '#/lib/api/queries/database'
 import type { ResultSet, UnsafeStatement } from '#/lib/api/types'
+import { toTransactionState } from './transactionState'
 import type { PendingUnsafeQuery, QueryResult, TransactionState } from './useIdeStore'
 
 export type RecordHistoryInput = {
@@ -116,12 +117,7 @@ export async function runStatementBatch(
         // even though the current API always sends it — don't let that crash
         // an otherwise-successful run.
         if (result.transaction) {
-          deps.setTransactionState(connectionId, {
-            mode: result.transaction.mode,
-            open: result.transaction.open,
-            pendingStatements: result.transaction.pending_statements,
-            statements: result.transaction.statements,
-          })
+          deps.setTransactionState(connectionId, toTransactionState(result.transaction))
         }
         deps.recordHistory({
           sqlText: sql,

@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +111,52 @@ describe('useFileActions', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ['org-workspace-private-file-browser', 'acme', '3'],
     })
+  })
+
+  it('asks before deleting a file whose tab is the last way to an open transaction', async () => {
+    store.setState({
+      tabs: [{ ...newFileTab(file(13), workspace), connectionId: 7 }],
+      sessions: { 7: 'session-7' },
+      transactions: { 7: { mode: 'manual', open: true, pendingStatements: 1, statements: [] } },
+    })
+    const calls: string[] = []
+    server.use(
+      http.delete('/api/v1/orgs/acme/workspaces/3/files/private/13', () => {
+        calls.push('delete')
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/7/transaction/commit', () => {
+        calls.push('commit')
+        return HttpResponse.json({
+          mode: 'manual',
+          open: false,
+          pending_statements: 0,
+          statements: [],
+        })
+      }),
+    )
+    function Harness() {
+      const actions = useFileActions('acme', workspace, 'private')
+      return (
+        <>
+          <button onClick={() => actions.requestDelete(13)}>Delete</button>
+          {actions.tabCloseDialog}
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    render(<Harness />, { wrapper })
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(calls).toEqual([])
+    expect(store.getState().tabs).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(await screen.findByRole('button', { name: 'Commit' }))
+    await waitFor(() => expect(store.getState().tabs).toHaveLength(0))
+    expect(calls).toEqual(['commit', 'delete'])
   })
 
   it('downloads file content with the original filename', async () => {

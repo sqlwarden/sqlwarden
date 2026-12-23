@@ -156,8 +156,8 @@ func TestCancelledExplainKeepsPostgresTransaction(t *testing.T) {
 	}
 }
 
-// A SELECT can change data through a function. Closing its result early undoes
-// that; nothing else that ends the cursor may.
+// A SELECT can change data through a function. Stopping it before it has
+// finished undoes that, and only that.
 func TestClosedCursorAndDataChangingFunction(t *testing.T) {
 	factory, _ := newPostgresRuntimeFactory(t)
 	rt := factory(t)
@@ -166,9 +166,11 @@ func TestClosedCursorAndDataChangingFunction(t *testing.T) {
 	closeCursor := func(s archiveSession, cursorID execution.CursorID) error {
 		return rt.CloseCursor(context.Background(), s.scope, s.id, cursorID)
 	}
-	closeLater := func(s archiveSession, cursorID execution.CursorID) error {
-		time.Sleep(200 * time.Millisecond) // the server finishes two rows by then
-		return closeCursor(s, cursorID)
+	later := func(next finish) finish {
+		return func(s archiveSession, cursorID execution.CursorID) error {
+			time.Sleep(200 * time.Millisecond) // the server finishes two rows by then
+			return next(s, cursorID)
+		}
 	}
 	commitOnly := func(archiveSession, execution.CursorID) error { return nil }
 	nextStatement := func(s archiveSession, _ execution.CursorID) error {
@@ -184,10 +186,12 @@ func TestClosedCursorAndDataChangingFunction(t *testing.T) {
 	}{
 		{"close", execution.TxModeAuto, 5000, closeCursor, false},
 		{"close", execution.TxModeManual, 5000, closeCursor, false},
-		{"close after the statement ended", execution.TxModeAuto, 2, closeLater, true},
-		{"close after the statement ended", execution.TxModeManual, 2, closeLater, true},
-		{"commit", execution.TxModeManual, 5000, commitOnly, true},
-		{"next statement", execution.TxModeManual, 5000, nextStatement, true},
+		{"close after the statement ended", execution.TxModeAuto, 2, later(closeCursor), true},
+		{"close after the statement ended", execution.TxModeManual, 2, later(closeCursor), true},
+		{"commit", execution.TxModeManual, 5000, commitOnly, false},
+		{"next statement", execution.TxModeManual, 5000, nextStatement, false},
+		{"commit after the statement ended", execution.TxModeManual, 2, later(commitOnly), true},
+		{"next statement after the statement ended", execution.TxModeManual, 2, later(nextStatement), true},
 	}
 	for i, tt := range tests {
 		t.Run(string(tt.mode)+"/"+tt.name, func(t *testing.T) {

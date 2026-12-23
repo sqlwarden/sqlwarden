@@ -1,7 +1,17 @@
-import type { EditorTab, IdeActions, IdeState } from './useIdeStore'
+import { closesInEveryWindow, transactionsLosingLastTab } from './openTransactions'
+import type { EditorTab, IdeActions, IdeState, TransactionState } from './useIdeStore'
 
-type StoreSyncState = Pick<IdeState, 'sessions' | 'tabs'> &
-  Pick<IdeActions, 'clearSession' | 'closeTab' | 'ensureTab' | 'setSession' | 'updateTabEtag'>
+type StoreSyncState = Pick<IdeState, 'sessions' | 'tabs' | 'transactions'> &
+  Pick<
+    IdeActions,
+    | 'clearSession'
+    | 'clearTransactionState'
+    | 'closeTab'
+    | 'ensureTab'
+    | 'setSession'
+    | 'setTransactionState'
+    | 'updateTabEtag'
+  >
 
 export type StoreSyncStore = {
   getState: () => StoreSyncState
@@ -15,13 +25,30 @@ export type StoreSyncChannel = {
   close: () => void
 }
 
-/** Synchronizes shared editor tabs, etags, and target sessions between windows. */
+/** Synchronizes shared editor tabs, etags, target sessions, and their
+ *  transaction state between windows. */
 export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel) {
   const previousEtags = new Map<string, string>()
-  const previousTabIds = new Set<string>()
+  const previousTabs = new Map<string, number | undefined>()
   let previousSessions: Record<number, string> = {}
+  let previousTransactions: Record<number, TransactionState> = {}
   let applyingRemote = false
   let seeded = false
+
+  /** The window that closed the tab asked about an open transaction, but only
+   *  for the connection the tab has there. A tab that this window moved to
+   *  another connection stays when it is the last way to that transaction. */
+  function closeRemotely(tabId: string, remoteConnectionId: unknown) {
+    const state = store.getState()
+    const tab = state.tabs.find((candidate) => candidate.id === tabId)
+    if (
+      tab?.connectionId !== remoteConnectionId &&
+      transactionsLosingLastTab(state, new Set([tabId]), []).length > 0
+    ) {
+      return
+    }
+    state.closeTab(tabId)
+  }
 
   function handleRemote(event: MessageEvent) {
     const message = event.data as Record<string, unknown>
@@ -38,7 +65,7 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
       } else if (message.type === 'tab-opened' && message.tab) {
         store.getState().ensureTab(message.tab as EditorTab)
       } else if (message.type === 'tab-closed' && typeof message.tabId === 'string') {
-        store.getState().closeTab(message.tabId)
+        closeRemotely(message.tabId, message.connectionId)
       } else if (
         message.type === 'session-set' &&
         typeof message.connectionId === 'number' &&
@@ -47,6 +74,19 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
         store.getState().setSession(message.connectionId, message.sessionId)
       } else if (message.type === 'session-cleared' && typeof message.connectionId === 'number') {
         store.getState().clearSession(message.connectionId)
+      } else if (
+        message.type === 'transaction-set' &&
+        typeof message.connectionId === 'number' &&
+        message.state
+      ) {
+        store
+          .getState()
+          .setTransactionState(message.connectionId, message.state as TransactionState)
+      } else if (
+        message.type === 'transaction-cleared' &&
+        typeof message.connectionId === 'number'
+      ) {
+        store.getState().clearTransactionState(message.connectionId)
       }
     } finally {
       applyingRemote = false
@@ -60,11 +100,12 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
     // snapshot without treating restored data as newly-created state.
     if (!seeded) {
       seeded = true
-      currentTabIds.forEach((id) => previousTabIds.add(id))
       for (const tab of state.tabs) {
+        previousTabs.set(tab.id, tab.connectionId)
         if (tab.etag !== undefined) previousEtags.set(tab.id, tab.etag)
       }
       previousSessions = { ...state.sessions }
+      previousTransactions = state.transactions
       return
     }
 
@@ -76,13 +117,13 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
         }
       }
       for (const tab of state.tabs) {
-        if (!previousTabIds.has(tab.id) && tab.kind === 'scratch') {
+        if (!previousTabs.has(tab.id) && tab.kind === 'scratch') {
           channel.postMessage({ type: 'tab-opened', tab })
         }
       }
-      for (const id of previousTabIds) {
-        if (!currentTabIds.has(id) && id.startsWith('scratch:')) {
-          channel.postMessage({ type: 'tab-closed', tabId: id })
+      for (const [id, connectionId] of previousTabs) {
+        if (!currentTabIds.has(id) && closesInEveryWindow(id)) {
+          channel.postMessage({ type: 'tab-closed', tabId: id, connectionId })
         }
       }
       for (const [connectionIdText, sessionId] of Object.entries(state.sessions)) {
@@ -97,15 +138,28 @@ export function createStoreSync(store: StoreSyncStore, channel: StoreSyncChannel
           channel.postMessage({ type: 'session-cleared', connectionId })
         }
       }
+      for (const [id, transaction] of Object.entries(state.transactions)) {
+        const connectionId = Number(id)
+        if (previousTransactions[connectionId] !== transaction) {
+          channel.postMessage({ type: 'transaction-set', connectionId, state: transaction })
+        }
+      }
+      for (const id of Object.keys(previousTransactions)) {
+        const connectionId = Number(id)
+        if (!(connectionId in state.transactions)) {
+          channel.postMessage({ type: 'transaction-cleared', connectionId })
+        }
+      }
     }
 
-    previousTabIds.clear()
-    currentTabIds.forEach((id) => previousTabIds.add(id))
+    previousTabs.clear()
     previousEtags.clear()
     for (const tab of state.tabs) {
+      previousTabs.set(tab.id, tab.connectionId)
       if (tab.etag !== undefined) previousEtags.set(tab.id, tab.etag)
     }
     previousSessions = { ...state.sessions }
+    previousTransactions = state.transactions
   })
 
   channel.addEventListener('message', handleRemote)

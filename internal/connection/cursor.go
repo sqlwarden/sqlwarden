@@ -3,11 +3,13 @@ package connection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
 
+	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/result"
@@ -37,11 +39,10 @@ type QueryCursorHandle struct {
 	// savepoint is the savepoint the statement was opened under in manual
 	// mode, or empty.
 	savepoint string
-
-	// closing lets the first close decide whether the statement is interrupted.
-	// A commit that reads the rows to the end must not have them cut off by a
-	// later close.
-	closing sync.Once
+	// abandoned is done when the session no longer needs the transaction, so
+	// that stopping the statement may cost the connection.
+	abandoned context.Context
+	abandon   context.CancelFunc
 
 	mu          sync.Mutex
 	ended       atomic.Bool // the statement has been released; written under mu
@@ -73,6 +74,7 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 	var page CursorPage
 	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
 		handle = &QueryCursorHandle{ID: newULID(), session: s, statement: s.newStatement(context.WithoutCancel(ctx)), sql: sql}
+		handle.abandoned, handle.abandon = context.WithCancel(context.Background())
 		var err error
 		page, err = handle.read(ctx, func(stmtCtx context.Context) (CursorPage, error) {
 			opened, err := cursorDriver.StartQuery(stmtCtx, cursor.QueryRequest{SQL: sql, Args: args})
@@ -108,7 +110,8 @@ func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.
 // from the session. A read statement that has not finished is stopped on the
 // target, also during a fetch, instead of reading the rest of its result; see
 // interruptible for the exceptions. In manual mode the transaction then returns
-// to the cursor's savepoint if the interrupt aborted it.
+// to the cursor's savepoint if the interrupt aborted it, and it is kept even
+// when the target does not react to the interrupt.
 //
 // An unknown or already closed id is not an error. ErrStopUnconfirmed is
 // returned when the target did not confirm that it stopped the statement.
@@ -134,7 +137,11 @@ func (s *Session) closeCursor(cursorID string, interrupt func(*QueryCursorHandle
 	if !ok {
 		return nil
 	}
-	err := handle.close(interrupt(handle))
+	var cause error
+	if interrupt(handle) {
+		cause = ErrStatementCanceled
+	}
+	err := handle.close(cause)
 	if !handle.needsRecovery() {
 		s.forgetCursor(handle)
 		return err
@@ -146,26 +153,79 @@ func (s *Session) closeCursor(cursorID string, interrupt func(*QueryCursorHandle
 	return err
 }
 
+// Causes of the stop of a cursor by other work in its transaction. They match
+// ErrStatementCanceled.
+var (
+	ErrStoppedByStatement = fmt.Errorf("stopped by another statement: %w", ErrStatementCanceled)
+	ErrStoppedByCommit    = fmt.Errorf("stopped by a commit: %w", ErrStatementCanceled)
+)
+
+// ErrNotStarted marks the error of a statement, commit or rollback that was
+// cancelled while it waited for a cursor to end. It changed nothing, and the
+// session, its transaction and the statement of the cursor are kept.
+var ErrNotStarted = errors.New("canceled before it started")
+
 // closeCursorsLocked closes every tracked cursor while s.mu is held, used by
 // paths that must not release the session lock between resolving the
-// transaction and invalidating the cursors pinned to it. The statements are not
-// interrupted: a statement that changed data through a function would be undone
-// without the user having given up its result, and a commit would lose it.
-func (s *Session) closeCursorsLocked() {
+// transaction and invalidating the cursors pinned to it. A statement that is
+// not finished is stopped with cause, or runs to its end if it must not be
+// interrupted; see interruptible. CancelStatement and the end of ctx end that
+// wait with ErrNotStarted. The cursor then stays tracked while it ends.
+func (s *Session) closeCursorsLocked(ctx context.Context, cause error) error {
 	for _, handle := range s.trackedCursors() {
-		_ = handle.Close()
+		if err := s.awaitLocked(ctx, func() { _ = handle.close(cause) }); err != nil {
+			return err
+		}
 		s.dropCursorLocked(handle)
 	}
+	return nil
+}
+
+// awaitLocked waits for end, which may take as long as a statement, and stops
+// waiting when ctx is done or CancelStatement or CancelWait is called. Must be
+// called with s.mu held, but end must not need it.
+func (s *Session) awaitLocked(ctx context.Context, end func()) error {
+	wait := &statement{waiting: true}
+	wait.ctx, wait.cancel = context.WithCancelCause(ctx)
+	defer wait.cancel(nil)
+	defer s.track(wait)()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		end()
+	}()
+	select {
+	case <-ended:
+		return nil
+	case <-wait.ctx.Done():
+		return notStarted(wait.ctx)
+	}
+}
+
+// notStarted returns ErrNotStarted with the cause when ctx is done, else nil.
+func notStarted(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrNotStarted, context.Cause(ctx))
 }
 
 // discardCursorsLocked closes every tracked cursor when the open transaction is
 // about to be rolled back, which undoes the statements of its cursors anyway.
-// Must be called with s.mu held.
-func (s *Session) discardCursorsLocked() {
+// Waiting ends like in closeCursorsLocked. Must be called with s.mu held.
+func (s *Session) discardCursorsLocked(ctx context.Context) error {
 	for _, handle := range s.trackedCursors() {
-		_ = handle.close(handle.inTransaction)
+		var cause error
+		if handle.inTransaction {
+			cause = ErrStatementCanceled
+			handle.abandon()
+		}
+		if err := s.awaitLocked(ctx, func() { _ = handle.close(cause) }); err != nil {
+			return err
+		}
 		s.forgetCursor(handle)
 	}
+	return nil
 }
 
 func (s *Session) trackedCursors() []*QueryCursorHandle {
@@ -248,21 +308,37 @@ func (h *QueryCursorHandle) Ended() bool { return h.ended.Load() }
 // Close closes the cursor after any running Fetch and reads the rest of its
 // result, so that the statement completes on the target. Use Session.CloseCursor
 // to stop the statement and to release the cursor from its session.
-func (h *QueryCursorHandle) Close() error { return h.close(false) }
+func (h *QueryCursorHandle) Close() error { return h.close(nil) }
 
-// close closes the cursor. With interrupt set, and unless another close came
-// first, it interrupts the statement if it is interruptible, and returns after
-// the target has stopped it or the driver has given up, so that the interrupt
-// cannot hit a later statement.
-func (h *QueryCursorHandle) close(interrupt bool) error {
-	h.closing.Do(func() {
-		if interrupt && !h.ended.Load() && h.interruptible() {
-			h.statement.cancel(ErrStatementCanceled)
+// close closes the cursor. With a cause it interrupts the statement if it is
+// interruptible. It returns after the target has stopped the statement or the
+// driver has given up, so that the interrupt cannot hit a later statement.
+func (h *QueryCursorHandle) close(cause error) error {
+	if cause != nil && !h.ended.Load() && h.interruptible() {
+		if h.inTransaction {
+			// Losing the connection would lose the transaction.
+			cause = cancel.Gently(h.abandoned, cause)
 		}
-	})
+		h.statement.cancel(cause)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.closeLocked()
+}
+
+// StoppedBy returns ErrStoppedByStatement or ErrStoppedByCommit when that
+// stopped the cursor before its result was read to the end, and otherwise nil.
+func (h *QueryCursorHandle) StoppedBy() error {
+	if h.statement == nil || !h.ended.Load() {
+		return nil
+	}
+	cause := context.Cause(h.statement.ctx)
+	for _, stop := range []error{ErrStoppedByStatement, ErrStoppedByCommit} {
+		if errors.Is(cause, stop) {
+			return stop
+		}
+	}
+	return nil
 }
 
 // interruptible reports whether closing the cursor early may stop its
@@ -329,6 +405,7 @@ func (h *QueryCursorHandle) closeLocked() error {
 	if h.statement == nil {
 		return h.Cursor.Close()
 	}
+	defer h.abandon()
 	h.ended.Store(true)
 	err := h.Cursor.Close()
 	if cause := context.Cause(h.statement.ctx); cause != nil {
@@ -345,6 +422,7 @@ func (h *QueryCursorHandle) closeLocked() error {
 // endLocked closes the rows, releases the statement, and maps err like
 // statement.end.
 func (h *QueryCursorHandle) endLocked(err error) error {
+	defer h.abandon()
 	h.ended.Store(true)
 	if h.Cursor != nil {
 		_ = h.Cursor.Close()

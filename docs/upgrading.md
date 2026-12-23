@@ -113,9 +113,16 @@ SELECT archive_order(id) FROM orders;
 
 The editor shows the first 200 rows. In v0.9.5, closing the result at that point still archived all 10 million orders. Now no order is archived. A small result can finish on the database before you close it; its changes then stay. To keep the changes, read the result to the end, or run the function in a statement that returns one row, such as `SELECT count(archive_order(id)) FROM orders`.
 
-- The editor also closes a result when it removes the oldest run from a tab's history, and the server closes a result in auto-commit mode when it has not been read for 30 minutes. Both stop the query in the same way.
-- In manual commit mode, closing the result undoes only that `SELECT`. The transaction stays open and keeps its earlier changes. Committing, or running another statement, does not stop the query: the rest of the result is read first, and its changes are kept.
+- The editor also closes the results of an editor tab when you close the tab, and a result when it removes the oldest run from a tab's history, and the server closes a result in auto-commit mode when it has not been read for 30 minutes. All of these stop the query in the same way.
+- In manual commit mode, closing the result undoes only that `SELECT`. The transaction stays open and keeps its earlier changes.
+- In manual commit mode, running another statement and committing stop a half-read result too. In v0.9.5 they waited until all rows were read. For example, you raise a price, run the `SELECT` above, look at the first 200 rows, and commit. The new price is saved, but no order is archived. The result keeps its rows and shows "Stopped by the commit" or "Stopped because you ran another statement".
+- A transaction status, including `transaction` in a query response, can list the stopped results in the new field `stopped_cursors`.
 - An `INSERT`, `UPDATE`, or `DELETE` that returns rows is never undone by closing its result.
+
+### Open Transactions In The Editor
+
+- Closing the last editor tab of a connection with an open transaction asks you to commit, roll back, or cancel. A tab on the same connection in another pane or browser window counts, so there is no question then.
+- Closing or reloading the browser page while a transaction is open shows the browser's own warning. After a reload the transaction is still open, and you can commit or roll it back.
 
 ### Authorization Responses
 

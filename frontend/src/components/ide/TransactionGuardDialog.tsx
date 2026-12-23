@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +12,10 @@ import {
 
 export type TransactionGuardReason = 'switch-to-auto' | 'close-connection' | 'close-tab'
 
-const REASON_COPY: Record<TransactionGuardReason, { title: string; description: string }> = {
+const REASON_COPY: Record<
+  TransactionGuardReason,
+  { title: string; description: string | ((connection: string) => string) }
+> = {
   'switch-to-auto': {
     title: 'Commit or roll back before switching to auto-commit?',
     description:
@@ -24,18 +28,24 @@ const REASON_COPY: Record<TransactionGuardReason, { title: string; description: 
   },
   'close-tab': {
     title: 'Commit or roll back before closing this tab?',
-    description:
-      'This is the last tab open on this connection. The transaction stays open on the connection either way — closing just leaves you without a tab to commit or roll it back from until you reopen one.',
+    description: (connection) =>
+      `This is the last editor tab on ${connection}, which has an open transaction. The tab closes once the transaction is committed or rolled back.`,
   },
 }
 
 export type TransactionGuardDialogProps = {
   open: boolean
   reason: TransactionGuardReason
+  /** Names the connection where the user cannot tell which one is meant. */
+  connectionName?: string
   pendingStatements: number
+  /** Set while the commit or rollback runs. Cancel then calls
+   *  `onCancelPending` instead of closing the dialog. */
+  pending?: 'commit' | 'rollback'
+  onCancelPending?: () => void
   onCommit: () => void
   onRollback: () => void
-  onOpenChange: (open: boolean) => void
+  onOpenChange: NonNullable<ComponentProps<typeof AlertDialog>['onOpenChange']>
 }
 
 /** Blocks switching Manual→Auto or closing the last tab/disconnecting while
@@ -44,29 +54,48 @@ export type TransactionGuardDialogProps = {
 export function TransactionGuardDialog({
   open,
   reason,
+  connectionName,
   pendingStatements,
+  pending,
+  onCancelPending,
   onCommit,
   onRollback,
   onOpenChange,
 }: TransactionGuardDialogProps) {
-  const copy = REASON_COPY[reason]
+  const { title, description } = REASON_COPY[reason]
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen, details) => {
+        if (pending && !nextOpen) {
+          details.cancel()
+          onCancelPending?.()
+          return
+        }
+        onOpenChange(nextOpen, details)
+      }}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{copy.title}</AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            {copy.description} {pendingStatements} statement{pendingStatements === 1 ? '' : 's'}{' '}
-            pending.
+            {typeof description === 'string'
+              ? description
+              : description(connectionName ?? 'this connection')}{' '}
+            {pendingStatements} statement{pendingStatements === 1 ? '' : 's'} pending.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel variant="ghost">Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="outline" onClick={onRollback}>
-            Rollback
+          <AlertDialogAction
+            variant="outline"
+            disabled={pending !== undefined}
+            onClick={onRollback}
+          >
+            {pending === 'rollback' ? 'Rolling back…' : 'Roll back'}
           </AlertDialogAction>
-          <AlertDialogAction variant="default" onClick={onCommit}>
-            Commit
+          <AlertDialogAction variant="default" disabled={pending !== undefined} onClick={onCommit}>
+            {pending === 'commit' ? 'Committing…' : 'Commit'}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

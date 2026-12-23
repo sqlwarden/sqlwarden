@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -6,8 +7,9 @@ import {
   setConnectionTransactionMode,
 } from '#/lib/api/queries/database'
 import { errorMessage } from '#/lib/api/errors'
+import type { TransactionStatusResponse } from '#/lib/api/types'
 import { notifyIfDownloadActive } from './exports/activeDownloads'
-import { useRefreshTransactionState } from './transactionState'
+import { toTransactionState, useRefreshTransactionState } from './transactionState'
 import { useIde, useIdeStoreApi, type TransactionState } from './useIdeStore'
 
 const DEFAULT_STATE: TransactionState = {
@@ -29,6 +31,7 @@ export function useTransactionMode(
   const setTransactionState = useIde((s) => s.setTransactionState)
   const store = useIdeStoreApi()
   const queryClient = useQueryClient()
+  const controllerRef = useRef<AbortController | null>(null)
   const refreshTransactionState = useRefreshTransactionState(orgSlug, workspaceId)
 
   // A failed mode-switch/commit/rollback can mean the connection died — the
@@ -42,56 +45,58 @@ export function useTransactionMode(
     if (connectionId) void refreshTransactionState(connectionId)
   }
 
+  function applyStatus(data: TransactionStatusResponse) {
+    if (connectionId) setTransactionState(connectionId, toTransactionState(data))
+  }
+
   const modeMutation = useMutation({
     mutationFn: (mode: 'auto' | 'manual') => {
       if (!connectionId || !sessionId) throw new Error('No active database session')
       return setConnectionTransactionMode(orgSlug, workspaceId, connectionId, sessionId, mode)
     },
-    onSuccess: (data) => {
-      if (!connectionId) return
-      setTransactionState(connectionId, {
-        mode: data.mode,
-        open: data.open,
-        pendingStatements: data.pending_statements,
-        statements: data.statements,
-      })
-    },
+    onSuccess: applyStatus,
     onError: (error) => resyncAfterError(error, 'Failed to change transaction mode'),
   })
 
+  // Aborting the request ends a commit or rollback that still waits for a
+  // half-read result. One that has started completes, so only the server knows
+  // the outcome.
+  async function reportCancelled(action: 'Commit' | 'Rollback') {
+    if (!connectionId) return
+    await refreshTransactionState(connectionId)
+    if (store.getState().transactions[connectionId]?.open) {
+      toast.info(`${action} cancelled. The transaction is still open.`)
+    } else {
+      toast.error(
+        `The transaction ended before the ${action.toLowerCase()} could be cancelled. Check your data.`,
+      )
+    }
+  }
+
+  function endError(action: 'Commit' | 'Rollback', error: unknown, fallbackMessage: string) {
+    if (error instanceof Error && error.name === 'AbortError') void reportCancelled(action)
+    else resyncAfterError(error, fallbackMessage)
+  }
+
   const commitMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (signal: AbortSignal) => {
       if (!connectionId || !sessionId) throw new Error('No active database session')
-      return commitConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId)
+      return commitConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId, signal)
     },
     onSuccess: (data) => {
-      if (!connectionId) return
-      setTransactionState(connectionId, {
-        mode: data.mode,
-        open: data.open,
-        pendingStatements: data.pending_statements,
-        statements: data.statements,
-      })
+      applyStatus(data)
       void queryClient.invalidateQueries()
     },
-    onError: (error) => resyncAfterError(error, 'Failed to commit transaction'),
+    onError: (error) => endError('Commit', error, 'Failed to commit transaction'),
   })
 
   const rollbackMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (signal: AbortSignal) => {
       if (!connectionId || !sessionId) throw new Error('No active database session')
-      return rollbackConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId)
+      return rollbackConnectionTransaction(orgSlug, workspaceId, connectionId, sessionId, signal)
     },
-    onSuccess: (data) => {
-      if (!connectionId) return
-      setTransactionState(connectionId, {
-        mode: data.mode,
-        open: data.open,
-        pendingStatements: data.pending_statements,
-        statements: data.statements,
-      })
-    },
-    onError: (error) => resyncAfterError(error, 'Failed to roll back transaction'),
+    onSuccess: applyStatus,
+    onError: (error) => endError('Rollback', error, 'Failed to roll back transaction'),
   })
 
   function switchToManual() {
@@ -114,15 +119,31 @@ export function useTransactionMode(
     return 'ok'
   }
 
+  function newSignal(): AbortSignal {
+    controllerRef.current = new AbortController()
+    return controllerRef.current.signal
+  }
+
+  /** Ends a commit or rollback that has not started on the database yet. */
+  function cancelPending() {
+    controllerRef.current?.abort()
+  }
+
+  const pending = commitMutation.isPending
+    ? ('commit' as const)
+    : rollbackMutation.isPending
+      ? ('rollback' as const)
+      : undefined
+
   async function commit() {
     notifyIfDownloadActive(connectionId)
-    await commitMutation.mutateAsync()
+    await commitMutation.mutateAsync(newSignal())
   }
 
   async function rollback() {
     notifyIfDownloadActive(connectionId)
-    await rollbackMutation.mutateAsync()
+    await rollbackMutation.mutateAsync(newSignal())
   }
 
-  return { state, switchToManual, switchToAuto, commit, rollback }
+  return { state, pending, switchToManual, switchToAuto, commit, rollback, cancelPending }
 }

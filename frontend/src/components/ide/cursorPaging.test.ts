@@ -108,6 +108,25 @@ describe('applyCursorPageError', () => {
     expect(next.data.query_cursor_id).toBeUndefined()
   })
 
+  it.each([
+    ['statement', 'Stopped because you ran another statement'],
+    ['commit', 'Stopped by the commit'],
+  ])('says that a %s stopped the query and keeps the loaded rows', (stoppedBy, message) => {
+    const next = applyCursorPageError(
+      initial,
+      new ApiError('gone', 410, {
+        code: 'query_cursor_unavailable',
+        details: { stopped_by: stoppedBy },
+      }),
+    )
+    expect(next.cursorMessage).toBe(message)
+    expect(next.stoppedBy).toBe(stoppedBy)
+    expect(next.data.query_cursor_id).toBeUndefined()
+    expect(next.data.rows).toEqual(initial.data.rows)
+    // Not every row was loaded, so the count must not claim that.
+    expect(next.data.exhausted).toBe(false)
+  })
+
   it('keeps a recoverable cursor after a transient failure', () => {
     const next = applyCursorPageError(initial, new Error('Network unavailable.'))
     expect(next.cursorMessage).toBe('Network unavailable.')

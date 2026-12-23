@@ -76,9 +76,28 @@ const (
 	TxModeManual TxMode = "manual"
 )
 
+// StopReason says what stopped a cursor before its result was read to the end.
+type StopReason string
+
+// The reasons for which a runtime stops a cursor that its user did not close.
+const (
+	StoppedByStatement StopReason = "statement"
+	StoppedByCommit    StopReason = "commit"
+)
+
+// StoppedCursor is a cursor that ended because of other work in its
+// transaction.
+type StoppedCursor struct {
+	ID     CursorID
+	Reason StopReason
+}
+
 // TxStatus is a snapshot of a session's transaction. Statements holds a short
-// label for each pending statement.
+// label for each pending statement. StoppedCursors holds the cursors of the
+// session that were stopped most recently, newest first; it is limited in
+// length, and a cursor leaves it when it is fetched, closed or idle for long.
 type TxStatus struct {
+	StoppedCursors    []StoppedCursor
 	Mode              TxMode
 	Open              bool
 	PendingStatements int

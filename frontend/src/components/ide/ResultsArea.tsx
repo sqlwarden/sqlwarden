@@ -143,7 +143,7 @@ export function ResultsArea({ orgSlug, workspace }: ResultsAreaProps) {
           key={`${activeTabId ?? ''}-${activeRun?.id ?? ''}`}
           orgSlug={orgSlug}
           workspace={workspace}
-          activeTabId={activeTabId}
+          runTabId={activeRun?.tabId}
           runId={activeRun?.id ?? ''}
           results={resultList}
           selectedIndex={selectedIndex}
@@ -175,7 +175,7 @@ function resolveResultConnection(
 function ResultsContent({
   orgSlug,
   workspace,
-  activeTabId,
+  runTabId,
   runId,
   results,
   selectedIndex,
@@ -185,7 +185,7 @@ function ResultsContent({
 }: {
   orgSlug: string
   workspace: Workspace
-  activeTabId?: string
+  runTabId?: string
   runId: string
   results: QueryResult[]
   selectedIndex: number
@@ -202,7 +202,7 @@ function ResultsContent({
           key={`${runId}:0`}
           orgSlug={orgSlug}
           workspace={workspace}
-          activeTabId={activeTabId}
+          runTabId={runTabId}
           runId={runId}
           result={results[0]}
           index={0}
@@ -224,7 +224,7 @@ function ResultsContent({
           key={`${runId}:${selectedIndex}`}
           orgSlug={orgSlug}
           workspace={workspace}
-          activeTabId={activeTabId}
+          runTabId={runTabId}
           runId={runId}
           result={results[selectedIndex]}
           index={selectedIndex}
@@ -267,7 +267,7 @@ function resultSummary(result: QueryResult): string {
         rowsAffected !== undefined
           ? `${rowsAffected} ${rowsAffected === 1 ? 'row' : 'rows'} affected`
           : `${result.data.rows?.length ?? 0} rows`
-      return `${count} · ${result.durationMs}ms`
+      return `${count} · ${result.durationMs}ms${result.stoppedBy ? ' · Stopped' : ''}`
     }
   }
 }
@@ -521,7 +521,7 @@ function ResultsSidebar({
 function ResultEntry({
   orgSlug,
   workspace,
-  activeTabId,
+  runTabId,
   runId,
   result,
   index,
@@ -529,7 +529,7 @@ function ResultEntry({
 }: {
   orgSlug: string
   workspace: Workspace
-  activeTabId?: string
+  runTabId?: string
   runId: string
   result: QueryResult
   index: number
@@ -576,7 +576,7 @@ function ResultEntry({
         <ResultSetView
           orgSlug={orgSlug}
           workspace={workspace}
-          activeTabId={activeTabId}
+          runTabId={runTabId}
           runId={runId}
           result={result}
           index={index}
@@ -731,7 +731,7 @@ function SkippedState({
 function ResultSetView({
   orgSlug,
   workspace,
-  activeTabId,
+  runTabId,
   runId,
   result,
   index,
@@ -739,7 +739,7 @@ function ResultSetView({
 }: {
   orgSlug: string
   workspace: Workspace
-  activeTabId?: string
+  runTabId?: string
   runId: string
   result: Extract<QueryResult, { status: 'ok' }>
   index: number
@@ -752,10 +752,10 @@ function ResultSetView({
   const rowsAffected = result.data.rows_affected
 
   const tabs = useIde((s) => s.tabs)
-  const activeTab = activeTabId ? tabs.find((t) => t.id === activeTabId) : undefined
-  const cursorConnectionId = result.connectionId ?? activeTab?.connectionId
+  const runTab = runTabId ? tabs.find((t) => t.id === runTabId) : undefined
+  const cursorConnectionId = result.connectionId ?? runTab?.connectionId
   const { canFetchMore, fetchNextPage } = useResultCursorPaging({
-    activeTabId,
+    activeTabId: runTabId,
     connectionId: cursorConnectionId,
     index,
     orgSlug,
@@ -855,7 +855,12 @@ function ResultSetView({
         {result.cursorMessage && (
           <>
             <span className="mx-1.5 shrink-0 opacity-40">·</span>
-            <span className="min-w-0 truncate">{result.cursorMessage}</span>
+            <span
+              title={result.cursorMessage}
+              className={cn('min-w-0 truncate', result.stoppedBy && 'text-warning')}
+            >
+              {result.cursorMessage}
+            </span>
           </>
         )}
       </div>

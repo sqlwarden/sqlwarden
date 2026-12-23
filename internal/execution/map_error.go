@@ -54,6 +54,9 @@ func mapError(err error, op operation) error {
 	if errors.Is(err, connection.ErrStopUnconfirmed) && !errors.Is(err, ErrStopUnconfirmed) {
 		err = fmt.Errorf("%w: %w", ErrStopUnconfirmed, err)
 	}
+	if errors.Is(err, connection.ErrNotStarted) {
+		return fmt.Errorf("%w: %w", ErrNotStarted, err)
+	}
 	if isContextError(err) && op.writes() {
 		return &Failure{Code: FailureExecutionOutcomeUnknown, Err: fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)}
 	}
