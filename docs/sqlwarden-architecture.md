@@ -997,7 +997,8 @@ Opening:
 Closing:
 
 - A session is first unlinked under the lock and then closed outside it. Once unlinked it cannot be found, listed, counted, or reused, and work that was waiting for it does not start (`ErrSessionClosed`, answered as 410). A user who reconnects gets a new session.
-- One operation closes up to 32 sessions at a time and first interrupts the statements of all of them. A user's disconnect and a cancel that discards the session return when that session has ended.
+- One operation closes up to 32 sessions at a time and first interrupts the statements of all of them. A user's disconnect returns when that session has ended, so that nobody believes a connection to be free that is still busy. A cancel that discards the session does not wait (`RemoveInBackground`).
+- While 3 sessions of one account on one connection are closing (`MaxClosingSessions`), the account cannot open another there. Otherwise a user of an engine that cannot interrupt a statement could fill the target with connections by cancelling and connecting again. `Open` returns `ErrTooManyClosing`, answered as 409 `too_many_closing_sessions`.
 - The connection-empty hook runs when no session of the connection is open or closing.
 - Shutdown refuses new sessions, stops the connects in flight, and returns when every session and connect has ended.
 
@@ -1021,7 +1022,7 @@ manual transaction survive it.
 - SQL Server uses the driver's own reaction to a done context: go-mssqldb sends an attention, which stops only the running request, and reads up to the server's confirmation, so the attention cannot hit a later statement. go-mssqldb waits for that confirmation without a limit, so SQLWarden closes the connection if there is none after 5 seconds, and the stop is not confirmed.
   - While `XACT_ABORT` is on, SQL Server rolls back the whole transaction when it stops a statement. The engine reads the setting with every savepoint. A cancel by the user still stops the statement, and the session then reports the transaction as closed. SQLWarden's own stops, such as closing a half-read result, let the statement run to its end instead. The user's setting is never changed.
   - go-mssqldb also stops the request when its rows are closed early. The engine therefore first reads the rest of a statement that is not a pure read, so that an `INSERT`, `UPDATE`, or `DELETE` that returns rows is kept. A pure read is stopped on every early close, also where the table below says that the rest is read. That undoes nothing, because a function in a T-SQL `SELECT` cannot change data.
-- Oracle does not implement the capability and uses the fallback: a cancel discards the session, and the stop is reported as not confirmed. go-ora stops a statement only until its first rows arrive. It does not pass a context to a later fetch, so a slow fetch cannot be stopped without closing its connection. `TestOracleFetchIgnoresACancel` fails when an upgrade of go-ora changes that. Because the fallback closes the session, a cancel during a fetch waits until the fetch ends.
+- Oracle does not implement the capability and uses the fallback: a cancel discards the session, and the stop is reported as not confirmed. go-ora stops a statement only until its first rows arrive. It does not pass a context to a later fetch, so a slow fetch cannot be stopped without closing its connection. `TestOracleFetchIgnoresACancel` fails when an upgrade of go-ora changes that. The user does not wait for such a fetch; see Abandoned Calls below.
 - `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual commit mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
 - An explain run inside a user's open transaction is wrapped in a savepoint and rolled back to it on failure or cancel, so an interrupted EXPLAIN does not abort the transaction. The plan's teardown also runs after a cancel, on a context detached from the request, because a setting such as SQL Server's `SHOWPLAN_XML` would otherwise make later statements return plans instead of running.
 - `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session of a running statement, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
@@ -1071,6 +1072,18 @@ costs the user every uncommitted change, so the editor asks first.
 it was in manual commit mode. A new session starts in auto-commit mode, so
 `ensureSession` refuses the next statement with `TransactionSessionLostError`
 until the user has connected again. The Connect button clears that memory.
+
+**Abandoned calls.** A driver without the capability can ignore a cancel for
+minutes. `connection.Detached` runs each query, execution, and fetch of such a
+driver on its own goroutine and returns as soon as the request ends or the
+session starts to close.
+
+- The abandoned call keeps its goroutine, and only it and the closing session use what it touches: rows, cursor, and driver. Its result is dropped. The caller gets `ErrStopUnconfirmed`, and an execution also `execution_outcome_unknown`.
+- An atomic state decides whether the call had started. One that still waited for the session never starts. It gets `ErrNotStarted`, or `ErrSessionClosed` when the session is closing.
+- The session waits for its calls before it rolls back and closes the driver, so the open transaction can hold locks on the target until then. Revocation and shutdown wait for that end as before.
+- A panic reaches the caller, or `SetOnCloseFailure` when nobody waits any more.
+- Engines with the capability do not use this. Their caller waits for the confirmed stop.
+- Exports are not detached, because an abandoned export would go on writing into the response. A cancelled commit or rollback that has started also completes.
 
 The `executiontest` contract suite runs against SQLite, PostgreSQL, MySQL, and SQL Server. CockroachDB reuses the PostgreSQL driver and is covered by driver-level tests that cancel a statement inside a transaction and a cursor; it does not run the runtime contract suite. It
 checks that a cancel, through the request context or through `Runtime.Cancel`,
