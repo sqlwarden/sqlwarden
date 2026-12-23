@@ -59,6 +59,7 @@ Use this order when information conflicts:
 
 ```bash
 make test
+make test/enterprise
 make test/cover
 make audit
 make lint/go

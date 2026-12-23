@@ -48,6 +48,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
+              - 'scripts/enterprise-test-packages.sh'
 
       - name: No Go test changes
         if: steps.changes.outputs.go != 'true'
@@ -66,7 +67,7 @@ jobs:
 
       - name: Run Enterprise Go tests
         if: steps.changes.outputs.go == 'true'
-        run: go test -tags enterprise -race -buildvcs ./...
+        run: make test/enterprise
 
       - name: Run engine onboarding tests
         if: steps.changes.outputs.go == 'true'
