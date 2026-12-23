@@ -30,7 +30,7 @@ const defaultTimeout = 3 * time.Second
 // Independently-versioned edition streams declare compatibility with it.
 const CoreMigrationVersion uint = 48
 
-// DB is the metadata database. It embeds bun.DB for queries and is safe for
+// DB is the application database. It embeds bun.DB for queries and is safe for
 // concurrent use.
 type DB struct {
 	logger       *slog.Logger
@@ -40,7 +40,7 @@ type DB struct {
 	*bun.DB
 }
 
-// New opens and pings a metadata database. The driver is "postgres" or
+// New opens and pings an application database. The driver is "postgres" or
 // "sqlite", and a PostgreSQL dsn may omit its URL scheme. SQLite is limited to
 // one open connection, so its transactions run one at a time, and enforces
 // foreign keys on every connection the pool opens. New does not migrate.

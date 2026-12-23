@@ -8,7 +8,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// workspaceStore adapts the metadata database and the enforcer's seeding to
+// workspaceStore adapts the application database and the enforcer's seeding to
 // the catalog workspace store.
 type workspaceStore struct {
 	*database.DB

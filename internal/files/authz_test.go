@@ -18,7 +18,7 @@ func accountPrincipal(id int64) access.Principal {
 	return access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: id}}
 }
 
-// dbDirectory adapts the metadata database to access.Directory for tests.
+// dbDirectory adapts the application database to access.Directory for tests.
 type dbDirectory struct{ db *database.DB }
 
 func (d dbDirectory) GetOrg(ctx context.Context, id int64) (access.Org, bool, error) {

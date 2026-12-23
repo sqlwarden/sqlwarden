@@ -13,7 +13,7 @@ type Writer interface {
 	Clear(ctx context.Context, ref ConnectionRef, name SecretName) error
 }
 
-// TransactionalWriter is a Writer whose secrets live in the metadata
+// TransactionalWriter is a Writer whose secrets live in the application
 // database, so its writes can join the transaction that changes the
 // connection row.
 type TransactionalWriter interface {

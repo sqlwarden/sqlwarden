@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// driverLocks holds the coordination primitives of one metadata database
+// driverLocks holds the coordination primitives of one application database
 // driver. Supporting a new driver means adding one entry to lockDrivers.
 type driverLocks struct {
 	setup     SetupLock

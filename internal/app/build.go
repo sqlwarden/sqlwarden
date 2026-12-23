@@ -189,7 +189,7 @@ func (b *builder) openDatabase() error {
 		openDatabases.Add(-1)
 		return db.Close()
 	})
-	b.app.readiness = append(b.app.readiness, readinessCheck{name: "metadata database", check: db.PingContext})
+	b.app.readiness = append(b.app.readiness, readinessCheck{name: "application database", check: db.PingContext})
 	b.db = db
 	// The reveal policy reads organization settings, so the profile is
 	// selected again now that the database exists.

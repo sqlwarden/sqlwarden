@@ -178,7 +178,7 @@ func TestWebImportsAreAllowListed(t *testing.T) {
 			if !strings.Contains(strings.Split(importPath, "/")[0], ".") {
 				for _, forbidden := range webForbiddenStdlibImports {
 					if importPath == forbidden || strings.HasPrefix(importPath, forbidden+"/") {
-						t.Errorf("%s imports %q; handlers reach the metadata database only through services", filepath.Base(path), importPath)
+						t.Errorf("%s imports %q; handlers reach the application database only through services", filepath.Base(path), importPath)
 					}
 				}
 				continue

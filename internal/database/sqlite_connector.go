@@ -13,7 +13,7 @@ import (
 // another process when the DSN does not configure busy_timeout.
 const defaultSQLiteBusyTimeoutMS = 5000
 
-// sqliteConnector opens the connections of a SQLite metadata database.
+// sqliteConnector opens the connections of a SQLite application database.
 // foreign_keys and busy_timeout belong to one connection, and database/sql
 // replaces connections after a cancelled query and at the pool limits, so they
 // are set on each new connection. They are set with statements because the two

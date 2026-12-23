@@ -233,7 +233,7 @@ func TestKeyringDuplicatePassphraseDeduped(t *testing.T) {
 	}
 }
 
-// The fixed ciphertexts pin the stored format: values already in a metadata
+// The fixed ciphertexts pin the stored format: values already in an application
 // database must stay readable, so never regenerate them to make this pass.
 func TestKeyringDecryptsStoredCiphertext(t *testing.T) {
 	kr, err := encrypt.NewKeyring("interop-primary", "interop-previous")

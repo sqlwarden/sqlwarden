@@ -9,7 +9,7 @@ import (
 )
 
 // RotationStore is the metadata access Rotator needs. Methods use primitive
-// types so the metadata database can satisfy it without importing this
+// types so the application database can satisfy it without importing this
 // package.
 type RotationStore interface {
 	// ListLegacyConnectionIDs returns the connections that still carry legacy

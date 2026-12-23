@@ -12,7 +12,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// orgStore adapts the metadata database and the enforcer's seeding to the
+// orgStore adapts the application database and the enforcer's seeding to the
 // orgs service store.
 type orgStore struct {
 	*database.DB

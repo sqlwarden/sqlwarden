@@ -34,7 +34,7 @@ type record struct {
 	Metadata       map[string]string `bun:"metadata,notnull"`
 }
 
-// SQLStore persists audit events in the SQLWarden metadata database.
+// SQLStore persists audit events in the SQLWarden application database.
 type SQLStore struct {
 	db bun.IDB
 }

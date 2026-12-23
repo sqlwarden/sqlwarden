@@ -19,7 +19,7 @@ const (
 	maxEventDetailsBytes  = 16 * 1024
 )
 
-// DatabaseStore keeps the job queue in the metadata database. Several processes
+// DatabaseStore keeps the job queue in the application database. Several processes
 // can share one queue.
 type DatabaseStore struct {
 	db *database.DB

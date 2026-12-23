@@ -14,7 +14,7 @@ type operation struct {
 }
 
 // BeginOperation returns a context under which permission checks load the
-// account's memberships, the resource ancestry and the organization policy once
+// account's memberships, the resource ancestry and the organization access rules once
 // and share them. A grant removed after a fact was loaded is seen by the next
 // operation. Only facts are shared, never decisions: binding expiry, the
 // principal's Ceiling and OrgBinding, and policy decorators apply to every check.

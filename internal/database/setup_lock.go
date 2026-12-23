@@ -57,7 +57,7 @@ func (postgresSetupLock) Acquire(ctx context.Context, tx bun.Tx) error {
 	return nil
 }
 
-// sqliteSetupLock is a no-op. The SQLite metadata database pool holds one
+// sqliteSetupLock is a no-op. The SQLite application database pool holds one
 // connection, so transactions in one process already run one at a time, and
 // SQLite admits a single writer per file: a writer in another process waits up
 // to busy_timeout and then fails rather than interleaving its writes.

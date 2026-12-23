@@ -17,8 +17,8 @@ const authorizationCacheTTL = 15 * time.Minute
 
 // Keys published on invalidate.TopicAuthz:
 //
-//	org:<orgID>                          org policy
-//	principals:<orgID>:<accountID>       account principals within an org
+//	org:<orgID>                          organization access rules
+//	principals:<orgID>:<accountID>       matching subjects of an account in an org
 //	ancestry:<resourceType>:<resourceID> resource ancestry
 //
 // A subscriber that cannot parse a key clears the whole cache, so a key
@@ -47,7 +47,8 @@ type AncestorLevel struct {
 	ResourceID   int64
 }
 
-// OrgPolicy is the complete cached policy for one org.
+// OrgPolicy holds the access rules of one organization: the permissions of its
+// roles and all its role bindings.
 type OrgPolicy struct {
 	// rolePermissions[roleID][permission] = true
 	rolePermissions map[int64]map[string]bool
@@ -73,13 +74,13 @@ type cachedRoleBinding struct {
 // It is intentionally domain-specific rather than a generic byte cache because
 // permission checks are hot-path and should avoid serialization overhead.
 type AuthorizationCache interface {
-	// GetOrgPolicy returns the cached policy of an organization. Callers share
-	// the returned policy and must not modify it.
+	// GetOrgPolicy returns the cached access rules of an organization. Callers
+	// share the returned value and must not modify it.
 	GetOrgPolicy(orgID int64) (*OrgPolicy, bool)
-	// SetOrgPolicy stores a policy the caller must not modify afterwards.
+	// SetOrgPolicy stores access rules the caller must not modify afterwards.
 	SetOrgPolicy(orgID int64, policy *OrgPolicy)
-	// InvalidateOrgPolicy drops the policy after a role or binding of the
-	// organization changed.
+	// InvalidateOrgPolicy drops the access rules after a role or role binding of
+	// the organization changed.
 	InvalidateOrgPolicy(orgID int64)
 
 	// GetPrincipals returns the cached memberships of an account in an
@@ -102,7 +103,7 @@ type AuthorizationCache interface {
 }
 
 // uncachedAuthorization stores nothing, so every check loads from the
-// metadata database.
+// application database.
 type uncachedAuthorization struct{}
 
 // GetOrgPolicy always reports a miss.
@@ -163,8 +164,8 @@ type cachedPrincipals struct {
 	expiresAt  time.Time
 }
 
-// Principals holds the memberships through which an account can receive role
-// bindings in one organization.
+// Principals holds the matching subjects of an account in one organization: the
+// memberships through which it can receive role bindings.
 type Principals struct {
 	OrgID              int64
 	TeamIDs            []int64

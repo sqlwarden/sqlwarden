@@ -18,10 +18,10 @@ type PolicyItem = database.WorkspacePolicyListItem
 // Binding is a stored role binding.
 type Binding = database.RoleBinding
 
-// ListPoliciesParams filters and pages an organization policy list.
+// ListPoliciesParams filters and pages a list of organization role bindings.
 type ListPoliciesParams = database.ListOrgPoliciesParams
 
-// ListWorkspacePoliciesParams filters and pages a workspace policy list.
+// ListWorkspacePoliciesParams filters and pages a list of workspace role bindings.
 type ListWorkspacePoliciesParams = database.ListWorkspacePoliciesParams
 
 // PrivilegedPermissions returns the owner-level permissions role grants.
@@ -31,8 +31,8 @@ func PrivilegedPermissions(role Role) []string {
 	return role.PrivilegedPermissions()
 }
 
-// ValidSubjectType reports whether subjectType names a subject an
-// organization policy can bind.
+// ValidSubjectType reports whether subjectType can be the subject of an
+// organization role binding.
 func ValidSubjectType(subjectType string) bool {
 	switch subjectType {
 	case access.SubjectTypeAccount, access.SubjectTypeTeam, access.SubjectTypeOrgMembers:

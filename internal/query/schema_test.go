@@ -453,7 +453,7 @@ func TestObjectDDL(t *testing.T) {
 
 	t.Run("navigator settings failure after apply marks stale", func(t *testing.T) {
 		h := newSchemaHarness(navigatorDriver)
-		h.svc.deps.SchemaStore = failingSchemaStore{err: errors.New("metadata database unavailable")}
+		h.svc.deps.SchemaStore = failingSchemaStore{err: errors.New("application database unavailable")}
 		result, err := h.svc.ObjectDDL(ctx, principal(ddlUser), ObjectDDLInput{Ref: connRef(), ID: h.addSession(ddlUser), Input: dropUsers()})
 		if err != nil {
 			t.Fatalf("err = %v, want the applied edit reported", err)

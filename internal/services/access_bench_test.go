@@ -23,7 +23,7 @@ import (
 )
 
 // BenchmarkAccess measures what authorization and connection discovery cost
-// the metadata database. The execution runtime is a stub, so no target
+// the application database. The execution runtime is a stub, so no target
 // database time is included. SQLite needs no setup; PostgreSQL needs Docker.
 //
 //	go test ./internal/services -run '^$' -bench 'BenchmarkAccess/engine=sqlite' -benchmem -benchtime=200x

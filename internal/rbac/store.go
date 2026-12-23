@@ -8,7 +8,7 @@ import (
 )
 
 // Store is the role and policy metadata the service reads and writes. Role
-// and binding writes go through the enforcer, which drops cached policy for
+// and binding writes go through the enforcer, which drops the cached access rules of
 // the organization after each change.
 type Store interface {
 	// ListRolesPage returns a page of the roles that match params.
