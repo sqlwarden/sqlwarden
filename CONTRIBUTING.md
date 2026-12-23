@@ -101,7 +101,7 @@ Pull request titles must also follow the conventional commits format. For squash
 2. Create a feature branch (`git checkout -b feat/amazing-feature`)
 3. Make your changes
 4. Write tests for your changes
-5. Ensure all tests pass (`make test`)
+5. Ensure all tests pass (`make test`, and `make frontend/test` for frontend changes)
 6. For Go changes, run the [Go quality check](#go-quality-check) (`make lint/go`)
 7. Commit your changes using conventional commits
 8. Push to your fork
@@ -117,6 +117,27 @@ Fix a finding instead of suppressing it. If a fix would make the code worse, for
 - Do not use a bare `//nolint`, a directive for a whole file, or a directive that suppresses nothing. CI rejects them.
 - List each new exception in the pull request description, so that a reviewer can accept or reject it.
 - To disable a rule or add an exclusion in `.golangci.yml`, explain the reason in a comment there and in the pull request. Do not lower a rule to make one change pass.
+
+## Frontend Tests
+
+Install these first:
+
+- Node.js 24. `.nvmrc` holds the exact version that CI uses; `nvm install` reads it. Node.js 26 also works.
+- Bun 1.3.10, which installs the packages and starts the scripts.
+
+Then run:
+
+```sh
+make frontend/install
+make frontend/test
+```
+
+The **Frontend** job on every pull request that changes the frontend runs `make frontend/test` too. The result must not depend on your time zone, language or computer speed. When you write a test:
+
+- Build dates from local calendar days, and compute expected dates and numbers with the same `Intl` options as the product. To test a time zone, set it in the test, as `relativeTime.test.ts` does.
+- Wait for a condition with `findBy*` or `waitFor`, not for a fixed time. Use fake timers for a delay such as a debounce.
+
+If your computer is low on memory, use fewer workers: `cd frontend && bun run test --maxWorkers=2`.
 
 ## Dependency Vulnerability Checks
 

@@ -72,6 +72,7 @@ make frontend/format
 make frontend/format/check
 make frontend/lint
 make frontend/typecheck
+make frontend/test
 make frontend/dev
 ```
 
@@ -233,7 +234,7 @@ Frontend:
 
 - Add Vitest coverage for complex state, parsing, and utility behavior.
 - Run `make frontend/format/check`, `make frontend/lint`, and `make frontend/typecheck` after frontend changes.
-- Run `cd frontend && bun run test` after frontend logic changes.
+- Run `make frontend/test` after frontend logic changes.
 - Run `cd frontend && bun run build` when API types, routes, dependencies, or build-sensitive code change.
 
 Operational note: database tests may require Docker/testcontainers.
