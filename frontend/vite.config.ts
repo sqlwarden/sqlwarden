@@ -45,6 +45,13 @@ const config = defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // Node's built-in localStorage is undefined without a storage file, and
+    // Vitest then does not install the working jsdom one. Node 25 and newer
+    // enable it by default.
+    execArgv: ['--no-experimental-webstorage'],
+    // Tests wait for conditions, not for time. This limit only stops a hung
+    // test: long form tests need several seconds of CPU time on a busy machine.
+    testTimeout: 30_000,
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
     // restoreMocks only restores spies; mockReset also returns every vi.fn() to
