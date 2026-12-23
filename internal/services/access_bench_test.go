@@ -92,6 +92,8 @@ func (benchRuntime) Open(_ context.Context, req execution.OpenRequest) (executio
 	return execution.SessionInfo{ID: "bench", Scope: req.Scope}, nil
 }
 
+func (benchRuntime) RevocationCount() uint64 { return 0 }
+
 func (benchRuntime) Get(_ context.Context, sc execution.Scope, id execution.SessionID) (execution.SessionInfo, error) {
 	return execution.SessionInfo{ID: id, Scope: sc}, nil
 }

@@ -887,7 +887,7 @@ The contract is a set of narrow interfaces composed into `Runtime`:
 - `Transactions`: status, set mode, commit, rollback.
 - `Metadata`: load children, inspect objects/relationships/definitions, current scope.
 - `Capabilities`: session capabilities and DDL application.
-- `Revoker`: count and revoke sessions by connection, workspace account, or org account.
+- `Revoker`: count and revoke sessions by connection, workspace account, or org account. See [Opening And Closing Database Sessions](#opening-and-closing-database-sessions).
 - `Prober`: connect and ping a target, then run a callback against a short-lived inspector.
 - `TargetPolicy`: vets a driver and the resolved DSN before any connection attempt.
 
@@ -929,10 +929,17 @@ binding's workspace; a team's members individually); a group subject
 inside the binding's resource. Whether the subject keeps access through another
 binding is not evaluated; a session that still may connect reconnects.
 
+`revocation.Revoke` works on up to 16 targets at a time, so a session that is slow
+to close does not keep the sessions of other accounts open. It returns when the
+sessions have ended, including sessions that were already closing for another
+reason. After 30 seconds it reports the slow ones as pending
+(`execution.ErrStillClosing`). They can no longer be used and close without a
+retry, because a retry would end the sessions that were opened since.
+
 If revocation fails, the outcome is unchanged and a `session_revoke` job is
 enqueued with `EnqueueSingleton` (keyed by the revoke kind and ids) and up to 5
 attempts. The service returns a `revocation.Status`; when any revocation is
-pending (queued for retry, or failed with no retry queued, which is logged at
+pending (still closing, queued for retry, or failed with no retry queued, which is logged at
 Error), the route answers `202 Accepted` with
 `{"session_revocation":{"status":"pending"}}` instead of the usual empty `204`.
 An update keeps the record in its body and answers `202` instead of `200`.
@@ -945,7 +952,7 @@ Database sessions are implemented by `internal/connection`, which works as follo
 - Sessions are keyed by account and connection.
 - Session IDs are passed through `X-Warden-Session`.
 - Queries on a database session are serialized.
-- Idle sessions are reaped.
+- Sessions that have been idle for 30 minutes are closed. A session that is running a statement is not idle, and its idle time starts again when the statement ends.
 - Foreground query cancellation is supported via request context cancellation (see Statement Cancellation).
 - Backend session sync lets the editor show connected state across same-browser windows.
 - The editor keeps the user from losing sight of an open transaction:
@@ -953,6 +960,37 @@ Database sessions are implemented by `internal/connection`, which works as follo
   - Closing the last editor tab of a connection with an open transaction asks for Commit, Roll back, or Cancel (`useTabCloseGuard`), once per connection. "Last" counts every pane and every window of the same browser: `otherWindows` asks the other windows for their tabs and waits 250 ms. A window that does not answer counts as closed, so the user is asked once too often rather than not at all. Deleting a file, saving a console as a file, and switching a tab to another connection use the same guard. A switch affects only the window it is made in, so the same console in another window still counts.
   - Closing or reloading the page while a transaction is open shows the browser's own warning.
 - Closing an editor tab closes its half-read cursors (`closedTabResults`), however the tab was closed. The results of a file that is still open in another window are left alone. A console closes in every window at once.
+
+#### Opening And Closing Database Sessions
+
+One `connection.Manager` serves every user of the process. A slow or dead
+database may only affect the people who use it, so `Manager.mu` guards the maps
+of sessions and is held for map work only. It is never held during a connect, a
+close, an SSH tunnel teardown, a hook, or a wait for a session.
+`internal/connection/isolation_test.go` checks this for opening and for every way
+to end a session. It fails for a new `Remove...` method that it does not cover.
+
+Opening:
+
+- A caller first registers its request (`Manager.Begin`), before it reads the connection's settings. The connect then runs as an attempt on its own goroutine.
+- Two simultaneous connects of one account to one connection wait for the same attempt and share its session. Connects of others do not wait.
+- The attempt is cancelled when nobody waits for it any more, not when the request that started it ends. Each caller can leave at once, also when the driver does not react. A failed or panicking connect gives every caller the error and is not remembered.
+- An SSH handshake ends with the connect timeout, also when the bastion accepts the connection and then says nothing.
+
+Closing:
+
+- A session is first unlinked under the lock and then closed outside it. Once unlinked it cannot be found, listed, counted, or reused, and work that was waiting for it does not start (`ErrSessionClosed`, answered as 410). A user who reconnects gets a new session.
+- One operation closes up to 32 sessions at a time and first interrupts the statements of all of them. A user's disconnect and a cancel that discards the session return when that session has ended.
+- The connection-empty hook runs when no session of the connection is open or closing.
+- Shutdown refuses new sessions, stops the connects in flight, and returns when every session and connect has ended.
+
+Revocation during an open:
+
+- `RevokeConnection`, `RevokeWorkspaceAccount`, and `RevokeOrgAccount` also stop matching requests and attempts. Their callers get `ErrOpenRevoked` at once. A connect that finishes later is closed and never becomes a session, so none can appear after the revocation has returned.
+- `query.Service.Connect` then authorizes again and starts over, at most three times. The user gets a session with the current settings, or the usual 403 or 404.
+- A revocation between the authorization and `Runtime.Open` finds nothing to stop. `Connect` compares `RevocationCount` from before and after, and authorizes again when it changed. A background export always authorizes again after it opened its session.
+- Services drop the cached access before they revoke. Otherwise the account could connect again on the old access while a slow session closes.
+- `CountForConnection` includes sessions that are being opened, so a connection update that moves the target is refused with `ErrActiveSessions` while someone connects. After the commit the update counts again and closes sessions that began to open after the check, also without `force`, because they can still use the old settings.
 
 #### Statement Cancellation
 
@@ -1068,7 +1106,7 @@ PostgreSQL and its wire-compatible variants use host, port, database, username, 
 
 `catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected database sessions through the revoker, which queues a retry when revocation fails.
 
-A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while database sessions are open is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
+A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while database sessions are open or being opened is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
 
 Connection create writes the row, its hierarchy row, the structured settings, and the sealed secrets in one metadata transaction (`database.DB.CreateConnection`), so a failed step stores nothing. Connection update is planned outside the transaction, because planning consults authorization, the credential provider, the target policy, and the session runtime. The plan is built from a snapshot of the row and its secrets. The writes then run in one transaction under the connection row lock (`database.DB.UpdateConnectionLocked`; the driver `WriteLock` takes `FOR UPDATE` on PostgreSQL and is a no-op on SQLite). They apply only when the row and secrets read under the lock still equal the snapshot. Otherwise the update is planned again from the newer state, and after three attempts it answers `409` (`catalog.ErrConnectionChanged`). The Force gate, secret keep or replace decisions, and legacy-column clearing therefore always come from the state that commits. Secrets are written through the writer's `WithStore` bound to that transaction. When secrets change and the configured `Writer` is not a `TransactionalWriter`, the request is refused before any write, because a compensating rollback could leave half-applied settings. Session revocation, audit, and schema purge run after commit.
 

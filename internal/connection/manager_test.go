@@ -272,7 +272,10 @@ func TestCountAndRemoveForConnection(t *testing.T) {
 		t.Fatalf("expected 1 conn2 session, got %d", got)
 	}
 
-	removed := m.RemoveForConnection("conn1")
+	removed, err := m.RemoveForConnection(context.Background(), "conn1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if removed != 2 {
 		t.Fatalf("expected 2 removed sessions, got %d", removed)
 	}
@@ -598,7 +601,11 @@ func TestPrivateSessionsAreNotListedOrCountedButStayRemovable(t *testing.T) {
 	if _, _, err := m.GetOrCreateWithMetadata("acct", "conn", meta, open); err != nil {
 		t.Fatal(err)
 	}
-	priv, err := m.CreatePrivate("acct", "conn", meta, open)
+	opening := m.Begin(Owner{AccountID: "acct", ConnectionID: "conn", WorkspaceID: "w1", Private: true})
+	defer opening.End()
+	priv, _, err := opening.Session(context.Background(), "mock", func(context.Context) (Target, error) {
+		return Target{Driver: &mockDriver{}}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +623,7 @@ func TestPrivateSessionsAreNotListedOrCountedButStayRemovable(t *testing.T) {
 		t.Fatal("private session must remain reachable by ID")
 	}
 
-	if removed := m.RemoveForConnection("conn"); removed != 2 {
+	if removed, err := m.RemoveForConnection(context.Background(), "conn"); err != nil || removed != 2 {
 		t.Fatalf("RemoveForConnection removed %d, want 2", removed)
 	}
 	if _, ok := m.Get(priv.ID); ok {

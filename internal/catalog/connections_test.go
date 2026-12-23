@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -286,6 +287,12 @@ func (a *fakeAncestry) InvalidateAncestry(_ string, id int64) {
 }
 
 type fakeRevoker struct {
+	mu       sync.Mutex
+	onRevoke func()
+	// openedLater is counted from the second count on, like a session that began
+	// to open after the first.
+	openedLater      int
+	counts           int
 	active           int
 	revoked          int
 	revokedIDs       []string
@@ -296,6 +303,11 @@ type fakeRevoker struct {
 }
 
 func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.onRevoke != nil {
+		r.onRevoke()
+	}
 	r.workspaceRevokes = append(r.workspaceRevokes, [2]string{workspaceID, accountID})
 	return revocation.Status{Pending: r.pending}, r.workspaceErr
 }
@@ -305,10 +317,16 @@ func (r *fakeRevoker) RevokeOrgAccount(context.Context, string, string) (revocat
 }
 
 func (r *fakeRevoker) CountForConnection(context.Context, string) (int, error) {
+	r.counts++
+	if r.counts > 1 {
+		return r.active + r.openedLater, nil
+	}
 	return r.active, nil
 }
 
 func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.revoked++
 	r.revokedIDs = append(r.revokedIDs, connectionID)
 	if r.pending {
@@ -529,6 +547,33 @@ func TestUpdateActiveSessionsRequireForceAndRevokeAfterChange(t *testing.T) {
 	}
 	if revoker.revoked != 1 || store.cacheDeletes != 1 {
 		t.Fatalf("forced update side effects: revoked=%d cache_deletes=%d", revoker.revoked, store.cacheDeletes)
+	}
+}
+
+// A session that begins to open after the gate can still use the old target.
+func TestUpdateEndsSessionsThatOpenedAfterTheGate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in          UpdateInput
+		openedLater int
+		want        int
+	}{
+		"target change":            {UpdateInput{Params: engine.Params{"host": "new"}}, 1, 1},
+		"forced target change":     {UpdateInput{Params: engine.Params{"host": "new"}, Force: true}, 1, 1},
+		"target change, none open": {UpdateInput{Params: engine.Params{"host": "new"}}, 0, 0},
+		"rename":                   {UpdateInput{Name: new("renamed")}, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service, _, _, principal := catalogFixture()
+			revoker := &fakeRevoker{openedLater: tc.openedLater}
+			service.deps.Revoker = revoker
+			tc.in.Ref = ConnRef{OrgID: 1, WorkspaceID: 10, ConnectionID: 30}
+			if _, err := service.Update(context.Background(), principal, tc.in); err != nil {
+				t.Fatal(err)
+			}
+			if revoker.revoked != tc.want {
+				t.Fatalf("revocations = %d, want %d", revoker.revoked, tc.want)
+			}
+		})
 	}
 }
 

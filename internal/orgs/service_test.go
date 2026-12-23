@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -271,6 +272,8 @@ func (c *fakeCache) InvalidatePrincipals(orgID, accountID int64) {
 }
 
 type fakeRevoker struct {
+	mu              sync.Mutex
+	onRevoke        func()
 	calls           [][2]string
 	workspaceCalls  [][2]string
 	connectionCalls []string
@@ -279,6 +282,9 @@ type fakeRevoker struct {
 }
 
 func (r *fakeRevoker) result() (revocation.Status, error) {
+	if r.onRevoke != nil {
+		r.onRevoke()
+	}
 	if r.pending {
 		return revocation.Status{Pending: true}, r.err
 	}
@@ -286,16 +292,22 @@ func (r *fakeRevoker) result() (revocation.Status, error) {
 }
 
 func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.calls = append(r.calls, [2]string{orgID, accountID})
 	return r.result()
 }
 
 func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.workspaceCalls = append(r.workspaceCalls, [2]string{workspaceID, accountID})
 	return r.result()
 }
 
 func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.connectionCalls = append(r.connectionCalls, connectionID)
 	return r.result()
 }
@@ -588,11 +600,52 @@ func TestDeleteRevokesDatabaseSessionsOnEveryOrgConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slices.Sort(h.revoker.connectionCalls)
 	if !slices.Equal(h.revoker.connectionCalls, []string{"41", "42"}) {
 		t.Fatalf("connection revocations = %v, want both org connections", h.revoker.connectionCalls)
 	}
 	if status.Pending || status.Revoked != 2 {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+// Closing sessions can take a while. Until the cached access is dropped, the
+// account could connect again in that time.
+func TestAccessCacheIsDroppedBeforeSessionsAreRevoked(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		revoke func(h *harness) error
+		cached func(c *fakeCache) bool
+	}{
+		"RemoveMember": {func(h *harness) error {
+			_, err := h.svc.RemoveMember(ctx, account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
+			return err
+		}, func(c *fakeCache) bool { return len(c.principals) == 0 || len(c.orgs) == 0 }},
+		"RemoveTeamMember": {func(h *harness) error {
+			_, _, _, err := h.svc.RemoveTeamMember(ctx, account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+			return err
+		}, func(c *fakeCache) bool { return len(c.principals) == 0 }},
+		"Delete": {func(h *harness) error {
+			_, err := h.svc.Delete(ctx, account(ownerID), orgs.DeleteInput{OrgID: testOrg})
+			return err
+		}, func(c *fakeCache) bool { return len(c.orgs) == 0 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			revokes := 0
+			h.revoker.onRevoke = func() {
+				revokes++
+				if tc.cached(h.cache) {
+					t.Error("sessions were revoked while the old access was still cached")
+				}
+			}
+			if err := tc.revoke(h); err != nil {
+				t.Fatal(err)
+			}
+			if revokes == 0 {
+				t.Fatal("no session was revoked")
+			}
+		})
 	}
 }
 

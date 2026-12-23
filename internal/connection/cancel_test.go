@@ -131,7 +131,9 @@ func TestSessionCloseInterruptsRunningStatement(t *testing.T) {
 
 	closed := make(chan struct{})
 	go func() {
-		s.close()
+		if err := s.close(); err != nil {
+			t.Error(err)
+		}
 		close(closed)
 	}()
 	if err := awaitErr(t, done); !errors.Is(err, ErrStatementCanceled) {

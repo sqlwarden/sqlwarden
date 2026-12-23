@@ -391,7 +391,7 @@ func (app *application) connectToDatabase(w http.ResponseWriter, r *http.Request
 			app.errorMessage(w, r, http.StatusUnprocessableEntity, message, nil)
 			return
 		}
-		app.serviceError(w, r, err)
+		app.queryRuntimeError(w, r, err)
 		return
 	}
 

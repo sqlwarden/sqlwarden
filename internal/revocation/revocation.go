@@ -8,6 +8,9 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"sync"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // Status is the outcome of revoking database sessions after an access change.
@@ -15,8 +18,9 @@ type Status struct {
 	// Revoked counts the database sessions closed synchronously.
 	Revoked int
 	// Pending reports that some database sessions could not be closed
-	// synchronously. A retry was queued for them, or, when even that failed, they
-	// close only when they next fail authorization or expire.
+	// synchronously. They can no longer be used but are still closing, or a retry
+	// was queued for them, or, when even that failed, they close only when they
+	// next fail authorization or expire.
 	Pending bool
 }
 
@@ -25,7 +29,7 @@ func (s Status) Merge(other Status) Status {
 	return Status{Revoked: s.Revoked + other.Revoked, Pending: s.Pending || other.Pending}
 }
 
-// Revoker closes database sessions. An error means the sessions are still open
+// Revoker closes database sessions. Its methods are called concurrently. An error means the sessions are still open
 // and no retry could be arranged.
 type Revoker interface {
 	// RevokeConnection closes every database session on the connection.
@@ -95,10 +99,15 @@ func (t Target) logAttrs() []any {
 	}
 }
 
+// maxParallelTargets bounds how many targets one Revoke works on at a time.
+const maxParallelTargets = 16
+
 // Revoke closes the database sessions of every target, skipping duplicates. It
-// runs after the access change committed, so the caller's cancellation does not
-// skip it, and a failure never fails the change: the target is reported as
-// pending instead. A nil Revoker revokes nothing.
+// works on several targets at a time, so that a session that is slow to close
+// does not keep the sessions of other targets open. It runs after the access
+// change committed, so the caller's cancellation does not skip it, and a failure
+// never fails the change: the target is reported as pending instead. A nil
+// Revoker revokes nothing.
 func Revoke(ctx context.Context, r Revoker, logger *slog.Logger, targets ...Target) Status {
 	var status Status
 	if r == nil {
@@ -108,18 +117,29 @@ func Revoke(ctx context.Context, r Revoker, logger *slog.Logger, targets ...Targ
 		logger = slog.New(slog.DiscardHandler)
 	}
 	ctx = context.WithoutCancel(ctx)
-	seen := make(map[Target]bool, len(targets))
+	var (
+		mu    sync.Mutex
+		group errgroup.Group
+		seen  = make(map[Target]bool, len(targets))
+	)
+	group.SetLimit(maxParallelTargets)
 	for _, target := range targets {
 		if seen[target] {
 			continue
 		}
 		seen[target] = true
-		result, err := target.apply(ctx, r)
-		if err != nil {
-			logger.ErrorContext(ctx, "session revocation failed and no retry is queued", append(target.logAttrs(), slog.Any("error", err))...)
-			result.Pending = true
-		}
-		status = status.Merge(result)
+		group.Go(func() error {
+			result, err := target.apply(ctx, r)
+			if err != nil {
+				logger.ErrorContext(ctx, "session revocation failed and no retry is queued", append(target.logAttrs(), slog.Any("error", err))...)
+				result.Pending = true
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			status = status.Merge(result)
+			return nil
+		})
 	}
+	_ = group.Wait() // failures are part of the status
 	return status
 }

@@ -124,9 +124,11 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, &actorID, MemberRemovalReason); err != nil {
 		return revocation.Status{}, lastOwnerError(err)
 	}
-	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
+	// Dropped first: closing the sessions can take a while, in which the account
+	// could otherwise connect again on the cached access.
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
+	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
 	s.emit(ctx, p, orgID, ActionMemberRemoved, "account", accountID, nil)
 	return status, nil
 }

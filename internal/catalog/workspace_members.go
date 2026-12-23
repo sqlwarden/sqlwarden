@@ -132,8 +132,10 @@ func (s *Service) RemoveWorkspaceMember(ctx context.Context, p access.Principal,
 	if err != nil {
 		return revocation.Status{}, err
 	}
-	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.WorkspaceAccount(workspaceID, accountID))
+	// Dropped first: closing the sessions can take a while, in which the account
+	// could otherwise connect again on the cached access.
 	s.invalidatePrincipals(orgID, accountID)
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.WorkspaceAccount(workspaceID, accountID))
 	if !removed {
 		return status, nil
 	}
@@ -203,10 +205,10 @@ func (s *Service) AddWorkspaceTeam(ctx context.Context, p access.Principal, in A
 	if !added {
 		return len(accountIDs), nil
 	}
-	revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
 		s.invalidatePrincipals(orgID, accountID)
 	}
+	revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	s.emitWorkspaceChange(ctx, p, orgID, workspaceID, ActionWorkspaceTeamAdded, "workspace", workspaceID, map[string]string{"team_id": strconv.FormatInt(teamID, 10)})
 	return len(accountIDs), nil
 }
@@ -239,10 +241,10 @@ func (s *Service) RemoveWorkspaceTeam(ctx context.Context, p access.Principal, i
 	if err != nil {
 		return 0, revocation.Status{}, err
 	}
-	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	for _, accountID := range accountIDs {
 		s.invalidatePrincipals(orgID, accountID)
 	}
+	status := revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, workspaceAccounts(workspaceID, accountIDs)...)
 	if !removed {
 		return len(accountIDs), status, nil
 	}

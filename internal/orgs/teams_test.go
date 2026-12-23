@@ -3,6 +3,7 @@ package orgs_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -355,6 +356,7 @@ func TestRemoveTeamMemberRevokesDatabaseSessionsInWorkspaces(t *testing.T) {
 		t.Fatalf("affected = %d, want 2", affected)
 	}
 	want := [][2]string{{"70", "8"}, {"71", "8"}}
+	slices.SortFunc(h.revoker.workspaceCalls, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
 	if len(h.revoker.workspaceCalls) != 2 || h.revoker.workspaceCalls[0] != want[0] || h.revoker.workspaceCalls[1] != want[1] {
 		t.Fatalf("workspace revocations = %v", h.revoker.workspaceCalls)
 	}

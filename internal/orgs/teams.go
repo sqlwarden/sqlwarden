@@ -295,8 +295,10 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 			targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
 		}
 	}
-	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
+	// Dropped first: closing the sessions can take a while, in which the account
+	// could otherwise connect again on the cached access.
 	s.invalidatePrincipals(orgID, accountID)
+	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	if removed {
 		s.emit(ctx, p, orgID, ActionTeamMemberRemoved, "team", team.ID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	}

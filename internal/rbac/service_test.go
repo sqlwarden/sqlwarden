@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -286,6 +287,7 @@ func (s *fakeStore) ListConnectionIDsInWorkspace(_ context.Context, workspaceID 
 // fakeRevoker records the database session revocations a revoked binding
 // triggers.
 type fakeRevoker struct {
+	mu         sync.Mutex
 	org        []string
 	workspace  []string
 	connection []string
@@ -298,16 +300,22 @@ func (r *fakeRevoker) status() (revocation.Status, error) {
 }
 
 func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.org = append(r.org, orgID+"/"+accountID)
 	return r.status()
 }
 
 func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.workspace = append(r.workspace, workspaceID+"/"+accountID)
 	return r.status()
 }
 
 func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.connection = append(r.connection, connectionID)
 	return r.status()
 }

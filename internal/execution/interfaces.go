@@ -29,8 +29,14 @@ type Prober interface {
 type Sessions interface {
 	// Open returns a database session for the scope, reusing the account's live
 	// one unless the request is ephemeral. It resolves credentials and checks the
-	// target policy every time.
+	// target policy every time. A revocation during the open that covers the
+	// scope ends the session, and Open then returns ErrOpenRevoked.
 	Open(ctx context.Context, req OpenRequest) (SessionInfo, error)
+	// RevocationCount returns a number that changes with every revocation. A
+	// revocation after the caller authorized but before it called Open finds
+	// nothing to end. A caller that compares the number from before it authorized
+	// with the one after Open knows whether it must authorize again.
+	RevocationCount() uint64
 	// Get describes a session, or returns ErrSessionNotFound.
 	Get(ctx context.Context, scope Scope, id SessionID) (SessionInfo, error)
 	// List describes the sessions that match filter.
@@ -111,10 +117,12 @@ type Capabilities interface {
 }
 
 // Revoker closes database sessions when access to them is withdrawn and reports
-// how many were affected.
+// how many were affected. The Revoke methods also stop the sessions that are
+// being opened, so none of those appears later, and return when the sessions
+// have ended. When ctx is done first they return ErrStillClosing.
 type Revoker interface {
 	// CountForConnection returns the number of database sessions on the
-	// connection.
+	// connection, including those being opened. Ephemeral ones do not count.
 	CountForConnection(ctx context.Context, connID string) (int, error)
 	// RevokeConnection closes every database session on the connection.
 	RevokeConnection(ctx context.Context, connID string) (int, error)

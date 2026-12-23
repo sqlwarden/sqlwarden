@@ -93,6 +93,11 @@ func (s *Service) RunJob(ctx context.Context, runtime jobs.Runtime) (any, error)
 				slog.Int64("connection_id", conn.ID), slog.String("session_id", string(session.ID)), slog.Any("error", err))
 		}
 	}()
+	// A revocation between the check above and Open found no session to end. From
+	// here on it finds this one.
+	if _, _, err := s.authorizeJob(ctx, principal, input); err != nil {
+		return nil, err
+	}
 	runtime.Events.Info(ctx, "target_connected", "Connected to database.", nil)
 	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
 	if err != nil {

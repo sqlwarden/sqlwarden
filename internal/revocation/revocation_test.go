@@ -3,7 +3,10 @@ package revocation_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/revocation"
 )
@@ -11,6 +14,7 @@ import (
 type call struct{ kind, scope, account string }
 
 type fakeRevoker struct {
+	mu     sync.Mutex
 	calls  []call
 	result revocation.Status
 	err    error
@@ -18,6 +22,8 @@ type fakeRevoker struct {
 }
 
 func (f *fakeRevoker) record(ctx context.Context, c call) (revocation.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.calls = append(f.calls, c)
 	f.ctxs = append(f.ctxs, ctx)
 	return f.result, f.err
@@ -47,9 +53,9 @@ func TestRevokeDispatchesEachTargetOnce(t *testing.T) {
 	if len(r.calls) != len(want) {
 		t.Fatalf("calls = %+v, want %+v", r.calls, want)
 	}
-	for i := range want {
-		if r.calls[i] != want[i] {
-			t.Fatalf("calls[%d] = %+v, want %+v", i, r.calls[i], want[i])
+	for _, c := range want {
+		if !slices.Contains(r.calls, c) {
+			t.Fatalf("calls = %+v, want %+v among them", r.calls, c)
 		}
 	}
 	if status.Revoked != 6 || status.Pending {
@@ -97,5 +103,43 @@ func TestStatusMerge(t *testing.T) {
 	got := revocation.Status{Revoked: 1}.Merge(revocation.Status{Revoked: 2, Pending: true})
 	if got.Revoked != 3 || !got.Pending {
 		t.Fatalf("merge = %+v", got)
+	}
+}
+
+// blockingRevoker does not finish one connection until it is released.
+type blockingRevoker struct {
+	fakeRevoker
+	slow    string
+	release chan struct{}
+	done    chan string
+}
+
+func (r *blockingRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	if connectionID == r.slow {
+		<-r.release
+	}
+	r.done <- connectionID
+	return revocation.Status{Revoked: 1}, nil
+}
+
+func TestRevokeDoesNotWaitForASlowTargetToStartTheOthers(t *testing.T) {
+	r := &blockingRevoker{slow: "1", release: make(chan struct{}), done: make(chan string, 3)}
+	result := make(chan revocation.Status, 1)
+	go func() {
+		result <- revocation.Revoke(context.Background(), r, nil, revocation.Connection(1), revocation.Connection(2), revocation.Connection(3))
+	}()
+	for range 2 {
+		select {
+		case id := <-r.done:
+			if id == r.slow {
+				t.Fatal("the slow target ended before it was released")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a target waited for the slow one")
+		}
+	}
+	close(r.release)
+	if status := <-result; status.Revoked != 3 || status.Pending {
+		t.Fatalf("status = %+v, want 3 revoked", status)
 	}
 }

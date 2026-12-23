@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -35,9 +36,25 @@ func (s *Service) runtimeConnection(ctx context.Context, p access.Principal, ref
 	return s.deps.Requirer.Connection(ctx, p, ref, runtimePermissions...)
 }
 
+// connectAttempts bounds how often Connect starts again after a revocation ended
+// the session it was opening.
+const connectAttempts = 3
+
 // Connect opens, or reuses, the principal's database session on the connection.
-// Open failures are returned unchanged for the caller to classify.
+// Open failures are returned unchanged for the caller to classify. When an access
+// change or a connection update ends the session while it is being opened, Connect
+// authorizes again and starts over.
 func (s *Service) Connect(ctx context.Context, p access.Principal, ref access.ConnRef) (execution.SessionInfo, error) {
+	for attempt := 1; ; attempt++ {
+		info, err := s.connect(ctx, p, ref)
+		if attempt == connectAttempts || !errors.Is(err, execution.ErrOpenRevoked) {
+			return info, err
+		}
+	}
+}
+
+func (s *Service) connect(ctx context.Context, p access.Principal, ref access.ConnRef) (execution.SessionInfo, error) {
+	revocations := s.deps.Runtime.RevocationCount()
 	_, ws, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
 		return execution.SessionInfo{}, err
@@ -46,7 +63,23 @@ func (s *Service) Connect(ctx context.Context, p access.Principal, ref access.Co
 	if err != nil {
 		return execution.SessionInfo{}, err
 	}
-	return s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: scope(p, ref), Limits: limits(policy)})
+	info, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: scope(p, ref), Limits: limits(policy)})
+	if err != nil || s.deps.Runtime.RevocationCount() == revocations {
+		return info, err
+	}
+	// A revocation between the check above and Open found no session to end. From
+	// here on it finds this one.
+	ctx = context.WithoutCancel(ctx)
+	_, _, err = s.runtimeConnection(ctx, p, ref)
+	if err == nil {
+		return info, nil
+	}
+	// A reused session can hold an open transaction, so it ends only when access is
+	// known to be gone, not when the check itself failed.
+	if !info.Reused || errors.Is(err, access.ErrForbidden) || errors.Is(err, access.ErrNotFound) {
+		err = errors.Join(err, s.deps.Runtime.Close(ctx, info.Scope, info.ID))
+	}
+	return execution.SessionInfo{}, err
 }
 
 // DisconnectInput names a database session of the caller to close.
