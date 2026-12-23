@@ -29,7 +29,9 @@ function dependencies(
     setPendingConfirmation: vi.fn(),
     recordHistory: vi.fn(),
     setTransactionState: vi.fn(),
-    refreshTransactionState: vi.fn(async () => undefined),
+    refreshTransactionState: vi.fn(async () => ({})),
+    sessionClosed: vi.fn(() => ({ sessionClosed: true })),
+    reportCancelEffect: vi.fn(),
     ...overrides,
   }
 }

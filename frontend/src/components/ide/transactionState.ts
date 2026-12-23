@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { getConnectionTransactionStatus } from '#/lib/api/queries/database'
 import type { TransactionStatusResponse } from '#/lib/api/types'
-import { useIde, useIdeStoreApi, type TransactionState } from './useIdeStore'
+import type { CancelEffect } from './cancelEffect'
+import { isSessionGone } from './sessionErrors'
+import {
+  afterSessionEnded,
+  useIde,
+  useIdeStoreApi,
+  type IdeStore,
+  type TransactionState,
+} from './useIdeStore'
 
 export const DEFAULT_TRANSACTION_STATE: TransactionState = {
   mode: 'auto',
@@ -17,7 +25,24 @@ export function toTransactionState(response: TransactionStatusResponse): Transac
     pendingStatements: response.pending_statements,
     statements: response.statements,
     ...(response.stopped_cursors && { stoppedCursors: response.stopped_cursors }),
+    ...(response.cancel_discards_changes && { cancelDiscardsChanges: true }),
   }
+}
+
+/** Shows the connection as disconnected after its database session ended.
+ *  Does nothing when a newer session has replaced it. */
+export function forgetSession(
+  store: Pick<IdeStore, 'getState'>,
+  connectionId: number,
+  sessionId: string | undefined,
+): CancelEffect {
+  const { sessions, transactions, clearSession, setTransactionState } = store.getState()
+  const before = transactions[connectionId]
+  if (sessionId && sessions[connectionId] === sessionId) {
+    clearSession(connectionId)
+    setTransactionState(connectionId, afterSessionEnded(before))
+  }
+  return { sessionClosed: true, ...(before?.mode === 'manual' && { wasManual: true }) }
 }
 
 /**
@@ -27,20 +52,22 @@ export function toTransactionState(response: TransactionStatusResponse): Transac
  * statement failed), a cancellation (which ends the database session when the
  * engine cannot cancel one statement), and hydration of a newly active session.
  *
- * A missing or dead session cannot have an open transaction, so both reset the
- * connection to the auto-commit default rather than leaving stale pending
- * counts on screen.
+ * A missing or dead session cannot have an open transaction, so both drop the
+ * pending counts, and a dead session is forgotten; see `afterSessionEnded`.
+ *
+ * Resolves to what ended since the last known state.
  */
 export function useRefreshTransactionState(orgSlug: string, workspaceId: number) {
   const store = useIdeStoreApi()
 
   return useCallback(
-    async (connectionId: number) => {
-      const { sessions, setTransactionState } = store.getState()
+    async (connectionId: number): Promise<CancelEffect> => {
+      const { sessions, setTransactionState, transactions } = store.getState()
       const sessionId = sessions[connectionId]
+      const before = transactions[connectionId]
       if (!sessionId) {
-        setTransactionState(connectionId, DEFAULT_TRANSACTION_STATE)
-        return
+        setTransactionState(connectionId, afterSessionEnded(before))
+        return {}
       }
       try {
         const status = await getConnectionTransactionStatus(
@@ -50,8 +77,16 @@ export function useRefreshTransactionState(orgSlug: string, workspaceId: number)
           sessionId,
         )
         store.getState().setTransactionState(connectionId, toTransactionState(status))
-      } catch {
-        store.getState().setTransactionState(connectionId, DEFAULT_TRANSACTION_STATE)
+        return before?.open && !status.open ? { transactionRolledBack: true } : {}
+      } catch (error) {
+        if (!isSessionGone(error)) {
+          store.getState().setTransactionState(connectionId, DEFAULT_TRANSACTION_STATE)
+          return {}
+        }
+        return {
+          ...forgetSession(store, connectionId, sessionId),
+          ...(before?.open && { transactionRolledBack: true }),
+        }
       }
     },
     [orgSlug, workspaceId, store],

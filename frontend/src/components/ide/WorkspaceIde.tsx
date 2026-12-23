@@ -62,6 +62,7 @@ import { createTabViewStateCache, TabViewStateCacheContext } from './tabViewStat
 import { useSessionSync } from './useSessionSync'
 import { useSaveEditorTab } from './useSaveEditorTab'
 import { createStoreSync } from './storeSync'
+import { cancelDiscardsChanges } from './runningBatches'
 import { stopClosedTabResults } from './closedTabResults'
 import { createOtherWindows, OtherWindowTabsContext } from './otherWindows'
 import { useWorkspaceTransactionHydration } from './transactionState'
@@ -126,11 +127,15 @@ export function WorkspaceIde({ orgSlug, workspaceId }: WorkspaceIdeProps) {
     [store, orgSlug, otherWindowTabs],
   )
 
-  // Abort all in-flight queries when the editor unmounts (e.g. navigation away).
+  // Abort all in-flight queries when the editor unmounts (e.g. navigation away),
+  // except those whose cancel would cost uncommitted changes: nobody can be asked
+  // here, and the database session with its transaction stays open.
   useEffect(() => {
     return () => {
-      const { abortControllers } = store.getState()
-      Object.values(abortControllers).forEach((c) => c.abort())
+      const state = store.getState()
+      for (const [tabId, controller] of Object.entries(state.abortControllers)) {
+        if (!cancelDiscardsChanges(state, tabId)) controller.abort()
+      }
     }
   }, [store])
 

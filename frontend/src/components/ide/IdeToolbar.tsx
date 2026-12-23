@@ -30,6 +30,7 @@ import { ConnectionSelector } from './ConnectionSelector'
 import { useConnectionActions } from './useConnectionActions'
 import { TransactionControls } from './TransactionControls'
 import { TransactionGuardDialog } from './TransactionGuardDialog'
+import { useCancelQuestion } from './useCancelQuestion'
 import { useTabCloseGuard } from './useTabCloseGuard'
 import { useTransactionHydration } from './transactionState'
 import { useToolbarQueryAction } from './useToolbarQueryAction'
@@ -81,6 +82,7 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
     orgSlug,
     workspace.id,
   )
+  const { requestCancel, cancelDialog } = useCancelQuestion()
   const saveEditorTab = useSaveEditorTab(orgSlug, workspace.id)
   const activeTab = tabs.find((t) => t.id === activeTabId)
 
@@ -183,7 +185,7 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
   }
 
   function handleCancel() {
-    queryAction.cancel()
+    if (activeTab) void requestCancel(activeTab.id, queryAction.cancel)
   }
   const downloadNow = useDownloadNow(orgSlug, workspace.id)
 
@@ -496,6 +498,7 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
       />
 
       {tabCloseDialog}
+      {cancelDialog}
 
       {activeTab && pendingConfirmation && (
         <UnsafeQueryDialog
