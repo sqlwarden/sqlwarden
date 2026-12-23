@@ -376,7 +376,13 @@ func TestListWorkspaceFileContents(t *testing.T) {
 			}
 			// A folder has no size limit, so the list must accept more IDs than
 			// a statement accepts bound parameters. None of these has a row.
-			for i := range 70000 {
+			// SQLite's limit is lower, and parsing a longer list there takes
+			// seconds with the race detector.
+			maxParams := 65535
+			if driver == "sqlite" {
+				maxParams = 32766
+			}
+			for i := range maxParams + 1 {
 				ids = append(ids, int64(1_000_000_000+i))
 			}
 
