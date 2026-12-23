@@ -19,6 +19,7 @@ import (
 
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -987,5 +988,50 @@ func TestOracleExplainAnalyzePlanRoundTrips(t *testing.T) {
 	rs, err = d.Query(ctx, "SELECT value FROM v$parameter WHERE name = 'statistics_level'")
 	if err == nil && len(rs.Rows) == 1 && !strings.EqualFold(rs.Rows[0][0].Text, "TYPICAL") {
 		t.Errorf("statistics_level = %q after teardown, want TYPICAL", rs.Rows[0][0].Text)
+	}
+}
+
+// Every character that the parser reads as spacing must be spacing for the
+// server too, and the lock it would hide must be real.
+func TestOracleSpacingAroundForUpdate(t *testing.T) {
+	db, err := sql.Open("oracle", testDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assert.Close(t, db)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE spacing_prices AS SELECT 1 AS id FROM dual"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP TABLE spacing_prices PURGE") })
+	locks := func(query string) (bool, error) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			return false, err
+		}
+		var held int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM v$lock WHERE type = 'TX' AND sid = SYS_CONTEXT('USERENV', 'SID')").Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		return held > 0, nil
+	}
+	for _, space := range []string{" ", "\u3000", "\x00", "\v"} {
+		query := strings.ReplaceAll("SELECT id FROM spacing_prices_FOR_UPDATE", "_FOR_", space+"FOR"+space)
+		classified, err := (&oracleDriver{}).Classify(ctx, classifier.Request{SQL: query})
+		if err != nil || classified.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown", query, classified, err)
+		}
+		if held, err := locks(query); err != nil || !held {
+			t.Errorf("%q: lock held = %v, %v, want a lock", query, held, err)
+		}
+	}
+	for _, space := range []string{"\u00a0", "\u2003"} {
+		if _, err := locks("SELECT id FROM spacing_prices" + space + "FOR" + space + "UPDATE"); err == nil {
+			t.Errorf("Oracle reads %q as spacing, but the parser does not", space)
+		}
 	}
 }
