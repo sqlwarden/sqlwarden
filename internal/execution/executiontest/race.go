@@ -12,7 +12,12 @@ import (
 )
 
 // cancelRounds is how often testCancelRaces interrupts each kind of statement.
-const cancelRounds = 40
+// It is low because the suite runs on every engine; use go test -count to look
+// for a rare race.
+const cancelRounds = 10
+
+// longSpan is the time over which the interrupts of a long statement are spread.
+const longSpan = 80 * time.Millisecond
 
 // testCancelRaces interrupts statements at different moments, also just before
 // and after they end, and checks after each one that the next statement on the
@@ -57,9 +62,9 @@ func testCancelRaces(t *testing.T, rt execution.Runtime, fx Fixture) {
 		for _, statement := range statements {
 			t.Run(string(mode)+"/"+statement.name, func(t *testing.T) {
 				s := newCancelSession(t, rt, fx, mode, "race-"+statement.slug)
-				span := 2 * cancelRounds * time.Millisecond
+				span := longSpan
 				if !strings.HasPrefix(statement.slug, "long") {
-					span = s.typicalDuration(t, func(ctx context.Context) error { return statement.run(ctx, s) }) * 3 / 2
+					span = s.shortestDuration(t, func(ctx context.Context) error { return statement.run(ctx, s) }) * 3 / 2
 				}
 				rows := rowCount(t, rt, s.scope, s.id)
 				interrupted := 0
@@ -81,18 +86,20 @@ func testCancelRaces(t *testing.T, rt execution.Runtime, fx Fixture) {
 	}
 }
 
-// typicalDuration returns how long the statement takes when nothing interrupts
-// it.
-func (s cancelSession) typicalDuration(t *testing.T, run func(context.Context) error) time.Duration {
+// shortestDuration returns how long the statement takes when nothing interrupts
+// it. The first runs on a new session are slower, and a span based on them would
+// place most interrupts after the statement.
+func (s cancelSession) shortestDuration(t *testing.T, run func(context.Context) error) time.Duration {
 	t.Helper()
-	const runs = 5
-	start := time.Now()
-	for range runs {
+	shortest := time.Hour
+	for range 10 {
+		start := time.Now()
 		if err := run(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+		shortest = min(shortest, time.Since(start))
 	}
-	return time.Since(start) / runs
+	return shortest
 }
 
 // interruptAfter runs the statement and interrupts it after delay, through its
@@ -107,8 +114,10 @@ func (s cancelSession) interruptAfter(t *testing.T, delay time.Duration, byReque
 		started <- time.Now()
 		done <- run(ctx)
 	}()
+	start := <-started
+	time.Sleep(delay - 2*time.Millisecond)
 	// A sleep is not exact enough for a statement that takes microseconds.
-	for start := <-started; time.Since(start) < delay; {
+	for time.Since(start) < delay {
 		runtime.Gosched()
 	}
 	if byRequest {

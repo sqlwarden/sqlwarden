@@ -48,7 +48,7 @@ func TestLocalRuntimeContract(t *testing.T) {
 // SQLite rolls the whole transaction back when a write in it is interrupted, so
 // closing the cursor of a write must wait for a running fetch instead.
 func TestClosingAWriteDuringAFetchKeepsTheTransaction(t *testing.T) {
-	const written = 400000 // enough for the fetch to still run when the cursor is closed
+	const written = 100000 // the fetch takes at least 20 ms, so it still runs when the cursor is closed
 	ctx := context.Background()
 	rt := newLocalFactory(t)
 	for _, mode := range []execution.TxMode{execution.TxModeAuto, execution.TxModeManual} {
@@ -80,7 +80,7 @@ func TestClosingAWriteDuringAFetchKeepsTheTransaction(t *testing.T) {
 				_, err := rt.Fetch(ctx, scope, execution.FetchRequest{SessionID: info.ID, CursorID: query.CursorID, PageSize: 2 * written, Limits: execution.Limits{MaxRows: 2 * written}})
 				fetched <- err
 			}()
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(5 * time.Millisecond)
 			if err := rt.CloseCursor(ctx, scope, info.ID, query.CursorID); err != nil {
 				t.Fatal(err)
 			}
