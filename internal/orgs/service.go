@@ -250,12 +250,12 @@ func (s *Service) Delete(ctx context.Context, p access.Principal, in DeleteInput
 	if err := s.store.DeleteOrg(ctx, orgID); err != nil {
 		return revocation.Status{}, err
 	}
+	s.invalidateOrgPolicy(orgID)
 	targets := make([]revocation.Target, 0, len(connections))
 	for _, conn := range connections {
 		targets = append(targets, revocation.Connection(conn.ID))
 	}
 	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
-	s.invalidateOrgPolicy(orgID)
 	s.emit(ctx, p, orgID, ActionOrgDeleted, "org", orgID, nil)
 	return status, nil
 }

@@ -120,6 +120,7 @@ type fakeRuntime struct {
 	streams []execution.StreamRequest
 	getErr  error
 	openErr error
+	onOpen  func()
 	streamF func(ctx context.Context, w io.Writer) (resultstream.StreamResult, error)
 }
 
@@ -127,6 +128,9 @@ func (r *fakeRuntime) Open(_ context.Context, req execution.OpenRequest) (execut
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.opens = append(r.opens, req)
+	if r.onOpen != nil {
+		r.onOpen()
+	}
 	if r.openErr != nil {
 		return execution.SessionInfo{}, r.openErr
 	}
@@ -594,6 +598,17 @@ func TestRunJobDenials(t *testing.T) {
 	}
 }
 
+func TestRunJobClosesASessionWhoseAccessWasRevokedMeanwhile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.runtime.onOpen = f.policy.revokeAll
+	_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
+	requireCoded(t, err, "export_not_permitted", false)
+	if len(f.runtime.closes) != 1 || len(f.runtime.streams) != 0 || len(f.files.entries) != 0 {
+		t.Fatalf("closes = %v, streams = %v; want the session closed unused", f.runtime.closes, f.runtime.streams)
+	}
+}
+
 func TestRunJobInvalidInput(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -682,6 +697,7 @@ func TestOpenErrorClassification(t *testing.T) {
 		{name: "deadline during connect", err: &execution.TunnelError{Err: context.DeadlineExceeded}, wantRaw: context.DeadlineExceeded},
 		{name: "connect failure", err: &execution.ConnectError{Err: errors.New("refused")}, wantCode: "export_connect_failed", wantRetry: true},
 		{name: "tunnel failure", err: &execution.TunnelError{Err: errors.New("refused")}, wantCode: "export_connect_failed", wantRetry: true},
+		{name: "revoked during connect", err: fmt.Errorf("open: %w", execution.ErrOpenRevoked), wantCode: "export_failed", wantRetry: true},
 		{name: "policy denial", err: settings.ErrSQLiteFileTargetDisabled, wantCode: "export_target_blocked"},
 		{name: "missing connection", err: fmt.Errorf("execution: %w", credentials.ErrNotFound), wantCode: "connection_not_found"},
 	}

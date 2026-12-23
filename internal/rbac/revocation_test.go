@@ -47,6 +47,10 @@ type revokedSessions struct {
 
 func assertRevoked(t *testing.T, r *fakeRevoker, want revokedSessions) {
 	t.Helper()
+	// Targets are revoked concurrently, so their order says nothing.
+	for _, calls := range [][]string{r.org, r.workspace, r.connection} {
+		slices.Sort(calls)
+	}
 	if !slices.Equal(r.org, want.org) || !slices.Equal(r.workspace, want.workspace) || !slices.Equal(r.connection, want.connection) {
 		t.Fatalf("revoked org=%v workspace=%v connection=%v, want %+v", r.org, r.workspace, r.connection, want)
 	}

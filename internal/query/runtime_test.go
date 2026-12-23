@@ -83,6 +83,9 @@ type fakeRuntime struct {
 	canceled []execution.SessionID
 	mode     execution.TxMode
 	queryErr error
+	onOpen   func(info *execution.SessionInfo) error
+	// revocations is what RevocationCount returns.
+	revocations uint64
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -104,8 +107,17 @@ func (f *fakeRuntime) lookup(sc execution.Scope, id execution.SessionID) (execut
 
 func (f *fakeRuntime) Open(_ context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
 	f.calls++
-	return execution.SessionInfo{ID: "opened", Scope: req.Scope}, nil
+	info := execution.SessionInfo{ID: "opened", Scope: req.Scope}
+	if f.onOpen != nil {
+		if err := f.onOpen(&info); err != nil {
+			return execution.SessionInfo{}, err
+		}
+	}
+	f.sessions = append(f.sessions, info)
+	return info, nil
 }
+
+func (f *fakeRuntime) RevocationCount() uint64 { return f.revocations }
 
 func (f *fakeRuntime) Get(_ context.Context, sc execution.Scope, id execution.SessionID) (execution.SessionInfo, error) {
 	f.calls++
@@ -682,6 +694,84 @@ func TestConnectAndDisconnect(t *testing.T) {
 	}
 	if err := h.svc.Disconnect(ctx, principal(userA), DisconnectInput{Ref: connRef(), ID: ownerSID}); err != nil || len(h.runtime.closed) != 1 {
 		t.Fatalf("err = %v, closed = %v, want the owner's session closed", err, h.runtime.closed)
+	}
+}
+
+// revocablePolicy is fakePolicy until the access is revoked.
+type revocablePolicy struct {
+	fakePolicy
+	revoked bool
+}
+
+func (p *revocablePolicy) Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
+	return !p.revoked && p.fakePolicy.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission)
+}
+
+func newRevocableHarness() (runtimeHarness, *revocablePolicy) {
+	h, policy := newRuntimeHarness(), &revocablePolicy{}
+	h.svc.deps.Requirer = access.NewRequirer(fakeDirectory{}, policy)
+	return h, policy
+}
+
+func TestConnectClosesASessionWhoseAccessWasRevokedMeanwhile(t *testing.T) {
+	for _, reused := range []bool{false, true} {
+		h, policy := newRevocableHarness()
+		ctx, cancel := context.WithCancel(context.Background())
+		h.runtime.onOpen = func(info *execution.SessionInfo) error {
+			policy.revoked, info.Reused = true, reused
+			h.runtime.revocations++
+			cancel()
+			return nil
+		}
+		_, err := h.svc.Connect(ctx, principal(dqlUser), connRef())
+		if !errors.Is(err, access.ErrForbidden) {
+			t.Fatalf("reused=%v: err = %v, want ErrForbidden", reused, err)
+		}
+		if len(h.runtime.closed) != 1 || h.runtime.closed[0] != "opened" {
+			t.Fatalf("reused=%v: closed = %v, want the new session", reused, h.runtime.closed)
+		}
+	}
+}
+
+func TestConnectKeepsTheSessionAfterAnUnrelatedRevocation(t *testing.T) {
+	h, _ := newRevocableHarness()
+	h.runtime.onOpen = func(*execution.SessionInfo) error { h.runtime.revocations++; return nil }
+	if info, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); err != nil || info.ID != "opened" || len(h.runtime.closed) != 0 {
+		t.Fatalf("info = %+v, err = %v, closed = %v; want the session kept", info, err, h.runtime.closed)
+	}
+}
+
+func TestConnectAuthorizesAgainWhenTheOpenWasRevoked(t *testing.T) {
+	revoked := &execution.Failure{Code: execution.FailureSessionNotFound, Err: execution.ErrOpenRevoked}
+	opens := 0
+
+	h, _ := newRevocableHarness()
+	h.runtime.onOpen = func(*execution.SessionInfo) error {
+		if opens++; opens == 1 {
+			return revoked
+		}
+		return nil
+	}
+	if info, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); err != nil || info.ID != "opened" || opens != 2 {
+		t.Fatalf("info = %+v, err = %v, opens = %d; want a session from the second open", info, err, opens)
+	}
+
+	h, policy := newRevocableHarness()
+	opens = 0
+	h.runtime.onOpen = func(*execution.SessionInfo) error {
+		opens++
+		policy.revoked = true
+		return revoked
+	}
+	if _, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); !errors.Is(err, access.ErrForbidden) || opens != 1 {
+		t.Fatalf("err = %v, opens = %d; want ErrForbidden and no second open", err, opens)
+	}
+
+	h, _ = newRevocableHarness()
+	opens = 0
+	h.runtime.onOpen = func(*execution.SessionInfo) error { opens++; return revoked }
+	if _, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); !errors.Is(err, execution.ErrOpenRevoked) || opens != connectAttempts {
+		t.Fatalf("err = %v, opens = %d; want ErrOpenRevoked after %d opens", err, opens, connectAttempts)
 	}
 }
 

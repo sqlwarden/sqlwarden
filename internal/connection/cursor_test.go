@@ -246,7 +246,9 @@ func TestSessionCloseInterruptsCursors(t *testing.T) {
 	reading := openCursor(context.Background(), t, s)
 	done := blockedFetch(context.Background(), t, d, reading)
 
-	s.close()
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := awaitErr(t, done); !errors.Is(err, ErrStatementCanceled) {
 		t.Fatalf("fetch on a closed session = %v, want ErrStatementCanceled", err)
@@ -311,7 +313,7 @@ func TestClosingAnUnfinishedCursor(t *testing.T) {
 		"explain": func(s *Session, _ *QueryCursorHandle) error {
 			return s.RunPinned(ctx, func(engine.Driver) error { return nil })
 		},
-		"session": func(s *Session, _ *QueryCursorHandle) error { s.close(); return nil },
+		"session": func(s *Session, _ *QueryCursorHandle) error { return s.close() },
 	}
 	tests := []struct {
 		mode      TxMode

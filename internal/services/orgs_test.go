@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -192,6 +193,20 @@ func TestOrgsRemoveMemberRevokesDatabaseSessionsInOrg(t *testing.T) {
 	if isMember {
 		t.Fatal("member was not removed")
 	}
+	assert.Equal(t, sessionRevokeJobs(t, deps), 0)
+}
+
+// Such sessions end by themselves. A retry would close the sessions that were
+// opened since.
+func TestQueuedRevokerReportsSlowClosesWithoutARetry(t *testing.T) {
+	deps := newTestDeps(t)
+	revoker := &orgRevoker{Revoker: deps.Runtime, err: fmt.Errorf("%w: %w", execution.ErrStillClosing, context.DeadlineExceeded)}
+	queued := queuedRevoker{revoker: revoker, queue: jobs.NewStore(deps.DB), logger: deps.Logger}
+
+	status, err := queued.RevokeOrgAccount(context.Background(), "7", "9")
+	assert.Nil(t, err)
+	assert.Equal(t, status.Pending, true)
+	assert.Equal(t, status.Revoked, 1)
 	assert.Equal(t, sessionRevokeJobs(t, deps), 0)
 }
 

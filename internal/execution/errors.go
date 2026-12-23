@@ -74,9 +74,14 @@ func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorL
 // is not known to have stopped it, so it may still be running there.
 // ErrNotStarted means that a statement or commit was cancelled while it waited
 // for a cursor to end: it changed nothing, and the session and its transaction
-// are kept.
+// are kept. ErrOpenRevoked means that a revocation ended the session while it was
+// being opened: the caller must authorize again before it retries. ErrStillClosing
+// means that revoked sessions can no longer be used but had not all ended when the
+// caller's context did; they go on closing without a retry.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
+	ErrOpenRevoked              = errors.New("execution session was ended while it was being opened")
+	ErrStillClosing             = errors.New("execution sessions are still closing")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")

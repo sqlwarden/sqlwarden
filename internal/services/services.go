@@ -536,6 +536,12 @@ func (r queuedRevoker) revoke(ctx context.Context, in jobs.SessionRevokeInput, a
 	if err == nil {
 		return revocation.Status{Revoked: revoked}, nil
 	}
+	// These sessions end without help. A retry would only close the sessions that
+	// were opened since, by accounts that still have access.
+	if errors.Is(err, execution.ErrStillClosing) {
+		r.logger.Warn("revoked database sessions are still closing", attrsToAny(in.LogAttrs())...)
+		return revocation.Status{Revoked: revoked, Pending: true}, nil
+	}
 	r.logger.Warn("session revocation failed; queueing retry", attrsToAny(append(in.LogAttrs(), slog.String("error", err.Error())))...)
 	_, _, enqueueErr := r.queue.EnqueueSingleton(context.WithoutCancel(ctx), jobs.EnqueueInput{
 		Type:         jobs.TypeSessionRevoke,

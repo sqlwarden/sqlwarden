@@ -583,8 +583,9 @@ type UpdateResult struct {
 }
 
 // Update changes the connection's settings. A change that moves the target or
-// its scope while database sessions are open requires in.Force, and then closes
-// them.
+// its scope while database sessions are open or being opened requires in.Force,
+// and then closes them. Sessions that began to open after that check are closed
+// too.
 //
 // The update is planned from a snapshot of the row and its secrets, because
 // planning consults authorization, the credential provider and the session
@@ -621,7 +622,7 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 		s.deps.Logger.Info("legacy connection re-entered", "connection_id", conn.ID)
 	}
 	var result UpdateResult
-	if plan.dropSessions || plan.restricted {
+	if s.updateEndsSessions(ctx, conn.ID, plan) {
 		result.Revocation = revocation.Revoke(ctx, s.deps.Revoker, s.deps.Logger, revocation.Connection(conn.ID))
 	}
 	s.emitConnectionEvent(ctx, p, ref.OrgID, ActionConnectionUpdated, conn, changedUpdateFields(in))
@@ -641,6 +642,25 @@ func (s *Service) Update(ctx context.Context, p access.Principal, in UpdateInput
 	}
 	result.Connection = &view
 	return result, nil
+}
+
+// updateEndsSessions reports whether the committed update leaves database
+// sessions that no longer match the connection. The gate in planUpdate counted
+// them before the commit, so an update that moved the target counts again: a
+// session that began to open in between can still use the old settings.
+func (s *Service) updateEndsSessions(ctx context.Context, connectionID int64, plan connectionUpdate) bool {
+	if plan.dropSessions || plan.restricted {
+		return true
+	}
+	if s.deps.Revoker == nil || (!plan.targetChanged && !plan.scopeChanged) {
+		return false
+	}
+	active, err := s.deps.Revoker.CountForConnection(context.WithoutCancel(ctx), strconv.FormatInt(connectionID, 10))
+	if err != nil {
+		s.deps.Logger.WarnContext(ctx, "database sessions could not be counted after a connection update; ending them", "connection_id", connectionID, "error", err)
+		return true
+	}
+	return active > 0
 }
 
 // savedUpdate is a committed update: the row it was planned on, the connection

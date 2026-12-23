@@ -654,8 +654,12 @@ func testRevoker(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 		t.Fatalf("CountForConnection() = %d, %v, want 3 shared sessions", n, err)
 	}
 
+	before := rt.RevocationCount()
 	if n, err := rt.RevokeWorkspaceAccount(ctx, wsMember.WorkspaceID, wsMember.AccountID); err != nil || n != 1 {
 		t.Fatalf("RevokeWorkspaceAccount() = %d, %v, want 1", n, err)
+	}
+	if rt.RevocationCount() == before {
+		t.Fatal("RevocationCount() did not change with a revocation")
 	}
 	_, err := rt.Get(ctx, wsMember, wsID)
 	requireCode(t, err, execution.FailureSessionNotFound)
