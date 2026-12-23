@@ -272,6 +272,10 @@ func (app *application) updateOrgMemberRole(w http.ResponseWriter, r *http.Reque
 	if errors.Is(err, orgs.ErrLastOwner) {
 		app.logWarn(r, "last organization owner demotion blocked", slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID), slog.String("org_slug", ids.OrgSlug), slog.String("requested_role", input.Role))
 	}
+	if app.privilegedRemovalRefused(w, r, err, "This member can delete the organization or transfer its ownership. To change their role, you need the same permissions.",
+		slog.String("operation", "change_member_role"), slog.Int64("target_account_id", accountID), slog.Int64("org_id", ids.OrgID)) {
+		return
+	}
 	if err != nil {
 		app.orgError(w, r, err, "Cannot demote the last owner of an organization.")
 		return

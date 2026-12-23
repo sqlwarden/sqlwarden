@@ -204,7 +204,10 @@ func (s *fakeStore) GetRole(_ context.Context, id, _ int64) (database.Role, bool
 	return database.Role{}, false, nil
 }
 
-func (s *fakeStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replaced []int64, _ int64) (database.OrgMemberListItem, error) {
+func (s *fakeStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replaced []int64, actor database.AccessActor) (database.OrgMemberListItem, error) {
+	if err := refuseTaking(actor, accountID, s.owners[accountID] && roleID != ownerRoleID); err != nil {
+		return database.OrgMemberListItem{}, err
+	}
 	if s.replaceErr != nil {
 		return database.OrgMemberListItem{}, s.replaceErr
 	}

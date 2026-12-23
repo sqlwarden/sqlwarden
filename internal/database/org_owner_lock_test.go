@@ -261,7 +261,7 @@ func TestReplaceOrgMemberBuiltinRole(t *testing.T) {
 				return held
 			}
 
-			if member, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, bob, admin, []int64{owner}, alice); err != nil {
+			if member, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, bob, admin, []int64{owner}, ownerActor(alice)); err != nil {
 				t.Fatalf("demote one of two owners: %v", err)
 			} else if read, _, err := db.GetOrgMember(ctx, orgID, bob); err != nil || member != read || member.Role != access.BuiltinOrgAdminRole {
 				t.Fatalf("returned member = %+v, read = %+v, %v", member, read, err)
@@ -270,7 +270,7 @@ func TestReplaceOrgMemberBuiltinRole(t *testing.T) {
 				t.Fatal("the replacement did not move only bob from owner to admin")
 			}
 
-			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, alice, admin, []int64{owner}, alice); !errors.Is(err, ErrLastOrgOwner) {
+			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, alice, admin, []int64{owner}, ownerActor(alice)); !errors.Is(err, ErrLastOrgOwner) {
 				t.Fatalf("demote the last owner: err = %v, want ErrLastOrgOwner", err)
 			}
 			if !holds(alice, owner) || holds(alice, admin) {
@@ -282,7 +282,7 @@ func TestReplaceOrgMemberBuiltinRole(t *testing.T) {
 				t.Fatal(err)
 			}
 			outsider := account.ID
-			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, outsider, admin, nil, alice); !errors.Is(err, ErrNotOrgMember) {
+			if _, err := db.ReplaceOrgMemberBuiltinRole(ctx, orgID, outsider, admin, nil, ownerActor(alice)); !errors.Is(err, ErrNotOrgMember) {
 				t.Fatalf("replace the role of a non-member: err = %v, want ErrNotOrgMember", err)
 			}
 			if holds(outsider, admin) {

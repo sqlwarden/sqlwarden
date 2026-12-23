@@ -170,6 +170,31 @@ func TestTakingOwnerLevelPermissionsFromYourself(t *testing.T) {
 	}
 }
 
+func TestReplaceOrgMemberBuiltinRoleKeepsOwnerLevelPermissions(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			f := newTakeFixture(t, driver)
+			f.bind(t, f.ownerRole, access.SubjectTypeAccount, f.bob)
+			f.bind(t, f.transferRole, access.SubjectTypeAccount, f.carol)
+			member := findOrgRoleID(t, f.db, f.orgID, access.BuiltinOrgMemberRole)
+			replace := func(roleID int64, actor AccessActor) error {
+				_, err := f.db.ReplaceOrgMemberBuiltinRole(context.Background(), f.orgID, f.bob, roleID, []int64{f.ownerRole, member}, actor)
+				return err
+			}
+			f.assertRefused(t, replace(member, ownerActor(f.carol)), access.PermOrgDelete)
+			if got := countOrgOwners(t, f.db, f.orgID); got != 2 {
+				t.Fatalf("owners = %d, want 2", got)
+			}
+			if err := replace(f.ownerRole, ownerActor(f.carol)); err != nil {
+				t.Fatalf("an owner who stays one: %v", err)
+			}
+			if err := replace(member, ownerActor(f.alice)); err != nil {
+				t.Fatalf("by an owner: %v", err)
+			}
+		})
+	}
+}
+
 // Each change below is open when the removal starts, so a check made before
 // the removal has its lock would not see it.
 func TestTakingOwnerLevelPermissionsSeesRoleChangeInProgress(t *testing.T) {

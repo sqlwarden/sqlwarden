@@ -144,3 +144,23 @@ func TestAdministratorStillRemovesOrdinaryAccess(t *testing.T) {
 		assert.Equal(t, f.send(t, http.MethodDelete, path, nil, f.adminToken).StatusCode, http.StatusNoContent)
 	}
 }
+
+// A role with only org:transfer_ownership may change member roles, but not
+// take org:delete from an owner.
+func TestRoleChangeCannotTakeOwnerLevelPermissionTheCallerLacks(t *testing.T) {
+	t.Parallel()
+	f := newOwnerRemovalFixture(t)
+	f.grant(t, createRoleForTest(t, f.app, f.org.ID, nil, "org", access.PermOrgTransferOwnership), access.SubjectTypeAccount, f.admin.ID)
+	f.grant(t, f.role(t, access.BuiltinOrgOwnerRole), access.SubjectTypeAccount, f.target.ID)
+	path := "/members/" + strconv.FormatInt(f.target.ID, 10)
+	body := map[string]any{"role": access.BuiltinOrgAdminRole}
+	before := f.access(t)
+
+	res := f.send(t, http.MethodPatch, path, body, f.adminToken)
+	assert.Equal(t, res.StatusCode, http.StatusForbidden)
+	assert.Equal(t, res.errorField("message"), "This member can delete the organization or transfer its ownership. To change their role, you need the same permissions.")
+	assert.Equal(t, f.access(t), before)
+
+	assert.Equal(t, f.send(t, http.MethodPatch, path, body, f.ownerToken).StatusCode, http.StatusOK)
+	assert.Equal(t, f.send(t, http.MethodPatch, path, map[string]any{"role": access.BuiltinOrgMemberRole}, f.adminToken).StatusCode, http.StatusOK)
+}

@@ -15,7 +15,7 @@ var (
 	// ErrLastOwner reports that the change would leave the organization
 	// without an owner.
 	ErrLastOwner = errors.New("orgs: organization must keep an owner")
-	// ErrPrivilegedPolicy reports a removal that would take
+	// ErrPrivilegedPolicy reports a removal or role change that would take
 	// owner-level permissions the caller does not hold from someone else.
 	ErrPrivilegedPolicy = rbac.ErrPrivilegedPolicy
 )
