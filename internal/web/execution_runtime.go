@@ -44,7 +44,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 			return
 		case execution.FailureCursorLost:
 			app.logDebug(r, "query cursor unavailable", slog.String("failure_code", string(failure.Code)))
-			app.queryCursorUnavailable(w, r)
+			app.queryCursorUnavailable(w, r, err)
 			return
 		case execution.FailureExecutionOutcomeUnknown:
 			app.logDebug(r, "execution cancelled with unknown outcome", slog.String("failure_code", string(failure.Code)))
@@ -90,6 +90,10 @@ func (app *application) databaseSessionUnavailable(w http.ResponseWriter, r *htt
 // queryCancelled answers for an interrupted statement. It says that the query
 // was cancelled only when the target is known to have stopped it.
 func (app *application) queryCancelled(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, execution.ErrNotStarted) {
+		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelled, "Cancelled before it started. The transaction is still open.", response.APIError{}, nil)
+		return
+	}
 	if errors.Is(err, execution.ErrStopUnconfirmed) {
 		app.apiError(w, r, statusClientClosedRequest, apiErrorQueryCancelUnconfirmed, "Cancel was requested, but the database did not confirm that the query stopped. It may still be running.", response.APIError{}, nil)
 		return

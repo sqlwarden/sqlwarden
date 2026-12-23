@@ -51,3 +51,28 @@ func TestWatchReportsAFailedInterrupt(t *testing.T) {
 		t.Fatal("a failed interrupt must not be repeated")
 	}
 }
+
+func TestGentlyKeepsTheCause(t *testing.T) {
+	cause := errors.New("cause")
+	until, abandon := context.WithCancel(context.Background())
+	defer abandon()
+	ctx, cancelCtx := context.WithCancelCause(context.Background())
+	if _, gentle := Gentle(ctx); gentle {
+		t.Fatal("Gentle() before the context is done")
+	}
+	cancelCtx(Gently(until, cause))
+	derived, cancelDerived := context.WithCancel(ctx)
+	defer cancelDerived()
+	done, gentle := Gentle(derived)
+	if !gentle || !errors.Is(context.Cause(derived), cause) {
+		t.Fatalf("Gentle() = %v, cause = %v, want a gentle cancel that matches its cause", gentle, context.Cause(derived))
+	}
+	abandon()
+	<-done
+
+	plain, cancelPlain := context.WithCancelCause(context.Background())
+	cancelPlain(cause)
+	if _, gentle := Gentle(plain); gentle {
+		t.Fatal("Gentle() after a plain cancel")
+	}
+}

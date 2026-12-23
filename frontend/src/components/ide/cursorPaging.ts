@@ -1,5 +1,5 @@
 import { ApiError, errorMessage } from '#/lib/api/errors'
-import type { ResultSet } from '#/lib/api/types'
+import type { CursorStopper, ResultSet } from '#/lib/api/types'
 import type { QueryResult } from './useIdeStore'
 
 export type SuccessfulQueryResult = Extract<QueryResult, { status: 'ok' }>
@@ -45,10 +45,38 @@ export function resultRowCountLabel(rowCount: number, exhausted: boolean | undef
   return `Fetched ${rowCount} ${noun}`
 }
 
+const STOPPED_MESSAGE: Record<CursorStopper, string> = {
+  statement: 'Stopped because you ran another statement',
+  commit: 'Stopped by the commit',
+}
+
+/** Marks a result whose query was stopped before every row was loaded. The
+ *  loaded rows stay. */
+export function stopResult(
+  result: SuccessfulQueryResult,
+  stoppedBy: CursorStopper,
+): SuccessfulQueryResult {
+  return {
+    ...result,
+    isFetchingNextPage: false,
+    stoppedBy,
+    cursorMessage: STOPPED_MESSAGE[stoppedBy],
+    data: { ...result.data, query_cursor_id: undefined, exhausted: false },
+  }
+}
+
+function cursorStopper(error: unknown): CursorStopper | undefined {
+  if (!(error instanceof ApiError)) return undefined
+  const stoppedBy = (error.details as { stopped_by?: unknown } | undefined)?.stopped_by
+  return stoppedBy === 'statement' || stoppedBy === 'commit' ? stoppedBy : undefined
+}
+
 export function applyCursorPageError(
   result: SuccessfulQueryResult,
   error: unknown,
 ): SuccessfulQueryResult {
+  const stoppedBy = cursorStopper(error)
+  if (stoppedBy) return stopResult(result, stoppedBy)
   const code = error instanceof ApiError ? error.code : undefined
   const expired = code === 'query_cursor_unavailable'
   // A cancelled fetch ends the cursor as well.

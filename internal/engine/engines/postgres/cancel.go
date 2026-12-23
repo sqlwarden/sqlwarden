@@ -26,7 +26,10 @@ const (
 	// server has had time to deliver the cancel to the backend; otherwise a
 	// late cancel can hit the next statement on the same connection.
 	cancelSettleDelay = 100 * time.Millisecond
-	cancelRequestCode = 80877102
+	// cancelRetryInterval is the pause before a cancel request is repeated when
+	// the connection must be kept.
+	cancelRetryInterval = time.Second
+	cancelRequestCode   = 80877102
 )
 
 type cancelOutcomeKey struct{}
@@ -89,16 +92,21 @@ type statementCancelHandler struct {
 
 // HandleCancel implements [ctxwatch.Handler]. It sends the cancel request in
 // the background and gives the connection a deadline in case the request is
-// lost.
+// lost. After a cancel.Gently cause there is no deadline, and the request is
+// repeated until the statement ends.
 func (h *statementCancelHandler) HandleCancel(canceled context.Context) {
 	h.outcome, _ = canceled.Value(cancelOutcomeKey{}).(*cancelOutcome)
 	h.finished = make(chan struct{})
 	unwatched, unwatch := context.WithCancel(context.Background())
 	h.unwatch = unwatch
+	h.deadline = time.Time{}
 
-	deadline := time.Now().Add(cancelDeadlineDelay)
-	h.deadline = deadline
-	_ = h.conn.Conn().SetDeadline(deadline)
+	if giveUp, gentle := cancel.Gentle(canceled); gentle {
+		go h.repeatCancel(unwatched, giveUp)
+		return
+	}
+
+	deadline := h.expire()
 
 	go func() {
 		defer close(h.finished)
@@ -111,6 +119,35 @@ func (h *statementCancelHandler) HandleCancel(canceled context.Context) {
 	}()
 }
 
+// expire gives the connection a deadline and returns it.
+func (h *statementCancelHandler) expire() time.Time {
+	h.deadline = time.Now().Add(cancelDeadlineDelay)
+	_ = h.conn.Conn().SetDeadline(h.deadline)
+	return h.deadline
+}
+
+// repeatCancel sends cancel requests until the statement ends or giveUp is
+// closed. A request is not aborted when the statement ends meanwhile, because
+// it could still reach the server and hit the next statement.
+func (h *statementCancelHandler) repeatCancel(unwatched context.Context, giveUp <-chan struct{}) {
+	defer close(h.finished)
+	for {
+		requestCtx, cancelRequest := context.WithTimeout(context.Background(), cancelDeadlineDelay)
+		if err := h.send(requestCtx); err == nil {
+			time.Sleep(cancelSettleDelay)
+		}
+		cancelRequest()
+		select {
+		case <-unwatched.Done():
+			return
+		case <-giveUp:
+			h.expire()
+			return
+		case <-time.After(cancelRetryInterval):
+		}
+	}
+}
+
 // HandleUnwatchAfterCancel implements [ctxwatch.Handler]. It waits for the
 // cancel request to finish before it clears the deadline, so the request cannot
 // hit a later statement.
@@ -119,11 +156,13 @@ func (h *statementCancelHandler) HandleCancel(canceled context.Context) {
 // closes the connection first, except for a timeout, which here only the
 // deadline causes.
 func (h *statementCancelHandler) HandleUnwatchAfterCancel() {
-	if h.outcome != nil && (h.conn.IsClosed() || !time.Now().Before(h.deadline)) {
-		h.outcome.unanswered.Store(true)
-	}
+	answered := time.Now()
 	h.unwatch()
 	<-h.finished
+	expired := !h.deadline.IsZero() && !answered.Before(h.deadline)
+	if h.outcome != nil && (h.conn.IsClosed() || expired) {
+		h.outcome.unanswered.Store(true)
+	}
 	_ = h.conn.Conn().SetDeadline(time.Time{})
 }
 

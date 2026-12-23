@@ -53,7 +53,7 @@ describe('TransactionGuardDialog', () => {
     expect(onCommit).toHaveBeenCalled()
   })
 
-  it('calls onRollback when Rollback is clicked', async () => {
+  it('calls onRollback when Roll back is clicked', async () => {
     const user = userEvent.setup()
     const onRollback = vi.fn()
     render(
@@ -66,7 +66,7 @@ describe('TransactionGuardDialog', () => {
         onOpenChange={vi.fn()}
       />,
     )
-    await user.click(screen.getByRole('button', { name: /^rollback$/i }))
+    await user.click(screen.getByRole('button', { name: /^roll back$/i }))
     expect(onRollback).toHaveBeenCalled()
   })
 
@@ -89,5 +89,43 @@ describe('TransactionGuardDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything())
     expect(onCommit).not.toHaveBeenCalled()
     expect(onRollback).not.toHaveBeenCalled()
+  })
+
+  it('names the connection whose last tab closes', () => {
+    render(
+      <TransactionGuardDialog
+        open
+        reason="close-tab"
+        connectionName="Billing primary"
+        pendingStatements={1}
+        onCommit={vi.fn()}
+        onRollback={vi.fn()}
+        onOpenChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/last editor tab on Billing primary/)
+  })
+
+  it('stays open while the commit runs, and Cancel then cancels the commit', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onCancelPending = vi.fn()
+    render(
+      <TransactionGuardDialog
+        open
+        reason="close-tab"
+        pendingStatements={1}
+        pending="commit"
+        onCancelPending={onCancelPending}
+        onCommit={vi.fn()}
+        onRollback={vi.fn()}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Committing…' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Roll back' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onCancelPending).toHaveBeenCalledOnce()
+    expect(onOpenChange).not.toHaveBeenCalled()
   })
 })

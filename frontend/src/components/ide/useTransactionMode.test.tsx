@@ -136,8 +136,64 @@ describe('useTransactionMode', () => {
         statements: [],
       }),
     )
-    expect(mocks.commitConnectionTransaction).toHaveBeenCalledWith('acme', 3, 7, 'session-7')
+    expect(mocks.commitConnectionTransaction).toHaveBeenCalledWith(
+      'acme',
+      3,
+      7,
+      'session-7',
+      expect.any(AbortSignal),
+    )
   })
+
+  it.each([
+    [true, 'info', 'Commit cancelled. The transaction is still open.'],
+    [
+      false,
+      'error',
+      'The transaction ended before the commit could be cancelled. Check your data.',
+    ],
+  ] as const)(
+    'reports what the server says after a cancelled commit (still open: %s)',
+    async (open, level, message) => {
+      store.getState().setSession(7, 'session-7')
+      store.getState().setTransactionState(7, {
+        mode: 'manual',
+        open: true,
+        pendingStatements: 2,
+        statements: [],
+      })
+      mocks.commitConnectionTransaction.mockImplementation(
+        (...args: unknown[]) =>
+          new Promise((_resolve, reject) => {
+            const signal = args[4] as AbortSignal
+            signal.addEventListener('abort', () => reject(signal.reason as Error))
+          }),
+      )
+      mocks.getConnectionTransactionStatus.mockResolvedValue({
+        mode: 'manual',
+        open,
+        pending_statements: open ? 2 : 0,
+        statements: [],
+      })
+      const { result } = renderHook(() => useTransactionMode('acme', 3, 7, 'session-7'), {
+        wrapper,
+      })
+
+      let commit: Promise<void> | undefined
+      act(() => {
+        commit = result.current.commit()
+      })
+      await waitFor(() => expect(result.current.pending).toBe('commit'))
+      await act(async () => {
+        result.current.cancelPending()
+        await expect(commit).rejects.toThrow()
+      })
+
+      await waitFor(() => expect(toast[level]).toHaveBeenCalledWith(message))
+      expect(store.getState().transactions[7].open).toBe(open)
+      await waitFor(() => expect(result.current.pending).toBeUndefined())
+    },
+  )
 
   it('rollback updates the store from the response', async () => {
     store.getState().setSession(7, 'session-7')

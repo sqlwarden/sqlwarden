@@ -62,6 +62,10 @@ import { createTabViewStateCache, TabViewStateCacheContext } from './tabViewStat
 import { useSessionSync } from './useSessionSync'
 import { useSaveEditorTab } from './useSaveEditorTab'
 import { createStoreSync } from './storeSync'
+import { stopClosedTabResults } from './closedTabResults'
+import { createOtherWindows, OtherWindowTabsContext } from './otherWindows'
+import { useWorkspaceTransactionHydration } from './transactionState'
+import { useOpenTransactionWarning } from './useUnloadWarning'
 import {
   useClosedFileCacheCleanup,
   useEditorDocumentLifecycle,
@@ -100,6 +104,28 @@ export function WorkspaceIde({ orgSlug, workspaceId }: WorkspaceIdeProps) {
     return createStoreSync(store, channel)
   }, [store, orgSlug, accountId])
 
+  const otherWindows = useRef<ReturnType<typeof createOtherWindows> | null>(null)
+  const otherWindowTabs = useCallback(
+    () => otherWindows.current?.query() ?? Promise.resolve([]),
+    [],
+  )
+  useEffect(() => {
+    const windows = createOtherWindows(
+      store,
+      new BroadcastChannel(`sqlwarden:tabs:${orgSlug}:${accountId}`),
+    )
+    otherWindows.current = windows
+    return () => {
+      otherWindows.current = null
+      windows.close()
+    }
+  }, [store, orgSlug, accountId])
+
+  useEffect(
+    () => stopClosedTabResults(store, orgSlug, otherWindowTabs),
+    [store, orgSlug, otherWindowTabs],
+  )
+
   // Abort all in-flight queries when the editor unmounts (e.g. navigation away).
   useEffect(() => {
     return () => {
@@ -120,17 +146,19 @@ export function WorkspaceIde({ orgSlug, workspaceId }: WorkspaceIdeProps) {
         <EditorViewRegistryContext.Provider value={viewRegistry}>
           <TabViewStateCacheContext.Provider value={tabViewStateCache}>
             <QueryRunRegistryContext.Provider value={queryRunRegistry}>
-              <WorkspaceIdeContent
-                orgSlug={orgSlug}
-                requestedWorkspaceId={workspaceId}
-                isLoading={workspaces.isLoading}
-                isError={workspaces.isError}
-                isRetrying={workspaces.isFetching}
-                workspaces={workspaces.data?.items ?? []}
-                onRetry={() => {
-                  void workspaces.refetch()
-                }}
-              />
+              <OtherWindowTabsContext.Provider value={otherWindowTabs}>
+                <WorkspaceIdeContent
+                  orgSlug={orgSlug}
+                  requestedWorkspaceId={workspaceId}
+                  isLoading={workspaces.isLoading}
+                  isError={workspaces.isError}
+                  isRetrying={workspaces.isFetching}
+                  workspaces={workspaces.data?.items ?? []}
+                  onRetry={() => {
+                    void workspaces.refetch()
+                  }}
+                />
+              </OtherWindowTabsContext.Provider>
             </QueryRunRegistryContext.Provider>
           </TabViewStateCacheContext.Provider>
         </EditorViewRegistryContext.Provider>
@@ -547,6 +575,13 @@ function WorkspaceIdeSurface({
   // Reconcile persisted sessions with the backend for as long as the editor is
   // open — regardless of which sidebar activity is visible.
   useSessionSync(orgSlug, workspace)
+  const connections = useQuery(allOrgWorkspaceConnectionsQueryOptions(orgSlug, workspace.id))
+  const connectionIds = useMemo(
+    () => connections.data?.items.map((connection) => connection.id),
+    [connections.data],
+  )
+  useWorkspaceTransactionHydration(orgSlug, workspace.id, connectionIds)
+  useOpenTransactionWarning()
 
   const runtimeSettings = useQuery(orgRuntimeSettingsQueryOptions(orgSlug))
   const visibilityContext: ActivityVisibilityContext = {

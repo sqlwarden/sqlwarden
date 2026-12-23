@@ -55,16 +55,32 @@ func (e *ConnectError) Error() string { return e.Err.Error() }
 
 func (e *ConnectError) Unwrap() error { return e.Err }
 
+// CursorStoppedError reports a fetch from a cursor that was stopped by other
+// work in its transaction. It matches ErrCursorLost.
+type CursorStoppedError struct {
+	Reason StopReason
+}
+
+func (e *CursorStoppedError) Error() string {
+	return ErrCursorLost.Error() + ": stopped by a " + string(e.Reason)
+}
+
+// Is matches ErrCursorLost.
+func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorLost }
+
 // Errors a runtime returns for callers to match with errors.Is. A session
 // outside the caller's scope is reported as ErrSessionNotFound. An interrupted
 // statement's error also matches ErrStopUnconfirmed when the target is not
-// known to have stopped it, so it may still be running there.
+// known to have stopped it, so it may still be running there. ErrNotStarted
+// means that a statement or commit was cancelled while it waited for a cursor
+// to end: it changed nothing, and the session and its transaction are kept.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")
 	ErrStopUnconfirmed          = errors.New("execution stop is not confirmed by the target")
+	ErrNotStarted               = errors.New("execution was cancelled before it started")
 	ErrLimitExceeded            = errors.New("execution limit exceeded")
 	ErrTransactionOpen          = errors.New("execution transaction is open")
 	ErrNoOpenTransaction        = errors.New("execution has no open transaction")

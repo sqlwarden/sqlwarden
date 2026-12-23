@@ -42,13 +42,39 @@ func scanOptions(maxRows int, limits Limits) cursor.ScanOptions {
 	return cursor.ScanOptions{MaxRows: maxRows, MaxBytes: limits.MaxBytes}
 }
 
-func txStatusOf(sess *connection.Session) TxStatus {
+// maxStoppedCursors bounds the stopped cursors a transaction status lists. One
+// statement stops at most the cursors opened since the one before it.
+const maxStoppedCursors = 20
+
+func (r *LocalRuntime) stoppedCursors(sess *connection.Session) []StoppedCursor {
+	var stopped []StoppedCursor
+	for _, record := range r.cursors.Stopped(sess, maxStoppedCursors) {
+		if reason := stopReason(record.Cursor); reason != "" {
+			stopped = append(stopped, StoppedCursor{ID: CursorID(record.ID), Reason: reason})
+		}
+	}
+	return stopped
+}
+
+func stopReason(handle *connection.QueryCursorHandle) StopReason {
+	switch stop := handle.StoppedBy(); {
+	case errors.Is(stop, connection.ErrStoppedByStatement):
+		return StoppedByStatement
+	case errors.Is(stop, connection.ErrStoppedByCommit):
+		return StoppedByCommit
+	default:
+		return ""
+	}
+}
+
+func (r *LocalRuntime) txStatusOf(sess *connection.Session) TxStatus {
 	st := sess.TransactionStatus()
 	return TxStatus{
 		Mode:              TxMode(st.Mode),
 		Open:              st.Open,
 		PendingStatements: st.PendingStatements,
 		Statements:        st.Statements,
+		StoppedCursors:    r.stoppedCursors(sess),
 	}
 }
 
@@ -56,7 +82,8 @@ func txStatusOf(sess *connection.Session) TxStatus {
 // (cancel.StatementCanceler), an interrupted query or execution leaves the
 // session and its transaction usable. Otherwise the statement may still be
 // running on the target connection, so the session is discarded instead of
-// returning a connection in an unknown state.
+// returning a connection in an unknown state. A statement that had not started
+// (connection.ErrNotStarted) always leaves it usable.
 func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op operation, err error) error {
 	if err == nil {
 		return nil
@@ -66,7 +93,7 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 			err = errors.Join(ctx.Err(), err)
 		}
 		if op == opQuery || op == opExecute || op == opFetch {
-			kept := sess.CancelsStatements()
+			kept := sess.CancelsStatements() || errors.Is(err, connection.ErrNotStarted)
 			if !kept {
 				r.manager.Remove(sess.ID)
 			}
@@ -94,7 +121,7 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
 		}
 		rs.DurationMs = time.Since(start).Milliseconds()
-		return QueryResult{Result: rs, Exhausted: true, Transaction: txStatusOf(sess)}, nil
+		return QueryResult{Result: rs, Exhausted: true, Transaction: r.txStatusOf(sess)}, nil
 	}
 
 	if req.UseCursor {
@@ -114,7 +141,7 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 		return QueryResult{}, r.failed(ctx, sess, opQuery, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
-	return QueryResult{Result: rs, Exhausted: true, Transaction: txStatusOf(sess)}, nil
+	return QueryResult{Result: rs, Exhausted: true, Transaction: r.txStatusOf(sess)}, nil
 }
 
 func (r *LocalRuntime) queryWithCursor(ctx context.Context, sess *connection.Session, req QueryRequest, start time.Time) (QueryResult, error) {
@@ -133,7 +160,7 @@ func (r *LocalRuntime) queryWithCursor(ctx context.Context, sess *connection.Ses
 	exhausted := state.Exhausted
 	rs.Exhausted = &exhausted
 
-	out := QueryResult{Result: rs, Exhausted: exhausted, Transaction: txStatusOf(sess)}
+	out := QueryResult{Result: rs, Exhausted: exhausted, Transaction: r.txStatusOf(sess)}
 	if !exhausted {
 		record := r.cursors.Create(connection.QueryCursorCreateParams{ParentSession: sess, Cursor: handle})
 		out.CursorID = CursorID(record.ID)
@@ -188,7 +215,9 @@ func (r *LocalRuntime) cursorFor(scope Scope, id SessionID, cursorID CursorID) (
 }
 
 // Fetch implements [Queries]. A failed or interrupted fetch closes the cursor.
-// A fetch whose context ended before it could start leaves the cursor open.
+// A fetch whose context ended before it could start leaves the cursor open. A
+// cursor stopped by other work in its transaction fails with
+// CursorStoppedError.
 func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error) {
 	record, err := r.cursorFor(scope, req.SessionID, req.CursorID)
 	if err != nil {
@@ -203,6 +232,9 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 			return QueryResult{}, mapError(err, opFetch)
 		}
 		_, _ = r.cursors.Remove(record.ID)
+		if reason := stopReason(record.Cursor); reason != "" {
+			return QueryResult{}, &Failure{Code: FailureCursorLost, Err: &CursorStoppedError{Reason: reason}}
+		}
 		return QueryResult{}, r.failed(ctx, record.ParentSession, opFetch, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
@@ -276,7 +308,7 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 		return ExecuteResult{}, r.failed(ctx, sess, opExecute, err)
 	}
 	rs.DurationMs = time.Since(start).Milliseconds()
-	return ExecuteResult{Result: rs, Transaction: txStatusOf(sess)}, nil
+	return ExecuteResult{Result: rs, Transaction: r.txStatusOf(sess)}, nil
 }
 
 // Cancel interrupts the statement or cursor fetch running on the session. When the driver
@@ -284,7 +316,8 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 // survive, the interrupted call fails as cancelled, and cancelling an idle
 // session is a no-op. A driver without that capability cannot stop a
 // statement without losing the connection, so its session is discarded
-// whether or not a statement is running. Cancelling an unknown or foreign
+// whether or not a statement is running, unless the session is only waiting
+// for a cursor to end. That wait ends for every driver without losing anything. Cancelling an unknown or foreign
 // session is a no-op.
 func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) error {
 	sess, err := r.session(scope, id)
@@ -295,6 +328,10 @@ func (r *LocalRuntime) Cancel(ctx context.Context, scope Scope, id SessionID) er
 		return mapError(err, opCancel)
 	}
 	if !sess.CancelsStatements() {
+		if sess.CancelWait() {
+			r.logger.DebugContext(ctx, "wait for a cursor canceled", slog.String("session_id", sess.ID))
+			return nil
+		}
 		r.logger.InfoContext(ctx, "statement cancel unsupported by driver, closing session",
 			slog.String("session_id", sess.ID),
 			slog.String("driver", sess.Driver))

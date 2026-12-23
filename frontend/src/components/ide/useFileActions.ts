@@ -11,6 +11,7 @@ import { ApiError } from '#/lib/api/errors'
 import { queryKeys } from '#/lib/api/query-keys'
 import type { Workspace, WorkspaceFile } from '#/lib/api/types'
 import { saveTextAsWithPicker } from './saveFile'
+import { useTabCloseGuard } from './useTabCloseGuard'
 import { activeTabId as selectActiveTabId, newFileTab, useIde } from './useIdeStore'
 
 export function useFileActions(
@@ -28,6 +29,7 @@ export function useFileActions(
     return tab?.kind === 'file' ? tab.fileId : undefined
   })
   const queryClient = useQueryClient()
+  const { guardTabClose, tabCloseDialog } = useTabCloseGuard(orgSlug, workspace.id)
 
   const browserScope =
     visibility === 'private'
@@ -83,6 +85,12 @@ export function useFileActions(
     },
   })
 
+  /** Deletes a file and closes its tab. When that closes the last way to an open
+   *  transaction, `tabCloseDialog` asks first, and Cancel keeps the file. */
+  function requestDelete(nodeId: number) {
+    guardTabClose([`file:${nodeId}`], () => deleteFile.mutate(nodeId))
+  }
+
   function open(file: WorkspaceFile) {
     openTab(newFileTab(file, workspace))
   }
@@ -108,5 +116,16 @@ export function useFileActions(
     void queryClient.invalidateQueries({ queryKey })
   }
 
-  return { activeFileId, deleteFile, renameFile, duplicateFile, open, openToSide, refresh, saveAs }
+  return {
+    activeFileId,
+    deleteFile,
+    requestDelete,
+    tabCloseDialog,
+    renameFile,
+    duplicateFile,
+    open,
+    openToSide,
+    refresh,
+    saveAs,
+  }
 }

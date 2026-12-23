@@ -9,6 +9,18 @@ function testStore() {
   return createStore<TestState>((set) => ({
     tabs: [],
     sessions: {},
+    transactions: {},
+    setTransactionState: (connectionId, transaction) =>
+      set((state) => ({
+        ...state,
+        transactions: { ...state.transactions, [connectionId]: transaction },
+      })),
+    clearTransactionState: (connectionId) =>
+      set((state) => {
+        const transactions = { ...state.transactions }
+        delete transactions[connectionId]
+        return { ...state, transactions }
+      }),
     ensureTab: (tab) =>
       set((state) =>
         state.tabs.some((item) => item.id === tab.id)
@@ -89,6 +101,55 @@ describe('createStoreSync', () => {
     expect(store.getState().tabs).toContainEqual(scratch)
     expect(store.getState().sessions[7]).toBe('remote')
     expect(channel.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('shares transaction state, so that every window knows about an open transaction', () => {
+    const store = testStore()
+    const channel = testChannel()
+    createStoreSync(store, channel)
+    store.setState((state) => ({ ...state }))
+    const open = { mode: 'manual' as const, open: true, pendingStatements: 1, statements: [] }
+
+    store.getState().setTransactionState(7, open)
+    expect(channel.postMessage).toHaveBeenLastCalledWith({
+      type: 'transaction-set',
+      connectionId: 7,
+      state: open,
+    })
+    store.getState().clearTransactionState(7)
+    expect(channel.postMessage).toHaveBeenLastCalledWith({
+      type: 'transaction-cleared',
+      connectionId: 7,
+    })
+
+    vi.mocked(channel.postMessage).mockClear()
+    channel.receive({ type: 'transaction-set', connectionId: 8, state: open })
+    expect(store.getState().transactions[8]).toEqual(open)
+    channel.receive({ type: 'transaction-cleared', connectionId: 8 })
+    expect(store.getState().transactions[8]).toBeUndefined()
+    expect(channel.postMessage).not.toHaveBeenCalled()
+  })
+
+  it('closes a console with the other window, unless it is the last way to a transaction there', () => {
+    const store = testStore()
+    const channel = testChannel()
+    createStoreSync(store, channel)
+    const moved = { ...scratch, id: 'scratch:1:2', connectionId: 8 }
+    store.setState((state) => ({
+      ...state,
+      tabs: [{ ...scratch, connectionId: 7 }, moved],
+      sessions: { 7: 's7', 8: 's8' },
+      transactions: {
+        7: { mode: 'manual', open: true, pendingStatements: 1, statements: [] },
+        8: { mode: 'manual', open: true, pendingStatements: 1, statements: [] },
+      },
+    }))
+
+    // The other window asked about connection 7 before it closed both.
+    channel.receive({ type: 'tab-closed', tabId: 'scratch:1:1', connectionId: 7 })
+    channel.receive({ type: 'tab-closed', tabId: 'scratch:1:2', connectionId: 7 })
+
+    expect(store.getState().tabs.map((tab) => tab.id)).toEqual(['scratch:1:2'])
   })
 
   it('stops listening and closes the channel during cleanup', () => {

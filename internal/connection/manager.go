@@ -121,7 +121,7 @@ func (s *Session) CancelsStatements() bool {
 }
 
 // CancelStatement interrupts every statement and cursor fetch the session is
-// running and reports whether there was one. A cursor that is not being read
+// running, ends every wait for a cursor, and reports whether there was one. A cursor that is not being read
 // is left alone. It never waits for the session lock.
 func (s *Session) CancelStatement() bool {
 	s.runningMu.Lock()
@@ -132,6 +132,23 @@ func (s *Session) CancelStatement() bool {
 	return len(s.running) > 0
 }
 
+// CancelWait ends the wait of a statement, commit or rollback for an open
+// cursor, and reports whether there was one. The waiting call fails with
+// ErrNotStarted. Unlike CancelStatement it is safe for a driver that cannot
+// interrupt a statement, because nothing is interrupted.
+func (s *Session) CancelWait() bool {
+	s.runningMu.Lock()
+	defer s.runningMu.Unlock()
+	waited := false
+	for st := range s.running {
+		if st.waiting {
+			st.cancel(ErrStatementCanceled)
+			waited = true
+		}
+	}
+	return waited
+}
+
 // statement is one statement on the target, from before it starts until its
 // result has been read.
 type statement struct {
@@ -139,6 +156,9 @@ type statement struct {
 	cancel  context.CancelCauseFunc
 	stmtCtx context.Context // what the driver runs the statement under
 	release func() bool
+	// waiting marks a wait for a cursor to end, which is not a statement on the
+	// target. It has only ctx and cancel.
+	waiting bool
 }
 
 // newStatement prepares a statement that is interrupted when ctx is done. Must
@@ -213,11 +233,12 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // beginStatement. A cursor passes true and manages its own statement, which
 // must outlive this call.
 //
-// In manual mode every cursor still open on this session is closed first: an
+// In manual mode every cursor still open on this session is stopped first: an
 // unexhausted cursor pins the transaction's single physical connection, so a
 // following statement on that same transaction would contend with it or fail.
-// Callers must expect an open cursor to die when another statement runs in
-// manual mode, the same way cursors die on commit/rollback.
+// What a stopped SELECT changed through a function is undone. Callers must
+// expect an open cursor to die when another statement runs in manual mode, the
+// same way cursors die on commit/rollback.
 func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
 	// The request may have ended while it waited for the session lock.
 	if err := ctx.Err(); err != nil {
@@ -238,7 +259,9 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 		// Driver has no transaction support at all; manual mode behaves like auto.
 		return run()
 	}
-	s.closeCursorsLocked()
+	if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
+		return err
+	}
 	if !controller.InTransaction() {
 		// A manual-mode transaction is meant to outlive the request that opens
 		// it — later statements arrive on separate HTTP requests until the
@@ -322,16 +345,23 @@ func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 	return nil
 }
 
-// CommitTransaction commits the open transaction, closing any open cursors
-// first since their rows would otherwise become invalid mid-fetch.
+// CommitTransaction commits the open transaction. It stops any open cursor
+// first, which undoes only the cursor's own statement: the cursor pins the
+// transaction's connection. When ctx ends before the commit starts, it returns
+// ErrNotStarted and leaves the transaction open.
 func (s *Session) CommitTransaction(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	controller, ok := s.Conn.(transaction.Controller)
-	if !ok {
+	if !ok || !controller.InTransaction() {
 		return transaction.ErrNoOpenTransaction
 	}
-	s.closeCursorsLocked()
+	if err := notStarted(ctx); err != nil {
+		return err
+	}
+	if err := s.closeCursorsLocked(ctx, ErrStoppedByCommit); err != nil {
+		return err
+	}
 	err := controller.Commit(ctx)
 	// database/sql consumes a *sql.Tx on Commit/Rollback regardless of outcome
 	// (see Tx.Commit godoc) — every engine here (postgres/mysql/sqlite) mirrors
@@ -346,7 +376,8 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 }
 
 // RollbackTransaction rolls back the open transaction, closing any open
-// cursors first.
+// cursors first. When ctx ends before the rollback starts, it returns
+// ErrNotStarted and leaves the transaction open.
 func (s *Session) RollbackTransaction(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,7 +385,12 @@ func (s *Session) RollbackTransaction(ctx context.Context) error {
 	if !ok {
 		return transaction.ErrNoOpenTransaction
 	}
-	s.discardCursorsLocked()
+	if err := notStarted(ctx); err != nil {
+		return err
+	}
+	if err := s.discardCursorsLocked(ctx); err != nil {
+		return err
+	}
 	err := controller.Rollback(ctx)
 	// See the matching comment in CommitTransaction: the driver's own tx
 	// state is gone after this call regardless of error, so local bookkeeping
@@ -462,7 +498,9 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 		return fn(s.Conn)
 	}
 	if controller.InTransaction() {
-		s.closeCursorsLocked()
+		if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
+			return err
+		}
 		return fn(s.Conn)
 	}
 	if err := controller.BeginTx(ctx); err != nil {
@@ -978,8 +1016,10 @@ func (s *Session) close() {
 	// cursors too.
 	for _, handle := range s.trackedCursors() {
 		handle.statement.cancel(ErrStatementCanceled)
+		handle.abandon()
+		_ = handle.Close()
+		s.forgetCursor(handle)
 	}
-	s.discardCursorsLocked()
 	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
 		_ = controller.Rollback(context.Background())
 	}

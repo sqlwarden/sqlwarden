@@ -12,7 +12,7 @@ func (r *LocalRuntime) Status(ctx context.Context, scope Scope, id SessionID) (T
 	if err != nil {
 		return TxStatus{}, err
 	}
-	return txSnapshot(sess), nil
+	return r.txSnapshot(sess), nil
 }
 
 // SetMode implements [Transactions].
@@ -27,7 +27,7 @@ func (r *LocalRuntime) SetMode(ctx context.Context, scope Scope, id SessionID, m
 	if err := sess.SetTransactionMode(ctx, connection.TxMode(mode)); err != nil {
 		return TxStatus{}, mapError(err, opTransaction)
 	}
-	return txSnapshot(sess), nil
+	return r.txSnapshot(sess), nil
 }
 
 // Commit implements [Transactions].
@@ -45,7 +45,7 @@ func (r *LocalRuntime) Commit(ctx context.Context, scope Scope, id SessionID) (T
 	if err := sess.CommitTransaction(ctx); err != nil {
 		return TxStatus{}, mapError(err, opCommit)
 	}
-	return txSnapshot(sess), nil
+	return r.txSnapshot(sess), nil
 }
 
 // Rollback implements [Transactions].
@@ -57,7 +57,7 @@ func (r *LocalRuntime) Rollback(ctx context.Context, scope Scope, id SessionID) 
 	if err := sess.RollbackTransaction(ctx); err != nil {
 		return TxStatus{}, mapError(err, opTransaction)
 	}
-	return txSnapshot(sess), nil
+	return r.txSnapshot(sess), nil
 }
 
 // txSession resolves a session for commit or rollback. A missing session took
@@ -71,8 +71,8 @@ func (r *LocalRuntime) txSession(scope Scope, id SessionID) (*connection.Session
 	return sess, nil
 }
 
-func txSnapshot(sess *connection.Session) TxStatus {
-	st := txStatusOf(sess)
+func (r *LocalRuntime) txSnapshot(sess *connection.Session) TxStatus {
+	st := r.txStatusOf(sess)
 	if st.Statements == nil {
 		st.Statements = []string{}
 	}

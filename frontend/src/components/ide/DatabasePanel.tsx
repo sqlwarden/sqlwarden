@@ -714,6 +714,8 @@ export function DatabasePanel({
         open={blockedDisconnectConnection !== null}
         reason="close-connection"
         pendingStatements={blockedDisconnectTransaction.state.pendingStatements}
+        pending={blockedDisconnectTransaction.pending}
+        onCancelPending={blockedDisconnectTransaction.cancelPending}
         onOpenChange={(open) => {
           if (!open) setBlockedDisconnectConnection(null)
         }}
@@ -723,7 +725,7 @@ export function DatabasePanel({
             await blockedDisconnectTransaction.commit()
             connectionActions.disconnect(blockedDisconnectConnection, false)
             setBlockedDisconnectConnection(null)
-          })()
+          })().catch(() => undefined)
         }}
         onRollback={() => {
           void (async () => {
@@ -731,7 +733,7 @@ export function DatabasePanel({
             await blockedDisconnectTransaction.rollback()
             connectionActions.disconnect(blockedDisconnectConnection, false)
             setBlockedDisconnectConnection(null)
-          })()
+          })().catch(() => undefined)
         }}
       />
     </>

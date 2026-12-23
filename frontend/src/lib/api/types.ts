@@ -142,6 +142,15 @@ export interface TransactionStatusResponse {
   open: boolean
   pending_statements: number
   statements: string[]
+  /** Results that other work in their transaction stopped most recently. */
+  stopped_cursors?: StoppedCursor[]
+}
+
+export type CursorStopper = 'statement' | 'commit'
+
+export interface StoppedCursor {
+  query_cursor_id: string
+  stopped_by: CursorStopper
 }
 
 export interface ResultSet {

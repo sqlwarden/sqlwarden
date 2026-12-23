@@ -2,8 +2,12 @@ package mysql
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/sqlwarden/internal/engine/cancel"
+	"github.com/sqlwarden/internal/engine/cursor"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -116,5 +120,38 @@ func TestStatementContextKeepsPreviousStatementState(t *testing.T) {
 	run("SELECT SQL_CALC_FOUND_ROWS n FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) AS t LIMIT 1")
 	if got := run("SELECT FOUND_ROWS()"); got != 3 {
 		t.Fatalf("FOUND_ROWS() = %d, want 3 from the statement before it", got)
+	}
+}
+
+// A stop that cannot be sent must not cost a transaction whose owner asked to
+// keep it: the statement then runs to its end.
+func TestGentleCancelKeepsTheConnectionWhenKillCannotBeSent(t *testing.T) {
+	d := newConnectedDriver(t)
+	d.db.SetMaxOpenConns(1) // leaves no connection for KILL QUERY
+	bg := context.Background()
+	if err := d.BeginTx(bg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Execute(bg, "CREATE TEMPORARY TABLE gentle_probe AS SELECT 1 AS id"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancelStatement := context.WithCancelCause(bg)
+	stmtCtx, release := d.StatementContext(ctx)
+	rows, err := d.StartQuery(stmtCtx, cursor.QueryRequest{
+		// Longer than the time in which the KILL fails.
+		SQL: "SELECT i, REPEAT('x', 20000), IF(i = 3, SLEEP(7), 0) FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3) AS n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelStatement(cancel.Gently(bg, errors.New("stop")))
+	_ = rows.Close()
+	release()
+	rs, err := d.Query(bg, "SELECT id FROM gentle_probe")
+	if err != nil || len(rs.Rows) != 1 {
+		t.Fatalf("rows in the transaction = %+v, %v, want it kept", rs, err)
+	}
+	if err := d.Commit(bg); err != nil {
+		t.Fatal(err)
 	}
 }

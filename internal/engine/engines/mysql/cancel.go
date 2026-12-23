@@ -65,7 +65,7 @@ type pinnedConnKey struct{}
 // another pooled connection. The server then fails the statement with error
 // 1317 and keeps the connection. If the KILL cannot be sent, the statement
 // context is cancelled, the driver's default behavior applies, and the stop is
-// not confirmed.
+// not confirmed. After a cancel.Gently cause the KILL is repeated instead.
 //
 // Outside a transaction the statement is pinned to one pooled connection,
 // carried by the returned context, so that its server connection id is known.
@@ -109,15 +109,31 @@ func (d *Driver) killOnDone(ctx context.Context, connID int64) (context.Context,
 		killCtx, cancelKill := context.WithTimeout(context.Background(), killTimeout)
 		defer cancelKill()
 		_, err := db.ExecContext(killCtx, fmt.Sprintf("KILL QUERY %d", connID))
-		if err != nil {
-			cancelStmt()
+		if err == nil || mustKeepConnection(ctx) {
+			return nil
 		}
+		cancelStmt()
 		return err
 	})
 	return stmtCtx, func() bool {
 		stopped := release()
 		cancelStmt()
 		return stopped
+	}
+}
+
+// mustKeepConnection reports whether a statement that could not be killed has to
+// go on, because ending it would close its connection. See cancel.Gently.
+func mustKeepConnection(ctx context.Context) bool {
+	until, gentle := cancel.Gentle(ctx)
+	if !gentle {
+		return false
+	}
+	select {
+	case <-until:
+		return false
+	default:
+		return true
 	}
 }
 

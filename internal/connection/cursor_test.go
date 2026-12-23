@@ -34,6 +34,11 @@ type cancelableCursorDriver struct {
 
 	mu      sync.Mutex // cursors close concurrently
 	aborted bool
+	// gentle has an entry for each interrupted cursor: whether the driver was
+	// asked to keep the connection.
+	gentle []bool
+	// drain, when set, blocks closing a cursor that is not interrupted.
+	drain chan struct{}
 	// interrupted has an entry for each closed cursor: whether its statement
 	// was interrupted by then.
 	interrupted []bool
@@ -93,9 +98,16 @@ func (c *cancelableCursor) Fetch(ctx context.Context, opts cursor.ScanOptions) (
 
 func (c *cancelableCursor) Close() error {
 	interrupted := c.stmtCtx.Err() != nil
+	if !interrupted && c.driver.drain != nil {
+		<-c.driver.drain
+	}
 	c.driver.mu.Lock()
 	defer c.driver.mu.Unlock()
 	c.driver.interrupted = append(c.driver.interrupted, interrupted)
+	if interrupted {
+		_, gentle := cancel.Gentle(c.stmtCtx)
+		c.driver.gentle = append(c.driver.gentle, gentle)
+	}
 	c.driver.aborted = c.driver.aborted || interrupted && c.driver.abortsTx
 	return c.mockQueryCursor.Close()
 }
@@ -261,28 +273,33 @@ func TestStatementDoesNotStartForAnEndedRequest(t *testing.T) {
 func TestConcurrentFetchCancelAndStatements(t *testing.T) {
 	s, d := newCursorSession(t, TxModeManual)
 	const rounds = 50
+	var notStarted atomic.Int32 // inserts canceled while they waited for the cursor
 	var wg sync.WaitGroup
 	for range rounds {
 		handle := openCursor(context.Background(), t, s)
 		wg.Go(func() { _, _, _ = handle.Fetch(context.Background(), onePage) })
 		wg.Go(func() { s.CancelStatement() })
 		wg.Go(func() { _ = s.CloseCursor(handle.ID) })
-		wg.Go(func() { _, _ = s.Execute(context.Background(), "INSERT INTO t VALUES (1)") })
+		wg.Go(func() {
+			if _, err := s.Execute(context.Background(), "INSERT INTO t VALUES (1)"); errors.Is(err, ErrNotStarted) {
+				notStarted.Add(1)
+			}
+		})
 		wg.Wait()
 	}
 	if len(s.cursors) != 0 || len(s.running) != 0 {
 		t.Fatalf("cursors = %d, running = %d, want none left", len(s.cursors), len(s.running))
 	}
-	// One release per cursor and one per insert.
-	if got := d.released.Load(); got != 2*rounds {
-		t.Fatalf("releases = %d, want %d", got, 2*rounds)
+	// One release per cursor and one per insert that started.
+	if got, want := d.released.Load(), 2*rounds-notStarted.Load(); got != want {
+		t.Fatalf("releases = %d, want %d", got, want)
 	}
 }
 
 // Every way to close an unfinished cursor, and whether it may stop the
-// statement. An interrupt undoes what the statement changed through functions,
-// so it is limited to results that the user gave up and to transactions that
-// are rolled back.
+// statement. An interrupt undoes what the statement changed, so it is limited
+// to statements that the driver classifies as a read, and an idle cursor in a
+// transaction, which nobody asked to close, is read to its end.
 func TestClosingAnUnfinishedCursor(t *testing.T) {
 	ctx := context.Background()
 	closers := map[string]func(*Session, *QueryCursorHandle) error{
@@ -312,9 +329,12 @@ func TestClosingAnUnfinishedCursor(t *testing.T) {
 		{TxModeManual, "close", classifier.KindDML, false},
 		{TxModeManual, "idle", classifier.KindDQL, false},
 		{TxModeManual, "rollback", classifier.KindDQL, true},
-		{TxModeManual, "commit", classifier.KindDQL, false},
-		{TxModeManual, "next statement", classifier.KindDQL, false},
-		{TxModeManual, "explain", classifier.KindDQL, false},
+		{TxModeManual, "commit", classifier.KindDQL, true},
+		{TxModeManual, "commit", classifier.KindDML, false},
+		{TxModeManual, "next statement", classifier.KindDQL, true},
+		{TxModeManual, "next statement", classifier.KindDML, false},
+		{TxModeManual, "explain", classifier.KindDQL, true},
+		{TxModeManual, "explain", classifier.KindDML, false},
 		{TxModeManual, "session", classifier.KindDQL, true},
 	}
 	for _, tt := range tests {
@@ -454,10 +474,153 @@ func TestCloseCursorWithoutStatementCancelKeepsTheTransaction(t *testing.T) {
 	if err := s.CloseCursor(handle.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Execute(context.Background(), "INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
 	if len(d.closed) != 1 || d.closed[0] != nil {
 		t.Fatalf("statement contexts at close = %v, want one that was not interrupted", d.closed)
 	}
+	next := openCursor(context.Background(), t, s)
+	if _, err := s.Execute(context.Background(), "INSERT INTO t VALUES (2)"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.closed) != 2 || d.closed[1] != nil || next.StoppedBy() != nil {
+		t.Fatalf("statement contexts at close = %v, want the cursor read to its end", d.closed)
+	}
 	if !s.TransactionStatus().Open || d.rollbacks != 0 || d.mockDriver.closed {
 		t.Fatal("the session and its transaction must be kept")
+	}
+}
+
+func TestCursorSaysWhatStoppedIt(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		stop func(*Session, *QueryCursorHandle) error
+		want error
+	}{
+		{"statement", func(s *Session, _ *QueryCursorHandle) error { _, err := s.Execute(ctx, "INSERT"); return err }, ErrStoppedByStatement},
+		{"commit", func(s *Session, _ *QueryCursorHandle) error { return s.CommitTransaction(ctx) }, ErrStoppedByCommit},
+		{"user", func(s *Session, h *QueryCursorHandle) error { return s.CloseCursor(h.ID) }, nil},
+		{"rollback", func(s *Session, _ *QueryCursorHandle) error { return s.RollbackTransaction(ctx) }, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, d := newCursorSession(t, TxModeManual)
+			records := NewQueryCursorManager(time.Hour)
+			defer records.Close()
+			handle := openCursor(ctx, t, s)
+			record := records.Create(QueryCursorCreateParams{ParentSession: s, Cursor: handle})
+			if handle.StoppedBy() != nil {
+				t.Fatal("an open cursor must not count as stopped")
+			}
+			if err := tt.stop(s, handle); err != nil {
+				t.Fatal(err)
+			}
+			if got := handle.StoppedBy(); !errors.Is(got, tt.want) {
+				t.Fatalf("StoppedBy() = %v, want %v", got, tt.want)
+			}
+			stopped := records.Stopped(s, 5)
+			if tt.want == nil && len(stopped) != 0 || tt.want != nil && !slices.Equal(stopped, []*QueryCursorRecord{record}) {
+				t.Fatalf("Stopped() = %v, want it to agree with StoppedBy", stopped)
+			}
+			if !slices.Equal(d.gentle, []bool{true}) {
+				t.Fatalf("gentle stops = %v, want one that keeps the connection", d.gentle)
+			}
+		})
+	}
+}
+
+// Work in a transaction has to wait for a cursor whose statement must not be
+// interrupted. Cancel and the end of the request end that wait without undoing
+// anything.
+func TestWaitForACursorCanBeCanceled(t *testing.T) {
+	waits := map[string]func(context.Context, *Session) error{
+		"statement": func(ctx context.Context, s *Session) error { _, err := s.Execute(ctx, "INSERT"); return err },
+		"commit":    func(ctx context.Context, s *Session) error { return s.CommitTransaction(ctx) },
+		"rollback":  func(ctx context.Context, s *Session) error { return s.RollbackTransaction(ctx) },
+		"explain": func(ctx context.Context, s *Session) error {
+			return s.RunPinned(ctx, func(engine.Driver) error { return nil })
+		},
+	}
+	for name, run := range waits {
+		t.Run(name, func(t *testing.T) {
+			s, d := newCursorSession(t, TxModeManual)
+			d.kind, d.drain = classifier.KindDML, make(chan struct{})
+			openCursor(context.Background(), t, s)
+			savepoints := len(d.savepoints)
+
+			waitCanceled := func(ctx context.Context, cancelWait func()) {
+				t.Helper()
+				done := make(chan error, 1)
+				go func() { done <- run(ctx, s) }()
+				awaitWaiting(t, s)
+				cancelWait()
+				if err := awaitErr(t, done); !errors.Is(err, ErrNotStarted) || !errors.Is(err, context.Canceled) {
+					t.Fatalf("canceled wait = %v, want ErrNotStarted", err)
+				}
+			}
+			waitCanceled(context.Background(), func() { s.CancelWait() })
+			waitCanceled(context.Background(), func() { s.CancelStatement() })
+			ctx, endRequest := context.WithCancel(context.Background())
+			waitCanceled(ctx, endRequest)
+			if s.CancelWait() {
+				t.Fatal("CancelWait() reported a wait that has ended")
+			}
+			if !s.TransactionStatus().Open || d.commits+d.rollbacks != 0 || len(d.savepoints) != savepoints {
+				t.Fatal("nothing may happen to the transaction when the wait is canceled")
+			}
+
+			close(d.drain)
+			if err := run(context.Background(), s); err != nil {
+				t.Fatalf("after the cursor ended = %v", err)
+			}
+			if !slices.Equal(d.interrupted, []bool{false}) || len(d.rolledBackTo) != 0 {
+				t.Fatalf("closed cursors interrupted = %v, want one that ran to its end", d.interrupted)
+			}
+		})
+	}
+}
+
+func awaitWaiting(t *testing.T, s *Session) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.runningMu.Lock()
+		waiting := false
+		for st := range s.running {
+			waiting = waiting || st.waiting
+		}
+		s.runningMu.Unlock()
+		if waiting {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing waits for the cursor")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A commit or rollback can wait a long time for another statement on the
+// session. It must not take effect after the user has given it up.
+func TestTransactionDoesNotEndForAnEndedRequest(t *testing.T) {
+	for name, end := range map[string]func(*Session, context.Context) error{
+		"commit":   (*Session).CommitTransaction,
+		"rollback": (*Session).RollbackTransaction,
+	} {
+		s, d := newCursorSession(t, TxModeManual)
+		if _, err := s.Execute(context.Background(), "INSERT"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, endRequest := context.WithCancel(context.Background())
+		s.mu.Lock()
+		done := make(chan error, 1)
+		go func() { done <- end(s, ctx) }()
+		endRequest()
+		s.mu.Unlock()
+		if err := awaitErr(t, done); !errors.Is(err, ErrNotStarted) || !d.inTx {
+			t.Fatalf("%s for an ended request = %v, want ErrNotStarted and the transaction kept", name, err)
+		}
 	}
 }

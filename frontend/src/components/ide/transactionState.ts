@@ -1,7 +1,7 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { getConnectionTransactionStatus } from '#/lib/api/queries/database'
 import type { TransactionStatusResponse } from '#/lib/api/types'
-import { useIdeStoreApi, type TransactionState } from './useIdeStore'
+import { useIde, useIdeStoreApi, type TransactionState } from './useIdeStore'
 
 export const DEFAULT_TRANSACTION_STATE: TransactionState = {
   mode: 'auto',
@@ -16,6 +16,7 @@ export function toTransactionState(response: TransactionStatusResponse): Transac
     open: response.open,
     pendingStatements: response.pending_statements,
     statements: response.statements,
+    ...(response.stopped_cursors && { stoppedCursors: response.stopped_cursors }),
   }
 }
 
@@ -76,4 +77,28 @@ export function useTransactionHydration(
     if (!connectionId || !sessionId) return
     void refresh(connectionId)
   }, [connectionId, sessionId, refresh])
+}
+
+/**
+ * Hydrates the transaction state of every live session in the workspace, also
+ * of connections without a visible tab. After a page reload, the warnings about
+ * open transactions depend on it before the user has visited each tab.
+ */
+export function useWorkspaceTransactionHydration(
+  orgSlug: string,
+  workspaceId: number,
+  connectionIds: number[] | undefined,
+) {
+  const refresh = useRefreshTransactionState(orgSlug, workspaceId)
+  const sessions = useIde((s) => s.sessions)
+  const hydrated = useRef(new Map<number, string>())
+
+  useEffect(() => {
+    for (const connectionId of connectionIds ?? []) {
+      const sessionId = sessions[connectionId]
+      if (!sessionId || hydrated.current.get(connectionId) === sessionId) continue
+      hydrated.current.set(connectionId, sessionId)
+      void refresh(connectionId)
+    }
+  }, [connectionIds, refresh, sessions])
 }

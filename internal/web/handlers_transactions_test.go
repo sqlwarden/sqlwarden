@@ -224,3 +224,53 @@ func TestGetTransactionStatus_ExpiredSession(t *testing.T) {
 	res := send(t, req, app.routes())
 	assert.Equal(t, res.StatusCode, http.StatusGone)
 }
+
+func TestStoppedCursorIsReported(t *testing.T) {
+	t.Parallel()
+	const manyRows = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT x FROM c"
+	app, tok, connURL := setUpTransactionTestConnection(t, "tx-stopped-cursor")
+	connectRes := send(t, newAuthRequest(t, http.MethodPost, connURL+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
+	sessionID := connectRes.BodyFields["session_id"].(string)
+	call := func(method, path string, body map[string]any) testResponse {
+		t.Helper()
+		req := newAuthRequest(t, method, connURL+path, body, tok)
+		req.Header.Set("X-Warden-Session", sessionID)
+		return send(t, req, app.routes())
+	}
+	openCursor := func() string {
+		t.Helper()
+		res := call(http.MethodPost, "/query", map[string]any{"sql": manyRows, "page_size": 1})
+		assert.Equal(t, res.StatusCode, http.StatusOK)
+		return res.BodyFields["query_cursor_id"].(string)
+	}
+	assertStopped := func(status map[string]any, cursorID, by, message string) {
+		t.Helper()
+		stopped, _ := status["stopped_cursors"].([]any)
+		if len(stopped) == 0 || fmt.Sprint(stopped[0]) != fmt.Sprint(map[string]any{"query_cursor_id": cursorID, "stopped_by": by}) {
+			t.Fatalf("stopped_cursors = %v, want %s stopped by a %s first", stopped, cursorID, by)
+		}
+		res := call(http.MethodPost, "/query-cursors/"+cursorID+"/fetch", nil)
+		assert.Equal(t, res.StatusCode, http.StatusGone)
+		apiErr := res.BodyFields["error"].(map[string]any)
+		assert.Equal(t, apiErr["code"], any(apiErrorQueryCursorUnavailable))
+		assert.Equal(t, apiErr["message"], any(message))
+		assert.Equal(t, fmt.Sprint(apiErr["details"]), fmt.Sprint(map[string]any{"stopped_by": by}))
+	}
+
+	assert.Equal(t, call(http.MethodPost, "/transaction/mode", map[string]any{"mode": "manual"}).StatusCode, http.StatusOK)
+	first := openCursor()
+	res := call(http.MethodPost, "/query", map[string]any{"sql": "CREATE TABLE t (id INTEGER)"})
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	assertStopped(res.BodyFields["transaction"].(map[string]any), first, "statement", "Stopped because you ran another statement.")
+
+	second := openCursor()
+	res = call(http.MethodPost, "/transaction/commit", nil)
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	assertStopped(res.BodyFields, second, "commit", "Stopped by the commit.")
+
+	// The fetches above have told the user, so the status no longer lists them.
+	if stopped, ok := call(http.MethodGet, "/transaction", nil).BodyFields["stopped_cursors"]; ok {
+		t.Fatalf("stopped_cursors = %v, want none left", stopped)
+	}
+}

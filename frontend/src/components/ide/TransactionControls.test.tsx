@@ -193,4 +193,27 @@ describe('TransactionControls', () => {
 
     expect(rollback).toHaveBeenCalledTimes(1)
   })
+
+  it.each([
+    ['commit', 'Cancel commit', 'Commit'],
+    ['rollback', 'Cancel rollback', 'Rollback'],
+  ] as const)('offers to cancel a pending %s', async (pending, cancelLabel, busyLabel) => {
+    const cancelPending = vi.fn()
+    render(
+      <TransactionControls
+        state={{ mode: 'manual', open: true, pendingStatements: 1, statements: [] }}
+        driver="postgres"
+        switchToManual={switchToManual}
+        switchToAuto={switchToAuto}
+        commit={commit}
+        rollback={rollback}
+        pending={pending}
+        cancelPending={cancelPending}
+        onSwitchToAutoBlocked={onSwitchToAutoBlocked}
+      />,
+    )
+    expect(screen.getByRole('button', { name: busyLabel })).toBeDisabled()
+    await userEvent.setup().click(screen.getByRole('button', { name: cancelLabel }))
+    expect(cancelPending).toHaveBeenCalledOnce()
+  })
 })

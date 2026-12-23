@@ -136,6 +136,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 	})
 	t.Run("cancel stops statements on the target", func(t *testing.T) { testCancelStopsStatements(t, rt, fx) })
 	t.Run("closing a cursor stops its statement", func(t *testing.T) { testCloseStopsStatements(t, rt, fx) })
+	t.Run("an open transaction stops a half-read cursor", func(t *testing.T) { testTransactionStopsCursors(t, rt, fx) })
 	t.Run("revoker closes the matching sessions", func(t *testing.T) { testRevoker(t, rt, fx.isolated("revoke")) })
 	t.Run("stream writes the full result", func(t *testing.T) { testStream(t, rt, fx, fx.isolated("stream")) })
 	t.Run("stream over the byte limit is limit exceeded", func(t *testing.T) {

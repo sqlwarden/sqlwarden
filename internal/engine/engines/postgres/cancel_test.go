@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/cancel"
+	enginecursor "github.com/sqlwarden/internal/engine/cursor"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -168,4 +170,59 @@ func TestSendCancelRequestWritesProtocolMessage(t *testing.T) {
 	if !bytes.Equal(buf[12:], key) {
 		t.Fatalf("secret key = %v, want %v", buf[12:], key)
 	}
+}
+
+// A stop that the server never hears about must not cost a transaction whose
+// owner asked to keep it: the statement then runs to its end.
+func TestGentleCancelKeepsTheConnectionWhenTheServerDoesNotAnswer(t *testing.T) {
+	config, err := buildPgxConfig(engine.ConnectionConfig{DSN: testDSN, Driver: "postgres"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &statementCancelHandler{conn: conn, send: func(context.Context) error { return errors.New("lost") }}
+	}
+	d := &Driver{db: stdlib.OpenDB(*config), config: config, pools: &databasePools{}}
+	t.Cleanup(func() { _ = d.Close() })
+	bg := context.Background()
+	if err := d.BeginTx(bg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Execute(bg, "CREATE TEMP TABLE gentle_probe AS SELECT 1 AS id"); err != nil {
+		t.Fatal(err)
+	}
+
+	until, abandon := context.WithCancel(bg)
+	defer abandon()
+	ctx, cancelStatement := context.WithCancelCause(bg)
+	stmtCtx, release := d.StatementContext(ctx)
+	cursor, err := d.StartQuery(stmtCtx, enginecursor.QueryRequest{
+		// Longer than the deadline that a plain cancel gives the connection.
+		SQL: "SELECT i, repeat('x', 10000), CASE WHEN i = 3 THEN pg_sleep(7) END FROM generate_series(1, 3) AS i",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelStatement(cancel.Gently(until, errors.New("stop")))
+	_ = cursor.Close()
+	if !release() {
+		t.Fatal("the statement ended, so nothing can still run")
+	}
+	rs, err := d.Query(bg, "SELECT id FROM gentle_probe")
+	if err != nil || len(rs.Rows) != 1 {
+		t.Fatalf("rows in the transaction = %+v, %v, want it kept", rs, err)
+	}
+	if err := d.Commit(bg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Once the owner gives the transaction up, the deadline applies again.
+	ctx, cancelStatement = context.WithCancelCause(bg)
+	stmtCtx, release = d.StatementContext(ctx)
+	abandon()
+	cancelStatement(cancel.Gently(until, errors.New("stop")))
+	if _, err := d.Query(stmtCtx, "SELECT pg_sleep(20)"); err == nil {
+		t.Fatal("statement returned no error")
+	}
+	release()
 }

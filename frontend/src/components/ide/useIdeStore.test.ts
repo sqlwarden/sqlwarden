@@ -764,5 +764,44 @@ describe('query results', () => {
       store.getState().clearTransactionState(7)
       expect(store.getState().transactions[7]).toBeUndefined()
     })
+
+    it('marks only the results that the server reports as stopped', () => {
+      const store = createIdeStore('acme', 1, 'ephemeral')
+      const openResult = (cursorId: string) => {
+        const runId = store.getState().beginRun('tab-1', ['select 1'], 7)
+        store.getState().setRunStatementResult('tab-1', runId, 0, {
+          status: 'ok',
+          durationMs: 1,
+          sql: 'select 1',
+          data: {
+            columns: [],
+            rows: [[{ type: 'integer', integer: 1 }]],
+            duration_ms: 1,
+            truncated: false,
+            rows_returned: 1,
+            bytes_returned: 8,
+            query_cursor_id: cursorId,
+            exhausted: false,
+            transaction: { mode: 'manual', open: true, pending_statements: 1, statements: [] },
+          },
+        })
+      }
+      openResult('cursor-1')
+      openResult('cursor-2')
+      store.getState().setTransactionState(7, {
+        mode: 'manual',
+        open: true,
+        pendingStatements: 2,
+        statements: [],
+        stoppedCursors: [{ query_cursor_id: 'cursor-1', stopped_by: 'statement' }],
+      })
+      const [stopped, open] = store.getState().resultRuns['tab-1'].map((run) => run.results[0])
+      expect(stopped).toMatchObject({
+        cursorMessage: 'Stopped because you ran another statement',
+        data: { rows: [[{ integer: 1 }]] },
+      })
+      expect(open).toMatchObject({ data: { query_cursor_id: 'cursor-2' } })
+      expect(open).not.toHaveProperty('cursorMessage')
+    })
   })
 })

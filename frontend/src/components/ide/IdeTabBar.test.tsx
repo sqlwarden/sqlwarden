@@ -259,7 +259,7 @@ describe('IdeTabBar', () => {
     await user.click(screen.getByRole('button', { name: 'Close Console 2' }))
     const guard = await screen.findByText(/commit or roll back before closing this tab/i)
     await user.click(
-      within(guard.closest('[role="alertdialog"]')!).getByRole('button', { name: 'Rollback' }),
+      within(guard.closest('[role="alertdialog"]')!).getByRole('button', { name: 'Roll back' }),
     )
 
     // Transaction resolved, but the console still has unsaved content — the

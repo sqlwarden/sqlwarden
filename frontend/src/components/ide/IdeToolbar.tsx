@@ -30,6 +30,7 @@ import { ConnectionSelector } from './ConnectionSelector'
 import { useConnectionActions } from './useConnectionActions'
 import { TransactionControls } from './TransactionControls'
 import { TransactionGuardDialog } from './TransactionGuardDialog'
+import { useTabCloseGuard } from './useTabCloseGuard'
 import { useTransactionHydration } from './transactionState'
 import { useToolbarQueryAction } from './useToolbarQueryAction'
 import { useTransactionMode } from './useTransactionMode'
@@ -76,6 +77,7 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
     activeTabId ? s.pendingConfirmations[activeTabId] : undefined,
   )
 
+  const { guardTabClose, tabCloseDialog } = useTabCloseGuard(orgSlug, workspace.id)
   const saveEditorTab = useSaveEditorTab(orgSlug, workspace.id)
   const activeTab = tabs.find((t) => t.id === activeTabId)
 
@@ -120,8 +122,8 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
       isDirty: false,
     }
     openTab(newTab)
-    closeTab(tab.id)
     setSaveAsTab(null)
+    guardTabClose([tab.id], () => closeTab(tab.id))
   }
 
   const environments = useQuery(
@@ -386,6 +388,8 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
             switchToAuto={transactionMode.switchToAuto}
             commit={transactionMode.commit}
             rollback={transactionMode.rollback}
+            pending={transactionMode.pending}
+            cancelPending={transactionMode.cancelPending}
             onSwitchToAutoBlocked={() => setSwitchToAutoGuardOpen(true)}
           />
         )}
@@ -468,22 +472,26 @@ export function IdeToolbar({ orgSlug, workspace, groupId, selection }: IdeToolba
         open={switchToAutoGuardOpen}
         reason="switch-to-auto"
         pendingStatements={transactionMode.state.pendingStatements}
+        pending={transactionMode.pending}
+        onCancelPending={transactionMode.cancelPending}
         onOpenChange={setSwitchToAutoGuardOpen}
         onCommit={() => {
           void (async () => {
             await transactionMode.commit()
             await transactionMode.switchToAuto()
             setSwitchToAutoGuardOpen(false)
-          })()
+          })().catch(() => undefined)
         }}
         onRollback={() => {
           void (async () => {
             await transactionMode.rollback()
             await transactionMode.switchToAuto()
             setSwitchToAutoGuardOpen(false)
-          })()
+          })().catch(() => undefined)
         }}
       />
+
+      {tabCloseDialog}
 
       {activeTab && pendingConfirmation && (
         <UnsafeQueryDialog

@@ -652,11 +652,12 @@ export function commitConnectionTransaction(
   workspaceId: string | number,
   connectionId: string | number,
   sessionId: string,
+  signal?: AbortSignal,
 ) {
   return api.post<TransactionStatusResponse>(
     `${transactionBase(slug, workspaceId, connectionId)}/commit`,
     undefined,
-    { headers: { 'X-Warden-Session': sessionId } },
+    { headers: { 'X-Warden-Session': sessionId }, signal },
   )
 }
 
@@ -665,11 +666,12 @@ export function rollbackConnectionTransaction(
   workspaceId: string | number,
   connectionId: string | number,
   sessionId: string,
+  signal?: AbortSignal,
 ) {
   return api.post<TransactionStatusResponse>(
     `${transactionBase(slug, workspaceId, connectionId)}/rollback`,
     undefined,
-    { headers: { 'X-Warden-Session': sessionId } },
+    { headers: { 'X-Warden-Session': sessionId }, signal },
   )
 }
 

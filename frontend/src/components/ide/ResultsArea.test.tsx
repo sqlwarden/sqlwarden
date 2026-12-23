@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -121,6 +121,60 @@ describe('ResultsArea', () => {
   ])('renders the %s result state', async (result, message) => {
     renderResult(result)
     expect(await screen.findByText(message)).toBeInTheDocument()
+  })
+
+  const halfRead: QueryResult = {
+    status: 'ok',
+    durationMs: 3,
+    sql: 'select id from users',
+    connectionId: 7,
+    data: {
+      columns: [{ name: 'id', type: 'integer', raw_type: 'int4', nullable: false }],
+      rows: [[{ type: 'integer', integer: 41 }]],
+      duration_ms: 3,
+      truncated: false,
+      rows_returned: 1,
+      bytes_returned: 8,
+      query_cursor_id: 'cursor-1',
+      exhausted: false,
+      page_size: 1,
+      transaction: { mode: 'manual', open: true, pending_statements: 1, statements: [] },
+    },
+  }
+
+  it('says why a half-read result was stopped and keeps its rows', async () => {
+    renderResult(halfRead)
+    expect(await screen.findByRole('button', { name: 'Load more' })).toBeInTheDocument()
+
+    act(() => {
+      store.getState().setTransactionState(7, {
+        mode: 'manual',
+        open: false,
+        pendingStatements: 0,
+        statements: [],
+        stoppedCursors: [{ query_cursor_id: 'cursor-1', stopped_by: 'commit' }],
+      })
+    })
+
+    expect(await screen.findByText('Stopped by the commit')).toBeInTheDocument()
+    expect(screen.getByText('41')).toBeInTheDocument()
+    expect(screen.getByText('Fetched 1 row')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
+  })
+
+  it('loads more rows of a run that another editor tab started', async () => {
+    server.use(
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/7/query-cursors/cursor-1/fetch', () =>
+        HttpResponse.json({ ...halfRead.data, rows: [[{ type: 'integer', integer: 42 }]] }),
+      ),
+    )
+    const runId = store.getState().beginRun('scratch-other', ['select id from users'], 7)
+    store.getState().setRunStatementResult('scratch-other', runId, 0, halfRead)
+    renderResultsArea()
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Load more' }))
+
+    expect(await screen.findByText('42')).toBeInTheDocument()
   })
 
   it('renders an execution summary when a query returns no columns', async () => {
