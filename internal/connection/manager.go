@@ -12,6 +12,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -49,6 +50,10 @@ type TransactionStatus struct {
 	// last commit/rollback, in execution order. In-memory only — never
 	// persisted or logged, since it may echo user-authored SQL.
 	Statements []string
+	// CancelDiscardsChanges reports that cancelling a statement would roll
+	// changes back: the driver cannot cancel a single statement, and the open
+	// transaction can hold changes that are not committed.
+	CancelDiscardsChanges bool
 }
 
 // entropySource is a package-level entropy source for ULID generation.
@@ -80,7 +85,10 @@ type Session struct {
 	lastUsed          atomic.Int64                 // unix nanoseconds; touched by session methods and, under the manager lock, by Get
 	txMode            TxMode
 	pendingStatements []string
-	savepointSeq      int
+	// uncommitted reports that the open transaction can hold changes. It is
+	// maintained only for a driver without cancel.StatementCanceler.
+	uncommitted  bool
+	savepointSeq int
 	// cursorsMu guards cursors separately from mu, so that a cursor can be
 	// closed while another statement runs.
 	cursorsMu sync.Mutex
@@ -143,6 +151,66 @@ func (s *Session) CancelStatement() bool {
 	}
 	return len(s.running) > 0
 }
+
+// InterruptedError is the error of a statement that was interrupted in a
+// transaction that was open before the statement started. A statement that
+// opened its transaction itself has nothing else to lose.
+type InterruptedError struct {
+	Err error
+	// TransactionEnded reports that the transaction did not survive.
+	TransactionEnded bool
+}
+
+func (e *InterruptedError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the error of the statement.
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
+// interruptedInTransaction marks err as an [InterruptedError] when the
+// statement was interrupted. Must be called with s.mu held, after recovery.
+func interruptedInTransaction(ctx context.Context, controller transaction.Controller, err error) error {
+	if err == nil || ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &InterruptedError{Err: err, TransactionEnded: !controller.InTransaction()}
+}
+
+// noteChanges records whether the open transaction can hold changes after a
+// statement of the given kind succeeded. Must be called with s.mu held.
+func (s *Session) noteChanges(kind classifier.Kind) {
+	switch _, commits := s.Conn.(transaction.DDLCommitter); {
+	case kind == classifier.KindDQL:
+	case kind == classifier.KindDDL && commits:
+		s.uncommitted = false
+	default:
+		s.uncommitted = true
+	}
+}
+
+func (s *Session) kindOf(sql string) classifier.Kind {
+	c, ok := s.Conn.(classifier.Classifier)
+	if !ok {
+		return classifier.KindUnknown
+	}
+	classified, err := c.Classify(context.Background(), classifier.Request{SQL: sql})
+	if err != nil {
+		return classifier.KindUnknown
+	}
+	return classified.Kind
+}
+
+// transactionEnded forgets what the transaction held. Must be called with s.mu
+// held.
+func (s *Session) transactionEnded() {
+	s.pendingStatements = nil
+	s.uncommitted = false
+}
+
+// Ended reports whether the session is closed or starts to close.
+func (s *Session) Ended() bool { return s.ending.Load() }
+
+// Busy reports whether a statement or fetch is running.
+func (s *Session) Busy() bool { return s.inFlight.Load() > 0 }
 
 // CancelWait ends the wait of a statement, commit or rollback for an open
 // cursor, and reports whether there was one. The waiting call fails with
@@ -288,7 +356,8 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 		return err
 	}
-	if !controller.InTransaction() {
+	wasOpen := controller.InTransaction()
+	if !wasOpen {
 		// A transaction in manual commit mode is meant to outlive the request that
 		// opens it — later statements arrive on separate HTTP requests until the
 		// user commits or rolls back. database/sql ties a BeginTx-created
@@ -307,9 +376,16 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 			rctx, cancelRecovery := recoveryContext(ctx)
 			_ = controller.Rollback(rctx)
 			cancelRecovery()
-			s.pendingStatements = nil
+			s.transactionEnded()
+			if wasOpen {
+				err = interruptedInTransaction(ctx, controller, err)
+			}
+			return err
 		}
-		return err
+		if !s.CancelsStatements() {
+			s.noteChanges(s.kindOf(description))
+		}
+		return nil
 	}
 	s.savepointSeq++
 	name := transaction.NewSavepointName(s.savepointSeq)
@@ -325,8 +401,15 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	s.pendingStatements = append(s.pendingStatements, description)
 	if err != nil {
 		s.recoverToSavepoint(ctx, name)
+		if wasOpen {
+			err = interruptedInTransaction(ctx, controller, err)
+		}
+		return err
 	}
-	return err
+	if !s.CancelsStatements() {
+		s.noteChanges(s.kindOf(description))
+	}
+	return nil
 }
 
 func recoveryContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -350,7 +433,7 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 		// way Commit/Rollback already do on driver error, or the session
 		// would keep reporting Open=true with no working recovery path.
 		_ = savepoints.Rollback(rctx)
-		s.pendingStatements = nil
+		s.transactionEnded()
 	}
 }
 
@@ -398,7 +481,7 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 	// gone. Clear local bookkeeping to match, or a commit that fails because the
 	// connection died leaves the session reporting a stale pending-statement count
 	// with no way to commit or roll back it away.
-	s.pendingStatements = nil
+	s.transactionEnded()
 	s.touch()
 	return err
 }
@@ -426,7 +509,7 @@ func (s *Session) RollbackTransaction(ctx context.Context) error {
 	// See the matching comment in CommitTransaction: the driver's own tx
 	// state is gone after this call regardless of error, so local bookkeeping
 	// must follow rather than leave a stale open/pending status behind.
-	s.pendingStatements = nil
+	s.transactionEnded()
 	s.touch()
 	return err
 }
@@ -451,6 +534,8 @@ func (s *Session) TransactionStatus() TransactionStatus {
 		Open:              open,
 		PendingStatements: len(statements),
 		Statements:        statements,
+
+		CancelDiscardsChanges: open && s.uncommitted && !s.CancelsStatements(),
 	}
 }
 
@@ -535,7 +620,7 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 		if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 			return err
 		}
-		return fn(s.Conn)
+		return interruptedInTransaction(ctx, controller, fn(s.Conn))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -658,9 +743,14 @@ func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if !ok {
 		return ddl.ErrUnsupported
 	}
-	return s.runInTransaction(ctx, request.Summary(), false, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, request.Summary(), false, func(ctx context.Context) error {
 		return executor.ApplyDDL(ctx, request)
 	})
+	if err == nil && s.uncommitted {
+		// The summary is not SQL, so it cannot be classified.
+		s.noteChanges(classifier.KindDDL)
+	}
+	return err
 }
 
 // Manager maintains in-memory database sessions with TTL reaping.

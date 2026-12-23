@@ -103,6 +103,10 @@ type TxStatus struct {
 	Open              bool
 	PendingStatements int
 	Statements        []string
+	// CancelDiscardsChanges reports that a cancel would cost the user changes:
+	// the engine cannot cancel a single statement, so a cancel closes the
+	// session, and the open transaction can hold changes that are not committed.
+	CancelDiscardsChanges bool
 }
 
 // QueryRequest is a read statement to run on a database session. UseCursor

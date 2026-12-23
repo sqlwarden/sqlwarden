@@ -217,6 +217,10 @@ func testXactAbort(t *testing.T, rt execution.Runtime) {
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, execution.ErrStopUnconfirmed) {
 			t.Fatalf("Query() = %v, want a confirmed stop", err)
 		}
+		var interrupted *execution.InterruptedError
+		if !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack || interrupted.SessionClosed {
+			t.Fatalf("Query() = %#v, want it to say that only the transaction ended", err)
+		}
 		if status := s.status(t); status.Open || status.PendingStatements != 0 || status.Mode != execution.TxModeManual {
 			t.Fatalf("Status() = %+v, want no open transaction", status)
 		}
