@@ -26,6 +26,23 @@ func TestOracleParseStatementSpans(t *testing.T) {
 	}
 }
 
+func TestOracleParseSpansWithWideSpaces(t *testing.T) {
+	const sql = "\u3000SELECT 'a\u3000b' FROM\u3000dual\u3000;\u3000DELETE\u3000FROM t\u3000"
+	res, err := (&oracleDriver{}).Parse(context.Background(), parser.Request{SQL: sql})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"SELECT 'a\u3000b' FROM\u3000dual", "DELETE\u3000FROM t"}
+	if len(res.Statements) != len(want) {
+		t.Fatalf("statements = %+v, want %d", res.Statements, len(want))
+	}
+	for i, span := range res.Statements {
+		if got := sql[span.StartOffset:span.EndOffset]; got != want[i] {
+			t.Errorf("statement %d = %q, want %q", i, got, want[i])
+		}
+	}
+}
+
 func TestOracleParseSyntaxError(t *testing.T) {
 	d := &oracleDriver{}
 	_, err := d.Parse(context.Background(), parser.Request{SQL: "SELECT FROM WHERE ("})
