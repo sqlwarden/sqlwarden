@@ -242,6 +242,8 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | POST | `/{org_slug}/invitations/{invitation_id}/resend` | `resendOrgInvitation` | internal | 200 same as create | 200, 403, 404 | `handlers_invitations_test.go` `TestOrganizationInvitationListResendAndRevoke`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/invitations/{invitation_id}` | `revokeOrgInvitation` | internal | 204 | 204, 403, 404 | `handlers_gap_characterization_test.go` `TestInvitationAcceptUnavailableCharacterization`; `handlers_orgs_characterization_test.go` |
 
+Removing a member, or changing a member's role, also answers 403 when it takes `org:delete` or `org:transfer_ownership` from someone else and the caller does not hold it. See [Taking Owner-Level Permissions](sqlwarden-architecture.md#taking-owner-level-permissions).
+
 ### Organization teams
 
 Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authentication: Bearer + org membership.
@@ -256,6 +258,8 @@ Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authenticatio
 | GET | `/{team_slug}/members` | `orgTeamMembersQueryOptions` | internal | 200 Page of TeamMember | 200, 403, 404 | `handlers_teams_test.go` `TestAddTeamMemberRejectsNonOrgMember`; `handlers_orgs_characterization_test.go` |
 | POST | `/{team_slug}/members` | `addOrgTeamMember` | internal | 204 | 204, 403, 404, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{team_slug}/members/{account_id}` | `removeOrgTeamMember` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestTeamMemberManagement`; `handlers_orgs_characterization_test.go` |
+
+Deleting a team, or removing someone else from it, also answers 403 when the team's roles grant `org:delete` or `org:transfer_ownership` and the caller does not hold it. See [Taking Owner-Level Permissions](sqlwarden-architecture.md#taking-owner-level-permissions).
 
 ### Organization RBAC
 

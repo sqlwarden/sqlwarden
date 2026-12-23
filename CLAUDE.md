@@ -151,6 +151,7 @@ Configuration uses spf13/viper through `internal/config`.
 - Role scope validation must happen before custom role creation.
 - Permission catalog API is the backend source of truth for permission labels, descriptions, role scope maps, and resource applicability.
 - Org owner-level policy grants such as `org:delete` and `org:transfer_ownership` require the actor to already hold the privileged permission. Only these two are protected; any other permission can be granted by a holder of `policy:modify`.
+- Taking one of these two permissions from someone else also requires the actor to hold it: org member removal, team member removal, team delete, a member role change, and a policy revoke. The first four decide in the write transaction under `lockOrgOwners` (`internal/database/owner_permissions.go`). A new way to remove such access must use `requirePrivileged` there.
 - Discovery queries must defensively ignore invalid role/resource scope combinations.
 - Discovery/list queries honor binding expiry, the principal Ceiling, and edition policy decorators so lists match the open path.
 - A connection is listable when the principal holds `conn:read` or any runtime permission (`conn:execute`, `conn:dql`, `conn:dml`, `conn:ddl`); `access.ListableConnectionPermissions` is the single set used by discovery SQL and the restricting recheck. `conn:update`, `conn:delete`, and `conn:reveal_secret` alone do not list; the catalog marks them `requires: [conn:read]` and role authoring only warns.

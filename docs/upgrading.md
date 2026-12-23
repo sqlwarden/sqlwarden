@@ -23,6 +23,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
 - **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints and `OPENQUERY` on SQL Server need `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, MariaDB, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
+- **Breaking:** an Administrator can no longer remove an Owner from the organization or from a team, or delete a team that makes its members owners. See [Authorization Responses](#authorization-responses).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
 
 **Editor users**
@@ -188,6 +189,12 @@ For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM pric
 
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
 - Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when database sessions are still being revoked. Updates keep the record in the body; see [Update Responses](#update-responses).
+- **Breaking:** taking `org:delete` or `org:transfer_ownership` from someone else needs the same permission. Without it, these requests get `403`, and nothing changes:
+  - `DELETE /api/v1/orgs/{org_slug}/members/{account_id}` for a member who holds one of them, directly or through a team;
+  - `DELETE /api/v1/orgs/{org_slug}/teams/{team_slug}/members/{account_id}` and `DELETE /api/v1/orgs/{org_slug}/teams/{team_slug}` for a team with a role that grants one of them;
+  - `PATCH /api/v1/orgs/{org_slug}/members/{account_id}` when the new role takes one of them away. This affects only custom roles with `org:transfer_ownership` but not `org:delete`.
+
+  For example, Ana owns Acme and Ben is an Administrator. Ben could remove Ana from Acme while another owner remained. Now only someone with Ana's owner-level permissions can. Leaving the organization or a team yourself works as before. If a script removes owners, run it with an owner's account.
 
 ## Go Packages
 
