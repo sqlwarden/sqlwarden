@@ -1,6 +1,8 @@
 # SQLWarden Glossary
 
-Use these words in the UI, error messages, and user documentation. Names used only in code, storage, and the API are in [Names that stay as they are](#names-that-stay-as-they-are).
+This is the one list of words for SQLWarden: the UI, error messages, documentation, code comments, and tests. When you need a new word, add it here in the same change.
+
+Most words are the same everywhere. Where the product and the code differ, the entry shows both. [Words for code and developer documentation](#words-for-code-and-developer-documentation) do not belong in the UI, error messages, or user documentation. Identifiers, stored values, and API names do not change to match this list; see [Names that stay as they are](#names-that-stay-as-they-are). Go packages and dependencies are listed in [the architecture document](sqlwarden-architecture.md#go-packages).
 
 ## People and membership
 
@@ -11,7 +13,7 @@ Use these words in the UI, error messages, and user documentation. Names used on
 | **Workspace member** | An organization member who has been added to a workspace, directly or through a team. Always write "workspace member" in full. | Ana is a member of Acme and a workspace member of Billing. |
 | **Team** | A named group of members in one organization. "Team member" is always written in full. | The Data team is added to the Billing workspace. |
 | **Invitation** | An offer to join an organization, sent to an email address. | Ana accepts an invitation and becomes a member of Acme. |
-| **Instance administrator** | An account that manages the whole SQLWarden instance. This gives no access inside organizations. | Sam creates accounts, but cannot open Acme's connections. |
+| **Instance administrator** | An account that manages the whole SQLWarden instance. This gives no access inside organizations. Do not shorten it to "instance admin". | Sam creates accounts, but cannot open Acme's connections. |
 
 **Account or member?** The account is the person; membership is the person's place in one organization. Removing Ana from Acme ends her membership. Her account still exists.
 
@@ -32,11 +34,21 @@ Use these words in the UI, error messages, and user documentation. Names used on
 | Term | Definition | Example |
 | --- | --- | --- |
 | **Sign-in session** | The period in which an account is signed in to SQLWarden on one browser or device. | Signing out on a laptop ends that sign-in session. |
-| **Database session** | A live link from SQLWarden to a database, opened through a connection by one account. | Ana connects to "Billing primary", which opens a database session. |
+| **Database session** | A live link from SQLWarden to a database, opened through a connection by one account. Do not write "live session". | Ana connects to "Billing primary", which opens a database session. |
+| **Organization access session** | One sign-in session's access to one organization. It exists only while sign-in sessions can be revoked. Used in code and administration, not in everyday UI text. | An Acme administrator ends Ana's access to Acme on her laptop. She stays signed in and can still open Globex. |
 
 **Connection or database session?** The connection is the saved configuration; the database session is what opens when you connect. Disconnecting ends the session and keeps the connection.
 
-**Which session?** Never write "session" alone where both could apply. Write "sign-in session" or "database session".
+**Which session?** Write "sign-in session", "database session", or "organization access session" wherever "session" alone could be misread. For example, "end a member's sessions" is unclear: closing database sessions stops Ana's queries, but she stays signed in. After the first use, "session" alone is fine while the meaning stays clear.
+
+A comment about the target database's own session, such as a PostgreSQL session or `ALTER SESSION` in Oracle, keeps the database's word.
+
+## Transactions
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| **Auto-commit mode** | Each statement is saved as soon as it succeeds. This is the default. | Ana runs an `UPDATE` and the new price is saved at once. |
+| **Manual commit mode** | Statements wait in one open transaction until the user commits or rolls back. Do not write "manual mode". The API value is `manual`. | Ana runs two `UPDATE` statements, checks the result, and then commits both. |
 
 ## Access
 
@@ -44,7 +56,7 @@ Use these words in the UI, error messages, and user documentation. Names used on
 | --- | --- | --- |
 | **Permission** | One allowed action. | "Run read queries" is a permission. |
 | **Role** | A named set of permissions. A role does nothing until it is assigned. | "Analyst" contains "View connections" and "Run read queries". |
-| **Role assignment** | Gives one role to an account, a team, or all members, on one resource. Developer documentation calls this a role binding. | The Data team has Analyst on the Production environment. |
+| **Role assignment** | Gives one role to an account, a team, or all members, on one resource. Code and developer documentation call it a **role binding**, never a "policy binding". | The Data team has Analyst on the Production environment. |
 | **Policy** | A rule or limit that applies to an instance, an organization, or a connection, whoever is acting. | "Saved secrets cannot be revealed" is an organization policy. |
 
 **Permission, role, or role assignment?** "Run read queries" is a permission. "Analyst" is a role that contains it. "Data team has Analyst on Production" is the role assignment.
@@ -76,6 +88,44 @@ SQLWarden does not offer clients, grants, or personal access tokens yet. These d
 
 **Audit event or query history?** Query history helps a person find their own SQL. Audit events record who did what. For example, Ana runs an `UPDATE`: her query history keeps the SQL text, and an audit event records that she ran a data-changing statement on "Billing primary". A plain `SELECT` appears only in query history.
 
+## Words for code and developer documentation
+
+Use these words in comments, test names, and developer documentation. Do not use them in the UI, error messages, or user documentation, unless the entry says otherwise.
+
+### Databases and engines
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| **Target database** | A customer's database that SQLWarden connects to. "Target" alone is fine when the meaning is clear. User documentation may use it too. | The Oracle database behind "Billing primary". |
+| **Metadata database** | SQLWarden's own database, which holds accounts, roles, and connections. It is SQLite or PostgreSQL. Do not write "application database". User documentation may use it too. | `~/.sqlwarden/sqlwarden.db`. |
+| **Engine** | SQLWarden's support for one database product. It includes a driver and everything else SQLWarden can do with that product, such as completion and schema browsing. | The PostgreSQL engine, in `internal/engine/engines/postgres`. |
+| **Driver** | The part that connects and runs SQL. In Go it is the `engine.Driver` interface, or a third-party library. | go-ora is the library that connects to Oracle. |
+| **Dialect** | The SQL grammar and quoting that an engine uses. Several engines can share one. | The Neon engine uses the PostgreSQL dialect, so it quotes a name as `"order"`; MySQL uses backquotes. |
+| **Navigator** | The part that lists the schemas, tables, and other objects of a target database and caches them. The UI shows it as the schema tree. | Opening the "Tables" folder asks the navigator for the tables of one schema. |
+
+**Engine or driver?** "The engine has no completion" is about SQLWarden's support. "The driver closed the connection" is about connecting and running SQL. A field or parameter named `driver`, such as the `driver` of a connection, holds the engine's registered name, for example `postgres`.
+
+### Who makes a request
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| **Principal** | Who makes one request, with the limits of that request: the subject, the credential, and an optional ceiling. | Ana's request, made with her sign-in session. |
+| **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |
+| **Ceiling** | The most a principal can do in one request, whatever its roles allow. No ceiling means no extra limit. An empty ceiling allows nothing. | A request with the ceiling `conn:read` cannot run queries, even when Ana's roles allow it. |
+
+**Account, subject, or principal?** Ana's account is the stored identity. It is the subject of a role binding that gives her access. While she makes a request, the principal is her account together with how she signed in and the limits of that request.
+
+### Scope
+
+"Scope" has several meanings. Name the one you mean unless the package makes it clear.
+
+| Term | Definition | Example |
+| --- | --- | --- |
+| **Role scope** | The level a role is made for: organization, workspace, environment, or connection. | A role with connection scope cannot contain "Create workspaces". |
+| **Schema scope** | A place inside a target database that contains objects, such as a database or schema. | `sales.public` in PostgreSQL. |
+| **Execution scope** | The account, organization, workspace, and connection a database session belongs to. | Ana's session id does not work in Ben's execution scope. |
+| **Discovery scope** | The limits a list query applies so that a list shows only what the principal can open. | An expired role binding does not make a connection appear in the list. |
+
 ## Names that stay as they are
 
 These names keep their meaning in their own context. Do not "correct" them.
@@ -95,11 +145,11 @@ These names keep their meaning in their own context. Do not "correct" them.
 | Stored role names | Owner, Administrator, Baseline Access, Workspace Admin, Workspace Member | Stored data that the API also accepts by name. |
 | Browser paths | `/orgs/{slug}/users`, `/orgs/{slug}/policies`, `/administration/users`, `/ide` | Existing bookmarks and links. |
 
-Terms such as principal, subject, role binding, ceiling, org access session, runtime, navigator, driver, and DSN belong in [the architecture document](sqlwarden-architecture.md), not in the UI or user documentation.
+The same holds for Go and TypeScript identifiers, database columns, and stored values. For example, `InstanceAdmin`, `AuthSession`, `ListPolicies`, `auth_sessions`, `org_access_sessions`, and the `session_revoke` job keep their names. A comment about one of them uses the name as it is written, and the glossary word for what it means: "RevokeAuthSession revokes the sign-in session".
 
 ## Decisions
 
-Approved by the maintainer on 2026-12-22.
+Decisions 1 to 7 were approved by the maintainer on 2026-12-22, and 8 to 13 on 2026-12-23.
 
 | # | Decision | Reason |
 | --- | --- | --- |
@@ -110,3 +160,9 @@ Approved by the maintainer on 2026-12-22.
 | 5 | Browser paths such as `/orgs/{slug}/users` do not change. | Existing bookmarks and links keep working. |
 | 6 | The token name is "personal access token", not "API token". | It says whose access the token carries. |
 | 7 | The name is "connection secret", not "database secret". | It also covers SSH and TLS keys. |
+| 8 | "Session" is written in full wherever it could be misread: sign-in, database, or organization access session. "Live session" is not used. | Ending the wrong one could leave a removed person connected to a database. |
+| 9 | Code and developer documentation say "role binding", not "policy binding". | A policy is a rule or limit, not a way to give access. |
+| 10 | "Instance administrator" is also written in full in comments. | It is the same person in the product and the code. |
+| 11 | Engine, driver, and dialect have separate meanings. | A driver connects and runs SQL. An engine is more than its driver. |
+| 12 | "Target database" is the customer's; "metadata database" is SQLWarden's own. | "Database" alone could mean either. |
+| 13 | "Manual commit mode", not "manual mode". | It says what is manual. |

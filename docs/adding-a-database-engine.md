@@ -6,12 +6,12 @@ implementation (SQLW-103). Follow it top to bottom; every section that a real
 engine skips should be a deliberate, documented choice, not an oversight.
 
 The architecture context for this guide is `docs/sqlwarden-architecture.md`
-(sections *Query Execution And Live Sessions*, *Schema Introspection*, and
+(sections *Query Execution And Database Sessions*, *Schema Introspection*, and
 *Implementation Invariants*). Read that first.
 
 ## Design rules that never bend
 
-- **Abstraction + implementation, never a driver-name branch.** Each per-driver
+- **Abstraction + implementation, never an engine-name branch.** Each per-engine
   behavior is a capability interface with one implementation per engine. Adding
   an engine means writing implementations, not editing a shared `switch`. This
   applies to backend (`internal/engine`) and frontend (`SqlDialect`,
@@ -54,7 +54,7 @@ Create `internal/engine/engines/<name>/` and mirror the file layout of
 | `explain.go` | build the EXPLAIN statement sequence | `explain.Explainer` |
 | `statement.go` | SELECT/INSERT/UPDATE/DELETE scaffolding | `statement.Generator` |
 | `ddl.go` | visual DDL operations + column-type palette | `ddl.Executor` |
-| `cursor.go` | forward-only result paging over a live session | `cursor.QueryCursorDriver` |
+| `cursor.go` | forward-only result paging over a database session | `cursor.QueryCursorDriver` |
 | `transaction.go` | begin/commit/rollback + savepoints | `transaction.SavepointController` |
 | `navigator.go` | navigator grammar (`Tree()`) + folder loaders | `metadata.SchemaInspector` |
 | `inspector.go` | database-scoped `Querier` + object detail + lazy definition | `metadata.SchemaInspector`, `metadata.DefinitionInspector` |
@@ -81,7 +81,8 @@ if the engine has common alternate names.
   Mark the SQL-injection-safe lines with the `codeql[go/sql-injection]`
   comment used elsewhere — editor SQL is user-authored and permission-gated by
   the web layer.
-- `Dialect()` returns the registry key.
+- `Dialect()` returns the SQL dialect. An engine that shares the SQL of another
+  one returns that dialect, for example `postgres` for Neon.
 
 > **EXPLAIN gotcha:** the EXPLAIN plan output is always a *query* result set.
 > The web handler runs `explain.Plan.Setup` for side effects and then the
@@ -319,6 +320,6 @@ the bastion. Host-key verification is mandatory (no default
 - [ ] Connection form exposes at least SSL on/off + verify mode; driver chosen
       to allow a programmatic `*tls.Config` (SQLW-114) and a custom context
       dialer (SQLW-115).
-- [ ] `docs/sqlwarden-architecture.md` "Implemented target drivers" list and
-      any capability notes updated.
+- [ ] `docs/sqlwarden-architecture.md` "Implemented engines" list, "Go Packages",
+      "Go Dependencies", and any capability notes updated.
 - [ ] Logs reviewed for secret leakage.

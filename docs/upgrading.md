@@ -128,7 +128,7 @@ The editor shows the first 200 rows. In v0.9.5, closing the result at that point
 ### Authorization Responses
 
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
-- Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when live database sessions are still being revoked. Updates keep the record in the body; see [Update Responses](#update-responses).
+- Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when database sessions are still being revoked. Updates keep the record in the body; see [Update Responses](#update-responses).
 
 ## Go Packages
 
@@ -140,7 +140,7 @@ SQLWarden does not offer a supported Go SDK. The `pkg/result` package moved to `
 2. Run `sqlwarden rotate-keys`. It re-encrypts every stored secret with the new key and converts any remaining legacy connections.
 3. After the command reports success, remove the old key from `ENCRYPTION_PREVIOUS_KEYS`.
 
-`POST /api/v1/instance/encryption/rotate` does the same rotation for an instance admin while the server runs.
+`POST /api/v1/instance/encryption/rotate` does the same rotation for an instance administrator while the server runs.
 
 ## Deployment Topology
 
