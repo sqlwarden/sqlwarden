@@ -1,13 +1,11 @@
-import { Outlet } from '@tanstack/react-router'
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { setAccessToken } from '#/lib/auth/access-token'
 import { connectionFixture, organizationFixture, sessionFixture } from '#/test/fixtures'
 import { sessionHandler, setupStatusHandler } from '#/test/handlers'
 import { renderRoute } from '#/test/render'
 import { server } from '#/test/server'
-import { Route as WorkspacePoliciesRoute } from './orgs.$org_slug.workspaces.$workspace_id.policies'
 
 const notice = 'Some database sessions are still open. SQLWarden is ending them.'
 const createdAt = '2026-01-01T00:00:00Z'
@@ -46,8 +44,6 @@ interface Removal {
   /** What the user must type to confirm. */
   typed?: string
   message: string
-  /** The list route to replace with its child page, because it does not show that page itself. */
-  listRoute?: typeof WorkspacePoliciesRoute
   /** Where the page goes after the removal; the same page when it is left out. */
   leavesTo?: string
 }
@@ -157,7 +153,6 @@ const removals: Removal[] = [
     route: `${workspace}/policies/9`,
     buttons: ['Revoke', 'Revoke'],
     message: 'Role assignment revoked',
-    listRoute: WorkspacePoliciesRoute,
     leavesTo: '/orgs/acme/workspaces/3/policies',
   },
 ]
@@ -170,14 +165,6 @@ async function remove(removal: Removal, answer: () => Response) {
     ),
     http.delete(removal.route, answer),
   )
-  const listOptions = removal.listRoute?.options
-  if (listOptions) {
-    const { component } = listOptions
-    listOptions.component = Outlet
-    onTestFinished(() => {
-      listOptions.component = component
-    })
-  }
   const { router, user } = await renderRoute(removal.page)
   const [open, confirm] = removal.buttons
   await user.click(await screen.findByRole('button', { name: open }))
