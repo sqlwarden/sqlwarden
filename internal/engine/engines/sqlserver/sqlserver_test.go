@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -633,72 +634,81 @@ func TestSelectIntoCreatesTableAndIsNoRead(t *testing.T) {
 	}
 }
 
-// A statement that keeps others from changing the data is no read.
-func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
-	d := newConnectedDriver(t)
+// lockProbe runs a statement on one connection and tries a write on another.
+type lockProbe struct {
+	reader, writer *sql.Conn
+}
+
+// newLockProbe creates the table hint_prices with the ids 1 to 1000.
+func newLockProbe(t *testing.T, d *Driver) lockProbe {
+	t.Helper()
 	ctx := context.Background()
-	reader, err := d.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer assert.Close(t, reader)
-	writer, err := d.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer assert.Close(t, writer)
-	run := func(sql string) {
-		t.Helper()
-		if _, err := d.db.ExecContext(ctx, sql); err != nil {
-			t.Fatalf("%q: %v", sql, err)
-		}
-	}
-	run("CREATE TABLE hint_prices (id INT PRIMARY KEY, pad CHAR(4000) NOT NULL DEFAULT 'x')")
-	t.Cleanup(func() { _, _ = d.db.ExecContext(context.Background(), "DROP TABLE hint_prices") })
-	run("INSERT INTO hint_prices (id) SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) FROM sys.all_columns")
-	if _, err := writer.ExecContext(ctx, "SET LOCK_TIMEOUT 50"); err != nil {
-		t.Fatal(err)
-	}
-	blocked := func(sql string, id int) bool {
-		t.Helper()
-		_, err := writer.ExecContext(ctx, "UPDATE hint_prices SET pad = 'y' WHERE id = @p1", id)
-		var serverErr mssql.Error
-		const lockTimeout = 1222
-		if err != nil && (!errors.As(err, &serverErr) || serverErr.Number != lockTimeout) {
-			t.Fatalf("write during %q: %v", sql, err)
-		}
-		return err != nil
-	}
-	// lockedAfter reports whether a write is blocked after sql ended in an open
-	// transaction.
-	lockedAfter := func(sql string) bool {
-		t.Helper()
-		tx, err := reader.BeginTx(ctx, nil)
+	open := func(setup string) *sql.Conn {
+		conn, err := d.db.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, sql); err != nil {
-			t.Fatalf("%q: %v", sql, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		if _, err := conn.ExecContext(ctx, setup); err != nil {
+			t.Fatalf("%q: %v", setup, err)
 		}
-		return blocked(sql, 1)
+		return conn
 	}
-	// lockedDuring reports whether a write to the last row is blocked while only
-	// the first row of sql was read. Its result must not fit in network buffers.
-	lockedDuring := func(sql string) bool {
-		t.Helper()
-		stopped, stop := context.WithCancel(ctx)
-		defer stop()
-		rows, err := reader.QueryContext(stopped, sql)
-		if err != nil {
-			t.Fatalf("%q: %v", sql, err)
-		}
-		defer func() { _ = rows.Close() }()
-		if !rows.Next() {
-			t.Fatalf("%q returned no row: %v", sql, rows.Err())
-		}
-		return blocked(sql, 1000)
+	t.Cleanup(func() { _, _ = d.db.ExecContext(context.Background(), "DROP TABLE hint_prices") })
+	return lockProbe{
+		reader: open("CREATE TABLE hint_prices (id INT PRIMARY KEY, pad CHAR(4000) NOT NULL DEFAULT 'x'); " +
+			"INSERT INTO hint_prices (id) SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) FROM sys.all_columns"),
+		writer: open("SET LOCK_TIMEOUT 50"),
 	}
+}
+
+func (p lockProbe) blocked(t *testing.T, id int) bool {
+	t.Helper()
+	_, err := p.writer.ExecContext(context.Background(), "UPDATE hint_prices SET pad = 'y' WHERE id = @p1", id)
+	var serverErr mssql.Error
+	const lockTimeout = 1222
+	if err != nil && (!errors.As(err, &serverErr) || serverErr.Number != lockTimeout) {
+		t.Fatalf("write: %v", err)
+	}
+	return err != nil
+}
+
+// lockedAfter reports whether a write is blocked after query ended in an open
+// transaction.
+func (p lockProbe) lockedAfter(t *testing.T, query string) bool {
+	t.Helper()
+	tx, err := p.reader.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(context.Background(), query); err != nil {
+		t.Fatalf("%q: %v", query, err)
+	}
+	return p.blocked(t, 1)
+}
+
+// lockedDuring reports whether a write to the last row is blocked while only the
+// first row of query was read. Its result must not fit in network buffers.
+func (p lockProbe) lockedDuring(t *testing.T, query string) bool {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	rows, err := p.reader.QueryContext(ctx, query)
+	if err != nil {
+		t.Fatalf("%q: %v", query, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		t.Fatalf("%q returned no row: %v", query, rows.Err())
+	}
+	return p.blocked(t, 1000)
+}
+
+// A statement that keeps others from changing the data is no read.
+func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
+	d := newConnectedDriver(t)
+	probe := newLockProbe(t, d)
 	for _, from := range []string{
 		"hint_prices", "hint_prices (NOLOCK)", "hint_prices WITH (READCOMMITTEDLOCK)", "hint_prices WITH (READPAST, ROWLOCK)",
 		"hint_prices WITH (PAGLOCK, INDEX(1))", "hint_prices WITH (FORCESCAN, NOWAIT)", "hint_prices WITH (KEEPIDENTITY, KEEPDEFAULTS)",
@@ -709,11 +719,11 @@ func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
 		"hint_prices\x00WITH\x00(UPDLOCK)", "(SELECT * FROM hint_prices WITH (UPDLOCK)) AS p",
 	} {
 		sql := "SELECT id, pad FROM " + from
-		classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+		classified, err := d.Classify(context.Background(), classifier.Request{SQL: sql})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, isRead := lockedAfter(sql), classified.Kind == classifier.KindDQL; got == isRead {
+		if got, isRead := probe.lockedAfter(t, sql), classified.Kind == classifier.KindDQL; got == isRead {
 			t.Errorf("%q: locks others out = %v, classified as %v", sql, got, classified.Kind)
 		}
 	}
@@ -721,10 +731,10 @@ func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
 	// TABLOCK locks the table only until the statement ends, but a half-read
 	// result keeps the statement running.
 	const wide = "SELECT id, REPLICATE(CAST(pad AS VARCHAR(MAX)), 20) FROM hint_prices"
-	if lockedDuring(wide) {
+	if probe.lockedDuring(t, wide) {
 		t.Error("a half-read plain read blocks a write to another row")
 	}
-	if tablock := wide + " WITH (TABLOCK)"; lockedAfter(tablock) || !lockedDuring(tablock) {
+	if tablock := wide + " WITH (TABLOCK)"; probe.lockedAfter(t, tablock) || !probe.lockedDuring(t, tablock) {
 		t.Error("TABLOCK must block writes while the read runs, and only then")
 	}
 }
