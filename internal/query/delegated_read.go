@@ -17,10 +17,10 @@ type AuthorizeDelegatedReadInput struct {
 	SQL string
 }
 
-// DelegatedRead is an authorized read with its owner and bounds. AccountID,
-// CredentialID and GrantID together identify the owner. The read must end at
-// Deadline, when the credential or the grant expires, and may take MaxDuration
-// when that is not zero.
+// DelegatedRead is an authorized read with its owner and bounds. AccountID and
+// GrantID, with the client of the grant, identify the owner. CredentialID only
+// names the credential that asked for the read. The read must end at Deadline,
+// when the grant expires, and may take MaxDuration when that is not zero.
 type DelegatedRead struct {
 	Ref          access.ConnRef
 	AccountID    int64
@@ -76,10 +76,6 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	if err != nil {
 		return DelegatedRead{}, err
 	}
-	deadline := grant.ExpiresAt
-	if p.Credential.ExpiresAt.Before(deadline) {
-		deadline = p.Credential.ExpiresAt
-	}
 	return DelegatedRead{
 		Ref:          in.Ref,
 		AccountID:    p.Subject.ID,
@@ -87,7 +83,7 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		GrantID:      grant.ID,
 		Limits:       grantLimits(limits(policy), grant),
 		MaxDuration:  grant.MaxDuration,
-		Deadline:     deadline,
+		Deadline:     grant.ExpiresAt,
 	}, nil
 }
 

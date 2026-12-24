@@ -21,7 +21,7 @@ var ErrServerDeadlineRequired = errors.New("query: a delegated read needs a serv
 
 // RunDelegatedReadInput is a read on a connection that the grant selects.
 // RequestID is an opaque value that the server issues to name the read among the
-// running ones of the same credential; it is not a request id of the client's
+// running ones of the same grant and client; it is not a request id of the client's
 // protocol. ServerDeadline is the latest end that the server allows. A limit that
 // the client asks for can only shorten the read, through the context.
 type RunDelegatedReadInput struct {
@@ -33,13 +33,13 @@ type RunDelegatedReadInput struct {
 
 // readKey names a running read. The request id alone never identifies one.
 type readKey struct {
-	accountID                                  int64
-	grantID, credentialID, clientID, requestID string
+	accountID                    int64
+	grantID, clientID, requestID string
 }
 
 func readKeyOf(p access.Principal, requestID string) readKey {
 	c := p.Credential
-	return readKey{p.Subject.ID, c.GrantID, c.ID, c.ClientID, requestID}
+	return readKey{p.Subject.ID, c.GrantID, c.ClientID, requestID}
 }
 
 // RunDelegatedRead authorizes one read statement as AuthorizeDelegatedRead does,
@@ -47,12 +47,14 @@ func readKeyOf(p access.Principal, requestID string) readKey {
 // limits. The result's Exhausted is false when rows can be left on the target,
 // and nothing can fetch them.
 //
-// The read ends at the first of ServerDeadline, the deadline of ctx, the expiry of
-// the credential and of the grant, and the grant's duration, which includes the
-// connect. The session has ended or is closing when RunDelegatedRead returns, so
-// it returns later than that end by the time the driver needs to stop and close.
-// The error of a stopped read matches execution.ErrStopUnconfirmed when the target
-// may still be running the statement, including when stopping a partial result.
+// The credential must be valid when the read starts, and its later expiry does not
+// end the read. The grant and the account's access are checked again after the
+// connect. The read ends at the first of ServerDeadline, the end of ctx, the expiry
+// of the grant, and the grant's duration, which includes the connect. The session
+// has ended or is closing when RunDelegatedRead returns, so it returns later than
+// that end by the time the driver needs to stop and close. The error of a stopped
+// read matches execution.ErrStopUnconfirmed when the target may still be running
+// the statement, including when stopping a partial result.
 func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in RunDelegatedReadInput) (*result.ResultSet, error) {
 	if in.ServerDeadline.IsZero() {
 		return nil, ErrServerDeadlineRequired
@@ -88,8 +90,11 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 		}
 	}()
 	// A revocation between the check above and Open found no session to end. From
-	// here on it finds this one.
-	read, err = s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: read.Ref, SQL: in.SQL})
+	// here on it finds this one. The token was valid at admission; only this
+	// in-flight recheck uses the read's server deadline instead of token expiry.
+	admitted := p
+	admitted.Credential.ExpiresAt = in.ServerDeadline
+	read, err = s.AuthorizeDelegatedRead(ctx, admitted, AuthorizeDelegatedReadInput{Ref: read.Ref, SQL: in.SQL})
 	if err != nil {
 		return nil, err
 	}
@@ -125,11 +130,14 @@ func (r DelegatedRead) end(start time.Time) time.Time {
 }
 
 // CancelDelegatedRead stops the principal's running read with the request id and
-// does not wait for it. Only the credential that started a read can cancel it. A
-// read that is unknown or belongs to another credential is left untouched. It
-// needs no permission, so a principal whose access was narrowed can still stop
-// its read.
+// does not wait for it. Any credential of the account, grant and client that
+// started a read can cancel it while that credential is valid. A read that is
+// unknown or belongs to another owner is left untouched. It needs no permission,
+// so a principal whose access was narrowed can still stop its read.
 func (s *Service) CancelDelegatedRead(_ context.Context, p access.Principal, requestID string) {
+	if !p.Credential.Kind.Delegated() || !time.Now().Before(p.Credential.ExpiresAt) {
+		return
+	}
 	if cancel, ok := s.reads.Load(readKeyOf(p, requestID)); ok {
 		cancel.(context.CancelFunc)()
 	}
