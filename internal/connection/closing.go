@@ -15,10 +15,10 @@ import (
 // closes of one operation never hold up another.
 const maxParallelCloses = 32
 
-// MaxClosingSessions is how many sessions of one account on one connection may
-// be closing when the account opens another. A session of a driver that cannot
-// interrupt a statement closes in the background after a cancel, and until then
-// it uses a connection of the target.
+// MaxClosingSessions is the threshold that blocks a new session of the same kind
+// for an account on a connection. Editor, export, and grant sessions have separate
+// counts; all grants of the account share one count. A driver that cannot interrupt
+// a statement can keep using a connection to the target while its session closes.
 const MaxClosingSessions = 3
 
 // ErrTooManyClosing is returned for a session that would exceed
@@ -152,12 +152,14 @@ func (m *Manager) startRemoval(sessionID string) *closing {
 	return c
 }
 
-// closingOf counts the closing sessions of the owner's account on its connection,
-// private or not. Must be called with m.mu held.
+// closingOf counts the closing sessions of the owner's account on its connection
+// that are of the owner's kind: shared, private without a grant, or under any
+// grant. Must be called with m.mu held.
 func (m *Manager) closingOf(owner Owner) int {
 	n := 0
 	for c := range m.closing {
-		if c.sess.owner().key() == owner.key() {
+		o := c.sess.owner()
+		if o.key() == owner.key() && o.Private == owner.Private && (o.GrantID == "") == (owner.GrantID == "") {
 			n++
 		}
 	}
