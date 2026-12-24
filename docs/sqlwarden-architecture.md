@@ -1086,7 +1086,7 @@ Revocation during an open:
 - `query.Service.Connect` then authorizes again and starts over, at most three times. The user gets a session with the current settings, or the usual 403 or 404.
 - A revocation between the authorization and `Runtime.Open` finds nothing to stop. `Connect` compares `RevocationCount` from before and after, and authorizes again when it changed. A background export always authorizes again after it opened its session.
 - Services drop the cached access before they revoke. Otherwise the account could connect again on the old access while a slow session closes.
-- `CountForConnection` includes sessions that are being opened, so a connection update that moves the target is refused with `ErrActiveSessions` while someone connects. After the commit the update counts again and closes sessions that began to open after the check, also without `force`, because they can still use the old settings.
+- `CountForConnection` counts the accounts that have a session or are opening one in this process. It includes private sessions, such as those of background exports, although they are never listed. A connection update that moves the target is refused with `ErrActiveSessions` while someone connects or exports in the API process. After the commit the update counts again and closes sessions that began to open after the check, also without `force`, because they can still use the old settings.
 
 #### Statement Cancellation
 

@@ -593,25 +593,31 @@ func (c *mockQueryCursor) Close() error {
 	return nil
 }
 
-func TestPrivateSessionsAreNotListedOrCountedButStayRemovable(t *testing.T) {
+func TestPrivateSessionsAreCountedAndRemovableButNotListed(t *testing.T) {
 	m := New(5 * time.Minute)
 	meta := SessionMetadata{WorkspaceID: "w1"}
 	open := func() (engine.Driver, func(), error) { return &mockDriver{}, func() {}, nil }
 
-	if _, _, err := m.GetOrCreateWithMetadata("acct", "conn", meta, open); err != nil {
-		t.Fatal(err)
-	}
 	opening := m.Begin(Owner{AccountID: "acct", ConnectionID: "conn", WorkspaceID: "w1", Private: true})
-	defer opening.End()
 	priv, _, err := opening.Session(context.Background(), "mock", func(context.Context) (Target, error) {
 		return Target{Driver: &mockDriver{}}, nil
 	})
+	opening.End()
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	if got := m.CountForConnection("conn"); got != 1 {
-		t.Fatalf("CountForConnection = %d, want 1", got)
+		t.Fatalf("CountForConnection = %d for a private session, want 1", got)
+	}
+	if account, workspace := m.AllForAccount("acct"), m.AllForWorkspace("w1"); len(account) != 0 || len(workspace) != 0 {
+		t.Fatalf("private session is listed: %+v, %+v", account, workspace)
+	}
+
+	if _, _, err := m.GetOrCreateWithMetadata("acct", "conn", meta, open); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.CountForConnection("conn"); got != 1 {
+		t.Fatalf("CountForConnection = %d for two sessions of one account, want 1", got)
 	}
 	if got := m.AllForAccount("acct"); len(got) != 1 || got[0].SessionID == priv.ID {
 		t.Fatalf("AllForAccount = %+v", got)

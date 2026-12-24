@@ -122,8 +122,9 @@ type Capabilities interface {
 // being opened, so none of those appears later, and return when the sessions
 // have ended. When ctx is done first they return ErrStillClosing.
 type Revoker interface {
-	// CountForConnection returns the number of database sessions on the
-	// connection, including those being opened. Ephemeral ones do not count.
+	// CountForConnection returns the number of accounts that have a database
+	// session on the connection or are opening one. Private sessions count,
+	// although List does not return them.
 	CountForConnection(ctx context.Context, connID string) (int, error)
 	// RevokeConnection closes every database session on the connection.
 	RevokeConnection(ctx context.Context, connID string) (int, error)

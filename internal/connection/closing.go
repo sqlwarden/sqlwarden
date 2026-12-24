@@ -160,20 +160,20 @@ func (m *Manager) closingOf(owner Owner) int {
 	return n
 }
 
-// CountForConnection returns the number of accounts that have a user-visible
-// session on the connection or are opening one. Private sessions are not
-// counted, but are still closed by the Remove* methods.
+// CountForConnection returns the number of accounts that have a session on the
+// connection or are opening one. Private sessions count too, because they use the
+// connection's settings like any other.
 func (m *Manager) CountForConnection(connID string) int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	accounts := make(map[string]struct{})
 	for _, sess := range m.byID {
-		if sess.ConnectionID == connID && !sess.private {
+		if sess.ConnectionID == connID {
 			accounts[sess.AccountID] = struct{}{}
 		}
 	}
 	for o := range m.openings {
-		if o.owner.ConnectionID == connID && !o.owner.Private && o.err == nil {
+		if o.owner.ConnectionID == connID && o.err == nil {
 			accounts[o.owner.AccountID] = struct{}{}
 		}
 	}

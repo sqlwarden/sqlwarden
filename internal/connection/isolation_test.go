@@ -520,8 +520,9 @@ func TestCountForConnectionIncludesSessionsBeingOpened(t *testing.T) {
 	private := probeOwner
 	private.Private = true
 	hidden := m.Begin(private)
-	defer hidden.End()
-	count(0, "for a private opening")
+	count(1, "while a private session is being opened")
+	hidden.End()
+	count(0, "after the private opening ended")
 	opening := m.Begin(probeOwner)
 	count(1, "while a session is being opened")
 	if _, _, err := opening.Session(context.Background(), "mock", func(context.Context) (Target, error) {

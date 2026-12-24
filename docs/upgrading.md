@@ -125,7 +125,7 @@ Personal spaces are gone. Every workspace now belongs to an organization.
 - The `/dsn`, `/tls`, and `/ssh` connection sub-routes are removed.
 - Routes for one connection exist only under `/api/v1/orgs/{org_slug}/workspaces/{ws_id}/connections/{conn_id}`. The duplicates under `.../environments/{env_id}/connections/{conn_id}` are removed. Listing, creating, and testing connections still work under both paths.
 - `POST .../secrets/{name}/reveal` returns one stored secret value. Reveal is authorized and audited.
-- An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while database sessions are open is refused unless `force` is true. With `force`, the open sessions are revoked.
+- An update that changes the connection target (parameters, TLS or SSH configuration, or a secret) while database sessions are open is refused unless `force` is true. The check includes running background exports when the API and jobs run in the same process. With `force`, the open sessions in that process are revoked.
 - Connection details include a `version`. Send it back as `expected_version` in an update to be refused when someone else changed the connection or one of its secrets in the meantime. `force` does not bypass this. Without `expected_version`, an update overwrites newer changes, as before.
 - **Breaking:** a connection update refused with `409` no longer uses the error code `conflict`. It uses `connection_active_sessions` (retry with `force: true` to end the sessions) or `connection_changed` (load the connection again first). Update clients that compare the code with `conflict`.
 
