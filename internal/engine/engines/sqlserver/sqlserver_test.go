@@ -95,6 +95,30 @@ func TestConnectQueryExecute(t *testing.T) {
 	}
 }
 
+func TestQueryUsesTheLimitsOfTheConnection(t *testing.T) {
+	ctx := context.Background()
+	for reason, cfg := range map[string]engine.ConnectionConfig{
+		cursor.TruncationReasonMaxRows:  {MaxResultRows: 1},
+		cursor.TruncationReasonMaxBytes: {MaxResultBytes: 10},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			cfg.DSN, cfg.Driver = testDSN, "sqlserver"
+			d := &Driver{}
+			if err := d.Connect(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			defer assert.Close(t, d)
+			rs, err := d.Query(ctx, "SELECT 'aaaaaaaa' AS pad UNION ALL SELECT 'bbbbbbbb'")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rs.Rows) != 1 || rs.TruncationReason != reason {
+				t.Fatalf("Query() = %d rows, %q, want one row, %q", len(rs.Rows), rs.TruncationReason, reason)
+			}
+		})
+	}
+}
+
 func TestStartQueryCursor(t *testing.T) {
 	d := newConnectedDriver(t)
 	ctx := context.Background()
