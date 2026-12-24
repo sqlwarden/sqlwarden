@@ -31,6 +31,7 @@ type blockingTarget struct {
 	config                    engine.ConnectionConfig
 	limits                    cursor.ScanOptions
 	onConnect, onQuery        func(ctx context.Context) error
+	onClassify, onCursorClose func()
 }
 
 func untilDone(ctx context.Context) error {
@@ -73,7 +74,10 @@ func (d *blockingDriver) StartQuery(context.Context, cursor.QueryRequest) (curso
 	return &blockingCursor{target: d.target}, nil
 }
 
-func (*blockingDriver) Classify(context.Context, classifier.Request) (classifier.Result, error) {
+func (d *blockingDriver) Classify(context.Context, classifier.Request) (classifier.Result, error) {
+	if d.target.onClassify != nil {
+		d.target.onClassify()
+	}
 	return classifier.Result{Kind: classifier.KindDQL}, nil
 }
 
@@ -93,6 +97,9 @@ func (c *blockingCursor) Fetch(ctx context.Context, opts cursor.ScanOptions) (*r
 
 func (c *blockingCursor) Close() error {
 	c.target.count(&c.target.cursorCloses, func() {})
+	if c.target.onCursorClose != nil {
+		c.target.onCursorClose()
+	}
 	return nil
 }
 
@@ -623,6 +630,164 @@ func TestDelegatedReadWhenTheTargetDoesNotConfirmACancel(t *testing.T) {
 			t.Errorf("an unconfirmed stop after a full page left no trace: %s", h.logs.String())
 		}
 	})
+}
+
+// pausedCloses is a real runtime that calls pause before it closes a cursor of
+// grant g, which is after the first page was read.
+type pausedCloses struct {
+	*execution.LocalRuntime
+	pause func()
+}
+
+func (r pausedCloses) CloseCursor(ctx context.Context, scope execution.Scope, id execution.SessionID, cursorID execution.CursorID) error {
+	if scope.GrantID == "g" {
+		r.pause()
+	}
+	return r.LocalRuntime.CloseCursor(ctx, scope, id, cursorID)
+}
+
+type revokedReadCase struct {
+	engine    string
+	confirmed bool
+	// expiresFirst lets the token expire while the read holds a partial result.
+	expiresFirst bool
+	// holdsCursor pauses the read after it looked up the open cursor.
+	holdsCursor bool
+	// midway lets the read return while the revocation is still closing the cursor.
+	midway bool
+}
+
+// The revocation closes the cursor of a partial page before the read does.
+func TestDelegatedReadWhenARevocationClosesItsCursorFirst(t *testing.T) {
+	for name, tc := range map[string]revokedReadCase{
+		"unconfirmed before the read closes":  {engine: "blocking"},
+		"confirmed before the read closes":    {engine: "blocking", confirmed: true},
+		"unconfirmed while the read closes":   {engine: "blocking", holdsCursor: true},
+		"confirmed while the read closes":     {engine: "blocking", holdsCursor: true, confirmed: true},
+		"unconfirmed after the token expires": {engine: "blocking", expiresFirst: true},
+		"confirmed after the token expires":   {engine: "blocking", expiresFirst: true, confirmed: true},
+		"driver without a cancel":             {engine: "uncancelable"},
+		"driver without a cancel, midway":     {engine: "uncancelable", midway: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.target.engine, h.target.unconfirmed = tc.engine, !tc.confirmed
+				editor := h.openEditor(t)
+				readOther := make(chan struct{})
+				releaseOther := sync.OnceFunc(func() { close(readOther) })
+				defer releaseOther()
+				h.target.onQuery = func(context.Context) error { <-readOther; return nil }
+				other := h.start(t.Context(), delegatedPrincipal("h", "c"), delegatedRead("1"))
+				h.target.onQuery, h.target.moreRows = nil, true
+
+				testRevokedPartialRead(t, h, tc)
+
+				requireEnded(t, "next read", h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("2")), ErrForbidden)
+				requireRunning(t, "other grant", other)
+				h.target.moreRows = false
+				releaseOther()
+				requireEnded(t, "other grant", other, nil)
+				if h.target.connects != 3 || h.target.cursorCloses != 2 {
+					t.Errorf("connects = %d, cursor closes = %d, want 3 and one close for each read", h.target.connects, h.target.cursorCloses)
+				}
+				h.closeEditor(t, editor)
+			})
+		})
+	}
+}
+
+func testRevokedPartialRead(t *testing.T, h *delegatedHarness, tc revokedReadCase) {
+	t.Helper()
+	closeRead, closeTarget := make(chan struct{}), make(chan struct{})
+	releaseRead, releaseTarget := sync.OnceFunc(func() { close(closeRead) }), sync.OnceFunc(func() { close(closeTarget) })
+	defer releaseTarget()
+	defer releaseRead()
+	pause := func() { <-closeRead }
+	if tc.holdsCursor {
+		h.target.onClassify, pause = pause, func() {}
+	}
+	if tc.midway {
+		h.target.onCursorClose = func() { <-closeTarget }
+	}
+	h.svc.deps.Runtime = pausedCloses{h.runtime, pause}
+	p := delegatedPrincipal("g", "c")
+	if tc.expiresFirst {
+		p.Credential.ExpiresAt = time.Now().Add(time.Second)
+	}
+	var rs *result.ResultSet
+	var err error
+	read := make(chan error, 1)
+	go func() {
+		rs, err = h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("1"))
+		read <- nil
+	}()
+	requireRunning(t, "read with a partial page", read)
+	if tc.expiresFirst {
+		time.Sleep(time.Until(p.Credential.ExpiresAt))
+		requireRunning(t, "read after token expiry", read)
+	}
+
+	revoked := h.revoke(t)
+	if tc.midway {
+		requireRunning(t, "revocation", revoked)
+	} else {
+		requireEnded(t, "revocation", revoked, nil)
+	}
+	if h.target.queries != 2 || h.target.cursorCloses != 1 {
+		t.Fatalf("pages = %d, cursor closes = %d, want both pages and the close of the revocation", h.target.queries, h.target.cursorCloses)
+	}
+	releaseRead()
+	requireEnded(t, "read", read, nil)
+	if tc.confirmed && (rs == nil || err != nil) {
+		t.Errorf("read = %+v, %v, want the rows after a confirmed stop", rs, err)
+	}
+	if !tc.confirmed && (rs != nil || !errors.Is(err, execution.ErrStopUnconfirmed) || !errors.Is(err, context.Canceled)) {
+		t.Errorf("read = %+v, %v, want an unconfirmed stop and no rows", rs, err)
+	}
+	if strings.Contains(h.logs.String(), "stop_unconfirmed=true") == tc.confirmed {
+		t.Errorf("logs = %s, want a warning only for an unconfirmed stop", h.logs.String())
+	}
+	releaseTarget()
+	if tc.midway {
+		requireEnded(t, "revocation", revoked, nil)
+	}
+}
+
+// revoke stores the revocation of grant g and starts to end its one session.
+func (h *delegatedHarness) revoke(t *testing.T) <-chan error {
+	t.Helper()
+	grant, now := h.grants["g"], time.Now()
+	grant.RevokedAt = &now
+	h.grants["g"] = grant
+	done := make(chan error, 1)
+	go func() {
+		n, err := h.runtime.RevokeGrant(t.Context(), "g")
+		if n != 1 {
+			t.Errorf("RevokeGrant ended %d sessions, want 1", n)
+		}
+		done <- err
+	}()
+	synctest.Wait()
+	return done
+}
+
+func (h *delegatedHarness) openEditor(t *testing.T) execution.SessionInfo {
+	t.Helper()
+	editor, err := h.runtime.Open(t.Context(), execution.OpenRequest{Scope: scope(principal(dqlUser), access.ConnRef{OrgID: testOrg, WorkspaceID: testWorkspace, ConnectionID: testConn})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return editor
+}
+
+func (h *delegatedHarness) closeEditor(t *testing.T, editor execution.SessionInfo) {
+	t.Helper()
+	if _, err := h.runtime.Get(t.Context(), editor.Scope, editor.ID); err != nil {
+		t.Errorf("editor session after the revocation: %v", err)
+	}
+	if err := h.runtime.Close(t.Context(), editor.Scope, editor.ID); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestDelegatedReadReturnsOnePageAndNoCursor(t *testing.T) {

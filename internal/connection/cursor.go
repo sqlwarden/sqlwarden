@@ -48,6 +48,9 @@ type QueryCursorHandle struct {
 	ended       atomic.Bool // the statement has been released; written under mu
 	failed      bool        // a read failed, which can leave the transaction aborted
 	interrupted bool        // the statement was interrupted while it was closed
+	// stopped is set once the statement has ended and its stop, if any, was
+	// confirmed. It outlives the session's tracking of the cursor.
+	stopped atomic.Bool
 }
 
 // CursorPage is one page read from a cursor.
@@ -348,6 +351,17 @@ func (h *QueryCursorHandle) StoppedBy() error {
 	return nil
 }
 
+// StopErr returns nil when the cursor's statement is known to have ended, and
+// otherwise an error that matches ErrStopUnconfirmed, also while the cursor is
+// still open or closing. It does not wait, and it reports the outcome to a caller
+// whose cursor was closed by something else, such as the end of the session.
+func (h *QueryCursorHandle) StopErr() error {
+	if h.stopped.Load() {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrStopUnconfirmed, ErrStatementCanceled)
+}
+
 // interruptible reports whether closing the cursor early may stop its
 // statement. An interrupt undoes what the statement did, so only a statement
 // that the engine itself classifies as a read qualifies; an INSERT, UPDATE or
@@ -415,9 +429,11 @@ func (h *QueryCursorHandle) closeLocked() error {
 		if err := h.statement.end(cause); errors.Is(err, ErrStopUnconfirmed) {
 			return err
 		}
+		h.stopped.Store(true)
 		return nil
 	}
 	_ = h.statement.end(nil)
+	h.stopped.Store(true)
 	return err
 }
 
@@ -429,5 +445,7 @@ func (h *QueryCursorHandle) endLocked(err error) error {
 	if h.Cursor != nil {
 		_ = h.Cursor.Close()
 	}
-	return h.statement.end(err)
+	err = h.statement.end(err)
+	h.stopped.Store(!errors.Is(err, ErrStopUnconfirmed))
+	return err
 }
