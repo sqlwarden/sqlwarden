@@ -359,9 +359,19 @@ func testDelegatedStops(t *testing.T, f *targetFixture) {
 	requireConfirmedStop(t, f.run(t.Context(), p, "1", slow).err, context.DeadlineExceeded)
 	f.awaitSessions(t, 0)
 
-	f.grants.change(string(kind), func(grant *access.Grant) { grant.MaxDuration = 0 })
-	p.Credential.ExpiresAt = time.Now().Add(time.Second)
+	f.grants.change(string(kind), func(grant *access.Grant) { grant.MaxDuration, grant.ExpiresAt = 0, time.Now().Add(time.Second) })
 	requireConfirmedStop(t, f.run(t.Context(), p, "1", slow).err, context.DeadlineExceeded)
+	f.awaitSessions(t, 0)
+
+	f.grants.change(string(kind), func(grant *access.Grant) { grant.ExpiresAt = time.Now().Add(time.Hour) })
+	refreshed := p
+	refreshed.Credential.ID = "refreshed"
+	p.Credential.ExpiresAt = time.Now().Add(time.Second)
+	read = f.start(t.Context(), p, "1", slow)
+	f.awaitRunning(t, "stopped_read", 1)
+	<-time.After(time.Until(p.Credential.ExpiresAt))
+	f.svc.Query.CancelDelegatedRead(t.Context(), refreshed, "1")
+	requireConfirmedStop(t, awaitRead(t, read).err, context.Canceled)
 	f.awaitSessions(t, 0)
 
 	if out := f.run(t.Context(), f.delegate(t, kind), "1", "SELECT 1/0"); out.err == nil {
