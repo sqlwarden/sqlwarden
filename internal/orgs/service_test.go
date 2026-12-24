@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -144,12 +145,33 @@ func (s *fakeStore) leavesNoOwner(accountID int64) bool {
 	return s.owners[accountID] && len(s.owners) == 1
 }
 
-func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, revokedBy *int64, _ string) error {
+// refuseTaking mirrors the store's rule for a change that takes the owner role
+// from accountID.
+func refuseTaking(actor database.AccessActor, accountID int64, takesOwner bool) error {
+	if !takesOwner || actor.AccountID == accountID {
+		return nil
+	}
+	var missing []string
+	for _, permission := range []string{access.PermOrgDelete, access.PermOrgTransferOwnership} {
+		if !slices.Contains(actor.Privileged, permission) {
+			missing = append(missing, permission)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return &database.PrivilegedChangeError{Missing: missing}
+}
+
+func (s *fakeStore) RemoveOrgMemberAccess(_ context.Context, _ int64, accountID int64, actor database.AccessActor, _ string) error {
+	if err := refuseTaking(actor, accountID, s.owners[accountID]); err != nil {
+		return err
+	}
 	if s.leavesNoOwner(accountID) {
 		return database.ErrLastOrgOwner
 	}
 	s.removed = append(s.removed, accountID)
-	s.removedRevokedBy = revokedBy
+	s.removedRevokedBy = &actor.AccountID
 	delete(s.members, accountID)
 	delete(s.owners, accountID)
 	return nil
@@ -182,7 +204,10 @@ func (s *fakeStore) GetRole(_ context.Context, id, _ int64) (database.Role, bool
 	return database.Role{}, false, nil
 }
 
-func (s *fakeStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replaced []int64, _ int64) (database.OrgMemberListItem, error) {
+func (s *fakeStore) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replaced []int64, actor database.AccessActor) (database.OrgMemberListItem, error) {
+	if err := refuseTaking(actor, accountID, s.owners[accountID] && roleID != ownerRoleID); err != nil {
+		return database.OrgMemberListItem{}, err
+	}
 	if s.replaceErr != nil {
 		return database.OrgMemberListItem{}, s.replaceErr
 	}
@@ -271,6 +296,8 @@ func (c *fakeCache) InvalidatePrincipals(orgID, accountID int64) {
 }
 
 type fakeRevoker struct {
+	mu              sync.Mutex
+	onRevoke        func()
 	calls           [][2]string
 	workspaceCalls  [][2]string
 	connectionCalls []string
@@ -279,6 +306,9 @@ type fakeRevoker struct {
 }
 
 func (r *fakeRevoker) result() (revocation.Status, error) {
+	if r.onRevoke != nil {
+		r.onRevoke()
+	}
 	if r.pending {
 		return revocation.Status{Pending: true}, r.err
 	}
@@ -286,16 +316,22 @@ func (r *fakeRevoker) result() (revocation.Status, error) {
 }
 
 func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.calls = append(r.calls, [2]string{orgID, accountID})
 	return r.result()
 }
 
 func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.workspaceCalls = append(r.workspaceCalls, [2]string{workspaceID, accountID})
 	return r.result()
 }
 
 func (r *fakeRevoker) RevokeConnection(_ context.Context, connectionID string) (revocation.Status, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.connectionCalls = append(r.connectionCalls, connectionID)
 	return r.result()
 }
@@ -309,6 +345,8 @@ type harness struct {
 	invites *fakeInvitationStore
 	mailer  *fakeMailer
 	events  []audit.Event
+	// record observes the denials of the requirer when it is set.
+	record func(access.Denial)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -324,7 +362,7 @@ func newHarnessWith(t *testing.T, invitations orgs.InvitationPolicy) *harness {
 	h.svc = orgs.New(orgs.Deps{
 		Store:            h.store,
 		Teams:            h.teams,
-		Requirer:         access.NewRequirer(fakeDirectory{store: h.store}, fakePolicy{}),
+		Requirer:         access.NewRequirer(fakeDirectory{store: h.store}, fakePolicy{}, access.WithDenialRecorder(h)),
 		Cache:            h.cache,
 		Revoker:          h.revoker,
 		Invitations:      h.invites,
@@ -588,11 +626,52 @@ func TestDeleteRevokesDatabaseSessionsOnEveryOrgConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slices.Sort(h.revoker.connectionCalls)
 	if !slices.Equal(h.revoker.connectionCalls, []string{"41", "42"}) {
 		t.Fatalf("connection revocations = %v, want both org connections", h.revoker.connectionCalls)
 	}
 	if status.Pending || status.Revoked != 2 {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+// Closing sessions can take a while. Until the cached access is dropped, the
+// account could connect again in that time.
+func TestAccessCacheIsDroppedBeforeSessionsAreRevoked(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		revoke func(h *harness) error
+		cached func(c *fakeCache) bool
+	}{
+		"RemoveMember": {func(h *harness) error {
+			_, err := h.svc.RemoveMember(ctx, account(writerID), orgs.RemoveMemberInput{OrgID: testOrg, AccountID: readerID})
+			return err
+		}, func(c *fakeCache) bool { return len(c.principals) == 0 || len(c.orgs) == 0 }},
+		"RemoveTeamMember": {func(h *harness) error {
+			_, _, _, err := h.svc.RemoveTeamMember(ctx, account(writerID), orgs.RemoveTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+			return err
+		}, func(c *fakeCache) bool { return len(c.principals) == 0 }},
+		"Delete": {func(h *harness) error {
+			_, err := h.svc.Delete(ctx, account(ownerID), orgs.DeleteInput{OrgID: testOrg})
+			return err
+		}, func(c *fakeCache) bool { return len(c.orgs) == 0 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			revokes := 0
+			h.revoker.onRevoke = func() {
+				revokes++
+				if tc.cached(h.cache) {
+					t.Error("sessions were revoked while the old access was still cached")
+				}
+			}
+			if err := tc.revoke(h); err != nil {
+				t.Fatal(err)
+			}
+			if revokes == 0 {
+				t.Fatal("no session was revoked")
+			}
+		})
 	}
 }
 
@@ -631,4 +710,15 @@ func TestAuditFailureDoesNotFailTheChange(t *testing.T) {
 	if _, err := svc.Delete(context.Background(), account(ownerID), orgs.DeleteInput{OrgID: testOrg}); err != nil {
 		t.Fatalf("Delete with failing audit: %v", err)
 	}
+}
+
+// RecordDenial implements [access.DenialRecorder].
+func (h *harness) RecordDenial(_ context.Context, d access.Denial) {
+	if h.record != nil {
+		h.record(d)
+	}
+}
+
+func (r *fakeRevoker) count() int {
+	return len(r.calls) + len(r.workspaceCalls) + len(r.connectionCalls)
 }

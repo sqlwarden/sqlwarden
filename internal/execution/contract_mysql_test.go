@@ -120,6 +120,14 @@ func TestLocalRuntimeContractMySQL(t *testing.T) {
 		// Without the hint the join builds hash tables on disk before its first row.
 		ManyRows: "WITH d AS (SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) " +
 			"SELECT /*+ NO_BNL() */ a.n FROM d a, d b, d c, d e, d f, d g, d h, d i, d j, d k",
+		LockingReads: []string{
+			"SELECT id, name FROM widgets ORDER BY id FOR UPDATE",
+			"SELECT id, name FROM widgets FOR UPDATE NOWAIT",
+			"SELECT id, name FROM widgets FOR SHARE OF widgets SKIP LOCKED",
+			"SELECT id, name FROM widgets LOCK IN SHARE MODE",
+			"(SELECT id, name FROM widgets) FOR UPDATE",
+			"SELECT * FROM (SELECT * FROM widgets FOR UPDATE) AS w;",
+		},
 		RunningStatements: provider.runningStatements,
 	})
 }

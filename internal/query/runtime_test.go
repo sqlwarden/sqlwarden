@@ -13,6 +13,16 @@ import (
 	"github.com/sqlwarden/internal/access/accesstest"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine/classifier"
+	_ "github.com/sqlwarden/internal/engine/engines/cockroachdb"
+	_ "github.com/sqlwarden/internal/engine/engines/mariadb"
+	_ "github.com/sqlwarden/internal/engine/engines/mysql"
+	_ "github.com/sqlwarden/internal/engine/engines/neon"
+	_ "github.com/sqlwarden/internal/engine/engines/oracle"
+	_ "github.com/sqlwarden/internal/engine/engines/postgres"
+	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
+	_ "github.com/sqlwarden/internal/engine/engines/supabase"
+	_ "github.com/sqlwarden/internal/engine/engines/tidb"
+	_ "github.com/sqlwarden/internal/engine/engines/yugabyte"
 	"github.com/sqlwarden/internal/engine/errcode"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/result"
@@ -79,6 +89,9 @@ type fakeRuntime struct {
 	canceled []execution.SessionID
 	mode     execution.TxMode
 	queryErr error
+	onOpen   func(info *execution.SessionInfo) error
+	// revocations is what RevocationCount returns.
+	revocations uint64
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -100,8 +113,17 @@ func (f *fakeRuntime) lookup(sc execution.Scope, id execution.SessionID) (execut
 
 func (f *fakeRuntime) Open(_ context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
 	f.calls++
-	return execution.SessionInfo{ID: "opened", Scope: req.Scope}, nil
+	info := execution.SessionInfo{ID: "opened", Scope: req.Scope}
+	if f.onOpen != nil {
+		if err := f.onOpen(&info); err != nil {
+			return execution.SessionInfo{}, err
+		}
+	}
+	f.sessions = append(f.sessions, info)
+	return info, nil
 }
+
+func (f *fakeRuntime) RevocationCount() uint64 { return f.revocations }
 
 func (f *fakeRuntime) Get(_ context.Context, sc execution.Scope, id execution.SessionID) (execution.SessionInfo, error) {
 	f.calls++
@@ -681,6 +703,84 @@ func TestConnectAndDisconnect(t *testing.T) {
 	}
 }
 
+// revocablePolicy is fakePolicy until the access is revoked.
+type revocablePolicy struct {
+	fakePolicy
+	revoked bool
+}
+
+func (p *revocablePolicy) Can(ctx context.Context, accountID, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
+	return !p.revoked && p.fakePolicy.Can(ctx, accountID, orgID, ownerType, resourceType, resourceID, permission)
+}
+
+func newRevocableHarness() (runtimeHarness, *revocablePolicy) {
+	h, policy := newRuntimeHarness(), &revocablePolicy{}
+	h.svc.deps.Requirer = access.NewRequirer(fakeDirectory{}, policy)
+	return h, policy
+}
+
+func TestConnectClosesASessionWhoseAccessWasRevokedMeanwhile(t *testing.T) {
+	for _, reused := range []bool{false, true} {
+		h, policy := newRevocableHarness()
+		ctx, cancel := context.WithCancel(context.Background())
+		h.runtime.onOpen = func(info *execution.SessionInfo) error {
+			policy.revoked, info.Reused = true, reused
+			h.runtime.revocations++
+			cancel()
+			return nil
+		}
+		_, err := h.svc.Connect(ctx, principal(dqlUser), connRef())
+		if !errors.Is(err, access.ErrForbidden) {
+			t.Fatalf("reused=%v: err = %v, want ErrForbidden", reused, err)
+		}
+		if len(h.runtime.closed) != 1 || h.runtime.closed[0] != "opened" {
+			t.Fatalf("reused=%v: closed = %v, want the new session", reused, h.runtime.closed)
+		}
+	}
+}
+
+func TestConnectKeepsTheSessionAfterAnUnrelatedRevocation(t *testing.T) {
+	h, _ := newRevocableHarness()
+	h.runtime.onOpen = func(*execution.SessionInfo) error { h.runtime.revocations++; return nil }
+	if info, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); err != nil || info.ID != "opened" || len(h.runtime.closed) != 0 {
+		t.Fatalf("info = %+v, err = %v, closed = %v; want the session kept", info, err, h.runtime.closed)
+	}
+}
+
+func TestConnectAuthorizesAgainWhenTheOpenWasRevoked(t *testing.T) {
+	revoked := &execution.Failure{Code: execution.FailureSessionNotFound, Err: execution.ErrOpenRevoked}
+	opens := 0
+
+	h, _ := newRevocableHarness()
+	h.runtime.onOpen = func(*execution.SessionInfo) error {
+		if opens++; opens == 1 {
+			return revoked
+		}
+		return nil
+	}
+	if info, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); err != nil || info.ID != "opened" || opens != 2 {
+		t.Fatalf("info = %+v, err = %v, opens = %d; want a session from the second open", info, err, opens)
+	}
+
+	h, policy := newRevocableHarness()
+	opens = 0
+	h.runtime.onOpen = func(*execution.SessionInfo) error {
+		opens++
+		policy.revoked = true
+		return revoked
+	}
+	if _, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); !errors.Is(err, access.ErrForbidden) || opens != 1 {
+		t.Fatalf("err = %v, opens = %d; want ErrForbidden and no second open", err, opens)
+	}
+
+	h, _ = newRevocableHarness()
+	opens = 0
+	h.runtime.onOpen = func(*execution.SessionInfo) error { opens++; return revoked }
+	if _, err := h.svc.Connect(context.Background(), principal(dqlUser), connRef()); !errors.Is(err, execution.ErrOpenRevoked) || opens != connectAttempts {
+		t.Fatalf("err = %v, opens = %d; want ErrOpenRevoked after %d opens", err, opens, connectAttempts)
+	}
+}
+
 func TestCancelStatementIsOwnerOnly(t *testing.T) {
 	ctx := context.Background()
 	h := newRuntimeHarness()
@@ -925,6 +1025,149 @@ func TestStatementClassRefusalRecordsDenial(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Statements that start like a read and create a table or write a file must be
+// refused with the engines' own classifiers for a principal that may only read.
+func TestReadPermissionDoesNotCoverSelectInto(t *testing.T) {
+	ctx := context.Background()
+	for _, tt := range []struct{ driver, sql, required string }{
+		{"sqlserver", "SELECT * INTO prices_copy FROM prices", access.PermConnDDL},
+		{"sqlserver", "SELECT * INTO #prices_copy FROM prices", access.PermConnDDL},
+		{"sqlserver", "SELECT 1; WITH p AS (SELECT 1 AS n) SELECT n INTO prices_copy FROM p", access.PermConnDDL},
+		{"sqlserver", "IF 1 = 1 SELECT * INTO prices_copy FROM prices", access.PermConnExecute},
+		{"postgres", "SELECT * INTO prices_copy FROM prices", access.PermConnDDL},
+		{"mysql", "TABLE prices INTO OUTFILE '/tmp/prices'", access.PermConnExecute},
+		{"mariadb", "SELECT 1 /*M! INTO OUTFILE '/tmp/prices' */", access.PermConnExecute},
+	} {
+		t.Run(tt.driver+"/"+tt.sql, func(t *testing.T) {
+			h, sid := engineHarness(tt.driver, dqlUser)
+			_, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
+			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+				t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
+			}
+			assertSingleDenial(t, h.denials, tt.required)
+
+			h, sid = engineHarness(tt.driver, dqlUser)
+			_, err = h.svc.StartCursor(ctx, principal(dqlUser), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
+			if !errors.Is(err, ErrForbidden) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() = %v, want ErrForbidden without running", err)
+			}
+
+			account := ddlUser
+			if tt.required == access.PermConnExecute {
+				account = userA
+			}
+			h, sid = engineHarness(tt.driver, account)
+			if _, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql})); err != nil || h.runtime.execute == nil {
+				t.Fatalf("Execute() with %s = %v, want it to run", tt.required, err)
+			}
+			if len(h.audit.events) != 1 {
+				t.Fatalf("audit events = %+v, want one", h.audit.events)
+			}
+			var validation *ValidationError
+			_, err = h.svc.StartCursor(ctx, principal(account), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
+			if !errors.As(err, &validation) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() with %s = %v, want a validation error", tt.required, err)
+			}
+		})
+	}
+}
+
+// Reads that lock rows or run hidden text must be refused with the engines' own
+// classifiers for a principal that may only read, and still show their rows to
+// one with conn:execute.
+func TestReadPermissionDoesNotCoverLocksAndHiddenQueries(t *testing.T) {
+	ctx := context.Background()
+	for _, tt := range []struct{ driver, sql string }{
+		{"sqlserver", "SELECT * FROM prices WITH (UPDLOCK)"},
+		{"sqlserver", "SELECT * FROM prices (XLOCK)"},
+		{"sqlserver", "SELECT * FROM OPENQUERY(other, 'DELETE FROM orders')"},
+		{"sqlserver", "SELECT * FROM OPENROWSET('MSOLEDBSQL', 'Server=other', 'DELETE FROM orders') AS q"},
+		{"postgres", "SELECT * FROM prices WHERE id = 7 FOR UPDATE"},
+		{"cockroachdb", "SELECT * FROM prices FOR UPDATE"},
+		{"neon", "SELECT * FROM prices FOR NO KEY UPDATE"},
+		{"supabase", "SELECT * FROM prices FOR SHARE"},
+		{"yugabyte", "SELECT * FROM prices FOR KEY SHARE"},
+		{"mysql", "SELECT * FROM prices FOR UPDATE"},
+		{"mariadb", "SELECT * FROM prices LOCK IN SHARE MODE"},
+		{"tidb", "SELECT * FROM prices FOR UPDATE NOWAIT"},
+		{"oracle", "SELECT * FROM prices FOR UPDATE WAIT 3"},
+	} {
+		t.Run(tt.driver+"/"+tt.sql, func(t *testing.T) {
+			for _, account := range []int64{dqlUser, ddlUser} {
+				h, sid := engineHarness(tt.driver, account)
+				_, err := h.svc.Execute(ctx, principal(account), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
+				if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+					t.Fatalf("Execute() = %v, want ErrForbidden without running", err)
+				}
+				assertSingleDenial(t, h.denials, access.PermConnExecute)
+			}
+
+			h, sid := engineHarness(tt.driver, userA)
+			_, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: tt.sql}))
+			if err != nil || h.runtime.execute == nil || !h.runtime.execute.ReturnsRows {
+				t.Fatalf("Execute() = %v with %+v, want it to run and return rows", err, h.runtime.execute)
+			}
+			if len(h.audit.events) != 1 {
+				t.Fatalf("audit events = %+v, want one", h.audit.events)
+			}
+			var validation *ValidationError
+			_, err = h.svc.StartCursor(ctx, principal(userA), StartCursorInput{Ref: connRef(), CursorInput: CursorInput{SessionID: sid, SQL: tt.sql}})
+			if !errors.As(err, &validation) || h.runtime.query != nil {
+				t.Fatalf("StartCursor() = %v, want a validation error", err)
+			}
+		})
+	}
+
+	h, sid := engineHarness("sqlserver", dqlUser)
+	sql := "SELECT * FROM prices WITH (NOLOCK)"
+	if _, err := h.svc.Execute(ctx, principal(dqlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.query == nil {
+		t.Fatalf("Execute(%q) = %v, want it to run as a read", sql, err)
+	}
+}
+
+func TestDataChangePermissionDoesNotCoverServerCommands(t *testing.T) {
+	ctx := context.Background()
+	for _, tt := range []struct{ driver, sql string }{
+		{"sqlserver", "INSERT INTO log EXEC('DROP TABLE prices')"},
+		{"sqlserver", "SELECT 1; INSERT INTO log EXECUTE dbo.drop_prices"},
+		{"postgres", "COPY prices TO PROGRAM 'cat'"},
+		{"mysql", "/*!99999 INSERT INTO log VALUES(1) -- */ DROP TABLE prices"},
+	} {
+		sql := tt.sql
+		h, sid := engineHarness(tt.driver, dmlUser)
+		_, err := h.svc.Execute(ctx, principal(dmlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql}))
+		if !errors.Is(err, ErrForbidden) || h.runtime.query != nil || h.runtime.execute != nil {
+			t.Fatalf("Execute(%q) = %v, want ErrForbidden without running", sql, err)
+		}
+		assertSingleDenial(t, h.denials, access.PermConnExecute)
+
+		h, sid = engineHarness(tt.driver, userA)
+		if _, err := h.svc.Execute(ctx, principal(userA), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.execute == nil {
+			t.Fatalf("Execute(%q) with conn:execute = %v, want it to run", sql, err)
+		}
+	}
+
+	h, sid := engineHarness("sqlserver", dmlUser)
+	sql := "INSERT INTO log SELECT * FROM prices"
+	if _, err := h.svc.Execute(ctx, principal(dmlUser), executeInputFor(connRef(), ExecuteInput{SessionID: sid, SQL: sql})); err != nil || h.runtime.execute == nil {
+		t.Fatalf("Execute(%q) = %v, want it to run", sql, err)
+	}
+}
+
+// engineHarness classifies with the engine registered as driver and has one
+// session, which belongs to account.
+func engineHarness(driver string, account int64) (runtimeHarness, execution.SessionID) {
+	h := newRuntimeHarness()
+	h.svc = New(Deps{
+		Settings:  h.settings,
+		Requirer:  access.NewRequirer(schemaDirectory{driver: driver}, fakePolicy{}, access.WithDenialRecorder(h.denials)),
+		Runtime:   h.runtime,
+		Analyzers: EngineAnalyzers{},
+		Audit:     h.audit,
+	})
+	return h, h.addSession(account)
 }
 
 func assertSingleDenial(t *testing.T, rec *recordingDenials, permission string) {

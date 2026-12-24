@@ -20,11 +20,15 @@ type Store interface {
 	// organization has no such role.
 	GetRole(ctx context.Context, id, orgID int64) (database.Role, bool, error)
 	// CreateRole inserts a custom role with its permissions. A nil workspaceID
-	// creates an organization role.
-	CreateRole(ctx context.Context, orgID int64, workspaceID *int64, name, description, scopeType string, permissions []string) (int64, error)
+	// creates an organization role. It returns a database.PrivilegedChangeError
+	// when a permission is owner-level and actor does not hold it.
+	CreateRole(ctx context.Context, orgID int64, workspaceID *int64, name, description, scopeType string, permissions []string, actor database.AccessActor) (int64, error)
 	// UpdateRole replaces a custom role's name, description, and permissions.
-	// It reports access.ErrRoleNotFound and access.ErrBuiltinRole.
-	UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string) error
+	// It reports access.ErrRoleNotFound, access.ErrBuiltinRole and
+	// access.ErrRoleChanged, and returns a database.PrivilegedChangeError when
+	// the role would gain or lose an owner-level permission that actor does not
+	// hold.
+	UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string, actor database.AccessActor) error
 	// DeleteRole deletes an unbound custom role. It reports
 	// access.ErrRoleNotFound, access.ErrBuiltinRole, and
 	// access.RoleInUseError.
@@ -44,11 +48,16 @@ type Store interface {
 	// GrantRole binds the role to the subject on the resource after checking,
 	// in the same locked transaction, that the subject, resource, and role
 	// still qualify (see database.DB.GrantRoleChecked). It reports
-	// database.ErrGrantTargetNotFound and access.ErrRoleChanged. Binding the
-	// same role, subject, and resource again succeeds without a second row.
+	// database.ErrGrantTargetNotFound, access.ErrRoleChanged and, when the
+	// grantor does not hold the role's owner-level permissions, a
+	// database.PrivilegedChangeError. Binding the same role, subject, and
+	// resource again succeeds without a second row. Any other grant of a custom
+	// role with owner-level permissions is database.ErrOwnerLevelCustomRole.
 	GrantRole(ctx context.Context, g database.RoleGrant) (created bool, err error)
-	// UnbindRole removes a binding.
-	UnbindRole(ctx context.Context, bindingID, orgID int64) error
+	// UnbindRole removes a binding. It returns database.ErrLastOrgOwner instead
+	// of removing the last owner's, and a database.PrivilegedChangeError when
+	// the role grants owner-level permissions that actor does not hold.
+	UnbindRole(ctx context.Context, bindingID, orgID int64, actor database.AccessActor) error
 	// ListRoleBindingsForRole returns every binding of the role.
 	ListRoleBindingsForRole(ctx context.Context, orgID, roleID int64) ([]database.RoleBinding, error)
 

@@ -41,6 +41,7 @@ type QueryCursorManager struct {
 	stop        chan struct{}
 	stopped     chan struct{}
 	closeOnce   sync.Once
+	reaps       sync.WaitGroup
 }
 
 // NewQueryCursorManager creates a cursor manager and starts its idle reaper.
@@ -116,6 +117,14 @@ func (m *QueryCursorManager) Remove(id string) (bool, error) {
 	return qc.close((*Session).CloseCursor)
 }
 
+// Forget unregisters a cursor record without closing its cursor, which ends
+// with its session. It is for a cursor of a session that is closing: closing the
+// cursor as well would wait for whatever the session still waits for.
+func (m *QueryCursorManager) Forget(id string) bool {
+	_, ok := m.take(id)
+	return ok
+}
+
 // Close stops the idle reaper and closes all remaining cursor records.
 func (m *QueryCursorManager) Close() {
 	m.closeOnce.Do(func() {
@@ -131,9 +140,8 @@ func (m *QueryCursorManager) Close() {
 	}
 	m.mu.Unlock()
 
-	for _, qc := range cursors {
-		_, _ = qc.close((*Session).CloseCursor)
-	}
+	inParallel(cursors, func(qc *QueryCursorRecord) { _, _ = qc.close((*Session).CloseCursor) })
+	m.reaps.Wait()
 }
 
 func (m *QueryCursorManager) take(id string) (*QueryCursorRecord, bool) {
@@ -155,7 +163,9 @@ func (m *QueryCursorManager) reap() {
 		case <-m.stop:
 			return
 		case now := <-ticker.C:
-			m.ReapIdle(now)
+			// Not awaited: closing a cursor can read the rest of its result, which
+			// must not delay the next round.
+			m.reaps.Go(func() { m.ReapIdle(now) })
 		}
 	}
 }
@@ -176,9 +186,7 @@ func (m *QueryCursorManager) ReapIdle(now time.Time) int {
 	}
 	m.mu.Unlock()
 
-	for _, qc := range expired {
-		_, _ = qc.close((*Session).CloseIdleCursor)
-	}
+	inParallel(expired, func(qc *QueryCursorRecord) { _, _ = qc.close((*Session).CloseIdleCursor) })
 	return len(expired)
 }
 

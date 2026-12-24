@@ -32,6 +32,7 @@ const (
 	apiErrorConnectionNeedsReentry     = "connection_needs_reentry"
 	apiErrorConnectionActiveSessions   = "connection_active_sessions"
 	apiErrorConnectionChanged          = "connection_changed"
+	apiErrorTooManyClosingSessions     = "too_many_closing_sessions"
 	apiErrorDatabaseSessionUnavailable = "database_session_unavailable"
 	apiErrorTransactionUnavailable     = "transaction_unavailable"
 	apiErrorInvitationExpired          = "invitation_expired"

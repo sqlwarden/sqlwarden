@@ -60,6 +60,10 @@ func NewLocal(cfg LocalConfig) *LocalRuntime {
 	manager := cfg.Manager
 	if manager == nil {
 		manager = connection.New(cfg.IdleTimeout)
+		manager.SetOnCloseFailure(func(sessionID, connectionID string, err error) {
+			logger.Error("database session did not close cleanly",
+				slog.String("connection_id", connectionID), slog.String("session_id", sessionID), slog.Any("error", err))
+		})
 	}
 	cursors := cfg.Cursors
 	if cursors == nil {
@@ -147,12 +151,24 @@ func infoOf(sess *connection.Session, reused bool) SessionInfo {
 	}
 }
 
-// Open implements [Sessions].
+// Open implements [Sessions]. The connect runs on its own goroutine and is shared
+// with other opens of the same account and connection, so it ends early only when
+// none of them waits any longer.
 func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, error) {
 	scope := req.Scope
 	if !scope.Valid() {
 		return SessionInfo{}, errInvalidScope
 	}
+	// Registered before the credentials are read, so that a revocation stops an
+	// open that still uses the settings from before a connection update.
+	opening := r.manager.Begin(connection.Owner{
+		AccountID:    scope.AccountID,
+		ConnectionID: scope.ConnectionID,
+		OrgID:        scope.OrgID,
+		WorkspaceID:  scope.WorkspaceID,
+		Private:      req.Ephemeral,
+	})
+	defer opening.End()
 	// Credentials and policy are re-evaluated even when a pooled session will
 	// be reused, so target-policy changes apply to every open request.
 	creds, err := r.creds.Resolve(ctx, credentials.ConnectionRef{
@@ -172,31 +188,21 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		return SessionInfo{}, err
 	}
 
-	var tunnel *connection.Tunnel
-	open := func() (engine.Driver, func(), error) {
-		d, t, teardown, err := r.connect(ctx, creds, req.Limits)
-		tunnel = t
-		return d, teardown, err
+	sess, created, err := opening.Session(ctx, creds.Driver, func(ctx context.Context) (connection.Target, error) {
+		return r.connect(ctx, creds, req.Limits)
+	})
+	if errors.Is(err, connection.ErrOpeningRevoked) {
+		r.logger.InfoContext(ctx, "database session ended while it was being opened",
+			slog.String("connection_id", scope.ConnectionID), slog.Bool("ephemeral", req.Ephemeral))
+		return SessionInfo{}, &Failure{Code: FailureSessionNotFound, Retryable: true, Err: fmt.Errorf("%w: %w", ErrOpenRevoked, err)}
 	}
-	meta := connection.SessionMetadata{OrgID: scope.OrgID, WorkspaceID: scope.WorkspaceID, Driver: creds.Driver}
-
-	var (
-		sess    *connection.Session
-		created bool
-	)
-	if req.Ephemeral {
-		sess, err = r.manager.CreatePrivate(scope.AccountID, scope.ConnectionID, meta, open)
-		created = true
-	} else {
-		sess, created, err = r.manager.GetOrCreateWithMetadata(scope.AccountID, scope.ConnectionID, meta, open)
+	if errors.Is(err, connection.ErrTooManyClosing) {
+		r.logger.InfoContext(ctx, "database session refused while earlier ones are closing",
+			slog.String("connection_id", scope.ConnectionID), slog.String("driver", creds.Driver))
+		return SessionInfo{}, fmt.Errorf("%w: %w", ErrTooManyClosing, err)
 	}
 	if err != nil {
 		return SessionInfo{}, err
-	}
-
-	if created && tunnel != nil {
-		t := tunnel
-		sess.SetTunnelHealth(func() *bool { h := t.Healthy(); return &h })
 	}
 	r.logger.InfoContext(ctx, "database session opened",
 		slog.String("connection_id", scope.ConnectionID),
@@ -207,28 +213,19 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 }
 
 // connect builds a connected driver, opening an SSH tunnel first when the
-// credentials require one. The returned teardown releases the tunnel and is
-// safe to call exactly once after the driver is closed.
-func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credentials, limits Limits) (engine.Driver, *connection.Tunnel, func(), error) {
+// credentials require one. The caller must close the driver and then run the
+// teardown, which releases the tunnel and is never nil.
+func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credentials, limits Limits) (connection.Target, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	var tunnel *connection.Tunnel
-	teardown := func() {}
-	if creds.SSH != nil {
-		t, err := connection.OpenTunnel(ctx, *creds.SSH)
-		if err != nil {
-			return nil, nil, nil, &TunnelError{Err: err, Driver: creds.Driver}
+	target := connection.Target{Teardown: func() {}}
+	connected := false
+	defer func() {
+		if !connected {
+			target.Teardown()
 		}
-		tunnel = t
-		teardown = func() { _ = t.Close() }
-	}
-
-	d, err := engine.New(creds.Driver)
-	if err != nil {
-		teardown()
-		return nil, nil, nil, &ConnectError{Err: err, Driver: creds.Driver}
-	}
+	}()
 	cc := engine.ConnectionConfig{
 		DSN:            creds.DSN,
 		Driver:         creds.Driver,
@@ -237,15 +234,30 @@ func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credential
 		MaxResultRows:  limits.MaxRows,
 		MaxResultBytes: limits.MaxBytes,
 	}
-	if tunnel != nil {
+	if creds.SSH != nil {
+		tunnel, err := connection.OpenTunnel(ctx, *creds.SSH)
+		if err != nil {
+			return connection.Target{}, &TunnelError{Err: err, Driver: creds.Driver}
+		}
 		cc.SSHDialer = tunnel.DialContext
+		target.Teardown = func() { _ = tunnel.Close() }
+		target.TunnelHealth = func() *bool { h := tunnel.Healthy(); return &h }
+	}
+
+	d, err := engine.New(creds.Driver)
+	if err != nil {
+		return connection.Target{}, &ConnectError{Err: err, Driver: creds.Driver}
 	}
 	if err := d.Connect(ctx, cc); err != nil {
-		teardown()
-		return nil, nil, nil, &ConnectError{Err: err, Driver: creds.Driver}
+		return connection.Target{}, &ConnectError{Err: err, Driver: creds.Driver}
 	}
-	return d, tunnel, teardown, nil
+	target.Driver = d
+	connected = true
+	return target, nil
 }
+
+// RevocationCount implements [Sessions].
+func (r *LocalRuntime) RevocationCount() uint64 { return r.manager.Removals() }
 
 // Get implements [Sessions].
 func (r *LocalRuntime) Get(ctx context.Context, scope Scope, id SessionID) (SessionInfo, error) {
@@ -313,12 +325,20 @@ func (r *LocalRuntime) CountForConnection(ctx context.Context, connID string) (i
 	return r.manager.CountForConnection(connID), nil
 }
 
+// revoked maps the result of a removal to the runtime vocabulary.
+func revoked(n int, err error) (int, error) {
+	if errors.Is(err, connection.ErrStillClosing) {
+		err = fmt.Errorf("%w: %w", ErrStillClosing, err)
+	}
+	return n, err
+}
+
 // RevokeConnection implements [Revoker].
 func (r *LocalRuntime) RevokeConnection(ctx context.Context, connID string) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	return r.manager.RemoveForConnection(connID), nil
+	return revoked(r.manager.RemoveForConnection(ctx, connID))
 }
 
 // RevokeWorkspaceAccount implements [Revoker].
@@ -326,7 +346,7 @@ func (r *LocalRuntime) RevokeWorkspaceAccount(ctx context.Context, wsID, account
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	return r.manager.RemoveForWorkspaceAccount(wsID, accountID), nil
+	return revoked(r.manager.RemoveForWorkspaceAccount(ctx, wsID, accountID))
 }
 
 // RevokeOrgAccount implements [Revoker].
@@ -334,7 +354,7 @@ func (r *LocalRuntime) RevokeOrgAccount(ctx context.Context, orgID, accountID st
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	return r.manager.RemoveForOrgAccount(orgID, accountID), nil
+	return revoked(r.manager.RemoveForOrgAccount(ctx, orgID, accountID))
 }
 
 // Probe connects and pings before handing fn the inspector. It accepts a scope
@@ -347,11 +367,12 @@ func (r *LocalRuntime) Probe(ctx context.Context, scope Scope, creds credentials
 	if err := r.policy.Check(ctx, creds.Driver, creds.DSN); err != nil {
 		return err
 	}
-	d, _, teardown, err := r.connect(ctx, creds, limits)
+	target, err := r.connect(ctx, creds, limits)
 	if err != nil {
 		return err
 	}
-	defer teardown()
+	d := target.Driver
+	defer target.Teardown()
 	defer func() { _ = d.Close() }()
 	if err := d.Ping(ctx); err != nil {
 		return &ConnectError{Err: err, Driver: creds.Driver}

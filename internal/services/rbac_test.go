@@ -190,3 +190,70 @@ func TestRBACBuiltinRoleIsImmutable(t *testing.T) {
 	assert.ErrorIs(t, err, rbac.ErrBuiltinRole)
 	assert.ErrorIs(t, svc.RBAC.DeleteRole(ctx, accountPrincipal(owner.ID), rbac.DeleteRoleInput{OrgID: org.ID, RoleID: adminRoleID}), rbac.ErrBuiltinRole)
 }
+
+// The memory cache still says that the owner holds the role that another
+// process has just revoked. The write decides on what is stored, and drops the
+// cached access.
+func TestRBACOwnerLevelChangeIgnoresStaleCache(t *testing.T) {
+	ctx := context.Background()
+	deps := newTestDeps(t)
+	enforcer, err := access.New(deps.DB.DB, access.WithMemoryCache())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.Enforcer, deps.Policy = enforcer, enforcer
+	svc, _, err := Build(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, owner := seedOwnedOrg(t, svc, deps, "stale-org")
+	p := accountPrincipal(owner.ID)
+	// Written without the service, which no longer creates such a role.
+	removerID, err := enforcer.CreateRole(ctx, org.ID, nil, "Remover", "", "org", []string{access.PermOrgDelete})
+	assert.Nil(t, err)
+	manager, err := svc.RBAC.CreateRole(ctx, p, rbac.CreateRoleInput{OrgID: org.ID, Name: "Manager", Permissions: []string{access.PermPolicyModify, access.PermPolicyRead}})
+	assert.Nil(t, err)
+	grant := func(roleID int64) error {
+		return svc.RBAC.GrantPolicy(ctx, p, rbac.GrantPolicyInput{OrgID: org.ID, RoleID: roleID, SubjectType: access.SubjectTypeAccount, SubjectID: owner.ID})
+	}
+	assert.Nil(t, grant(manager.ID))
+	update := func() error {
+		_, _, err := svc.RBAC.UpdateRole(ctx, p, rbac.UpdateRoleInput{OrgID: org.ID, RoleID: removerID, Name: "Remover"})
+		return err
+	}
+	revoke := func() error {
+		_, _, err := svc.RBAC.RevokePolicy(ctx, p, rbac.RevokePolicyInput{OrgID: org.ID, BindingID: orgBindings(t, deps, org.ID, removerID, owner.ID)[0].ID})
+		return err
+	}
+
+	ownerRole := builtinOrgRoleIDs(t, deps, org.ID)[access.BuiltinOrgOwnerRole]
+	owned := orgBindings(t, deps, org.ID, ownerRole, owner.ID)[0]
+	for name, change := range map[string]func() error{"grant": func() error { return grant(removerID) }, "update": update, "revoke": revoke} {
+		t.Run(name, func(t *testing.T) {
+			if name == "revoke" {
+				// Expired, so that it gives the caller nothing.
+				expired := database.RoleBinding{OrgID: org.ID, RoleID: removerID, SubjectType: access.SubjectTypeAccount, SubjectID: owner.ID, ResourceType: "org", ResourceID: org.ID, CreatedAt: time.Now()}
+				past := time.Now().Add(-time.Hour)
+				expired.ExpiresAt = &past
+				_, err := deps.DB.NewInsert().Model(&expired).Exec(ctx)
+				assert.Nil(t, err)
+			}
+			_, err := svc.RBAC.ListRoles(ctx, p, rbac.ListRolesInput{OrgID: org.ID})
+			assert.Nil(t, err)
+			_, err = deps.DB.NewDelete().Model(&owned).WherePK().Exec(ctx)
+			assert.Nil(t, err)
+
+			assert.ErrorIs(t, change(), rbac.ErrPrivilegedPolicy)
+			if enforcer.Can(ctx, owner.ID, org.ID, "org", "org", org.ID, access.PermOrgDelete) {
+				t.Fatal("the cache still grants the revoked role")
+			}
+
+			_, err = deps.DB.NewInsert().Model(&owned).Exec(ctx)
+			assert.Nil(t, err)
+			enforcer.InvalidateOrgPolicy(org.ID)
+			if name == "revoke" {
+				assert.Nil(t, change())
+			}
+		})
+	}
+}

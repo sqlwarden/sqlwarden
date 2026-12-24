@@ -110,9 +110,17 @@ func TestLocalRuntimeContractPostgres(t *testing.T) {
 		WidgetsDDL: "CREATE TABLE widgets (id SERIAL PRIMARY KEY, name TEXT)",
 		SlowQuery:  "SELECT pg_sleep(600)",
 		// The server sends rows in 8 kB blocks, so each row fills more than one.
-		SlowPages:         "SELECT i, repeat('x', 10000) AS pad, CASE WHEN i > 3 THEN pg_sleep(600) END AS slept FROM generate_series(1, 5) AS i",
-		ManyRows:          "SELECT generate_series(1, 2000000000) AS i",
-		ReturningInsert:   "INSERT INTO widgets(name) SELECT repeat('x', 5000) FROM generate_series(1, 5000) RETURNING id, name",
+		SlowPages:       "SELECT i, repeat('x', 10000) AS pad, CASE WHEN i > 3 THEN pg_sleep(600) END AS slept FROM generate_series(1, 5) AS i",
+		ManyRows:        "SELECT generate_series(1, 2000000000) AS i",
+		ReturningInsert: "INSERT INTO widgets(name) SELECT repeat('x', 5000) FROM generate_series(1, 5000) RETURNING id, name",
+		LockingReads: []string{
+			"SELECT id, name FROM widgets ORDER BY id FOR UPDATE",
+			"SELECT id, name FROM widgets FOR NO KEY UPDATE NOWAIT",
+			"SELECT id, name FROM widgets FOR SHARE",
+			"SELECT id, name FROM widgets FOR KEY SHARE OF widgets SKIP LOCKED",
+			"TABLE widgets FOR UPDATE",
+			"WITH w AS (SELECT * FROM widgets FOR UPDATE) SELECT * FROM w;",
+		},
 		RunningStatements: provider.runningStatements,
 	})
 }

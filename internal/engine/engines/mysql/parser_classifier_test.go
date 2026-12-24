@@ -89,6 +89,26 @@ func TestMySQLClassify(t *testing.T) {
 		{name: "locking select", sql: "SELECT * FROM widgets FOR UPDATE", want: classifier.KindUnknown, wantCount: 1},
 		{name: "nested locking select", sql: "SELECT * FROM (SELECT * FROM widgets FOR UPDATE) AS locked", want: classifier.KindUnknown, wantCount: 1},
 		{name: "select into outfile", sql: "SELECT * FROM widgets INTO OUTFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "select into dumpfile", sql: "SELECT 1 INTO DUMPFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "select into variable", sql: "SELECT 1 INTO @widgets", want: classifier.KindUnknown, wantCount: 1},
+		{name: "union into outfile", sql: "SELECT 1 UNION SELECT 2 INTO OUTFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "CTE into outfile", sql: "WITH w AS (SELECT 1) SELECT * FROM w INTO OUTFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "table", sql: "TABLE widgets ORDER BY id LIMIT 1", want: classifier.KindDQL, wantCount: 1},
+		{name: "table into outfile", sql: "TABLE widgets INTO OUTFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "table into dumpfile", sql: "TABLE widgets LIMIT 1 INTO DUMPFILE '/tmp/widgets'", want: classifier.KindUnknown, wantCount: 1},
+		{name: "executable comment into outfile", sql: "SELECT 1 /*! INTO OUTFILE '/tmp/widgets' */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "MariaDB comment", sql: "SELECT 1 /*M! INTO OUTFILE '/tmp/widgets' */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "MariaDB version comment", sql: "SELECT 1 /*M!100100 INTO OUTFILE '/tmp/widgets' */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "TiDB comment", sql: "SELECT 1 /*T! INTO OUTFILE '/tmp/widgets' */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "TiDB feature comment", sql: "SELECT 1 /*T![auto_rand] INTO OUTFILE '/tmp/widgets' */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "quote in a skipped version comment", sql: "SELECT 1 /*!99999 , '*/ INTO OUTFILE \"/tmp/widgets\" -- '", want: classifier.KindUnknown, wantCount: 1},
+		{name: "verb after a skipped version comment", sql: "/*!99999 SELECT */ TRUNCATE /*!99999 FROM */ widgets", want: classifier.KindUnknown, wantCount: 1},
+		{name: "insert in a skipped version comment", sql: "/*!99999 INSERT INTO log VALUES(1) -- */ DROP TABLE prices", want: classifier.KindUnknown, wantCount: 1},
+		{name: "MariaDB comment in insert", sql: "INSERT INTO widgets VALUES (1) /*M! */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "TiDB comment in delete", sql: "DELETE FROM widgets /*T! */", want: classifier.KindUnknown, wantCount: 1},
+		{name: "plain comment", sql: "SELECT 1 /* INTO OUTFILE '/tmp/widgets' */", want: classifier.KindDQL, wantCount: 1},
+		{name: "optimizer hint", sql: "SELECT /*+ MAX_EXECUTION_TIME(1000) */ 1", want: classifier.KindDQL, wantCount: 1},
+		{name: "version comment in DDL", sql: "CREATE TABLE widgets(id bigint /*T![auto_rand] AUTO_RANDOM */) /*!50100 ENGINE=InnoDB */", want: classifier.KindUnknown, wantCount: 1},
 		{name: "show", sql: "SHOW TABLES", want: classifier.KindDQL, wantCount: 1},
 		{name: "describe", sql: "DESCRIBE widgets", want: classifier.KindDQL, wantCount: 1},
 		{name: "replace", sql: "REPLACE INTO widgets(id) VALUES (1)", want: classifier.KindDML, wantCount: 1},
@@ -107,7 +127,7 @@ func TestMySQLClassify(t *testing.T) {
 		{name: "read plus DML", sql: "SELECT 1; UPDATE widgets SET active = false", want: classifier.KindDML, wantCount: 2},
 		{name: "read plus DDL", sql: "SELECT 1; DROP TABLE widgets", want: classifier.KindDDL, wantCount: 2},
 		{name: "mixed mutations", sql: "UPDATE widgets SET active = false; CREATE TABLE audit(id bigint)", want: classifier.KindUnknown, wantCount: 2},
-		{name: "versioned comment mutation", sql: "SELECT 1 /*!50000; DROP TABLE widgets */", want: classifier.KindDDL, wantCount: 2},
+		{name: "versioned comment mutation", sql: "SELECT 1 /*!50000; DROP TABLE widgets */", want: classifier.KindUnknown, wantCount: 2},
 		{name: "semicolon in string", sql: "SELECT '; DROP TABLE widgets' AS text", want: classifier.KindDQL, wantCount: 1},
 		{name: "mutation in comment", sql: "SELECT 1 /* ; DROP TABLE widgets */", want: classifier.KindDQL, wantCount: 1},
 		{name: "explain analyze delete is DML", sql: "EXPLAIN ANALYZE DELETE FROM widgets", want: classifier.KindDML, wantCount: 1},
@@ -129,5 +149,70 @@ func TestMySQLClassify(t *testing.T) {
 				t.Fatalf("Classify() = %+v, want kind=%s count=%d source=omni", got, tt.want, tt.wantCount)
 			}
 		})
+	}
+}
+
+func TestMySQLClassifyLockingReads(t *testing.T) {
+	for sql, want := range map[string]classifier.Kind{
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":           classifier.KindUnknown,
+		"SELECT * FROM prices FOR SHARE":                                  classifier.KindUnknown,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                           classifier.KindUnknown,
+		"SELECT * FROM prices LOCK IN SHARE MODE":                         classifier.KindUnknown,
+		"SELECT * FROM prices LOCK\nIN/**/SHARE MODE":                     classifier.KindUnknown,
+		"SELECT * FROM prices FOR UPDATE WAIT 5":                          classifier.KindUnknown,
+		"(SELECT * FROM prices) FOR UPDATE":                               classifier.KindUnknown,
+		"SELECT 1 UNION SELECT id FROM prices FOR UPDATE":                 classifier.KindUnknown,
+		"SELECT 1 UNION (SELECT id FROM prices FOR SHARE)":                classifier.KindUnknown,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p":      classifier.KindUnknown,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices LOCK IN SHARE MODE)": classifier.KindUnknown,
+		"SELECT (SELECT id FROM prices FOR UPDATE)":                       classifier.KindUnknown,
+		"TABLE prices FOR UPDATE":                                         classifier.KindUnknown,
+		"TABLE prices LOCK IN SHARE MODE":                                 classifier.KindUnknown,
+		"SELECT 1; SELECT * FROM prices FOR SHARE":                        classifier.KindUnknown,
+		"LOCK TABLES prices READ":                                         classifier.KindUnknown,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.Kind != want {
+			t.Errorf("Classify(%q) = %+v, %v, want %v", sql, got, err, want)
+		}
+	}
+}
+
+// Only a statement that is nothing but a locking read shows its rows. The other
+// statements stay as they were.
+func TestMySQLClassifyReturnsRows(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"SELECT * FROM prices WHERE id = 7 FOR UPDATE;":                   true,
+		"SELECT * FROM prices FOR UPDATE OF prices SKIP LOCKED":           true,
+		"SELECT * FROM prices FOR SHARE NOWAIT":                           true,
+		"SELECT * FROM prices LOCK IN SHARE MODE":                         true,
+		"SELECT * FROM prices LIMIT 1 FOR UPDATE":                         true,
+		"(SELECT * FROM prices) FOR UPDATE":                               true,
+		"SELECT 1 UNION (SELECT id FROM prices FOR SHARE)":                true,
+		"SELECT * FROM (SELECT * FROM prices FOR UPDATE) AS p":            true,
+		"WITH p AS (SELECT * FROM prices FOR SHARE) SELECT * FROM p":      true,
+		"SELECT 1 WHERE EXISTS (SELECT 1 FROM prices LOCK IN SHARE MODE)": true,
+		"SELECT '/* INTO OUTFILE */' FROM prices FOR UPDATE":              true,
+
+		"SELECT * FROM prices INTO OUTFILE '/tmp/prices' FOR UPDATE":                  false,
+		"SELECT * FROM prices FOR UPDATE INTO OUTFILE '/tmp/prices'":                  false,
+		"SELECT * FROM prices LIMIT 1 INTO DUMPFILE '/tmp/prices' LOCK IN SHARE MODE": false,
+		"SELECT id INTO @id FROM prices FOR UPDATE":                                   false,
+		"SELECT * FROM prices INTO OUTFILE '/tmp/prices'":                             false,
+		"TABLE prices INTO OUTFILE '/tmp/prices'":                                     false,
+		"SELECT * FROM prices FOR UPDATE /*! INTO OUTFILE '/tmp/prices' */":           false,
+		"SELECT /*!40001 SQL_NO_CACHE */ * FROM prices FOR UPDATE":                    false,
+		"SELECT /*!40001 SQL_NO_CACHE */ * FROM prices":                               false,
+		"SELECT 1 /*M! INTO OUTFILE '/tmp/prices' */ FROM prices FOR UPDATE":          false,
+		"EXPLAIN SELECT * FROM prices FOR UPDATE":                                     false,
+		"SELECT 1; SELECT * FROM prices FOR UPDATE":                                   false,
+		"SELECT * FROM prices FOR UPDATE; DELETE FROM prices":                         false,
+		"LOCK TABLES prices READ":                                                     false,
+		"CALL prices_for_update()":                                                    false,
+	} {
+		got, err := (&Driver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.ReturnsRows != want || got.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown and ReturnsRows %v", sql, got, err, want)
+		}
 	}
 }

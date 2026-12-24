@@ -3,6 +3,7 @@ package orgs
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
@@ -113,6 +114,8 @@ type RemoveMemberInput struct {
 // RemoveMember removes the account from the organization, revokes the access
 // it held there, and closes its database sessions. Removing an account that is
 // not a member succeeds without effect. The last owner cannot be removed.
+// Removing someone else who holds owner-level permissions requires the caller
+// to hold each of them and is refused with ErrPrivilegedPolicy otherwise.
 func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in RemoveMemberInput) (revocation.Status, error) {
 	orgID := in.OrgID
 	accountID := in.AccountID
@@ -120,13 +123,14 @@ func (s *Service) RemoveMember(ctx context.Context, p access.Principal, in Remov
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return revocation.Status{}, err
 	}
-	actorID := p.Subject.ID
-	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, &actorID, MemberRemovalReason); err != nil {
-		return revocation.Status{}, lastOwnerError(err)
+	if err := s.store.RemoveOrgMemberAccess(ctx, orgID, accountID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID), MemberRemovalReason); err != nil {
+		return revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
-	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
+	// Dropped first: closing the sessions can take a while, in which the account
+	// could otherwise connect again on the cached access.
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
+	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.OrgAccount(orgID, accountID))
 	s.emit(ctx, p, orgID, ActionMemberRemoved, "account", accountID, nil)
 	return status, nil
 }
@@ -148,8 +152,9 @@ type MemberRoleUpdate struct {
 
 // UpdateMemberRole replaces the member's builtin organization role with role.
 // The caller must be able to transfer ownership, and granting a role with
-// owner-level permissions requires the caller to hold each of them. The last
-// owner cannot be demoted.
+// owner-level permissions requires the caller to hold each of them. So does
+// taking them from someone else, which is refused with ErrPrivilegedPolicy. The
+// last owner cannot be demoted.
 //
 // Database sessions of a member who loses permissions are closed.
 func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in UpdateMemberRoleInput) (MemberRoleUpdate, error) {
@@ -196,12 +201,19 @@ func (s *Service) UpdateMemberRole(ctx context.Context, p access.Principal, in U
 		return MemberRoleUpdate{}, err
 	}
 
-	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, p.Subject.ID)
+	saved, err := s.store.ReplaceOrgMemberBuiltinRole(ctx, orgID, accountID, target.ID, replaced, rbac.PrivilegedActor(ctx, s.requirer, p, orgID))
 	if errors.Is(err, database.ErrNotOrgMember) {
 		return MemberRoleUpdate{}, ErrNotFound
 	}
 	if err != nil {
-		return MemberRoleUpdate{}, lastOwnerError(err)
+		var refusal *database.PrivilegedChangeError
+		granting := errors.As(err, &refusal) && containsAny(rbac.PrivilegedPermissions(target), refusal.Missing)
+		err = s.removalError(ctx, p, orgID, err)
+		if granting {
+			// The answer of the check above, which the caller passed a moment ago.
+			err = ErrForbidden
+		}
+		return MemberRoleUpdate{}, err
 	}
 	s.invalidateOrgPolicy(orgID)
 	s.invalidatePrincipals(orgID, accountID)
@@ -281,6 +293,10 @@ func containsAll(have, want []string) bool {
 	return true
 }
 
+func containsAny(have, want []string) bool {
+	return slices.ContainsFunc(want, func(p string) bool { return slices.Contains(have, p) })
+}
+
 func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) error {
 	ok, err := s.store.IsOrgMember(ctx, orgID, accountID)
 	if err != nil {
@@ -292,10 +308,20 @@ func (s *Service) requireMember(ctx context.Context, orgID, accountID int64) err
 	return nil
 }
 
-// lastOwnerError reports the store's last-owner refusal as ErrLastOwner.
-func lastOwnerError(err error) error {
+// removalError reports the store's refusals as ErrLastOwner and
+// ErrPrivilegedPolicy, and records the latter as a denial.
+func (s *Service) removalError(ctx context.Context, p access.Principal, orgID int64, err error) error {
 	if errors.Is(err, database.ErrLastOrgOwner) {
 		return ErrLastOwner
 	}
-	return err
+	var refusal *database.PrivilegedChangeError
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	// The caller may have lost the permission a moment ago, so the denial is
+	// decided on current access and not on what is cached.
+	s.invalidateOrgPolicy(orgID)
+	s.invalidatePrincipals(orgID, p.Subject.ID)
+	rbac.DenyPrivileged(ctx, s.requirer, p, orgID, err)
+	return ErrPrivilegedPolicy
 }

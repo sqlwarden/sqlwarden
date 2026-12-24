@@ -56,6 +56,8 @@ export interface PermissionDefinition {
   description: string
   group: string
   requires?: string[]
+  /** Only the built-in Owner role can contain it. Older custom roles may still have it. */
+  owner_only?: boolean
 }
 
 export interface PermissionsCatalog {
@@ -144,6 +146,9 @@ export interface TransactionStatusResponse {
   statements: string[]
   /** Results that other work in their transaction stopped most recently. */
   stopped_cursors?: StoppedCursor[]
+  /** Set when cancelling a statement would close the database session and roll
+   *  back changes that are not committed. */
+  cancel_discards_changes?: boolean
 }
 
 export type CursorStopper = 'statement' | 'commit'
@@ -456,6 +461,8 @@ export interface Role {
   description?: string
   scope_type: RoleScope
   is_builtin: boolean
+  /** False for a custom role that still has an `owner_only` permission. */
+  is_assignable: boolean
   created_at: string
   updated_at: string
   permissions?: string[]

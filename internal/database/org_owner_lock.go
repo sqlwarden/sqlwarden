@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -37,12 +38,12 @@ type WriteLock interface {
 	// whether or not its settings row exists yet.
 	OrgSettings(ctx context.Context, tx bun.Tx, orgID int64) error
 
-	// The methods below back a role grant: each reports whether its row
-	// exists and, when it does, keeps it from being deleted (and, for Role
-	// and Workspace, from being updated) until tx ends. A grant takes
-	// OrgReference first, so it queues behind a transaction holding
-	// OrgOwners instead of deadlocking with it on the role_bindings foreign
-	// key check.
+	// The methods below back a role grant or revoke: each reports whether its
+	// row exists and, when it does, keeps it from being deleted (and, for Role
+	// and Workspace, from being updated) until tx ends. A grant that does not
+	// need OrgOwners takes OrgReference first, so it queues behind a
+	// transaction holding OrgOwners instead of deadlocking with it on the
+	// role_bindings foreign key check.
 
 	// OrgReference reports whether orgID exists.
 	OrgReference(ctx context.Context, tx bun.Tx, orgID int64) (bool, error)
@@ -54,6 +55,9 @@ type WriteLock interface {
 	Environment(ctx context.Context, tx bun.Tx, workspaceID, environmentID int64) (bool, error)
 	// Connection reports whether connectionID is inside workspaceID.
 	Connection(ctx context.Context, tx bun.Tx, workspaceID, connectionID int64) (bool, error)
+	// RoleBinding returns bindingID of orgID and, when it exists, keeps it from
+	// being deleted by another transaction until tx ends.
+	RoleBinding(ctx context.Context, tx bun.Tx, orgID, bindingID int64) (RoleBinding, bool, error)
 	// Role returns roleID of orgID without its permissions.
 	Role(ctx context.Context, tx bun.Tx, orgID, roleID int64) (Role, bool, error)
 
@@ -139,6 +143,11 @@ func (postgresWriteLock) Role(ctx context.Context, tx bun.Tx, orgID, roleID int6
 	return lockedRole(ctx, tx, orgID, roleID, " FOR SHARE")
 }
 
+// RoleBinding implements [WriteLock].
+func (postgresWriteLock) RoleBinding(ctx context.Context, tx bun.Tx, orgID, bindingID int64) (RoleBinding, bool, error) {
+	return lockedRoleBinding(ctx, tx, orgID, bindingID, " FOR UPDATE")
+}
+
 // ConnectionRow implements [WriteLock].
 func (postgresWriteLock) ConnectionRow(ctx context.Context, tx bun.Tx, connectionID int64) error {
 	if _, err := tx.ExecContext(ctx, "SELECT id FROM connections WHERE id = ? FOR UPDATE", connectionID); err != nil {
@@ -179,6 +188,18 @@ func lockedRole(ctx context.Context, tx bun.Tx, orgID, roleID int64, lockClause 
 		return Role{}, false, err
 	}
 	return role, true, nil
+}
+
+func lockedRoleBinding(ctx context.Context, tx bun.Tx, orgID, bindingID int64, lockClause string) (RoleBinding, bool, error) {
+	var binding RoleBinding
+	err := tx.NewRaw("SELECT id, org_id, role_id FROM role_bindings WHERE id = ? AND org_id = ?"+lockClause, bindingID, orgID).Scan(ctx, &binding)
+	if errors.Is(err, sql.ErrNoRows) {
+		return RoleBinding{}, false, nil
+	}
+	if err != nil {
+		return RoleBinding{}, false, err
+	}
+	return binding, true, nil
 }
 
 func rowExists(ctx context.Context, tx bun.Tx, query string, args ...any) (bool, error) {
@@ -251,6 +272,11 @@ func (sqliteWriteLock) Role(ctx context.Context, tx bun.Tx, orgID, roleID int64)
 	return lockedRole(ctx, tx, orgID, roleID, "")
 }
 
+// RoleBinding implements [WriteLock].
+func (sqliteWriteLock) RoleBinding(ctx context.Context, tx bun.Tx, orgID, bindingID int64) (RoleBinding, bool, error) {
+	return lockedRoleBinding(ctx, tx, orgID, bindingID, "")
+}
+
 func (db *DB) writeLock() (WriteLock, error) {
 	locks, err := driverLocksFor(db.driver)
 	if err != nil {
@@ -296,12 +322,35 @@ func (db *DB) requireOrgOwner(ctx context.Context, exec bun.IDB, orgID int64) er
 	return nil
 }
 
-// UnbindRoleKeepingOrgOwner deletes a role binding unless that leaves the
-// organization without an owner.
-func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID int64) error {
+// UnbindRoleKeepingOrgOwner deletes a role binding. It changes nothing and
+// returns ErrLastOrgOwner when that would leave the organization without an
+// owner, or a PrivilegedChangeError when the role grants owner-level permissions
+// that actor does not hold. Unlike a removal, this also covers the actor's own
+// binding, which counts as held, and an expired one. A binding that is already
+// gone is not an error.
+func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID int64, actor AccessActor) error {
+	lock, err := db.writeLock()
+	if err != nil {
+		return err
+	}
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
+		if err := lock.OrgOwners(ctx, tx, orgID); err != nil {
 			return err
+		}
+		// The binding before its role, in the order DeleteWorkspace deletes
+		// them.
+		binding, found, err := lock.RoleBinding(ctx, tx, orgID, bindingID)
+		if err != nil {
+			return err
+		}
+		if found {
+			privileged, err := db.rolePrivileged(ctx, tx, orgID, binding.RoleID)
+			if err != nil {
+				return err
+			}
+			if err := db.requirePrivileged(ctx, tx, orgID, actor, privileged); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.NewDelete().TableExpr("role_bindings").Where("id = ? AND org_id = ?", bindingID, orgID).Exec(ctx); err != nil {
 			return err
@@ -311,25 +360,21 @@ func (db *DB) UnbindRoleKeepingOrgOwner(ctx context.Context, bindingID, orgID in
 }
 
 // ReplaceOrgMemberBuiltinRole deletes the account's organization bindings to
-// replacedRoleIDs and binds roleID on the organization, granted by grantorID.
+// replacedRoleIDs and binds roleID on the organization, granted by actor.
 // It returns the member as saved. It changes nothing and returns
 // ErrLastOrgOwner when the replacement would leave the organization without an
-// owner, or ErrNotOrgMember when the account does not belong to it. The caller
-// drops cached policy.
-func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (OrgMemberListItem, error) {
+// owner, ErrNotOrgMember when the account does not belong to it, or a
+// PrivilegedChangeError when the replacement would give owner-level permissions
+// that actor does not hold, or take them from someone else. The caller drops
+// cached policy.
+func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor AccessActor) (OrgMemberListItem, error) {
 	var member OrgMemberListItem
 	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
 			return err
 		}
-		if len(replacedRoleIDs) > 0 {
-			if _, err := tx.NewDelete().
-				Model((*RoleBinding)(nil)).
-				Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
-					orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
-				Exec(ctx); err != nil {
-				return err
-			}
+		if err := db.replaceOrgBindings(ctx, tx, orgID, accountID, roleID, replacedRoleIDs, actor); err != nil {
+			return err
 		}
 		binding := RoleBinding{
 			OrgID:        orgID,
@@ -338,7 +383,7 @@ func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID,
 			SubjectID:    accountID,
 			ResourceType: "org",
 			ResourceID:   orgID,
-			CreatedBy:    &grantorID,
+			CreatedBy:    &actor.AccountID,
 			CreatedAt:    time.Now(),
 		}
 		if _, err := tx.NewInsert().Model(&binding).Ignore().Exec(ctx); err != nil {
@@ -361,4 +406,52 @@ func (db *DB) ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID,
 		return OrgMemberListItem{}, err
 	}
 	return member, nil
+}
+
+// replaceOrgBindings deletes the account's organization bindings to
+// replacedRoleIDs, which roleID takes the place of. It returns a
+// PrivilegedChangeError when actor does not hold an owner-level permission that
+// the account gains, or that someone else loses.
+func (db *DB) replaceOrgBindings(ctx context.Context, tx bun.Tx, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor AccessActor) error {
+	granted, err := db.rolePrivileged(ctx, tx, orgID, roleID)
+	if err != nil {
+		return err
+	}
+	var replaced []RoleBinding
+	if len(replacedRoleIDs) > 0 {
+		if err := tx.NewSelect().Model(&replaced).
+			Where("org_id = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND role_id IN (?)",
+				orgID, "account", accountID, "org", orgID, bun.List(replacedRoleIDs)).
+			Scan(ctx); err != nil {
+			return err
+		}
+	}
+	// Replacing a binding that expires with one that does not is a gain, so kept
+	// lists only what the account holds without an end.
+	var kept, taken []string
+	for _, binding := range replaced {
+		if binding.ExpiresAt != nil && !time.Now().Before(*binding.ExpiresAt) {
+			continue
+		}
+		permissions, err := db.rolePrivileged(ctx, tx, orgID, binding.RoleID)
+		if err != nil {
+			return err
+		}
+		if binding.ExpiresAt == nil {
+			kept = append(kept, permissions...)
+		}
+		if actor.AccountID != accountID {
+			taken = append(taken, without(permissions, granted)...)
+		}
+	}
+	changed := append(without(granted, kept), taken...)
+	slices.Sort(changed)
+	if err := db.requirePrivileged(ctx, tx, orgID, actor, slices.Compact(changed)); err != nil {
+		return err
+	}
+	if len(replaced) == 0 {
+		return nil
+	}
+	_, err = tx.NewDelete().Model(&replaced).WherePK().Exec(ctx)
+	return err
 }

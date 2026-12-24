@@ -21,6 +21,7 @@ import (
 	_ "github.com/sqlwarden/internal/engine/engines/mysql"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
 	_ "github.com/sqlwarden/internal/engine/engines/sqlite"
+	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/resultstream"
 	"github.com/sqlwarden/internal/files"
@@ -119,6 +120,7 @@ type fakeRuntime struct {
 	streams []execution.StreamRequest
 	getErr  error
 	openErr error
+	onOpen  func()
 	streamF func(ctx context.Context, w io.Writer) (resultstream.StreamResult, error)
 }
 
@@ -126,6 +128,9 @@ func (r *fakeRuntime) Open(_ context.Context, req execution.OpenRequest) (execut
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.opens = append(r.opens, req)
+	if r.onOpen != nil {
+		r.onOpen()
+	}
 	if r.openErr != nil {
 		return execution.SessionInfo{}, r.openErr
 	}
@@ -593,6 +598,17 @@ func TestRunJobDenials(t *testing.T) {
 	}
 }
 
+func TestRunJobClosesASessionWhoseAccessWasRevokedMeanwhile(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.runtime.onOpen = f.policy.revokeAll
+	_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
+	requireCoded(t, err, "export_not_permitted", false)
+	if len(f.runtime.closes) != 1 || len(f.runtime.streams) != 0 || len(f.files.entries) != 0 {
+		t.Fatalf("closes = %v, streams = %v; want the session closed unused", f.runtime.closes, f.runtime.streams)
+	}
+}
+
 func TestRunJobInvalidInput(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -681,6 +697,7 @@ func TestOpenErrorClassification(t *testing.T) {
 		{name: "deadline during connect", err: &execution.TunnelError{Err: context.DeadlineExceeded}, wantRaw: context.DeadlineExceeded},
 		{name: "connect failure", err: &execution.ConnectError{Err: errors.New("refused")}, wantCode: "export_connect_failed", wantRetry: true},
 		{name: "tunnel failure", err: &execution.TunnelError{Err: errors.New("refused")}, wantCode: "export_connect_failed", wantRetry: true},
+		{name: "revoked during connect", err: fmt.Errorf("open: %w", execution.ErrOpenRevoked), wantCode: "export_failed", wantRetry: true},
 		{name: "policy denial", err: settings.ErrSQLiteFileTargetDisabled, wantCode: "export_target_blocked"},
 		{name: "missing connection", err: fmt.Errorf("execution: %w", credentials.ErrNotFound), wantCode: "connection_not_found"},
 	}
@@ -740,6 +757,11 @@ func TestClassifierLookupByDriver(t *testing.T) {
 		{driver: "sqlite", sql: "WITH value AS (SELECT 1 AS n) SELECT n FROM value"},
 		{driver: "sqlite", sql: "DELETE FROM widgets", want: errNotReadQuery},
 		{driver: "sqlite", sql: "SELECT 1; SELECT 2", want: errMultiStatement},
+		{driver: "sqlserver", sql: "SELECT 1"},
+		{driver: "sqlserver", sql: "SELECT * INTO widgets_copy FROM widgets", want: errNotReadQuery},
+		{driver: "sqlserver", sql: "SELECT * FROM widgets WITH (UPDLOCK)", want: errNotReadQuery},
+		{driver: "sqlserver", sql: "SELECT * FROM widgets WITH (NOLOCK)"},
+		{driver: "mysql", sql: "TABLE widgets INTO OUTFILE '/tmp/widgets'", want: errNotReadQuery},
 		{driver: "driver-with-no-engine", sql: "SELECT 1", want: ErrClassifierUnavailable},
 	}
 	for _, tt := range tests {

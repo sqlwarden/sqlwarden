@@ -2,11 +2,13 @@ package orgs
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
+	"github.com/sqlwarden/internal/rbac"
 	"github.com/sqlwarden/internal/revocation"
 )
 
@@ -156,7 +158,9 @@ type DeleteTeamInput struct {
 
 // DeleteTeam deletes the team together with the role bindings granted to it,
 // and closes the database sessions its members hold in the organization. The
-// returned status reports that revocation.
+// returned status reports that revocation. Deleting a team whose roles grant
+// owner-level permissions requires the caller to hold each of them and is
+// refused with ErrPrivilegedPolicy otherwise.
 func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteTeamInput) (Team, revocation.Status, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -172,8 +176,8 @@ func (s *Service) DeleteTeam(ctx context.Context, p access.Principal, in DeleteT
 	if err != nil {
 		return Team{}, revocation.Status{}, err
 	}
-	if err := s.teams.DeleteTeam(ctx, team.ID, orgID); err != nil {
-		return Team{}, revocation.Status{}, err
+	if err := s.teams.DeleteTeam(ctx, team.ID, orgID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID)); err != nil {
+		return Team{}, revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
 	s.invalidateOrgPolicy(orgID)
 	targets := make([]revocation.Target, 0, len(members))
@@ -219,7 +223,8 @@ type AddTeamMemberInput struct {
 
 // AddTeamMember adds an organization member to the team. Accounts outside the
 // organization are reported as ErrNotFound; adding an existing member
-// succeeds without effect.
+// succeeds without effect. Nobody can be added to a team with a custom role that
+// grants owner-level permissions, because that would give them to someone new.
 func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddTeamMemberInput) (Team, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -242,6 +247,8 @@ func (s *Service) AddTeamMember(ctx context.Context, p access.Principal, in AddT
 		switch {
 		case database.IsUniqueViolation(err):
 			return team, nil
+		case errors.Is(err, database.ErrOwnerLevelCustomRole):
+			return Team{}, &ValidationError{Fields: map[string]string{"account_id": "This team has a custom role that can delete the organization or transfer its ownership, so nobody can be added to it. Revoke that role assignment, or remove these permissions from the role first."}}
 		case database.IsForeignKeyViolation(err):
 			return Team{}, ErrNotFound
 		default:
@@ -265,6 +272,9 @@ type RemoveTeamMemberInput struct {
 // team holds an organization binding, else every workspace it is attached to
 // or holds a binding in. It returns the team, the number of those workspaces
 // (0 for the whole organization), and the outcome of the session revocation.
+// Removing someone else from a team whose roles grant owner-level permissions
+// requires the caller to hold each of them and is refused with
+// ErrPrivilegedPolicy otherwise.
 func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in RemoveTeamMemberInput) (Team, int, revocation.Status, error) {
 	orgID := in.OrgID
 	slug := in.Slug
@@ -277,9 +287,9 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 	if err != nil {
 		return Team{}, 0, revocation.Status{}, err
 	}
-	removed, err := s.teams.RemoveTeamMember(ctx, team.ID, accountID)
+	removed, err := s.teams.RemoveTeamMember(ctx, orgID, team.ID, accountID, rbac.PrivilegedActor(ctx, s.requirer, p, orgID))
 	if err != nil {
-		return Team{}, 0, revocation.Status{}, err
+		return Team{}, 0, revocation.Status{}, s.removalError(ctx, p, orgID, err)
 	}
 	scope, err := s.teams.GetTeamAccessScope(ctx, orgID, team.ID)
 	if err != nil {
@@ -295,8 +305,10 @@ func (s *Service) RemoveTeamMember(ctx context.Context, p access.Principal, in R
 			targets = append(targets, revocation.WorkspaceAccount(workspaceID, accountID))
 		}
 	}
-	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
+	// Dropped first: closing the sessions can take a while, in which the account
+	// could otherwise connect again on the cached access.
 	s.invalidatePrincipals(orgID, accountID)
+	status := revocation.Revoke(ctx, s.revoker, s.logger, targets...)
 	if removed {
 		s.emit(ctx, p, orgID, ActionTeamMemberRemoved, "team", team.ID, map[string]string{"account_id": strconv.FormatInt(accountID, 10)})
 	}

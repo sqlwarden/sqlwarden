@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -119,8 +120,50 @@ func TestRemoveWorkspaceTeamRevokesMembersCollectedBeforeRemoval(t *testing.T) {
 		t.Fatal("team was not removed")
 	}
 	want := [][2]string{{"10", "42"}, {"10", "43"}}
+	slices.SortFunc(f.revoker.workspaceRevokes, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
 	if len(f.revoker.workspaceRevokes) != 2 || f.revoker.workspaceRevokes[0] != want[0] || f.revoker.workspaceRevokes[1] != want[1] {
 		t.Fatalf("revokes = %v", f.revoker.workspaceRevokes)
+	}
+}
+
+// Closing sessions can take a while. Until the cached memberships are dropped, the
+// account could connect again in that time.
+func TestMembershipCacheIsDroppedBeforeSessionsAreRevoked(t *testing.T) {
+	ctx := context.Background()
+	for name, revoke := range map[string]func(f workspaceFixtureParts) error{
+		"RemoveWorkspaceMember": func(f workspaceFixtureParts) error {
+			_, err := f.service.RemoveWorkspaceMember(ctx, f.principal, RemoveWorkspaceMemberInput{OrgID: 1, WorkspaceID: 10, AccountID: 42})
+			return err
+		},
+		"RemoveWorkspaceTeam": func(f workspaceFixtureParts) error {
+			f.workspaces.workspaceTeams[[2]int64{10, 5}] = true
+			f.workspaces.teamMembers[5] = []int64{42}
+			_, _, err := f.service.RemoveWorkspaceTeam(ctx, f.principal, RemoveWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5})
+			return err
+		},
+		"AddWorkspaceTeam": func(f workspaceFixtureParts) error {
+			f.workspaces.teams[5] = database.Team{ID: 5, OrgID: 1}
+			f.workspaces.teamMembers[5] = []int64{42}
+			_, err := f.service.AddWorkspaceTeam(ctx, f.principal, AddWorkspaceTeamInput{OrgID: 1, WorkspaceID: 10, TeamID: 5})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := workspaceFixture()
+			revokes := 0
+			f.revoker.onRevoke = func() {
+				revokes++
+				if len(f.cache.principals) == 0 {
+					t.Error("sessions were revoked while the old memberships were still cached")
+				}
+			}
+			if err := revoke(f); err != nil {
+				t.Fatal(err)
+			}
+			if revokes != 1 {
+				t.Fatalf("revocations = %d, want 1", revokes)
+			}
+		})
 	}
 }
 

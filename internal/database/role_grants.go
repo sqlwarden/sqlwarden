@@ -14,9 +14,15 @@ import (
 // role no longer exists, or no longer belongs where the grant names it.
 var ErrGrantTargetNotFound = errors.New("role grant subject, resource, or role not found")
 
+// ErrOwnerLevelCustomRole reports a write that would give someone new a custom
+// role with owner-level permissions. Only the builtin owner role can be given to
+// someone. Custom roles that already hold such a permission keep working for
+// those who have them.
+var ErrOwnerLevelCustomRole = errors.New("a custom role with owner-level permissions cannot be given to anyone else")
+
 // PrivilegedPermissions returns the owner-level permissions the role grants.
 // Only an actor who already holds each of them may grant or revoke the role,
-// or add them to or remove them from a custom role.
+// or remove them from a custom role.
 func (r Role) PrivilegedPermissions() []string {
 	protected := make([]string, 0, 2)
 	add := func(permission string) {
@@ -25,14 +31,14 @@ func (r Role) PrivilegedPermissions() []string {
 		}
 	}
 	for _, permission := range r.Permissions {
-		switch permission {
-		case access.PermOrgDelete, access.PermOrgTransferOwnership:
+		if slices.Contains(access.OwnerLevelPermissions, permission) {
 			add(permission)
 		}
 	}
 	if r.IsBuiltin && r.Name == access.BuiltinOrgOwnerRole && r.ScopeType == "org" && r.WorkspaceID == nil {
-		add(access.PermOrgDelete)
-		add(access.PermOrgTransferOwnership)
+		for _, permission := range access.OwnerLevelPermissions {
+			add(permission)
+		}
 	}
 	return protected
 }
@@ -50,7 +56,8 @@ type RoleGrant struct {
 	ResourceID   int64
 	GrantedBy    int64
 	// Privileged is the role's owner-level permission set the grantor was
-	// authorized against.
+	// authorized against. When it is not empty, GrantedBy must still hold each
+	// of them when the binding is written.
 	Privileged []string
 }
 
@@ -64,6 +71,14 @@ type RoleGrant struct {
 // equal g.Privileged returns access.ErrRoleChanged. The locks keep a
 // concurrent removal of any of them from committing before the binding does,
 // so the removal also removes the binding.
+//
+// A role with owner-level permissions is granted under the owner set lock. The
+// grant returns a PrivilegedChangeError when g.GrantedBy no longer holds each of
+// them. Other grants do not take that lock.
+//
+// A custom role with owner-level permissions returns ErrOwnerLevelCustomRole,
+// unless the same binding exists and has not expired. That binding is kept as it
+// is, so granting it again gives nobody anything new.
 func (db *DB) GrantRoleChecked(ctx context.Context, g RoleGrant) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -74,11 +89,25 @@ func (db *DB) GrantRoleChecked(ctx context.Context, g RoleGrant) (bool, error) {
 	}
 	created := false
 	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// Before checkGrantTargets, whose weaker lock on the organization
+		// could deadlock when it is raised to this one.
+		if len(g.Privileged) > 0 {
+			if err := lock.OrgOwners(ctx, tx, g.OrgID); err != nil {
+				return err
+			}
+		}
 		if err := checkGrantTargets(ctx, tx, lock, g); err != nil {
 			return err
 		}
-		if err := checkGrantRole(ctx, tx, lock, g); err != nil {
+		role, err := checkGrantRole(ctx, tx, lock, g)
+		if err != nil {
 			return err
+		}
+		if err := db.requirePrivileged(ctx, tx, g.OrgID, AccessActor{AccountID: g.GrantedBy, Privileged: g.Privileged}, g.Privileged); err != nil {
+			return err
+		}
+		if len(g.Privileged) > 0 && !role.IsBuiltin {
+			return requireGrantedAlready(ctx, tx, g)
 		}
 		binding := RoleBinding{
 			OrgID:        g.OrgID,
@@ -100,6 +129,24 @@ func (db *DB) GrantRoleChecked(ctx context.Context, g RoleGrant) (bool, error) {
 		return err
 	})
 	return created, err
+}
+
+// requireGrantedAlready returns ErrOwnerLevelCustomRole unless the binding that g
+// would create exists and has not expired.
+func requireGrantedAlready(ctx context.Context, tx bun.Tx, g RoleGrant) error {
+	exists, err := tx.NewSelect().Model((*RoleBinding)(nil)).
+		Where("org_id = ? AND role_id = ?", g.OrgID, g.RoleID).
+		Where("subject_type = ? AND subject_id = ?", g.SubjectType, g.SubjectID).
+		Where("resource_type = ? AND resource_id = ?", g.ResourceType, g.ResourceID).
+		Where("(expires_at IS NULL OR expires_at > ?)", time.Now()).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrOwnerLevelCustomRole
+	}
+	return nil
 }
 
 func checkGrantTargets(ctx context.Context, tx bun.Tx, lock WriteLock, g RoleGrant) error {
@@ -143,25 +190,25 @@ func checkGrantTargets(ctx context.Context, tx bun.Tx, lock WriteLock, g RoleGra
 	return grantCheck(ok, err)
 }
 
-func checkGrantRole(ctx context.Context, tx bun.Tx, lock WriteLock, g RoleGrant) error {
+func checkGrantRole(ctx context.Context, tx bun.Tx, lock WriteLock, g RoleGrant) (Role, error) {
 	role, found, err := lock.Role(ctx, tx, g.OrgID, g.RoleID)
 	if err != nil || !found {
-		return grantCheck(found, err)
+		return Role{}, grantCheck(found, err)
 	}
 	if role.ScopeType != g.ResourceType {
-		return ErrGrantTargetNotFound
+		return Role{}, ErrGrantTargetNotFound
 	}
 	if role.WorkspaceID != nil && (g.WorkspaceID == 0 || *role.WorkspaceID != g.WorkspaceID) {
-		return ErrGrantTargetNotFound
+		return Role{}, ErrGrantTargetNotFound
 	}
 	if err := tx.NewSelect().TableExpr("role_permissions").Column("permission").
 		Where("role_id = ?", role.ID).Scan(ctx, &role.Permissions); err != nil {
-		return err
+		return Role{}, err
 	}
 	if !samePermissions(role.PrivilegedPermissions(), g.Privileged) {
-		return access.ErrRoleChanged
+		return Role{}, access.ErrRoleChanged
 	}
-	return nil
+	return role, nil
 }
 
 func grantCheck(ok bool, err error) error {

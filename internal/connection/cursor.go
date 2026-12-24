@@ -294,12 +294,19 @@ func (h *QueryCursorHandle) Fetch(ctx context.Context, opts cursor.ScanOptions) 
 	if err := ctx.Err(); err != nil {
 		return nil, cursor.QueryCursorState{}, err
 	}
+	if !start(ctx, h.inTransaction) {
+		return nil, cursor.QueryCursorState{}, ErrNotStarted
+	}
 	page, err := h.read(ctx, func(stmtCtx context.Context) (CursorPage, error) {
 		rs, state, err := h.Cursor.Fetch(stmtCtx, opts)
 		return CursorPage{Result: rs, State: state}, err
 	})
 	return page.Result, page.State, err
 }
+
+// InTransaction reports whether the cursor's statement runs in a manual
+// transaction.
+func (h *QueryCursorHandle) InTransaction() bool { return h.inTransaction }
 
 // Ended reports whether the cursor can return no more rows, because its result
 // is exhausted, a read failed or was interrupted, or it was closed.
@@ -351,12 +358,7 @@ func (h *QueryCursorHandle) interruptible() bool {
 	if h.statement == nil || !h.session.CancelsStatements() || (h.inTransaction && h.savepoint == "") {
 		return false
 	}
-	c, ok := h.session.Conn.(classifier.Classifier)
-	if !ok {
-		return false
-	}
-	classified, err := c.Classify(context.Background(), classifier.Request{SQL: h.sql})
-	return err == nil && classified.Kind == classifier.KindDQL
+	return h.session.kindOf(h.sql) == classifier.KindDQL
 }
 
 // needsRecovery reports whether the cursor can have aborted the transaction it

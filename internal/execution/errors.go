@@ -55,6 +55,23 @@ func (e *ConnectError) Error() string { return e.Err.Error() }
 
 func (e *ConnectError) Unwrap() error { return e.Err }
 
+// InterruptedError reports what the interrupt of a statement or fetch ended
+// besides the statement. It wraps the error of the statement, and is used only
+// when at least one field is true.
+type InterruptedError struct {
+	Err error
+	// SessionClosed reports that the database session is gone.
+	SessionClosed bool
+	// TransactionRolledBack reports that a transaction from before the statement
+	// is gone. A closed session rolls it back when it ends on the target.
+	TransactionRolledBack bool
+}
+
+func (e *InterruptedError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the error of the statement.
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
 // CursorStoppedError reports a fetch from a cursor that was stopped by other
 // work in its transaction. It matches ErrCursorLost.
 type CursorStoppedError struct {
@@ -74,9 +91,17 @@ func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorL
 // is not known to have stopped it, so it may still be running there.
 // ErrNotStarted means that a statement or commit was cancelled while it waited
 // for a cursor to end: it changed nothing, and the session and its transaction
-// are kept.
+// are kept. ErrOpenRevoked means that a revocation ended the session while it was
+// being opened: the caller must authorize again before it retries. ErrStillClosing
+// means that revoked sessions can no longer be used but had not all ended when the
+// caller's context did; they go on closing without a retry. ErrTooManyClosing means
+// that the account must wait until one of its cancelled statements on the
+// connection has ended before it can open another session.
 var (
 	ErrSessionNotFound          = errors.New("execution session not found")
+	ErrOpenRevoked              = errors.New("execution session was ended while it was being opened")
+	ErrStillClosing             = errors.New("execution sessions are still closing")
+	ErrTooManyClosing           = errors.New("too many execution sessions are still closing")
 	ErrCursorLost               = errors.New("execution cursor is no longer available")
 	ErrTransactionLost          = errors.New("execution transaction is no longer available")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")

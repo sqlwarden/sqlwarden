@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"errors"
+	"regexp"
 
 	"github.com/bytebase/omni/mysql/ast"
 
@@ -12,8 +13,19 @@ import (
 
 var _ classifier.Classifier = (*Driver)(nil)
 
+// executableComment matches the start of a comment whose text some servers run
+// as SQL: /*! in MySQL and MariaDB, /*M! in MariaDB, and /*T! in TiDB.
+var executableComment = regexp.MustCompile(`/\*[MT]?!`)
+
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
+//
+// SQL with an executable comment is KindUnknown. The product and version of
+// the server decide whether it runs the text of the comment, so what the parser
+// sees can differ from what runs. For example, MySQL 8.0 skips the comment in
+// SELECT 1 /*!99999 , '*/ INTO OUTFILE "f" -- ' and writes a file, while the
+// parser sees a string. The search ignores quotes, because the parser and the
+// server can disagree about where a string starts.
 func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
 	tree, _, err := parseMySQL(ctx, req.SQL)
 	if err != nil {
@@ -33,18 +45,48 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 			kind = combineMySQLKinds(kind, statementKind)
 		}
 	}
+	returnsRows := tree.Len() == 1 && isLockingRead(tree.Items[0])
+	if executableComment.MatchString(req.SQL) {
+		kind, returnsRows = classifier.KindUnknown, false
+	}
 	return classifier.Result{
 		Kind:           kind,
 		Source:         "omni",
 		StatementCount: tree.Len(),
+		ReturnsRows:    returnsRows,
 	}, nil
+}
+
+// isLockingRead reports whether node is a SELECT that locks rows and does not
+// send them to a file or a variable.
+func isLockingRead(node ast.Node) bool {
+	if _, ok := node.(*ast.SelectStmt); !ok {
+		return false
+	}
+	locks, diverted := false, false
+	ast.Inspect(node, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.SelectStmt:
+			locks = locks || n.ForUpdate != nil
+			diverted = diverted || n.Into != nil
+		case *ast.TableStmt:
+			diverted = diverted || n.Into != nil
+		}
+		return !diverted
+	})
+	return locks && !diverted
 }
 
 func classifyMySQLNode(node ast.Node) classifier.Kind {
 	switch n := node.(type) {
 	case *ast.SelectStmt:
 		return classifyMySQLSelect(n)
-	case *ast.TableStmt, *ast.ValuesStmt, *ast.ShowStmt:
+	case *ast.TableStmt:
+		if n.Into != nil {
+			return classifier.KindUnknown
+		}
+		return classifier.KindDQL
+	case *ast.ValuesStmt, *ast.ShowStmt:
 		return classifier.KindDQL
 	case *ast.ExplainStmt:
 		if n.Stmt == nil {

@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from 'react'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '#/lib/api/errors'
 import { createIdeStore, IdeStoreContext } from './useIdeStore'
 import {
   DEFAULT_TRANSACTION_STATE,
@@ -42,7 +43,7 @@ describe('useRefreshTransactionState', () => {
     return <IdeStoreContext.Provider value={store}>{children}</IdeStoreContext.Provider>
   }
 
-  it('resets to the auto-commit default without a request when there is no session', async () => {
+  it('forgets the transaction but not the manual commit mode when there is no session', async () => {
     store
       .getState()
       .setTransactionState(7, { mode: 'manual', open: true, pendingStatements: 2, statements: [] })
@@ -53,7 +54,28 @@ describe('useRefreshTransactionState', () => {
     })
 
     expect(mocks.getConnectionTransactionStatus).not.toHaveBeenCalled()
-    expect(store.getState().transactions[7]).toEqual(DEFAULT_TRANSACTION_STATE)
+    expect(store.getState().transactions[7]).toEqual({
+      ...DEFAULT_TRANSACTION_STATE,
+      mode: 'manual',
+    })
+  })
+
+  it('forgets a session that has ended and reports what ended with it', async () => {
+    store.getState().setSession(7, 'session-7')
+    store
+      .getState()
+      .setTransactionState(7, { mode: 'manual', open: true, pendingStatements: 2, statements: [] })
+    mocks.getConnectionTransactionStatus.mockRejectedValue(new ApiError('Gone.', 410))
+
+    const { result } = renderHook(() => useRefreshTransactionState('acme', 3), { wrapper })
+    const effect = await act(() => result.current(7))
+
+    expect(effect).toEqual({ sessionClosed: true, wasManual: true, transactionRolledBack: true })
+    expect(store.getState().sessions[7]).toBeUndefined()
+    expect(store.getState().transactions[7]).toEqual({
+      ...DEFAULT_TRANSACTION_STATE,
+      mode: 'manual',
+    })
   })
 
   it('writes the fetched status into the store on success', async () => {

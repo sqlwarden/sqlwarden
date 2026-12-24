@@ -610,29 +610,36 @@ func (e *Enforcer) SeedWorkspaceWithExecutor(ctx context.Context, exec bun.IDB, 
 // CreateRole creates a custom (non-builtin) role. Pass workspaceID=nil for an org-level role or
 // a non-nil pointer for a workspace-scoped custom role. Returns the new role ID.
 func (e *Enforcer) CreateRole(ctx context.Context, orgID int64, workspaceID *int64, name, description, scopeType string, permissions []string) (int64, error) {
-	for _, p := range permissions {
-		if !ValidForScope(p, scopeType) {
-			return 0, fmt.Errorf("%w: permission %q is not valid for scope %q", ErrInvalidScopePermission, p, scopeType)
-		}
-	}
-
 	var roleID int64
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		roleID, err = e.insertRoleWithExecutor(ctx, tx, orgID, workspaceID, name, description, scopeType, false)
-		if err != nil {
-			return err
-		}
-		if err = e.insertRolePermissionsWithExecutor(ctx, tx, roleID, permissions, false); err != nil {
-			return fmt.Errorf("insert permissions: %w", err)
-		}
-		return nil
+		roleID, err = e.CreateRoleWithExecutor(ctx, tx, orgID, workspaceID, name, description, scopeType, permissions)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 
 	e.cache.InvalidateOrgPolicy(orgID)
+	return roleID, nil
+}
+
+// CreateRoleWithExecutor is CreateRole inside the caller's transaction. The
+// caller drops the cached access rules after commit.
+func (e *Enforcer) CreateRoleWithExecutor(ctx context.Context, exec bun.IDB, orgID int64, workspaceID *int64, name, description, scopeType string, permissions []string) (int64, error) {
+	for _, p := range permissions {
+		if !ValidForScope(p, scopeType) {
+			return 0, fmt.Errorf("%w: permission %q is not valid for scope %q", ErrInvalidScopePermission, p, scopeType)
+		}
+	}
+
+	roleID, err := e.insertRoleWithExecutor(ctx, exec, orgID, workspaceID, name, description, scopeType, false)
+	if err != nil {
+		return 0, err
+	}
+	if err := e.insertRolePermissionsWithExecutor(ctx, exec, roleID, permissions, false); err != nil {
+		return 0, fmt.Errorf("insert permissions: %w", err)
+	}
 	return roleID, nil
 }
 
@@ -663,74 +670,75 @@ func (e *Enforcer) insertRolePermissionsWithExecutor(ctx context.Context, exec b
 // changed here, so permissions are validated against the role's existing scope.
 func (e *Enforcer) UpdateRole(ctx context.Context, roleID, orgID int64, name, description string, expected, permissions []string) error {
 	err := e.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		// Writing the role row first takes its row lock, so the permission
-		// read below sees any update that committed before this one and a
-		// concurrent update waits for this one.
-		if _, err := tx.NewUpdate().
-			TableExpr("roles").
-			Set("updated_at = ?", time.Now()).
-			Where("id = ? AND org_id = ?", roleID, orgID).
-			Exec(ctx); err != nil {
-			return err
-		}
-		var role struct {
-			ScopeType string `bun:"scope_type"`
-			IsBuiltin bool   `bun:"is_builtin"`
-		}
-		err := tx.NewSelect().
-			TableExpr("roles").
-			ColumnExpr("scope_type, is_builtin").
-			Where("id = ? AND org_id = ?", roleID, orgID).
-			Scan(ctx, &role)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrRoleNotFound
-			}
-			return err
-		}
-		if role.IsBuiltin {
-			return ErrBuiltinRole
-		}
-
-		for _, p := range permissions {
-			if !ValidForScope(p, role.ScopeType) {
-				return fmt.Errorf("%w: permission %q is not valid for scope %q", ErrInvalidScopePermission, p, role.ScopeType)
-			}
-		}
-
-		var stored []string
-		if err := tx.NewSelect().TableExpr("role_permissions").Column("permission").
-			Where("role_id = ?", roleID).Scan(ctx, &stored); err != nil {
-			return err
-		}
-		if !samePermissionSet(stored, expected) {
-			return ErrRoleChanged
-		}
-
-		_, err = tx.NewUpdate().
-			TableExpr("roles").
-			Set("name = ?", name).
-			Set("description = ?", description).
-			Set("updated_at = ?", time.Now()).
-			Where("id = ?", roleID).
-			Exec(ctx)
-		if err != nil {
-			return err
-		}
-
-		if _, err = tx.NewDelete().TableExpr("role_permissions").Where("role_id = ?", roleID).Exec(ctx); err != nil {
-			return fmt.Errorf("clear permissions: %w", err)
-		}
-		if err = e.insertRolePermissionsWithExecutor(ctx, tx, roleID, permissions, false); err != nil {
-			return fmt.Errorf("insert permissions: %w", err)
-		}
-		return nil
+		return e.UpdateRoleWithExecutor(ctx, tx, roleID, orgID, name, description, expected, permissions)
 	})
 	if err != nil {
 		return err
 	}
 
 	e.cache.InvalidateOrgPolicy(orgID)
+	return nil
+}
+
+// UpdateRoleWithExecutor is UpdateRole inside the caller's transaction, which
+// the caller must roll back when it fails. The caller drops the cached access
+// rules after commit.
+func (e *Enforcer) UpdateRoleWithExecutor(ctx context.Context, exec bun.IDB, roleID, orgID int64, name, description string, expected, permissions []string) error {
+	// Writing the role row first takes its row lock, so the permission
+	// read below sees any update that committed before this one and a
+	// concurrent update waits for this one. Do not write the row a second
+	// time: PostgreSQL then checks its foreign keys again, which waits for the
+	// organization's owner set lock, and a holder of that lock can be waiting
+	// for this role.
+	if _, err := exec.NewUpdate().
+		TableExpr("roles").
+		Set("name = ?", name).
+		Set("description = ?", description).
+		Set("updated_at = ?", time.Now()).
+		Where("id = ? AND org_id = ?", roleID, orgID).
+		Exec(ctx); err != nil {
+		return err
+	}
+	var role struct {
+		ScopeType string `bun:"scope_type"`
+		IsBuiltin bool   `bun:"is_builtin"`
+	}
+	err := exec.NewSelect().
+		TableExpr("roles").
+		ColumnExpr("scope_type, is_builtin").
+		Where("id = ? AND org_id = ?", roleID, orgID).
+		Scan(ctx, &role)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrRoleNotFound
+		}
+		return err
+	}
+	if role.IsBuiltin {
+		return ErrBuiltinRole
+	}
+
+	for _, p := range permissions {
+		if !ValidForScope(p, role.ScopeType) {
+			return fmt.Errorf("%w: permission %q is not valid for scope %q", ErrInvalidScopePermission, p, role.ScopeType)
+		}
+	}
+
+	var stored []string
+	if err := exec.NewSelect().TableExpr("role_permissions").Column("permission").
+		Where("role_id = ?", roleID).Scan(ctx, &stored); err != nil {
+		return err
+	}
+	if !samePermissionSet(stored, expected) {
+		return ErrRoleChanged
+	}
+
+	if _, err = exec.NewDelete().TableExpr("role_permissions").Where("role_id = ?", roleID).Exec(ctx); err != nil {
+		return fmt.Errorf("clear permissions: %w", err)
+	}
+	if err = e.insertRolePermissionsWithExecutor(ctx, exec, roleID, permissions, false); err != nil {
+		return fmt.Errorf("insert permissions: %w", err)
+	}
 	return nil
 }
 
@@ -833,7 +841,7 @@ func (e *Enforcer) UnbindRole(ctx context.Context, bindingID, orgID int64) error
 }
 
 // insertRoleWithExecutor inserts a role row and returns its ID. workspaceID=nil creates an org-level role;
-// non-nil creates a workspace-scoped role. Idempotent: returns existing ID on conflict.
+// non-nil creates a workspace-scoped role. Only built-in role seeding reuses an existing ID.
 func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, orgID int64, workspaceID *int64, name, description, scopeType string, isBuiltin bool) (int64, error) {
 	rm := map[string]interface{}{
 		"org_id":       orgID,
@@ -844,12 +852,12 @@ func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, org
 		"is_builtin":   isBuiltin,
 	}
 	var id int64
-	err := exec.NewInsert().
-		TableExpr("roles").
-		Model(&rm).
-		On("CONFLICT DO NOTHING").
-		Returning("id").
-		Scan(ctx, &id)
+	insert := exec.NewInsert().TableExpr("roles").Model(&rm).Returning("id")
+	if !isBuiltin {
+		err := insert.Scan(ctx, &id)
+		return id, err
+	}
+	err := insert.On("CONFLICT DO NOTHING").Scan(ctx, &id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -865,7 +873,7 @@ func (e *Enforcer) insertRoleWithExecutor(ctx context.Context, exec bun.IDB, org
 		if err = q.Scan(ctx, &id); err != nil {
 			return 0, err
 		}
-		if isBuiltin && description != "" {
+		if description != "" {
 			_, err = exec.NewUpdate().
 				TableExpr("roles").
 				Set("description = ?", description).

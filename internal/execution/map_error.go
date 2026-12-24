@@ -57,6 +57,12 @@ func mapError(err error, op operation) error {
 	if errors.Is(err, connection.ErrNotStarted) {
 		return fmt.Errorf("%w: %w", ErrNotStarted, err)
 	}
+	if errors.Is(err, connection.ErrSessionClosed) {
+		if op == opCommit || op == opTransaction {
+			return &Failure{Code: FailureTransactionLost, Err: fmt.Errorf("%w: %w", ErrTransactionLost, err)}
+		}
+		return &Failure{Code: FailureSessionNotFound, Err: fmt.Errorf("%w: %w", ErrSessionNotFound, err)}
+	}
 	if isContextError(err) && op.writes() {
 		return &Failure{Code: FailureExecutionOutcomeUnknown, Err: fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)}
 	}

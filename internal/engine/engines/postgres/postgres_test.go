@@ -13,6 +13,7 @@ import (
 
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -334,6 +335,26 @@ func TestExecute_DML(t *testing.T) {
 	cnt = rs.Rows[0][0].Integer
 	if cnt != 2 {
 		t.Errorf("expected count=2 after delete, got %d", cnt)
+	}
+}
+
+// A script runs only for its effect, so the classifier must not ask for the rows
+// of one.
+func TestScriptWithLockingReadRunsWithoutRows(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	mustExec(t, d, "CREATE TABLE script_prices (id int)")
+	t.Cleanup(func() { mustExec(t, d, "DROP TABLE script_prices") })
+	script := "SELECT 1; SELECT * FROM script_prices FOR UPDATE"
+	classified, err := d.Classify(ctx, classifier.Request{SQL: script})
+	if err != nil || classified.ReturnsRows {
+		t.Errorf("Classify() = %+v, %v, want no rows", classified, err)
+	}
+	if _, err := d.Execute(ctx, script); err != nil {
+		t.Errorf("Execute() = %v, want the script to run", err)
+	}
+	if _, err := d.Query(ctx, script); err == nil {
+		t.Error("Query() runs a script, so the classifier could ask for its rows")
 	}
 }
 

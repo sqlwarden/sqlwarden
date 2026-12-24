@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/pagination"
 	"github.com/uptrace/bun"
 )
@@ -135,19 +136,38 @@ func (db *DB) ListTeamsPage(ctx context.Context, params ListTeamsParams) (pagina
 }
 
 // DeleteTeam deletes the team and its role bindings in one transaction. Nothing
-// happens unless the team belongs to the organization.
-func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64) error {
+// happens unless the team belongs to the organization. It returns a
+// PrivilegedChangeError instead of deleting a team whose roles grant
+// owner-level permissions that actor does not hold.
+func (db *DB) DeleteTeam(ctx context.Context, id, orgID int64, actor AccessActor) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		// The team row goes first: its row lock makes a concurrent
-		// GrantRoleChecked either commit before the bindings below are
-		// deleted or see the team gone.
+		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
+			return err
+		}
+		// Writing the team row first takes its row lock, so a concurrent
+		// GrantRoleChecked either commits before the bindings below are read
+		// and deleted or sees the team gone.
+		res, err := tx.NewUpdate().Model((*Team)(nil)).Set("updated_at = ?", time.Now()).
+			Where("id = ? AND org_id = ?", id, orgID).Exec(ctx)
+		if found, err := updatedOne(res, err); err != nil || !found {
+			return err
+		}
+		// Before the delete, because the actor may hold the permissions only
+		// through this team.
+		taken, err := db.teamPrivileged(ctx, tx, orgID, id)
+		if err != nil {
+			return err
+		}
+		if err := db.requirePrivileged(ctx, tx, orgID, actor, taken); err != nil {
+			return err
+		}
 		if _, err := tx.NewDelete().Model((*Team)(nil)).Where("id = ? AND org_id = ?", id, orgID).Exec(ctx); err != nil {
 			return err
 		}
-		_, err := tx.NewDelete().
+		_, err = tx.NewDelete().
 			Model((*RoleBinding)(nil)).
 			Where("org_id = ? AND subject_type = ? AND subject_id = ?", orgID, "team", id).
 			Exec(ctx)
@@ -176,29 +196,68 @@ func (db *DB) UpdateTeam(ctx context.Context, id, orgID int64, name string) (Tea
 }
 
 // AddTeamMember adds an account to the team. It fails when the account is
-// already a member and does not check organization membership.
+// already a member and does not check organization membership. It returns
+// ErrOwnerLevelCustomRole instead of adding an account to a team with a custom
+// role that grants owner-level permissions.
 func (db *DB) AddTeamMember(ctx context.Context, teamID, accountID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	member := TeamMember{TeamID: teamID, AccountID: accountID, CreatedAt: time.Now()}
-	_, err := db.NewInsert().Model(&member).Exec(ctx)
-	return err
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(&member).Exec(ctx); err != nil {
+			return err
+		}
+		// No lock: a team cannot be given such a role, and a role cannot gain
+		// such a permission, so no concurrent change can make this true.
+		ownerLevel, err := tx.NewSelect().Model((*RoleBinding)(nil)).
+			Join("JOIN roles AS role ON role.id = role_binding.role_id").
+			Where("role_binding.subject_type = ? AND role_binding.subject_id = ?", access.SubjectTypeTeam, teamID).
+			Where("(role_binding.expires_at IS NULL OR role_binding.expires_at > ?)", time.Now()).
+			Where("NOT (?)", roleIsAssignable()).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if ownerLevel {
+			return ErrOwnerLevelCustomRole
+		}
+		return nil
+	})
 }
 
-// RemoveTeamMember removes the account from the team and reports whether a
-// membership existed.
-func (db *DB) RemoveTeamMember(ctx context.Context, teamID, accountID int64) (bool, error) {
+// RemoveTeamMember removes the account from the organization's team and reports
+// whether a membership existed. It returns a PrivilegedChangeError instead of
+// taking owner-level permissions that actor does not hold from someone else.
+func (db *DB) RemoveTeamMember(ctx context.Context, orgID, teamID, accountID int64, actor AccessActor) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	res, err := db.NewDelete().Model((*TeamMember)(nil)).
-		Where("team_id = ? AND account_id = ?", teamID, accountID).Exec(ctx)
+	removed := false
+	err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := db.lockOrgOwners(ctx, tx, orgID); err != nil {
+			return err
+		}
+		res, err := tx.NewDelete().Model((*TeamMember)(nil)).
+			Where("account_id = ?", accountID).
+			Where("team_id IN (SELECT id FROM teams WHERE id = ? AND org_id = ?)", teamID, orgID).
+			Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if removed, err = rowsChanged(res); err != nil || !removed || actor.AccountID == accountID {
+			return err
+		}
+		taken, err := db.teamPrivileged(ctx, tx, orgID, teamID)
+		if err != nil {
+			return err
+		}
+		return db.requirePrivileged(ctx, tx, orgID, actor, taken)
+	})
 	if err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	return removed, nil
 }
 
 // ListTeamMemberAccountIDs returns the accounts in the team.

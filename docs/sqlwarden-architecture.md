@@ -314,7 +314,7 @@ Common HTTP semantics:
 - `413`: `request_too_large`, for file content or completion SQL over its limit.
 - `422`: validation failure.
 - `428`: `precondition_required`, when existing file content is updated without `If-Match`.
-- `499`: `query_cancelled`, when the statement was cancelled or interrupted.
+- `499`: `query_cancelled`, when the statement was cancelled or interrupted, or `query_cancel_unconfirmed`, when the database did not confirm the stop. `details` says what else ended.
 - `500`: unexpected server error.
 - `501`: `not_supported`, when the database driver lacks the operation.
 - `503`: a dependency is unavailable: `settings_unavailable` or `file_storage_unavailable`.
@@ -534,10 +534,57 @@ Query permissions:
 - `conn:ddl` for schema mutation queries.
 - `conn:execute` allows all query classes.
 
-PostgreSQL and MySQL use strict Omni parsing and fail-closed AST classification.
-SQLite implements strict parsing via `github.com/rqlite/sql` and fail-closed AST
-classification. Only proven read-only statements receive `conn:dql`; ambiguous
-constructs require `conn:execute`. Every engine must have
+PostgreSQL, MySQL, SQL Server, and Oracle use strict Omni parsing and fail-closed AST
+classification. SQLite implements strict parsing via `github.com/rqlite/sql` and
+fail-closed AST classification. Only proven read-only statements receive `conn:dql`;
+ambiguous constructs require `conn:execute`.
+
+A statement that only looks like a read, or like a plain data change, gets the class of what
+it does:
+
+- `SELECT ... INTO` a table is `ddl` on PostgreSQL and SQL Server, also for a temporary
+  table.
+- A read that keeps others from changing the data is unknown: `FOR UPDATE`, `FOR SHARE`, and
+  their variants, and on SQL Server the table hints `UPDLOCK`, `XLOCK`, `TABLOCK`,
+  `TABLOCKX`, `HOLDLOCK`, `SERIALIZABLE`, and `REPEATABLEREAD`, in every place where the
+  server accepts a hint. `tableHints` in the SQL Server classifier lists all hints; a hint
+  that is not in the list is unknown too. `TABLOCK` gives its lock back when the statement
+  ends, but a half-read result keeps the statement running.
+- `OPENQUERY`, and `OPENROWSET` with a query, are unknown on SQL Server, also inside a
+  data-changing statement, because the text runs on another server and can change data
+  there.
+- `INSERT ... EXEC` is unknown on SQL Server, like `EXEC` alone, because it runs any SQL
+  text or stored procedure.
+- On PostgreSQL and engines based on it, `COPY` to or from a program or a server file
+  is unknown. `COPY ... FROM STDIN` and `COPY ... TO STDOUT` are data changes.
+- `INTO OUTFILE`, `INTO DUMPFILE`, and `INTO @variable` on MySQL, MariaDB, and TiDB are
+  unknown.
+- Any statement with an executable comment (`/*! */`, `/*M! */`, or `/*T! */`) on
+  MySQL, MariaDB, and TiDB is unknown, because the server's product and version decide
+  whether the comment runs.
+
+The parser must split SQL into words like the server does. The SQL Server parser
+therefore treats NUL, a no-break space, and other Unicode spaces as spaces. Oracle reads
+only NUL, the vertical tab, and the wide space U+3000 as spaces besides the usual ones,
+and its parser does the same outside quotes. A classifier cannot see what a called function
+does or what a view contains, so a `SELECT` that calls a data-changing function, or reads a
+view that was defined with a locking hint or `OPENQUERY`, is still a read.
+
+A statement that is not `dql` normally reports only the number of affected rows. A
+classifier sets `ReturnsRows` when the rows matter although the statement is not a plain
+read. The query service then runs it as an execution without a query cursor and returns
+its rows within the row limits. The SQL Server classifier sets it for a script of
+`SELECT` statements without `INTO`. The PostgreSQL, MySQL, and Oracle classifiers, and the
+engines that share them, set it only for a single `SELECT` that has a locking clause and
+does nothing else that a plain read does not: no `INTO`, no data-changing `WITH` query, and
+no executable comment. Any other unknown statement keeps reporting no rows. A script is
+left out because these servers accept one, if at all, only when it does not return rows.
+Such a read runs to its end also when the row limit cuts its result, so all its rows are
+locked; Oracle locks the rows of `SKIP LOCKED` only when they are read. go-ora does not
+commit after a query, so the Oracle engine runs a locking read in auto-commit mode in its
+own short transaction. Otherwise the lock would stay on the pooled connection.
+
+Every engine must have
 its own classifier and safety checker; a test over the registered engines enforces
 it. If one is missing anyway, the server does not guess: without a classifier every
 statement requires `conn:execute` and SQL export is unavailable, and without a safety
@@ -586,7 +633,7 @@ The backend permissions catalog is the source of truth for:
 - role scope maps
 - resource applicability maps
 
-The catalog response includes permission details, scope maps/details, and resource maps/details. The frontend may keep stable permission string constants for checks, but labels, descriptions, role-authoring scope maps, and resource applicability maps must come from the catalog API.
+The catalog response includes permission details, scope maps/details, and resource maps/details. A permission with `owner_only: true` cannot be added to a custom role; see [Owner-Level Permissions In Custom Roles](#owner-level-permissions-in-custom-roles). The frontend may keep stable permission string constants for checks, but labels, descriptions, role-authoring scope maps, and resource applicability maps must come from the catalog API.
 
 ### Role Bindings
 
@@ -644,7 +691,7 @@ Inheritance is additive. Parent bindings can grant access to children. There are
 
 Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
 
-`rbac.Service` in `internal/rbac` owns organization roles, organization role bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, updating a custom role (organization or workspace) to add or remove either permission requires the actor to hold that permission (permissions the role keeps are not re-checked; refusal is the same 403 as the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
+`rbac.Service` in `internal/rbac` owns organization roles, organization role bindings, and the permission catalog. Listing and reading roles and policies require `policy:read`; creating, updating, and deleting roles and granting and revoking policies require `policy:modify`; the catalog requires only organization membership. It enforces the role and policy invariants: builtin roles are immutable, role scope is validated before creation and update, bindings are idempotent, the subject must belong to the organization, a role still bound cannot be deleted, granting or revoking a role carrying `org:delete` or `org:transfer_ownership` requires the actor to hold each of them, no custom role can gain either permission, removing one from a custom role requires the actor to hold it (permissions the role keeps are not re-checked; refusal is a 403 like on the grant path), and the last organization owner binding cannot be revoked. It emits `role.created`, `role.updated`, `role.deleted`, `policy.granted`, and `policy.revoked` audit events carrying ids and permission names only.
 
 ### Effective Permissions
 
@@ -760,7 +807,60 @@ PostgreSQL LISTEN/NOTIFY and Redis implementations of `Invalidator` are future w
 
 The hold-to-grant check covers only `org:delete` and `org:transfer_ownership`. Every other permission, including `conn:reveal_secret`, `conn:execute`, `ws:delete`, and `policy:modify` itself, can be granted by any actor holding `policy:modify` at the scope, whether or not the actor holds it. Within its scope, `policy:modify` is therefore equivalent to every non-owner permission: assign it only to principals trusted with all of them.
 
-Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
+Org and workspace policy grants validate, authorize, and run the hold-to-grant check up front, then write the binding with `database.DB.GrantRoleChecked`. Its transaction repeats the subject, resource, and role checks under the driver `WriteLock` (PostgreSQL: `FOR KEY SHARE` on the organization row, then `FOR SHARE` on the org membership or team, the workspace, the environment or connection, and the role row; SQLite: plain reads). A grant of a role with owner-level permissions takes the `OrgOwners` lock (`FOR UPDATE` on the organization row) instead of `FOR KEY SHARE`, and checks the caller again; see [Taking Owner-Level Permissions](#taking-owner-level-permissions). Other grants do not take that lock, so they do not wait for each other. A subject or resource removed after the up-front checks answers `404` and writes nothing, and a role whose owner-level permission set changed answers `409` (`access.ErrRoleChanged`). Org member removal, team delete, workspace delete, and role delete take their row lock before deleting bindings or counting them, so a grant that commits first is removed or counted with them.
+
+#### Owner-Level Permissions In Custom Roles
+
+Only the builtin `Owner` role can give `org:delete` or `org:transfer_ownership` to someone. Whoever needs one of them is made an owner. Earlier versions let an owner put them in a custom role. Such a role keeps working, and no migration changes it.
+
+For example, Kim has the old custom role "HR helper" with `org:transfer_ownership`. She keeps the permission. Ana, an owner, can no longer give that role to Ben.
+
+| Change | Answer, also for an owner |
+| --- | --- |
+| Create a custom role with one of them, or add one to a custom role | `422` on `permissions` |
+| Assign a custom role that has one, to an account, a team, or all members | `422` on `role_id`. A caller who does not hold the permission gets `403`, as before |
+| Grant a role binding that exists and has not expired again | Success without effect. It gives nobody anything new, and its expiry stays as it is |
+| Grant an expired role binding again | `422` on `role_id`, because it would give the permission back |
+| Add someone to a team that has such a role | `422` on `account_id`. Adding someone who is already in the team succeeds without effect |
+| Edit the name, the description, or other permissions of such a role | Allowed, as before |
+| Remove the permission, revoke a role binding, delete the role | Allowed for a holder of the permission, as before. A role without bindings can be deleted by any holder of `policy:modify` |
+
+One way remains for someone new to get such a permission: when an old role is bound to `org_members`, everyone who joins the organization gets it.
+
+`access.OwnerLevelPermissions` is the single list, built from the catalog entries marked `OwnerOnly`. A role in an API response has `is_assignable: false` when it is such a custom role.
+
+`GrantRoleChecked` decides about a grant in its write transaction, under the `OrgOwners` lock, so a binding that is revoked at the same moment does not count as existing. A role update is decided before the transaction. It is safe because the transaction writes only if the role still has the permissions that the decision was based on, and answers `409` otherwise. `AddTeamMember` checks the team's roles in its transaction without a lock: no concurrent change can give a team such a role, or such a permission to its role.
+
+At each `serve` start, `reportOwnerLevelCustomRoles` in `internal/app` logs one warning with the id, name, and organization of each such role. It changes nothing, and a failed check does not stop the start.
+
+#### Taking Owner-Level Permissions
+
+The same rule applies in the other direction: nobody can take `org:delete` or `org:transfer_ownership` from someone else without holding it. For example, an Administrator cannot remove an Owner from the organization. The rule covers:
+
+| Change | What it takes |
+| --- | --- |
+| Revoke a role assignment, or remove the permission from a custom role | What the role grants |
+| Remove a member from the organization | What the member holds directly, through teams, and through roles bound to all members |
+| Remove a member from a team | What the team's roles grant |
+| Delete a team | What the team's roles grant, also when the team has no members |
+| Change a member's built-in role | What the replaced roles grant and the new role does not |
+
+Expired bindings count for nothing in the last four rows. The rule does not apply to what you take from yourself: leaving the organization or a team, or lowering your own role, needs the same permission as before. The last-owner rule still applies.
+
+The first row is stricter, because it acts on the role assignment or the role itself: it needs the permission also when the role assignment has expired or is your own. You hold what your own role assignment grants until it is gone, so an owner can revoke it while another owner remains.
+
+The application database makes the decision inside the write transaction (`internal/database/owner_permissions.go`), under the `OrgOwners` lock of the driver `WriteLock`. This covers every change in the table and every change that gives an owner-level permission: granting a role and making a member an owner. For example, Ana revokes Sam's Owner role at the moment when Sam revokes hers. The change that gets the lock second is refused, although its caller was still an owner when the request arrived. `rbac.Service` also checks the caller before the transaction, so most refusals never take the lock.
+
+The transaction locks and reads each affected role, so a grant, a revoke, or a role update in progress is seen. The caller must hold each permission twice: by its role bindings at that moment, and by the `Requirer`, which also applies the credential ceiling and edition decorators. A refusal changes nothing, closes no database sessions, records `access.denied`, and answers `403`: `rbac.ErrPrivilegedPolicy`, or `access.ErrForbidden` for making a member an owner.
+
+All these transactions take their locks in one order, so that they cannot deadlock on PostgreSQL:
+
+1. The organization row. A change of owner-level permissions, any revoke, and deleting the organization take it `FOR UPDATE`, so only one of them runs at a time in an organization. Ordinary grants and role creation take it `FOR KEY SHARE`.
+2. The rows that the change is about: the membership, team, workspace, or role binding.
+3. The role rows.
+4. Unique keys, such as a role name.
+
+An ordinary role update starts at step 3 and must never need the organization row. It therefore writes the role row only once: PostgreSQL checks the foreign keys of a row again when one transaction updates it twice, and that check waits for step 1.
 
 ## Personal Spaces
 
@@ -870,7 +970,7 @@ The contract is a set of narrow interfaces composed into `Runtime`:
 - `Transactions`: status, set mode, commit, rollback.
 - `Metadata`: load children, inspect objects/relationships/definitions, current scope.
 - `Capabilities`: session capabilities and DDL application.
-- `Revoker`: count and revoke sessions by connection, workspace account, or org account.
+- `Revoker`: count and revoke sessions by connection, workspace account, or org account. See [Opening And Closing Database Sessions](#opening-and-closing-database-sessions).
 - `Prober`: connect and ping a target, then run a callback against a short-lived inspector.
 - `TargetPolicy`: vets a driver and the resolved DSN before any connection attempt.
 
@@ -912,10 +1012,17 @@ binding's workspace; a team's members individually); a group subject
 inside the binding's resource. Whether the subject keeps access through another
 binding is not evaluated; a session that still may connect reconnects.
 
+`revocation.Revoke` works on up to 16 targets at a time, so a session that is slow
+to close does not keep the sessions of other accounts open. It returns when the
+sessions have ended, including sessions that were already closing for another
+reason. After 30 seconds it reports the slow ones as pending
+(`execution.ErrStillClosing`). They can no longer be used and close without a
+retry, because a retry would end the sessions that were opened since.
+
 If revocation fails, the outcome is unchanged and a `session_revoke` job is
 enqueued with `EnqueueSingleton` (keyed by the revoke kind and ids) and up to 5
 attempts. The service returns a `revocation.Status`; when any revocation is
-pending (queued for retry, or failed with no retry queued, which is logged at
+pending (still closing, queued for retry, or failed with no retry queued, which is logged at
 Error), the route answers `202 Accepted` with
 `{"session_revocation":{"status":"pending"}}` instead of the usual empty `204`.
 An update keeps the record in its body and answers `202` instead of `200`.
@@ -928,7 +1035,7 @@ Database sessions are implemented by `internal/connection`, which works as follo
 - Sessions are keyed by account and connection.
 - Session IDs are passed through `X-Warden-Session`.
 - Queries on a database session are serialized.
-- Idle sessions are reaped.
+- Sessions that have been idle for 30 minutes are closed. A session that is running a statement is not idle, and its idle time starts again when the statement ends.
 - Foreground query cancellation is supported via request context cancellation (see Statement Cancellation).
 - Backend session sync lets the editor show connected state across same-browser windows.
 - The editor keeps the user from losing sight of an open transaction:
@@ -936,6 +1043,38 @@ Database sessions are implemented by `internal/connection`, which works as follo
   - Closing the last editor tab of a connection with an open transaction asks for Commit, Roll back, or Cancel (`useTabCloseGuard`), once per connection. "Last" counts every pane and every window of the same browser: `otherWindows` asks the other windows for their tabs and waits 250 ms. A window that does not answer counts as closed, so the user is asked once too often rather than not at all. Deleting a file, saving a console as a file, and switching a tab to another connection use the same guard. A switch affects only the window it is made in, so the same console in another window still counts.
   - Closing or reloading the page while a transaction is open shows the browser's own warning.
 - Closing an editor tab closes its half-read cursors (`closedTabResults`), however the tab was closed. The results of a file that is still open in another window are left alone. A console closes in every window at once.
+
+#### Opening And Closing Database Sessions
+
+One `connection.Manager` serves every user of the process. A slow or dead
+database may only affect the people who use it, so `Manager.mu` guards the maps
+of sessions and is held for map work only. It is never held during a connect, a
+close, an SSH tunnel teardown, a hook, or a wait for a session.
+`internal/connection/isolation_test.go` checks this for opening and for every way
+to end a session. It fails for a new `Remove...` method that it does not cover.
+
+Opening:
+
+- A caller first registers its request (`Manager.Begin`), before it reads the connection's settings. The connect then runs as an attempt on its own goroutine.
+- Two simultaneous connects of one account to one connection wait for the same attempt and share its session. Connects of others do not wait.
+- The attempt is cancelled when nobody waits for it any more, not when the request that started it ends. Each caller can leave at once, also when the driver does not react. A failed or panicking connect gives every caller the error and is not remembered.
+- An SSH handshake ends with the connect timeout, also when the bastion accepts the connection and then says nothing.
+
+Closing:
+
+- A session is first unlinked under the lock and then closed outside it. Once unlinked it cannot be found, listed, counted, or reused, and work that was waiting for it does not start (`ErrSessionClosed`, answered as 410). A user who reconnects gets a new session.
+- One operation closes up to 32 sessions at a time and first interrupts the statements of all of them. A user's disconnect returns when that session has ended, so that nobody believes a connection to be free that is still busy. A cancel that discards the session does not wait (`RemoveInBackground`).
+- While 3 sessions of one account on one connection are closing (`MaxClosingSessions`), the account cannot open another there. Otherwise a user of an engine that cannot interrupt a statement could fill the target with connections by cancelling and connecting again. `Open` returns `ErrTooManyClosing`, answered as 409 `too_many_closing_sessions`.
+- The connection-empty hook runs when no session of the connection is open or closing.
+- Shutdown refuses new sessions, stops the connects in flight, and returns when every session and connect has ended.
+
+Revocation during an open:
+
+- `RevokeConnection`, `RevokeWorkspaceAccount`, and `RevokeOrgAccount` also stop matching requests and attempts. Their callers get `ErrOpenRevoked` at once. A connect that finishes later is closed and never becomes a session, so none can appear after the revocation has returned.
+- `query.Service.Connect` then authorizes again and starts over, at most three times. The user gets a session with the current settings, or the usual 403 or 404.
+- A revocation between the authorization and `Runtime.Open` finds nothing to stop. `Connect` compares `RevocationCount` from before and after, and authorizes again when it changed. A background export always authorizes again after it opened its session.
+- Services drop the cached access before they revoke. Otherwise the account could connect again on the old access while a slow session closes.
+- `CountForConnection` includes sessions that are being opened, so a connection update that moves the target is refused with `ErrActiveSessions` while someone connects. After the commit the update counts again and closes sessions that began to open after the check, also without `force`, because they can still use the old settings.
 
 #### Statement Cancellation
 
@@ -949,10 +1088,10 @@ manual transaction survive it.
 - SQL Server uses the driver's own reaction to a done context: go-mssqldb sends an attention, which stops only the running request, and reads up to the server's confirmation, so the attention cannot hit a later statement. go-mssqldb waits for that confirmation without a limit, so SQLWarden closes the connection if there is none after 5 seconds, and the stop is not confirmed.
   - While `XACT_ABORT` is on, SQL Server rolls back the whole transaction when it stops a statement. The engine reads the setting with every savepoint. A cancel by the user still stops the statement, and the session then reports the transaction as closed. SQLWarden's own stops, such as closing a half-read result, let the statement run to its end instead. The user's setting is never changed.
   - go-mssqldb also stops the request when its rows are closed early. The engine therefore first reads the rest of a statement that is not a pure read, so that an `INSERT`, `UPDATE`, or `DELETE` that returns rows is kept. A pure read is stopped on every early close, also where the table below says that the rest is read. That undoes nothing, because a function in a T-SQL `SELECT` cannot change data.
-- Oracle does not implement the capability and uses the fallback: a cancel discards the session, and the stop is reported as not confirmed. go-ora stops a statement only until its first rows arrive. It does not pass a context to a later fetch, so a slow fetch cannot be stopped without closing its connection. `TestOracleFetchIgnoresACancel` fails when an upgrade of go-ora changes that. Because the fallback closes the session, a cancel during a fetch waits until the fetch ends.
+- Oracle does not implement the capability and uses the fallback: a cancel discards the session, and the stop is reported as not confirmed. go-ora stops a statement only until its first rows arrive. It does not pass a context to a later fetch, so a slow fetch cannot be stopped without closing its connection. `TestOracleFetchIgnoresACancel` fails when an upgrade of go-ora changes that. The user does not wait for such a fetch; see Abandoned Calls below.
 - `connection.Session` registers each running statement so `CancelStatement` can interrupt it without waiting for the session lock, and reports an interrupt it caused as `connection.ErrStatementCanceled`, which wraps `context.Canceled`. In manual commit mode the interrupted statement's savepoint is rolled back on a context detached from the request and bounded by a timeout, so the rest of the transaction stays usable. Closing or revoking a session interrupts its running statement first.
 - An explain run inside a user's open transaction is wrapped in a savepoint and rolled back to it on failure or cancel, so an interrupted EXPLAIN does not abort the transaction. The plan's teardown also runs after a cancel, on a context detached from the request, because a setting such as SQL Server's `SHOWPLAN_XML` would otherwise make later statements return plans instead of running.
-- `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
+- `Runtime.Cancel` interrupts the session's running statement and keeps the session; cancelling an idle session is a no-op. For a driver without the capability, Cancel discards the session of a running statement, and a statement interrupted by request cancellation also discards it, because the connection's state is unknown. Cancelling an unknown or foreign session is always a no-op.
 - A cursor's statement lives until the cursor is closed and is detached from the request that opened it, so a request that simply ends does not affect later pages. While a page is read, including the first, the cursor is tied to that request and registered with the session, so an aborted request or `CancelStatement` interrupts it. An interrupted or failed read ends the cursor, and later fetches report `cursor_lost`. In manual commit mode its savepoint is rolled back. A cancel leaves a cursor that is not being read alone. Closing or revoking a session interrupts its idle cursors too.
 - Closing a cursor before its result was read to the end either interrupts its statement or reads the remaining rows first, which can take as long as the query itself. An interrupt undoes what a `SELECT` changed through a function:
 
@@ -975,6 +1114,42 @@ manual transaction survive it.
 - The editor sends the cancel route and keeps the statement's own request open to learn the outcome. It repeats the cancel every second, because a cancel that arrives before the statement starts has no effect, and aborts the request after 8 seconds. It says "Query cancelled" only for a confirmed stop or a statement that was never sent.
 - An interrupted write maps to `execution_outcome_unknown`, which the web layer reports as HTTP 499. An interrupted read passes the context error through.
 - `POST .../connections/{id}/session/cancel` with the `X-Warden-Session` header calls `query.Service.CancelStatement`, which reaches `Runtime.Cancel` in the caller's own scope, so only the session owner can cancel its statement; another account's session id is a no-op. Like disconnect it needs no connection permission. It answers 204 and the interrupted request fails on its own. Aborting the request also cancels its statement through request context cancellation.
+
+**What else a cancel ended.** `execution.InterruptedError` wraps the error of an
+interrupted statement or fetch when more than the statement ended:
+`SessionClosed`, and `TransactionRolledBack` for a transaction from before the
+statement. A statement that began the transaction itself had nothing else to
+lose, so it reports no rollback. Both facts come from the state of the session
+before and after the statement, never from the engine's name. The 499 answer
+carries them as `details.session_closed` and `details.transaction_rolled_back`,
+which are left out when false. An aborted request has no answer, so the editor
+then compares the transaction status with the one it knew.
+
+**The question before a cancel.** On an engine without the capability a cancel
+costs the user every uncommitted change, so the editor asks first.
+
+- The transaction status has `cancel_discards_changes`. It is true when the driver has no `cancel.StatementCanceler` and the open transaction can hold changes. `connection.Session` sets it after a successful statement that the engine's classifier does not report as `dql`. A failed statement changed nothing. DDL clears it on an engine that commits on DDL (`transaction.DDLCommitter`). An unknown statement counts as a change. The user is thus asked once too often rather than not at all, and the question does not name a number: `pending_statements` also counts reads.
+- `useCancelQuestion` asks for the toolbar's Cancel, and `useTabCloseGuard` for a tab that closes with a running query. The query runs on meanwhile. When it ends first, the question closes and nothing is cancelled. A script counts as one query.
+- Nothing is asked for the Cancel of a commit or rollback, or while a statement only waits for another result, because those lose nothing. When the last tab of a connection closes, the question about the transaction comes first and usually makes this one needless.
+- Leaving the editor inside the app cannot ask, so such a query is not aborted there. A tab that another window closes stays open while its query would cost changes.
+- A statement can finish just before its cancel arrives. `Runtime.Cancel` therefore keeps an idle session on every engine.
+
+**After the session closed.** The editor forgets the session but remembers that
+it was in manual commit mode. A new session starts in auto-commit mode, so
+`ensureSession` refuses the next statement with `TransactionSessionLostError`
+until the user has connected again. The Connect button clears that memory.
+
+**Abandoned calls.** A driver without the capability can ignore a cancel for
+minutes. `connection.Detached` runs each query, execution, and fetch of such a
+driver on its own goroutine and returns as soon as the request ends or the
+session starts to close.
+
+- The abandoned call keeps its goroutine, and only it and the closing session use what it touches: rows, cursor, and driver. Its result is dropped. The caller gets `ErrStopUnconfirmed`, and an execution also `execution_outcome_unknown`.
+- An atomic state decides whether the call had started. One that still waited for the session never starts. It gets `ErrNotStarted`, or `ErrSessionClosed` when the session is closing.
+- The session waits for its calls before it rolls back and closes the driver, so the open transaction can hold locks on the target until then. Revocation and shutdown wait for that end as before.
+- A panic reaches the caller, or `SetOnCloseFailure` when nobody waits any more.
+- Engines with the capability do not use this. Their caller waits for the confirmed stop.
+- Exports are not detached, because an abandoned export would go on writing into the response. A cancelled commit or rollback that has started also completes.
 
 The `executiontest` contract suite runs against SQLite, PostgreSQL, MySQL, and SQL Server. CockroachDB reuses the PostgreSQL driver and is covered by driver-level tests that cancel a statement inside a transaction and a cursor; it does not run the runtime contract suite. It
 checks that a cancel, through the request context or through `Runtime.Cancel`,
@@ -1051,7 +1226,7 @@ PostgreSQL and its wire-compatible variants use host, port, database, username, 
 
 `catalog.Service` also owns workspace and environment CRUD and workspace member and team management. Each method authorizes through the `Requirer` with the permission its route enforces. Workspace creation inserts the hierarchy rows and seeds the builtin roles in one transaction. Workspace and environment deletes invalidate cached ancestry. Added workspace members must already be org members. Member and team removals revoke the affected database sessions through the revoker, which queues a retry when revocation fails.
 
-A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while database sessions are open is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
+A connection update that moves the target (params, TLS or SSH configuration, or the password, TLS client key, or any SSH secret, even when the stored configuration is unchanged) or its default scope while database sessions are open or being opened is refused with `ErrActiveSessions` unless `force` is set, and then closes those sessions. The stored schema cache and the navigator's in-memory state for the connection are purged only after the update committed (a target change or newly disabled snapshots); a rejected or failed update leaves both in place. Connection delete purges the navigator's state for the connection and revokes its sessions.
 
 Connection create writes the row, its hierarchy row, the structured settings, and the sealed secrets in one metadata transaction (`database.DB.CreateConnection`), so a failed step stores nothing. Connection update is planned outside the transaction, because planning consults authorization, the credential provider, the target policy, and the session runtime. The plan is built from a snapshot of the row and its secrets. The writes then run in one transaction under the connection row lock (`database.DB.UpdateConnectionLocked`; the driver `WriteLock` takes `FOR UPDATE` on PostgreSQL and is a no-op on SQLite). They apply only when the row and secrets read under the lock still equal the snapshot. Otherwise the update is planned again from the newer state, and after three attempts it answers `409` (`catalog.ErrConnectionChanged`). The Force gate, secret keep or replace decisions, and legacy-column clearing therefore always come from the state that commits. Secrets are written through the writer's `WithStore` bound to that transaction. When secrets change and the configured `Writer` is not a `TransactionalWriter`, the request is refused before any write, because a compensating rollback could leave half-applied settings. Session revocation, audit, and schema purge run after commit.
 
@@ -1415,7 +1590,7 @@ Current implemented controls:
 - Org membership gate before org-scoped RBAC.
 - Service-level authorization on every request-facing method, enforced by an architecture contract test.
 - Web layer cannot reach the application database, keyring, or engines directly (import rule and `.db` ratchet at 0).
-- Policy grant guard for owner-level org permissions.
+- Guard for owner-level org permissions: nobody can grant them, or take them from someone else, without holding them, and only the builtin `Owner` role can be granted with them.
 - Auth/session revocation.
 - Query cancellation.
 - Workspace private/shared file scoping.
@@ -1573,7 +1748,7 @@ Authorization moved from route middleware into services. Valid requests behave a
 - Workspace resolution requires `owner_type = "org"`.
 - New audit events: `org.created`, `org.updated`, `org.deleted`, `org.member_removed`, `org.member_role_changed`, `invitation.created`, `invitation.accepted`, `workspace.created`, `workspace.updated`, `workspace.deleted`, `workspace.member_added`, `workspace.member_removed`, `workspace.team_added`, `workspace.team_removed`, `environment.created`, `environment.updated`, `environment.deleted`, `role.created`, `role.updated`, `role.deleted`, `policy.granted`, `policy.revoked`, `instance_admin.added`, `instance_admin.removed`, and `instance_account.added`. `policy.granted` and `instance_admin.removed` are recorded only when a binding or admin row actually changed, so an idempotent repeat adds no event. Principal-driven events carry the request's `client_ip` in their metadata when one is known.
 - Accepting an already accepted invitation is idempotent: the invitee gets `200` with the organization and no second `invitation.accepted` event; anyone else gets `401`. `GET` on an accepted invitation reports `status: "accepted"` instead of `404`.
-- Creating a custom role that includes `org:delete` or `org:transfer_ownership` requires the actor to already hold that permission (`403`), matching role updates and policy grants.
+- Nobody can create a custom role that includes `org:delete` or `org:transfer_ownership`, or add one of them to a custom role (`422`). See [Owner-Level Permissions In Custom Roles](#owner-level-permissions-in-custom-roles).
 - Process log records carry `request.id` from the context when the record has no request group, so service-layer logs correlate with the HTTP request.
 
 ### Known Open Items

@@ -5,19 +5,26 @@ import {
   type BatchExecutionRequest,
 } from './runStatementBatch'
 import { notifyIfDownloadActive } from './exports/activeDownloads'
+import { loadingPages, runningBatch, trackBatch, type RunningBatch } from './runningBatches'
 import { useCancelStatement } from './useCancelStatement'
 import { useIdeStoreApi } from './useIdeStore'
 
-type RunningBatch = {
-  connectionId: number
-  /** Set once Cancel was requested. Call it when the batch has ended. */
-  settleCancel?: () => void
-}
+/** Cancels the running batch of a tab. Does nothing when none runs or a cancel
+ *  was already requested. Does not ask; see `useCancelQuestion`. */
+export function useCancelRunning(orgSlug: string, workspaceId: number) {
+  const store = useIdeStoreApi()
+  const cancelStatement = useCancelStatement(orgSlug, workspaceId)
 
-/** The running batches, keyed by the controller held in the store's
- *  `abortControllers`. Shared by all hook instances, so the toolbar can cancel a
- *  run that the editor context menu started. */
-const runningBatches = new WeakMap<AbortController, RunningBatch>()
+  return useCallback(
+    (tabId: string) => {
+      const controller = store.getState().abortControllers[tabId]
+      const batch = runningBatch(store.getState(), tabId)
+      if (!controller || controller.signal.aborted || !batch || batch.settleCancel) return
+      batch.settleCancel = cancelStatement(batch.connectionId, controller)
+    },
+    [cancelStatement, store],
+  )
+}
 
 export function useStatementRunner(
   orgSlug: string,
@@ -25,7 +32,7 @@ export function useStatementRunner(
   tabId: string | undefined,
 ) {
   const store = useIdeStoreApi()
-  const cancelStatement = useCancelStatement(orgSlug, workspaceId)
+  const cancelRunning = useCancelRunning(orgSlug, workspaceId)
 
   const execute = useCallback(
     async (
@@ -34,27 +41,28 @@ export function useStatementRunner(
     ) => {
       notifyIfDownloadActive(request.connectionId)
       const controller = new AbortController()
-      const batch: RunningBatch = { connectionId: request.connectionId }
-      runningBatches.set(controller, batch)
+      let end = () => {}
+      const batch: RunningBatch = {
+        connectionId: request.connectionId,
+        ended: new Promise((resolve) => (end = resolve)),
+        waitsFor: loadingPages(store.getState(), request.connectionId),
+      }
+      const untrack = trackBatch(controller, batch)
       const isCancelRequested = () => batch.settleCancel !== undefined
       try {
         return await runStatementBatch({ ...request, controller, isCancelRequested }, deps)
       } finally {
         batch.settleCancel?.()
-        runningBatches.delete(controller)
+        untrack()
+        end()
       }
     },
-    [],
+    [store],
   )
 
   const cancel = useCallback(() => {
-    if (!tabId) return
-    const controller = store.getState().abortControllers[tabId]
-    if (!controller || controller.signal.aborted) return
-    const batch = runningBatches.get(controller)
-    if (!batch || batch.settleCancel) return
-    batch.settleCancel = cancelStatement(batch.connectionId, controller)
-  }, [cancelStatement, store, tabId])
+    if (tabId) cancelRunning(tabId)
+  }, [cancelRunning, tabId])
 
   return { execute, cancel }
 }

@@ -10,6 +10,7 @@ import { Checkbox } from '#/components/ui/checkbox'
 import { Label } from '#/components/ui/label'
 import { ScrollArea } from '#/components/ui/scroll-area'
 import { SearchInput } from '#/components/SearchInput'
+import { cn } from '#/lib/utils'
 
 export function groupPermissionDetails(permissions: readonly PermissionDefinition[]) {
   const groups = new Map<string, PermissionDefinition[]>()
@@ -21,6 +22,8 @@ interface PermissionPickerProps {
   description: string
   idPrefix: string
   selectedPermissions: Set<Permission>
+  /** What the role already has. It may keep an `owner_only` permission, but not gain one. */
+  savedPermissions?: readonly Permission[]
   permissionDetails: readonly PermissionDefinition[]
   permissionDefinitions: ReadonlyMap<string, PermissionDefinition>
   disabled: boolean
@@ -32,6 +35,7 @@ export function PermissionPicker({
   description,
   idPrefix,
   selectedPermissions,
+  savedPermissions = [],
   permissionDetails,
   permissionDefinitions,
   disabled,
@@ -100,27 +104,49 @@ export function PermissionPicker({
                   {group.permissions.map((item) => {
                     const id = `${idPrefix}-${item.key.replace(/[^a-z0-9]+/g, '-')}`
                     const itemDescription = permissionDescription(item.key, permissionDefinitions)
+                    const isSaved = savedPermissions.includes(item.key)
+                    const isLocked = item.owner_only === true && !isSaved
                     return (
                       <label
                         key={item.key}
                         htmlFor={id}
-                        className="flex cursor-pointer items-start gap-2.5"
+                        className={cn(
+                          'flex items-start gap-2.5',
+                          isLocked ? 'cursor-not-allowed' : 'cursor-pointer',
+                        )}
                       >
                         <Checkbox
                           id={id}
                           className="mt-0.5"
                           checked={selectedPermissions.has(item.key)}
-                          disabled={disabled}
+                          disabled={disabled || isLocked}
                           onCheckedChange={(checked) =>
                             onPermissionChecked(item.key, checked === true)
                           }
                         />
                         <span className="flex flex-col gap-0.5">
-                          <span className="text-sm font-medium text-foreground">
+                          <span
+                            className={cn(
+                              'text-sm font-medium',
+                              isLocked ? 'text-muted-foreground' : 'text-foreground',
+                            )}
+                          >
                             {permissionDisplayName(item.key, permissionDefinitions)}
                           </span>
                           {itemDescription ? (
                             <span className="text-xs text-muted-foreground">{itemDescription}</span>
+                          ) : null}
+                          {item.owner_only ? (
+                            <span
+                              className={cn(
+                                'text-xs',
+                                isLocked ? 'text-muted-foreground' : 'text-warning',
+                              )}
+                            >
+                              {isLocked
+                                ? 'Only the built-in Owner role can include this permission.'
+                                : 'This role can keep this permission. After you remove it and save, you cannot add it again.'}
+                            </span>
                           ) : null}
                         </span>
                       </label>

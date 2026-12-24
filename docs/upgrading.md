@@ -9,7 +9,9 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 **Operators**
 
 - Migration 000048 is the only new migration. It rewords two built-in role descriptions.
+- SQLWarden refuses to create a role if its name is already in use in that organization or workspace. To check whether a duplicate added permissions to a built-in role, compare its permissions with the [built-in definitions](../internal/access/permissions.go) in `OrgBuiltinRoles` or `WorkspaceBuiltinRoles`.
 - A server on SQLite now enforces foreign keys on every connection to the application database, and checks for rows that reference a missing record at startup. See [Database Migrations](#database-migrations).
+- Only the built-in Owner role can have "Delete organization" and "Transfer ownership". The startup log names custom roles that have one of them. They keep working; clean them up when you can. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - `/readyz` names the application database, not the metadata database, when it cannot be reached. Check alerts that match this text.
 
 **API clients**
@@ -22,6 +24,9 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 - **Breaking:** several failures have named error codes instead of `http_<status>`. See [Error Codes](#error-codes).
 - **Breaking:** closing a result early stops its query and can undo changes that its `SELECT` made through a function. See [Closing A Result Early](#closing-a-result-early).
 - On SQL Server, a cancel stops only the running statement and keeps the database session. See [Other Routes](#other-routes) for the exceptions.
+- **Breaking:** `SELECT ... INTO` on SQL Server needs "Run schema-change queries" (`conn:ddl`). Reads with locking hints, `OPENQUERY`, and `INSERT ... EXEC` on SQL Server need `conn:execute`. On PostgreSQL, `COPY` with a program or a server file also needs `conn:execute`. On MySQL, MariaDB, and TiDB, every statement with an executable comment needs `conn:execute`. A few other statements on SQL Server, Oracle, MySQL, and TiDB no longer count as reads. See [Statements That Are No Longer Reads](#statements-that-are-no-longer-reads).
+- **Breaking:** an Administrator can no longer remove an Owner from the organization or from a team, or delete a team that makes its members owners. See [Authorization Responses](#authorization-responses).
+- **Breaking:** a request that puts `org:delete` or `org:transfer_ownership` in a custom role, or assigns a custom role that has one, gets `422`, also from an owner. See [Custom Roles With Owner Permissions](#custom-roles-with-owner-permissions).
 - An `UPDATE` or `DELETE` without `WHERE` asks for confirmation (`confirm_unsafe`) also in a SQLite script that contains a statement such as `VACUUM`.
 
 **Editor users**
@@ -60,6 +65,36 @@ With `db.automigrate` true (the default), the server applies migrations 000043 t
 | 000048 | Reword the descriptions of the built-in Owner and Workspace Admin roles. Access does not change, and custom roles are not touched. |
 
 After the migrations, a server on SQLite checks the application database for rows that reference a missing record. Earlier versions could leave such rows behind, because SQLite stopped enforcing foreign keys after a cancelled query. The server logs one warning, `metadata rows reference missing records; nothing was changed`, with the number of rows by table. It does not repair or delete them, and it starts normally.
+
+## Custom Roles With Owner Permissions
+
+"Delete organization" (`org:delete`) and "Transfer ownership" (`org:transfer_ownership`) now belong to the built-in Owner role alone. Earlier versions let an owner add them to a custom role.
+
+For example, Ana owns Acme and made the custom role "HR helper" with "Transfer ownership" for Kim. After the upgrade, Kim keeps this permission. Ana can still edit the role, but she cannot assign it to Ben. If Ben needs the permission, Ana makes him an owner.
+
+The upgrade takes no permission away from anyone. These requests get `422`, also from an owner:
+
+- creating a custom role with one of these permissions, or adding one to a custom role;
+- assigning a custom role that has one. Sending an assignment that already exists again still succeeds and changes nothing. An assignment that has expired cannot be renewed;
+- adding someone to a team that has such a role.
+
+If such a role is assigned to all members, people who join the organization later still get its permissions. Clean up such a role first.
+
+**Find these roles.** Each time the server starts, it logs one warning, `custom roles can delete their organization or transfer its ownership; they keep working but cannot be assigned to anyone else`. The field `roles` lists the id, the name, and the organization's slug of each role. There is no warning when there are none. You can also ask the application database, before or after the upgrade:
+
+```sql
+SELECT DISTINCT r.id, r.name, o.slug AS organization
+FROM roles r
+JOIN organizations o ON o.id = r.org_id
+JOIN role_permissions p ON p.role_id = r.id
+WHERE NOT r.is_builtin AND p.permission IN ('org:delete', 'org:transfer_ownership');
+```
+
+**Clean them up.** An owner of the organization does this in the web app:
+
+1. Open **Role assignments** and look for the role to see who has it.
+2. Assign the built-in Owner role to everyone who needs these permissions. An owner can do everything in the organization, so do this only for people you trust with that.
+3. Open the role under **Roles**, choose **Edit**, and remove the permissions. The role can then be assigned again. To remove the role instead, revoke its role assignments and delete it.
 
 ## Connections
 
@@ -114,10 +149,12 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 | --- | --- | --- |
 | 410 | `database_session_unavailable` | The database session expired or does not exist. |
 | 410 | `transaction_unavailable` | The open transaction ended with its database session. |
+| 409 | `too_many_closing_sessions` | See [Other Routes](#other-routes). |
 | 410 | `invitation_expired` | The invitation expired. |
 | 413 | `request_too_large` | File content or completion SQL is over its limit. |
 | 428 | `precondition_required` | An update of existing file content has no `If-Match` header. |
-| 499 | `query_cancelled` | The statement was cancelled. |
+| 499 | `query_cancelled` | The statement was cancelled, and the database confirmed that it stopped. |
+| 499 | `query_cancel_unconfirmed` | The statement was cancelled, but the database did not confirm that it stopped. |
 | 501 | `not_supported` | The database does not support the operation. |
 | 503 | `file_storage_unavailable` | The file storage backend is unavailable. |
 
@@ -126,8 +163,12 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 - `GET /api/v1/engines` returns the list under `items` instead of `engines`.
 - `GET /api/v1/session` no longer returns `feature_flags`, which was always empty.
 - `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept. There are two exceptions:
-  - Oracle: the database session is closed, and its open transaction is rolled back.
+  - Oracle: the database session is closed, and its open transaction is rolled back. The cancel and the cancelled query answer at once, but Oracle can still be busy with the query. The transaction is rolled back, and its locks are released, when the query has ended. While 3 of an account's sessions on one connection are still ending, connecting there again is refused with `409` `too_many_closing_sessions`.
   - SQL Server, if you turned `XACT_ABORT` on: the session is kept, but SQL Server rolls the open transaction back. Closing a half-read result, running another statement, and committing do not roll it back; they wait until the query has finished.
+- The `499` answer of a cancelled query says in `details` what else ended. Both fields are left out when false, and `details` when both are:
+  - `session_closed`: the database session is gone. Connect again; the new session is in auto-commit mode.
+  - `transaction_rolled_back`: a transaction that was open before the query is gone.
+- A transaction status has the new field `cancel_discards_changes` when cancelling a query would roll back uncommitted changes. Ask the user before you cancel. The editor does the same.
 - `GET /api/v1/instance/capabilities` reports instance capabilities to the UI.
 - Enterprise routes live under `/api/v1/ee` and exist only in the enterprise build.
 
@@ -149,6 +190,37 @@ The editor shows the first 200 rows. In v0.9.6 and earlier, closing the result a
 - A transaction status, including `transaction` in a query response, can list the stopped results in the new field `stopped_cursors`.
 - An `INSERT`, `UPDATE`, or `DELETE` that returns rows is never undone by closing its result.
 
+### Statements That Are No Longer Reads
+
+Some statements look like a read but create a table, write a file, lock data, or run a hidden query. Earlier versions ran them for anyone with "Run read queries" (`conn:dql`). They now need another permission, and they cannot be exported or opened as a query cursor. `conn:execute` still covers all of them.
+
+The table also lists data-changing statements that can run other SQL, start a program, or access a server file. Earlier versions ran them for anyone with "Run data-change queries" (`conn:dml`).
+
+| Database | Statement | Permission |
+| --- | --- | --- |
+| SQL Server | `SELECT ... INTO`, also into a temporary table (`#name` or `##name`) | `conn:ddl` |
+| SQL Server | A `SELECT` with the table hint `UPDLOCK`, `XLOCK`, `TABLOCK`, `TABLOCKX`, `HOLDLOCK`, `SERIALIZABLE`, or `REPEATABLEREAD`, with or without `WITH` | `conn:execute` |
+| SQL Server | `OPENQUERY`, or `OPENROWSET` with a query, also inside an `INSERT`, `UPDATE`, `DELETE`, or `MERGE` | `conn:execute` |
+| SQL Server | `INSERT ... EXEC` or `INSERT ... EXECUTE`, with SQL text, a variable, a stored procedure, or a linked server | `conn:execute` |
+| PostgreSQL and engines based on it | `COPY` to or from a program (`PROGRAM`) or a file on the database server | `conn:execute` |
+| Oracle | `FOR UPDATE` written with the wide space U+3000 or a NUL character, which SQLWarden did not recognize before | `conn:execute` |
+| MySQL, TiDB | `TABLE ... INTO OUTFILE`, `INTO DUMPFILE`, or `INTO @variable` | `conn:execute` |
+| MySQL, MariaDB, TiDB | Any statement with an executable comment: `/*! ... */`, `/*M! ... */`, or `/*T! ... */` | `conn:execute` |
+
+For example, Ana may only run read queries. `SELECT * INTO prices_copy FROM prices` created a table for her. Now she gets `403`, and someone with `conn:ddl` can run it. In the same way, `SELECT * FROM prices WITH (UPDLOCK)` in an open transaction kept everyone else from changing those prices. Now it needs `conn:execute`.
+
+- Before you upgrade, check who runs such statements on SQL Server and give them a role with `conn:ddl` or `conn:execute`. Reports that use `WITH (TABLOCK)` or `OPENQUERY` are the most likely ones, and scripts that store the result of a procedure with `INSERT ... EXEC`.
+- On SQL Server, `INSERT ... EXEC` can run any SQL. For example, Ben may change data but not tables. `INSERT INTO log EXEC('DROP TABLE prices')` dropped the table for him. Now he gets `403`, as for `EXEC` alone. Someone with `conn:execute` can run it, but no longer sees the number of inserted rows.
+- On PostgreSQL, `COPY ... FROM STDIN` and `COPY ... TO STDOUT` still need only `conn:dml`.
+- Hints that do not keep others from changing the data stay reads, for example `NOLOCK`, `READPAST`, `ROWLOCK`, `INDEX`, and `FORCESEEK`. `TABLOCK` is not one of them: while its result is only partly read, nobody can change the table.
+- **Locking reads show their rows.** On PostgreSQL, MySQL, MariaDB, TiDB, Oracle, and the engines based on them, `SELECT ... FOR UPDATE` and its variants, such as `FOR SHARE` and `LOCK IN SHARE MODE`, showed no rows before. For example, Tom runs `SELECT * FROM prices WHERE id = 7 FOR UPDATE` and now sees the row he locks. He still needs `conn:execute`. In manual commit mode, the row stays locked until he commits or rolls back. In auto-commit mode, the lock ends with the statement.
+  - This applies to a request with one statement that only reads and locks. A script, a `SELECT` that also writes (`INTO`, `INTO OUTFILE`, or a `WITH` query that deletes rows), a read with an executable comment, and `EXPLAIN` of a locking read still show no rows.
+  - A few forms that the database accepts but SQLWarden's parser does not know still show no rows: `TABLE ... FOR UPDATE` on MySQL, and `FOR UPDATE WAIT 5` or `LOCK IN SHARE MODE NOWAIT` on MariaDB and TiDB.
+- A locking read, or `OPENQUERY` on SQL Server, shows its rows up to the row limit of the workspace. It is not a query cursor, so there are no further pages to load, and it cannot be exported. When the result is larger than the limit, SQLWarden reads the rest and discards it instead of stopping the query, except on Oracle. Add `TOP`, `LIMIT`, or a `WHERE` clause to a large one, or remove the lock. All rows of the result are locked, not only the ones you see. On Oracle with `SKIP LOCKED`, only the rows that were read are locked.
+- On SQL Server, a script that contains `SELECT ... INTO` no longer returns rows, like any other script that creates a table. This affects `SELECT * INTO #t FROM prices; SELECT * FROM #t` sent as one request. The editor sends statements separated by `;` one at a time. To see the rows, use manual commit mode and send the two statements separately. In auto-commit mode, the temporary table is gone after its own request, as before.
+- Even harmless executable comments need `conn:execute`. This includes lines from `mysqldump` files such as `CREATE TABLE prices (id int) /*!50100 ENGINE=InnoDB */`. To run `SELECT /*!40001 SQL_NO_CACHE */ * FROM prices` as a read, remove the comment.
+- On SQL Server, a no-break space, which often comes with SQL copied from a web page, and other Unicode spaces now count as spaces when SQLWarden checks a statement. A NUL character does too; before, it hid the rest of the script from the check. Some reads that needed `conn:execute` for this reason now need only `conn:dql`.
+
 ### Open Transactions In The Editor
 
 - Closing the last editor tab of a connection with an open transaction asks you to commit, roll back, or cancel. A tab on the same connection in another pane or browser window counts, so there is no question then.
@@ -159,6 +231,12 @@ The editor shows the first 200 rows. In v0.9.6 and earlier, closing the result a
 
 - Callers outside the organization, or with a credential bound to another organization, get `404`. Organization members without the needed permission get `403`.
 - Routes that remove access can answer `202` with `{"session_revocation":{"status":"pending"}}` instead of `204` when database sessions are still being revoked. Updates keep the record in the body; see [Update Responses](#update-responses).
+- **Breaking:** taking `org:delete` or `org:transfer_ownership` from someone else needs the same permission. Without it, these requests get `403`, and nothing changes:
+  - `DELETE /api/v1/orgs/{org_slug}/members/{account_id}` for a member who holds one of them, directly or through a team;
+  - `DELETE /api/v1/orgs/{org_slug}/teams/{team_slug}/members/{account_id}` and `DELETE /api/v1/orgs/{org_slug}/teams/{team_slug}` for a team with a role that grants one of them;
+  - `PATCH /api/v1/orgs/{org_slug}/members/{account_id}` when the new role takes one of them away. This affects only custom roles with `org:transfer_ownership` but not `org:delete`.
+
+  For example, Ana owns Acme and Ben is an Administrator. Ben could remove Ana from Acme while another owner remained. Now only someone with Ana's owner-level permissions can. Leaving the organization or a team yourself works as before. If a script removes owners, run it with an owner's account.
 
 ## Go Packages
 

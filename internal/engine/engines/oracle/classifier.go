@@ -33,7 +33,35 @@ func (d *oracleDriver) Classify(ctx context.Context, req classifier.Request) (cl
 			kind = combineOracleKinds(kind, statementKind)
 		}
 	}
-	return classifier.Result{Kind: kind, Source: "omni", StatementCount: len(statements)}, nil
+	return classifier.Result{
+		Kind:           kind,
+		Source:         "omni",
+		StatementCount: len(statements),
+		ReturnsRows:    len(statements) == 1 && isLockingRead(statements[0].AST),
+	}, nil
+}
+
+// isLockingRead reports whether node is a SELECT that locks rows and does not
+// put them into PL/SQL variables.
+func isLockingRead(node ast.Node) bool {
+	if _, ok := node.(*ast.SelectStmt); !ok {
+		return false
+	}
+	locks, diverted := false, false
+	ast.Inspect(node, func(node ast.Node) bool {
+		if nested, ok := node.(*ast.SelectStmt); ok {
+			locks = locks || nested.ForUpdate != nil
+			diverted = diverted || nested.Into != nil || nested.IntoVars != nil
+		}
+		return !diverted
+	})
+	return locks && !diverted
+}
+
+// locksRows reports whether query is a locking read.
+func (d *oracleDriver) locksRows(query string) bool {
+	classified, err := d.Classify(context.Background(), classifier.Request{SQL: query})
+	return err == nil && classified.ReturnsRows
 }
 
 func classifyOracleNode(node ast.Node) classifier.Kind {

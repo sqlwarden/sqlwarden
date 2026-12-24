@@ -1,4 +1,4 @@
-import { errorMessage } from '#/lib/api/errors'
+import { errorMessage, isApiError } from '#/lib/api/errors'
 import { useWorkspacePageTitle } from '#/lib/page-title'
 import { formatDate } from '#/lib/format'
 import { useEffect } from 'react'
@@ -11,7 +11,6 @@ import { toastAccessChange } from '#/lib/toast-access-change'
 import {
   orgEffectivePermissionsQueryOptions,
   orgPermissionsQueryOptions,
-  orgTeamMembersQueryOptions,
   orgWorkspacePolicyQueryOptions,
   orgWorkspaceRoleQueryOptions,
   deleteWorkspacePolicy,
@@ -50,6 +49,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '#/components/ui/card'
 import { UserAvatar } from '#/components/UserAvatar'
 import { RoutePending } from '#/components/RoutePending'
 import { Skeleton } from '#/components/ui/skeleton'
+import { useAssignedTeamMembers } from '#/components/access-control/use-assigned-team-members'
 import { InfoBlock } from '#/components/InfoBlock'
 import {
   groupPermissions,
@@ -99,12 +99,7 @@ function WorkspacePolicyContextPage() {
     enabled: !!binding.data?.role_id,
   })
 
-  const teamMembers = useQuery({
-    ...orgTeamMembersQueryOptions(orgSlug, String(binding.data?.subject_id ?? ''), {
-      page_size: 100,
-    }),
-    enabled: binding.data?.subject_type === 'team' && !!binding.data?.subject_id,
-  })
+  const teamMembers = useAssignedTeamMembers(orgSlug, binding.data)
 
   const pageTitle = binding.data
     ? `${subjectDisplayName(binding.data)} → ${binding.data.role_name ? binding.data.role_name : 'Role assignment'}`
@@ -112,7 +107,7 @@ function WorkspacePolicyContextPage() {
   useWorkspacePageTitle(pageTitle)
 
   useEffect(() => {
-    if (!binding.error) return
+    if (!binding.error || isNotFound(binding.error)) return
     toast.error(errorMessage(binding.error, 'Failed to load role assignment'))
   }, [binding.error])
 
@@ -125,17 +120,16 @@ function WorkspacePolicyContextPage() {
     mutationFn: async () => deleteWorkspacePolicy(orgSlug, workspaceId, bindingId),
     onSuccess: async (removal) => {
       toastAccessChange('Role assignment revoked', removal)
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.orgWorkspacePolicy(orgSlug, workspaceId, bindingId),
-        }),
-      ])
-      void navigate({
+      // Leave first: this page would load the revoked assignment again and get a 404.
+      await navigate({
         to: '/orgs/$org_slug/workspaces/$workspace_id/policies',
         params: { org_slug: orgSlug, workspace_id: workspaceId },
+      })
+      queryClient.removeQueries({
+        queryKey: queryKeys.orgWorkspacePolicy(orgSlug, workspaceId, bindingId),
+      })
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.orgWorkspacePoliciesScope(orgSlug, workspaceId),
       })
     },
     onError: (error) => {
@@ -172,19 +166,21 @@ function WorkspacePolicyContextPage() {
             <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance">
               {pageTitle}
             </h1>
-            <p className="text-sm text-muted-foreground">
-              Role assignment granting{' '}
-              <span className="font-medium text-foreground">
-                {binding.data?.role_name ? binding.data.role_name : 'a role'}
-              </span>{' '}
-              to{' '}
-              <span className="font-medium text-foreground">
-                {binding.data ? subjectDisplayName(binding.data) : '…'}
-              </span>
-            </p>
+            {binding.data ? (
+              <p className="text-sm text-muted-foreground">
+                Role assignment granting{' '}
+                <span className="font-medium text-foreground">
+                  {binding.data.role_name ? binding.data.role_name : 'a role'}
+                </span>{' '}
+                to{' '}
+                <span className="font-medium text-foreground">
+                  {subjectDisplayName(binding.data)}
+                </span>
+              </p>
+            ) : null}
           </div>
 
-          {canModifyPolicies ? (
+          {canModifyPolicies && !binding.isError ? (
             <AlertDialog>
               <AlertDialogTrigger
                 render={
@@ -243,7 +239,13 @@ function WorkspacePolicyContextPage() {
 
         {binding.isError ? (
           <CardContent>
-            <ContextMessage message="Failed to load role assignment." />
+            <ContextMessage
+              message={
+                isNotFound(binding.error)
+                  ? 'Role assignment not found.'
+                  : 'Failed to load role assignment.'
+              }
+            />
           </CardContent>
         ) : null}
 
@@ -320,47 +322,54 @@ function WorkspacePolicyContextPage() {
       ) : null}
 
       {/* Role permissions card */}
-      <Card>
-        <CardHeader className="border-b border-border">
-          <CardTitle>
+      {effectivePermissions.isLoading || binding.isLoading || binding.data ? (
+        <Card>
+          <CardHeader className="border-b border-border">
+            <CardTitle>
+              {role.data ? (
+                <span className="flex items-center gap-2">
+                  Role permissions
+                  <Link
+                    to="/orgs/$org_slug/workspaces/$workspace_id/roles/$role_id"
+                    params={{
+                      org_slug: orgSlug,
+                      workspace_id: workspaceId,
+                      role_id: String(binding.data?.role_id),
+                    }}
+                    className={cn(
+                      'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium hover:opacity-80 transition-opacity',
+                      entityColor(role.data.name),
+                    )}
+                  >
+                    {role.data.name}
+                  </Link>
+                </span>
+              ) : (
+                'Role permissions'
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!binding.data || role.isLoading ? <PermissionGroupsSkeleton /> : null}
             {role.data ? (
-              <span className="flex items-center gap-2">
-                Role permissions
-                <Link
-                  to="/orgs/$org_slug/workspaces/$workspace_id/roles/$role_id"
-                  params={{
-                    org_slug: orgSlug,
-                    workspace_id: workspaceId,
-                    role_id: String(binding.data?.role_id),
-                  }}
-                  className={cn(
-                    'inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium hover:opacity-80 transition-opacity',
-                    entityColor(role.data.name),
-                  )}
-                >
-                  {role.data.name}
-                </Link>
-              </span>
-            ) : (
-              'Role permissions'
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {binding.isLoading || role.isLoading ? <PermissionGroupsSkeleton /> : null}
-          {role.data ? (
-            <PermissionGroups
-              permissions={(role.data.permissions ?? []) as Permission[]}
-              permissionDefinitions={permissionDefinitions}
-            />
-          ) : null}
-          {!binding.isLoading && !role.isLoading && !binding.data?.role_id ? (
-            <ContextMessage message="This role assignment has no role." />
-          ) : null}
-        </CardContent>
-      </Card>
+              <PermissionGroups
+                permissions={(role.data.permissions ?? []) as Permission[]}
+                permissionDefinitions={permissionDefinitions}
+              />
+            ) : null}
+            {role.isError ? <ContextMessage message="Could not load role permissions." /> : null}
+            {binding.data && !binding.data.role_id ? (
+              <ContextMessage message="This role assignment has no role." />
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   )
+}
+
+function isNotFound(error: unknown) {
+  return isApiError(error) && error.status === 404
 }
 
 function SubjectIconLarge({

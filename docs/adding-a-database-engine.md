@@ -99,7 +99,10 @@ if the engine has common alternate names.
   (`DQL`/`DML`/`DDL`/`Unknown`). Fold multi-statement scripts conservatively —
   any mix or any `Unknown` yields `Unknown`. Downgrade locking reads
   (`SELECT ... FOR UPDATE`) and anything you cannot positively identify to
-  `Unknown`; the RBAC layer treats `Unknown` as maximally privileged.
+  `Unknown`; the RBAC layer treats `Unknown` as maximally privileged. Set
+  `ReturnsRows` for a locking read, so that its rows are still shown, and fill
+  `LockingReads` in the runtime contract fixture. The lock must not outlive the
+  statement in auto-commit mode.
   Classification always runs on the **original** SQL, never a rewrapped form.
   A classifier is **required**: see *Trying an engine before it has a
   classifier* below.
@@ -161,7 +164,9 @@ called by a `SELECT` does. These rules keep it out of a release:
 - `transaction.go`: `BeginTx`/`Commit`/`Rollback` plus `Savepoint` /
   `RollbackToSavepoint` using names from `transaction.NewSavepointName` only.
   If the engine auto-commits on DDL, say so — it drives the frontend
-  `manualTransactionWarning`.
+  `manualTransactionWarning`. Without `cancel.StatementCanceler`, also
+  implement `transaction.DDLCommitter`, so that the question before a cancel
+  does not count changes that DDL has committed.
 
 ## 7. Schema introspection (`navigator.go`, `inspector.go`, `relationships.go`)
 

@@ -106,3 +106,16 @@ func TestSQLiteClassify(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteClassifyLocks(t *testing.T) {
+	for sql, want := range map[string]classifier.Kind{
+		"BEGIN IMMEDIATE":                       classifier.KindUnknown,
+		"BEGIN EXCLUSIVE; SELECT * FROM prices": classifier.KindUnknown,
+		"SELECT * FROM prices FOR UPDATE":       classifier.KindUnknown,
+	} {
+		got, err := (&sqliteDriver{}).Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil || got.Kind != want {
+			t.Errorf("Classify(%q) = %+v, %v, want %v", sql, got, err, want)
+		}
+	}
+}

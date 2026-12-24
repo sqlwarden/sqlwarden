@@ -355,7 +355,9 @@ func TestSessionClose_RollsBackOpenTransaction(t *testing.T) {
 	_ = s.SetTransactionMode(ctx, TxModeManual)
 	_, _ = s.Execute(ctx, "INSERT INTO t VALUES (1)")
 
-	s.close()
+	if err := s.close(); err != nil {
+		t.Fatal(err)
+	}
 
 	if driver.rollbacks != 1 {
 		t.Fatalf("rollbacks on close = %d, want 1", driver.rollbacks)

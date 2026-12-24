@@ -12,6 +12,8 @@ import {
   type ResultRun,
   type ResultsPanelMode,
 } from './useIdeStore'
+import { cancelEffectText, type CancelEffect } from './cancelEffect'
+import { findFrontendEngine } from './engines/registry'
 import { closeRunCursors } from './resultRunHistory'
 import { visibleRuns, resolveSelectedRunId } from './resultRunFilter'
 import { useTabStripOverflow } from './useTabStripOverflow'
@@ -547,6 +549,7 @@ function ResultEntry({
         <CancelledState
           sql={result.sql}
           unconfirmed={result.unconfirmed}
+          effect={result.effect}
           orgSlug={orgSlug}
           workspaceId={workspace.id}
           connection={connection}
@@ -589,16 +592,20 @@ function ResultEntry({
 function CancelledState({
   sql,
   unconfirmed,
+  effect,
   orgSlug,
   workspaceId,
   connection,
 }: {
   sql: string
   unconfirmed?: boolean
+  effect?: CancelEffect
   orgSlug: string
   workspaceId: number
   connection: Connection | undefined
 }) {
+  const product = connection && findFrontendEngine(connection.driver)?.label
+  const effectText = effect && cancelEffectText(effect, product)
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
       <ResultSqlCaption
@@ -619,6 +626,20 @@ function CancelledState({
                 ? 'The database did not confirm that the query stopped. It may still be running.'
                 : 'The query was stopped before it finished.'}
             </span>
+            {effectText && (
+              <span
+                role="alert"
+                className="mt-1 flex items-start gap-1.5 text-xs font-medium text-foreground"
+              >
+                <Icon
+                  name="alert-triangle"
+                  size={13}
+                  className="mt-0.5 shrink-0 text-warning"
+                  aria-hidden="true"
+                />
+                {effectText}
+              </span>
+            )}
           </div>
         </div>
       </div>

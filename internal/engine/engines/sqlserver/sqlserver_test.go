@@ -2,14 +2,19 @@ package sqlserver
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	mssql "github.com/microsoft/go-mssqldb"
+
 	"github.com/sqlwarden/internal/assert"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/connectionspectest"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
@@ -590,5 +595,226 @@ func TestSqlServerDDLSQLRenameColumnEscapesQuotes(t *testing.T) {
 	if strings.Contains(statement, "db'o") || strings.Contains(statement, "tab'le") ||
 		strings.Contains(statement, "old'; DROP") || strings.Contains(statement, "new'label") {
 		t.Fatalf("sqlServerDDLSQL rename statement contains an unescaped quote: %q", statement)
+	}
+}
+
+// Every form here creates a table on the server, so none may count as a read.
+func TestSelectIntoCreatesTableAndIsNoRead(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	// The driver drops temporary tables when a connection returns to the pool.
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assert.Close(t, conn)
+	for _, tt := range []struct{ table, sql string }{
+		{"into_plain", "SELECT 1 AS n INTO into_plain"},
+		{"into_cte", "WITH p AS (SELECT 1 AS n) SELECT n INTO into_cte FROM p"},
+		{"into_union", "SELECT 1 AS n INTO into_union UNION ALL SELECT 2"},
+		{"#into_temp", "SELECT 1 AS n INTO #into_temp"},
+		{"##into_temp", "SELECT 1 AS n INTO ##into_temp"},
+		{"into_script", "SELECT 1; SELECT 1 AS n INTO into_script"},
+		{"into_block", "BEGIN SELECT 1 AS n INTO into_block END"},
+		{"into_if", "IF 1 = 1 SELECT 1 AS n INTO into_if"},
+		{"into_comment", "SELECT 1 AS n/**/INTO/* x */into_comment"},
+		{"into_nbsp", "SELECT 1 AS n\u00a0INTO\u00a0into_nbsp"},
+		{"into_return", "SELECT 1 AS n -- note\rINTO into_return"},
+	} {
+		classified, err := d.Classify(ctx, classifier.Request{SQL: tt.sql})
+		if err != nil || classified.Kind == classifier.KindDQL {
+			t.Errorf("Classify(%q) = %+v, %v, want no read", tt.sql, classified, err)
+		}
+		if _, err := conn.ExecContext(ctx, tt.sql); err != nil {
+			t.Fatalf("%q: %v", tt.sql, err)
+		}
+		if _, err := conn.ExecContext(ctx, "DROP TABLE "+tt.table); err != nil {
+			t.Errorf("%q did not create %s: %v", tt.sql, tt.table, err)
+		}
+	}
+}
+
+// Every form here runs the SQL in EXEC, so none may count as a plain insert.
+func TestInsertExecRunsAnySQL(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := d.db.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+	}
+	exec("CREATE TABLE exec_log (line VARCHAR(99))")
+	exec("CREATE PROCEDURE drop_exec_prices AS DROP TABLE exec_prices")
+	exec("EXEC sp_addlinkedserver @server = 'exec_other', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = 'localhost', @provstr = 'TrustServerCertificate=yes;Encrypt=no'")
+	exec("EXEC sp_addlinkedsrvlogin 'exec_other', 'false', NULL, 'sa', 'Warden!Test123'")
+	exec("EXEC sp_serveroption 'exec_other', 'rpc out', 'true'")
+	// Without this, the insert needs a distributed transaction.
+	exec("EXEC sp_serveroption 'exec_other', 'remote proc transaction promotion', 'false'")
+	t.Cleanup(func() {
+		_, _ = d.db.ExecContext(context.Background(), "EXEC sp_dropserver 'exec_other', 'droplogins'; DROP PROCEDURE drop_exec_prices; DROP TABLE exec_log; DROP TABLE IF EXISTS exec_prices")
+	})
+	for _, sql := range []string{
+		"INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"INSERT exec_log(line)EXECUTE(N'DROP'+' TABLE exec_prices')",
+		"DECLARE @sql VARCHAR(99) = 'DROP TABLE exec_prices'; INSERT INTO exec_log EXEC(@sql)",
+		"INSERT INTO exec_log EXEC drop_exec_prices",
+		"INSERT INTO exec_log EXEC sp_executesql N'DROP TABLE exec_prices'",
+		"INSERT INTO exec_log EXEC('DROP TABLE master.dbo.exec_prices') AT exec_other",
+		"WITH p AS (SELECT 1 AS n) INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"SELECT 1; INSERT INTO exec_log EXEC('DROP TABLE exec_prices')",
+		"BEGIN INSERT INTO exec_log EXEC('DROP TABLE exec_prices') END",
+		"INSERT\u00a0INTO exec_log -- note\rEXEC\x00('DROP TABLE exec_prices')",
+	} {
+		classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+		if err != nil || classified.Kind != classifier.KindUnknown {
+			t.Errorf("Classify(%q) = %+v, %v, want unknown", sql, classified, err)
+		}
+		exec("CREATE TABLE exec_prices (id INT)")
+		exec(sql)
+		var left int
+		if err := d.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sys.tables WHERE name = 'exec_prices'").Scan(&left); err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 {
+			t.Errorf("%q did not run the SQL in EXEC", sql)
+			exec("DROP TABLE exec_prices")
+		}
+	}
+}
+
+// lockProbe runs a statement on one connection and tries a write on another.
+type lockProbe struct {
+	reader, writer *sql.Conn
+}
+
+// newLockProbe creates the table hint_prices with the ids 1 to 1000.
+func newLockProbe(t *testing.T, d *Driver) lockProbe {
+	t.Helper()
+	ctx := context.Background()
+	open := func(setup string) *sql.Conn {
+		conn, err := d.db.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if _, err := conn.ExecContext(ctx, setup); err != nil {
+			t.Fatalf("%q: %v", setup, err)
+		}
+		return conn
+	}
+	t.Cleanup(func() { _, _ = d.db.ExecContext(context.Background(), "DROP TABLE hint_prices") })
+	return lockProbe{
+		reader: open("CREATE TABLE hint_prices (id INT PRIMARY KEY, pad CHAR(4000) NOT NULL DEFAULT 'x'); " +
+			"INSERT INTO hint_prices (id) SELECT TOP (1000) ROW_NUMBER() OVER (ORDER BY (SELECT 1)) FROM sys.all_columns"),
+		writer: open("SET LOCK_TIMEOUT 50"),
+	}
+}
+
+func (p lockProbe) blocked(t *testing.T, id int) bool {
+	t.Helper()
+	_, err := p.writer.ExecContext(context.Background(), "UPDATE hint_prices SET pad = 'y' WHERE id = @p1", id)
+	var serverErr mssql.Error
+	const lockTimeout = 1222
+	if err != nil && (!errors.As(err, &serverErr) || serverErr.Number != lockTimeout) {
+		t.Fatalf("write: %v", err)
+	}
+	return err != nil
+}
+
+// lockedAfter reports whether a write is blocked after query ended in an open
+// transaction.
+func (p lockProbe) lockedAfter(t *testing.T, query string) bool {
+	t.Helper()
+	tx, err := p.reader.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(context.Background(), query); err != nil {
+		t.Fatalf("%q: %v", query, err)
+	}
+	return p.blocked(t, 1)
+}
+
+// lockedDuring reports whether a write to the last row is blocked while only the
+// first row of query was read. Its result must not fit in network buffers.
+func (p lockProbe) lockedDuring(t *testing.T, query string) bool {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	rows, err := p.reader.QueryContext(ctx, query)
+	if err != nil {
+		t.Fatalf("%q: %v", query, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		t.Fatalf("%q returned no row: %v", query, rows.Err())
+	}
+	return p.blocked(t, 1000)
+}
+
+// A statement that keeps others from changing the data is no read.
+func TestTableHintsLockLikeTheyAreClassified(t *testing.T) {
+	d := newConnectedDriver(t)
+	probe := newLockProbe(t, d)
+	for _, from := range []string{
+		"hint_prices", "hint_prices (NOLOCK)", "hint_prices WITH (READCOMMITTEDLOCK)", "hint_prices WITH (READPAST, ROWLOCK)",
+		"hint_prices WITH (PAGLOCK, INDEX(1))", "hint_prices WITH (FORCESCAN, NOWAIT)", "hint_prices WITH (KEEPIDENTITY, KEEPDEFAULTS)",
+
+		"hint_prices WITH (TABLOCKX)", "hint_prices WITH (UPDLOCK)", "hint_prices WITH (ROWLOCK XLOCK)",
+		"hint_prices WITH (HOLDLOCK)", "hint_prices WITH (SERIALIZABLE)", "hint_prices WITH (REPEATABLEREAD)",
+		"hint_prices (UPDLOCK)", "hint_prices ((XLOCK)) AS p", "hint_prices AS p (UPDLOCK)", "hint_prices ([UPDLOCK])",
+		"hint_prices\x00WITH\x00(UPDLOCK)", "(SELECT * FROM hint_prices WITH (UPDLOCK)) AS p",
+	} {
+		sql := "SELECT id, pad FROM " + from
+		classified, err := d.Classify(context.Background(), classifier.Request{SQL: sql})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, isRead := probe.lockedAfter(t, sql), classified.Kind == classifier.KindDQL; got == isRead {
+			t.Errorf("%q: locks others out = %v, classified as %v", sql, got, classified.Kind)
+		}
+	}
+
+	// TABLOCK locks the table only until the statement ends, but a half-read
+	// result keeps the statement running.
+	const wide = "SELECT id, REPLICATE(CAST(pad AS VARCHAR(MAX)), 20) FROM hint_prices"
+	if probe.lockedDuring(t, wide) {
+		t.Error("a half-read plain read blocks a write to another row")
+	}
+	if tablock := wide + " WITH (TABLOCK)"; probe.lockedAfter(t, tablock) || !probe.lockedDuring(t, tablock) {
+		t.Error("TABLOCK must block writes while the read runs, and only then")
+	}
+}
+
+// OPENQUERY runs its text on another server, here a link back to the same one.
+func TestOpenQueryChangesDataAndIsNoRead(t *testing.T) {
+	d := newConnectedDriver(t)
+	ctx := context.Background()
+	for _, sql := range []string{
+		"CREATE TABLE master.dbo.linked_orders (id INT)",
+		"INSERT INTO master.dbo.linked_orders VALUES (1)",
+		"EXEC sp_addlinkedserver @server = 'other', @srvproduct = '', @provider = 'MSOLEDBSQL', @datasrc = 'localhost', @provstr = 'TrustServerCertificate=yes;Encrypt=no'",
+		"EXEC sp_addlinkedsrvlogin 'other', 'false', NULL, 'sa', 'Warden!Test123'",
+	} {
+		if _, err := d.db.ExecContext(ctx, sql); err != nil {
+			t.Fatalf("%q: %v", sql, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = d.db.ExecContext(context.Background(), "EXEC sp_dropserver 'other', 'droplogins'; DROP TABLE master.dbo.linked_orders")
+	})
+	sql := "SELECT * FROM OPENQUERY(other, 'SET NOCOUNT ON; DELETE FROM master.dbo.linked_orders; COMMIT; SELECT 1 AS n')"
+	classified, err := d.Classify(ctx, classifier.Request{SQL: sql})
+	if err != nil || classified.Kind != classifier.KindUnknown {
+		t.Errorf("Classify() = %+v, %v, want unknown", classified, err)
+	}
+	if rs, err := d.Query(ctx, sql); err != nil || len(rs.Rows) != 1 {
+		t.Fatalf("Query() = %+v, %v, want one row", rs, err)
+	}
+	left, err := d.Query(ctx, "SELECT id FROM master.dbo.linked_orders")
+	if err != nil || len(left.Rows) != 0 {
+		t.Fatalf("rows after OPENQUERY = %+v, %v, want none", left, err)
 	}
 }

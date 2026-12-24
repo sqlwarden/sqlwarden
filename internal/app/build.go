@@ -165,6 +165,7 @@ func (b *builder) build(ctx context.Context) error {
 	}
 	if b.command == CommandServe {
 		reportForeignKeyViolations(ctx, b.logger, b.db)
+		reportOwnerLevelCustomRoles(ctx, b.logger, b.db)
 	}
 	if err := b.openStores(ctx); err != nil {
 		return err

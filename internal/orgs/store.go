@@ -37,8 +37,10 @@ type Store interface {
 	ListAccountTeamsPage(ctx context.Context, params database.ListTeamsParams, accountID int64) (pagination.Page[database.Team], error)
 	// RemoveOrgMemberAccess removes the member with its memberships, direct
 	// role bindings and organization access sessions in one transaction. It
-	// returns database.ErrLastOrgOwner instead of removing the last owner.
-	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, revokedBy *int64, reason string) error
+	// returns database.ErrLastOrgOwner instead of removing the last owner, and
+	// a database.PrivilegedChangeError instead of taking owner-level
+	// permissions the actor does not hold from someone else.
+	RemoveOrgMemberAccess(ctx context.Context, orgID, accountID int64, actor database.AccessActor, reason string) error
 
 	// ListOrgRoles returns roles without their permissions; GetRole loads them.
 	ListOrgRoles(ctx context.Context, orgID int64) ([]database.Role, error)
@@ -48,8 +50,9 @@ type Store interface {
 	// ReplaceOrgMemberBuiltinRole removes the account's org bindings to
 	// replacedRoleIDs and binds roleID in one transaction, and returns the
 	// member read in it. It returns database.ErrNotOrgMember when the account
-	// does not belong to the organization.
-	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, grantorID int64) (database.OrgMemberListItem, error)
+	// does not belong to the organization, and refuses to take owner-level
+	// permissions like RemoveOrgMemberAccess.
+	ReplaceOrgMemberBuiltinRole(ctx context.Context, orgID, accountID, roleID int64, replacedRoleIDs []int64, actor database.AccessActor) (database.OrgMemberListItem, error)
 }
 
 // TeamStore is the team metadata the service reads and writes. Teams are
@@ -64,14 +67,20 @@ type TeamStore interface {
 	// UpdateTeam renames the team and returns it as saved, or false when it does
 	// not exist.
 	UpdateTeam(ctx context.Context, id, orgID int64, name string) (database.Team, bool, error)
-	// DeleteTeam removes the team and every role binding granted to it.
-	DeleteTeam(ctx context.Context, id, orgID int64) error
+	// DeleteTeam removes the team and every role binding granted to it. It
+	// returns a database.PrivilegedChangeError instead of taking owner-level
+	// permissions the actor does not hold.
+	DeleteTeam(ctx context.Context, id, orgID int64, actor database.AccessActor) error
 	// ListTeamMembersPage returns a page of members with account details.
 	ListTeamMembersPage(ctx context.Context, params database.ListTeamMembersParams) (pagination.Page[database.TeamMemberListItem], error)
-	// AddTeamMember adds the account. Adding an existing member is an error.
+	// AddTeamMember adds the account. Adding an existing member is an error. It
+	// returns database.ErrOwnerLevelCustomRole when a custom role gives the team
+	// owner-level permissions.
 	AddTeamMember(ctx context.Context, teamID, accountID int64) error
 	// RemoveTeamMember removes the account and reports whether it was a member.
-	RemoveTeamMember(ctx context.Context, teamID, accountID int64) (bool, error)
+	// It refuses to take owner-level permissions from someone else like
+	// DeleteTeam.
+	RemoveTeamMember(ctx context.Context, orgID, teamID, accountID int64, actor database.AccessActor) (bool, error)
 	// GetTeamAccessScope returns where the team grants access, which bounds the
 	// database sessions to revoke.
 	GetTeamAccessScope(ctx context.Context, orgID, teamID int64) (database.TeamAccessScope, error)

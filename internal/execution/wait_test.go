@@ -108,7 +108,7 @@ func TestCancelEndsAWaitForACursorAndKeepsTheSession(t *testing.T) {
 	} {
 		done := make(chan error, 1)
 		go func() { done <- run() }()
-		// Not Runtime.Cancel until something waits: it discards an idle session.
+		// Not Runtime.Cancel until something waits: it discards a busy session.
 		for deadline := time.Now().Add(5 * time.Second); !sess.CancelWait(); time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s does not wait for the cursor", name)

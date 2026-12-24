@@ -317,3 +317,33 @@ func TestDialContextHonoursCancelledContext(t *testing.T) {
 		t.Fatal("want error for cancelled context")
 	}
 }
+
+func TestOpenTunnelStopsWaitingForASilentBastion(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// The client speaks first, so the handshake has started after this read.
+		buf := make([]byte, 1)
+		_, _ = conn.Read(buf)
+		cancel()
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	addr := listener.Addr().(*net.TCPAddr)
+	var openErr error
+	waitFor(t, "OpenTunnel", inBackground(func() {
+		_, openErr = OpenTunnel(ctx, SSHConfig{Host: addr.IP.String(), Port: addr.Port, User: "u", AuthMethod: SSHAuthPassword, Password: "p", InsecureSkipHostKey: true})
+	}))
+	if !errors.Is(openErr, context.Canceled) {
+		t.Fatalf("OpenTunnel = %v, want the cancellation", openErr)
+	}
+}

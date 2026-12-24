@@ -1,6 +1,7 @@
 import { errorMessage, isApiError } from '#/lib/api/errors'
 import type { ExplainMode } from '#/lib/api/queries/database'
 import type { ResultSet, UnsafeStatement } from '#/lib/api/types'
+import { cancelEffectOf, type CancelEffect } from './cancelEffect'
 import { toTransactionState } from './transactionState'
 import type { PendingUnsafeQuery, QueryResult, TransactionState } from './useIdeStore'
 
@@ -36,13 +37,20 @@ export type BatchExecutionDependencies = {
   setPendingConfirmation: (tabId: string, pending: PendingUnsafeQuery) => void
   recordHistory: (entry: RecordHistoryInput) => void
   setTransactionState: (connectionId: number, state: TransactionState) => void
-  /** Refetches transaction status from the backend. Called after a statement
+  /** Shows the connection as disconnected after a cancel closed its database
+   *  session, and returns what else is known about that. */
+  sessionClosed: (connectionId: number, sessionId: string | undefined) => CancelEffect
+  /** Tells the user what a cancel ended besides the query when no cancelled
+   *  result says so. `shown` reports whether the result of the tab does. */
+  reportCancelEffect: (tabId: string, effect: CancelEffect, shown: boolean) => void
+  /** Refetches transaction status from the backend and resolves to what ended
+   *  since the last known status. Called after a statement
    *  fails or is cancelled — a failed statement may still have opened a
    *  transaction backend-side before erroring, and a cancellation can end the
    *  database session (rolling back any open transaction); the response envelope
    *  used for the success path doesn't exist in either case, so the local
    *  store can only be brought back in sync by asking the backend. */
-  refreshTransactionState: (connectionId: number) => Promise<void>
+  refreshTransactionState: (connectionId: number) => Promise<CancelEffect>
 }
 
 export type BatchExecutionRequest = {
@@ -96,12 +104,14 @@ export async function runStatementBatch(
       const sql = sqls[i]
       deps.setRunStatementResult(tabId, runId, i, { status: 'running', sql })
       let sent = false
+      let usedSession: string | undefined
 
       try {
         const result = await deps.ensureSession(
           connectionId,
           (sessionId) => {
             sent = !controller.signal.aborted
+            usedSession = sessionId
             return deps.runStatement(sessionId, sql, i === confirmUnsafeAt, controller.signal)
           },
           controller.signal,
@@ -127,6 +137,11 @@ export async function runStatementBatch(
         })
         if (isCancelRequested()) {
           deps.markRunRemainingSkipped(tabId, runId, i + 1)
+          // The cancel can still have reached the server after the statement
+          // finished there.
+          void deps
+            .refreshTransactionState(connectionId)
+            .then((effect) => deps.reportCancelEffect(tabId, effect, false))
           return runId
         }
       } catch (error) {
@@ -148,11 +163,25 @@ export async function runStatementBatch(
         const cancelled = refusedAsUnsafe ? 'confirmed' : cancelOutcome(error, sent)
         if (cancelled) {
           const unconfirmed = cancelled === 'unconfirmed'
-          deps.setRunStatementResult(tabId, runId, i, {
-            status: 'cancelled',
-            sql,
-            ...(unconfirmed && { unconfirmed }),
-          })
+          const showCancelled = (effect: CancelEffect) => {
+            deps.setRunStatementResult(tabId, runId, i, {
+              status: 'cancelled',
+              sql,
+              ...(unconfirmed && { unconfirmed }),
+              ...(Object.keys(effect).length > 0 && { effect }),
+            })
+            deps.reportCancelEffect(tabId, effect, true)
+          }
+          // An aborted request has no answer, so the transaction status has to
+          // tell what is left.
+          const reported = cancelEffectOf(error)
+          if (reported?.sessionClosed) {
+            showCancelled({ ...reported, ...deps.sessionClosed(connectionId, usedSession) })
+          } else {
+            showCancelled(reported ?? {})
+            const refreshed = deps.refreshTransactionState(connectionId)
+            if (!reported) void refreshed.then(showCancelled)
+          }
           deps.recordHistory({
             sqlText: sql,
             ...(unconfirmed
@@ -162,7 +191,6 @@ export async function runStatementBatch(
             rowsAffected: 0,
           })
           deps.markRunRemainingSkipped(tabId, runId, i + 1)
-          void deps.refreshTransactionState(connectionId)
           return runId
         }
         const message = errorMessage(error, 'Query failed')

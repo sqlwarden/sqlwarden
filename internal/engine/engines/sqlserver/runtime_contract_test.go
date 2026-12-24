@@ -107,10 +107,24 @@ func TestLocalRuntimeContract(t *testing.T) {
 		ManyRows:   manyRowsStatement,
 		ReturningInsert: "INSERT INTO widgets(name) OUTPUT inserted.id, inserted.name " +
 			"SELECT TOP (5000) REPLICATE('x', 5000) FROM sys.all_objects a, sys.all_objects b",
+		LockingReads: []string{
+			"SELECT id, name FROM widgets WITH (UPDLOCK) ORDER BY id",
+			"SELECT id, name FROM widgets WITH (HOLDLOCK)",
+		},
 		Explain:           explainPlan(t, "SELECT 1"),
 		RunningStatements: provider.runningStatements,
 	})
 	t.Run("XACT_ABORT", func(t *testing.T) { testXactAbort(t, factory(t)) })
+	t.Run("SELECT INTO rolls back", func(t *testing.T) {
+		rt := factory(t)
+		s := newContractSession(t, rt, "select-into", "")
+		s.exec(t, "SELECT id INTO widgets_copy FROM widgets")
+		if _, err := rt.Rollback(context.Background(), s.scope, s.id); err != nil {
+			t.Fatal(err)
+		}
+		s.exec(t, "SELECT 1 AS id INTO widgets_copy")
+		s.requireWidgets(t, 0)
+	})
 	t.Run("cancelled explain", func(t *testing.T) { testCancelledExplain(t, factory(t), provider) })
 }
 
@@ -206,6 +220,10 @@ func testXactAbort(t *testing.T, rt execution.Runtime) {
 		_, err := rt.Query(cancelled, s.scope, execution.QueryRequest{SessionID: s.id, SQL: slowStatement})
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, execution.ErrStopUnconfirmed) {
 			t.Fatalf("Query() = %v, want a confirmed stop", err)
+		}
+		var interrupted *execution.InterruptedError
+		if !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack || interrupted.SessionClosed {
+			t.Fatalf("Query() = %#v, want it to say that only the transaction ended", err)
 		}
 		if status := s.status(t); status.Open || status.PendingStatements != 0 || status.Mode != execution.TxModeManual {
 			t.Fatalf("Status() = %+v, want no open transaction", status)

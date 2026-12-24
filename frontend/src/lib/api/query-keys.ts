@@ -60,11 +60,17 @@ export const queryKeys = {
   instanceSettings: () => ['instance-settings'] as const,
   instanceConfiguration: () => ['instance-configuration'] as const,
   editionCapabilities: () => ['edition-capabilities'] as const,
+  orgEffectivePermissionsScope: (slug: string) => ['org-effective-permissions', slug] as const,
   orgEffectivePermissions: (
     slug: string,
     resourceType: ResourceType,
     resourceId?: string | number,
-  ) => ['org-effective-permissions', slug, resourceType, optionalId(resourceId)] as const,
+  ) =>
+    [
+      ...queryKeys.orgEffectivePermissionsScope(slug),
+      resourceType,
+      optionalId(resourceId),
+    ] as const,
   orgPermissions: (slug: string) => ['org-permissions', slug] as const,
   org: (slug: string) => ['org', slug] as const,
   orgRuntimeSettings: (slug: string) => ['org-runtime-settings', slug] as const,
@@ -77,16 +83,20 @@ export const queryKeys = {
   invitation: (token: string) => ['invitation', token] as const,
   orgMember: (slug: string, accountId: string | number) =>
     ['org-member', slug, id(accountId)] as const,
-  orgMemberTeamsScope: (slug: string, accountId: string | number) =>
-    ['org-member-teams', slug, id(accountId)] as const,
+  orgMemberTeamsScope: (slug: string, accountId?: string | number) =>
+    accountId === undefined
+      ? (['org-member-teams', slug] as const)
+      : (['org-member-teams', slug, id(accountId)] as const),
   orgMemberTeams: (slug: string, accountId: string | number, query?: ListQuery) =>
     [...queryKeys.orgMemberTeamsScope(slug, accountId), query ?? {}] as const,
   orgTeamsScope: (slug: string) => ['org-teams', slug] as const,
   orgTeams: (slug: string, query?: ListQuery) =>
     [...queryKeys.orgTeamsScope(slug), query ?? {}] as const,
   orgTeam: (slug: string, teamSlug: string) => ['org-team', slug, teamSlug] as const,
-  orgTeamMembersScope: (slug: string, teamSlug: string) =>
-    ['org-team-members', slug, teamSlug] as const,
+  orgTeamMembersScope: (slug: string, teamSlug?: string) =>
+    teamSlug === undefined
+      ? (['org-team-members', slug] as const)
+      : (['org-team-members', slug, teamSlug] as const),
   orgTeamMembers: (slug: string, teamSlug: string, query?: ListQuery) =>
     [...queryKeys.orgTeamMembersScope(slug, teamSlug), query ?? {}] as const,
   orgRolesScope: (slug: string) => ['org-roles', slug] as const,
@@ -104,16 +114,22 @@ export const queryKeys = {
     [...queryKeys.orgWorkspacesScope(slug), query ?? {}] as const,
   orgWorkspace: (slug: string, workspaceId: string | number) =>
     ['org-workspace', slug, id(workspaceId)] as const,
-  orgWorkspaceMembersScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-members', slug, id(workspaceId)] as const,
+  orgWorkspaceMembersScope: (slug: string, workspaceId?: string | number) =>
+    workspaceId === undefined
+      ? (['org-workspace-members', slug] as const)
+      : (['org-workspace-members', slug, id(workspaceId)] as const),
   orgWorkspaceMembers: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceMembersScope(slug, workspaceId), query ?? {}] as const,
-  orgWorkspaceEffectiveMembersScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-effective-members', slug, id(workspaceId)] as const,
+  orgWorkspaceEffectiveMembersScope: (slug: string, workspaceId?: string | number) =>
+    workspaceId === undefined
+      ? (['org-workspace-effective-members', slug] as const)
+      : (['org-workspace-effective-members', slug, id(workspaceId)] as const),
   orgWorkspaceEffectiveMembers: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceEffectiveMembersScope(slug, workspaceId), query ?? {}] as const,
-  orgWorkspaceTeamsScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-teams', slug, id(workspaceId)] as const,
+  orgWorkspaceTeamsScope: (slug: string, workspaceId?: string | number) =>
+    workspaceId === undefined
+      ? (['org-workspace-teams', slug] as const)
+      : (['org-workspace-teams', slug, id(workspaceId)] as const),
   orgWorkspaceTeams: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspaceTeamsScope(slug, workspaceId), query ?? {}] as const,
   orgPoliciesScope: (slug: string) => ['org-policies', slug] as const,
@@ -121,8 +137,10 @@ export const queryKeys = {
     [...queryKeys.orgPoliciesScope(slug), query ?? {}] as const,
   orgPolicy: (slug: string, bindingId: string | number) =>
     ['org-policy', slug, id(bindingId)] as const,
-  orgWorkspacePoliciesScope: (slug: string, workspaceId: string | number) =>
-    ['org-workspace-policies', slug, id(workspaceId)] as const,
+  orgWorkspacePoliciesScope: (slug: string, workspaceId?: string | number) =>
+    workspaceId === undefined
+      ? (['org-workspace-policies', slug] as const)
+      : (['org-workspace-policies', slug, id(workspaceId)] as const),
   orgWorkspacePolicies: (slug: string, workspaceId: string | number, query?: ListQuery) =>
     [...queryKeys.orgWorkspacePoliciesScope(slug, workspaceId), query ?? {}] as const,
   orgWorkspacePolicy: (slug: string, workspaceId: string | number, bindingId: string | number) =>

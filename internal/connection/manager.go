@@ -12,6 +12,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
@@ -49,6 +50,10 @@ type TransactionStatus struct {
 	// last commit/rollback, in execution order. In-memory only — never
 	// persisted or logged, since it may echo user-authored SQL.
 	Statements []string
+	// CancelDiscardsChanges reports that cancelling a statement would roll
+	// changes back: the driver cannot cancel a single statement, and the open
+	// transaction can hold changes that are not committed.
+	CancelDiscardsChanges bool
 }
 
 // entropySource is a package-level entropy source for ULID generation.
@@ -77,10 +82,13 @@ type Session struct {
 	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
 	tunnelHealth      atomic.Pointer[func() *bool] // SSH tunnel health probe; unset when the session has no tunnel; lock-free so listing never waits on a running statement
 	mu                sync.Mutex                   // serializes Query/Execute on this session
-	lastUsed          atomic.Int64                 // unix nanoseconds; touched under mu by session methods and under the manager lock by Get, so it must be atomic
+	lastUsed          atomic.Int64                 // unix nanoseconds; touched by session methods and, under the manager lock, by Get
 	txMode            TxMode
 	pendingStatements []string
-	savepointSeq      int
+	// uncommitted reports that the open transaction can hold changes. It is
+	// maintained only for a driver without cancel.StatementCanceler.
+	uncommitted  bool
+	savepointSeq int
 	// cursorsMu guards cursors separately from mu, so that a cursor can be
 	// closed while another statement runs.
 	cursorsMu sync.Mutex
@@ -90,6 +98,19 @@ type Session struct {
 	// Cursor fetches do not hold mu, so several calls can be in flight.
 	runningMu sync.Mutex
 	running   map[*statement]struct{}
+	// inFlight is the size of running, readable without runningMu so that the
+	// idle reaper never waits for a session.
+	inFlight atomic.Int64
+	// ending is set, under runningMu, when the session starts to close. No
+	// statement starts after that.
+	ending atomic.Bool
+	// closing is closed together with ending. It is nil until a call needs it, and
+	// is guarded by runningMu.
+	closing chan struct{}
+	// calls counts the running Detached calls, also abandoned ones.
+	calls sync.WaitGroup
+	// abandonedPanic is the panic of a call that nobody waited for any more.
+	abandonedPanic atomic.Pointer[any]
 }
 
 // SessionMetadata labels a session with the owner and engine it is opened for.
@@ -107,6 +128,10 @@ var ErrStatementCanceled = fmt.Errorf("statement canceled: %w", context.Canceled
 // ErrStopUnconfirmed marks the error of an interrupted statement that the
 // target is not known to have stopped.
 var ErrStopUnconfirmed = errors.New("statement stop not confirmed by the target")
+
+// ErrSessionClosed is returned for work that waited for its session while the
+// session was closed. The work did not start.
+var ErrSessionClosed = errors.New("connection: the database session was closed")
 
 // recoveryTimeout bounds savepoints, savepoint recovery, rollback after a failed
 // statement, and the teardown of an explain. Recovery runs detached from the
@@ -133,6 +158,66 @@ func (s *Session) CancelStatement() bool {
 	}
 	return len(s.running) > 0
 }
+
+// InterruptedError is the error of a statement that was interrupted in a
+// transaction that was open before the statement started. A statement that
+// opened its transaction itself has nothing else to lose.
+type InterruptedError struct {
+	Err error
+	// TransactionEnded reports that the transaction did not survive.
+	TransactionEnded bool
+}
+
+func (e *InterruptedError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the error of the statement.
+func (e *InterruptedError) Unwrap() error { return e.Err }
+
+// interruptedInTransaction marks err as an [InterruptedError] when the
+// statement was interrupted. Must be called with s.mu held, after recovery.
+func interruptedInTransaction(ctx context.Context, controller transaction.Controller, err error) error {
+	if err == nil || ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &InterruptedError{Err: err, TransactionEnded: !controller.InTransaction()}
+}
+
+// noteChanges records whether the open transaction can hold changes after a
+// statement of the given kind succeeded. Must be called with s.mu held.
+func (s *Session) noteChanges(kind classifier.Kind) {
+	switch _, commits := s.Conn.(transaction.DDLCommitter); {
+	case kind == classifier.KindDQL:
+	case kind == classifier.KindDDL && commits:
+		s.uncommitted = false
+	default:
+		s.uncommitted = true
+	}
+}
+
+func (s *Session) kindOf(sql string) classifier.Kind {
+	c, ok := s.Conn.(classifier.Classifier)
+	if !ok {
+		return classifier.KindUnknown
+	}
+	classified, err := c.Classify(context.Background(), classifier.Request{SQL: sql})
+	if err != nil {
+		return classifier.KindUnknown
+	}
+	return classified.Kind
+}
+
+// transactionEnded forgets what the transaction held. Must be called with s.mu
+// held.
+func (s *Session) transactionEnded() {
+	s.pendingStatements = nil
+	s.uncommitted = false
+}
+
+// Ended reports whether the session is closed or starts to close.
+func (s *Session) Ended() bool { return s.ending.Load() }
+
+// Busy reports whether a statement or fetch is running.
+func (s *Session) Busy() bool { return s.inFlight.Load() > 0 }
 
 // CancelWait ends the wait of a statement, commit or rollback for an open
 // cursor, and reports whether there was one. The waiting call fails with
@@ -196,6 +281,7 @@ func (st *statement) end(err error) error {
 }
 
 // track lets CancelStatement reach st until the returned function is called.
+// The session counts as busy until then.
 func (s *Session) track(st *statement) (untrack func()) {
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
@@ -203,10 +289,18 @@ func (s *Session) track(st *statement) (untrack func()) {
 		s.running = make(map[*statement]struct{})
 	}
 	s.running[st] = struct{}{}
+	s.inFlight.Add(1)
+	if s.ending.Load() {
+		st.cancel(ErrStatementCanceled)
+	}
 	return func() {
 		s.runningMu.Lock()
 		defer s.runningMu.Unlock()
 		delete(s.running, st)
+		// A statement can run for longer than the idle timeout, which starts
+		// again when it ends.
+		s.touch()
+		s.inFlight.Add(-1)
 	}
 }
 
@@ -242,7 +336,11 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // Callers must expect an open cursor to die when another statement runs in
 // manual commit mode, the same way cursors die on commit/rollback.
 func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
-	// The request may have ended while it waited for the session lock.
+	// The session or the request may have ended while it waited for the session
+	// lock.
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -253,19 +351,23 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 		stmtCtx, finish := s.beginStatement(ctx)
 		return finish(statement(stmtCtx))
 	}
-	if s.txMode != TxModeManual {
-		return run()
-	}
 	controller, ok := s.Conn.(transaction.Controller)
-	if !ok {
-		// Driver has no transaction support at all; manual commit mode behaves like
-		// auto.
+	// A driver without transaction support behaves in manual commit mode like in
+	// auto-commit mode.
+	if s.txMode != TxModeManual || !ok {
+		if !start(ctx, false) {
+			return ErrNotStarted
+		}
 		return run()
 	}
 	if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 		return err
 	}
-	if !controller.InTransaction() {
+	wasOpen := controller.InTransaction()
+	if !start(ctx, wasOpen) {
+		return ErrNotStarted
+	}
+	if !wasOpen {
 		// A transaction in manual commit mode is meant to outlive the request that
 		// opens it — later statements arrive on separate HTTP requests until the
 		// user commits or rolls back. database/sql ties a BeginTx-created
@@ -276,34 +378,45 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 			return err
 		}
 	}
-	savepointController, hasSavepoints := s.Conn.(transaction.SavepointController)
-	if !hasSavepoints {
-		err := run()
-		s.pendingStatements = append(s.pendingStatements, description)
-		if err != nil {
-			rctx, cancelRecovery := recoveryContext(ctx)
-			_ = controller.Rollback(rctx)
-			cancelRecovery()
-			s.pendingStatements = nil
+	savepoints, hasSavepoints := s.Conn.(transaction.SavepointController)
+	var savepoint string
+	if hasSavepoints {
+		var err error
+		if savepoint, err = s.setSavepoint(ctx, savepoints); err != nil {
+			return err
 		}
-		return err
 	}
-	s.savepointSeq++
-	name := transaction.NewSavepointName(s.savepointSeq)
-	// Interrupting the savepoint itself could abort the transaction or lose
-	// its connection with nothing to recover to.
-	savepointCtx, cancelSavepoint := recoveryContext(ctx)
-	err := savepointController.Savepoint(savepointCtx, name)
-	cancelSavepoint()
-	if err != nil {
-		return err
-	}
-	err = run()
+	err := run()
 	s.pendingStatements = append(s.pendingStatements, description)
-	if err != nil {
-		s.recoverToSavepoint(ctx, name)
+	if err == nil {
+		if !s.CancelsStatements() {
+			s.noteChanges(s.kindOf(description))
+		}
+		return nil
+	}
+	if hasSavepoints {
+		s.recoverToSavepoint(ctx, savepoint)
+	} else {
+		rctx, cancelRecovery := recoveryContext(ctx)
+		_ = controller.Rollback(rctx)
+		cancelRecovery()
+		s.transactionEnded()
+	}
+	if wasOpen {
+		err = interruptedInTransaction(ctx, controller, err)
 	}
 	return err
+}
+
+// setSavepoint sets a new savepoint and returns its name. Interrupting it could
+// abort the transaction or lose its connection with nothing to recover to, so it
+// does not end with ctx.
+func (s *Session) setSavepoint(ctx context.Context, savepoints transaction.SavepointController) (string, error) {
+	s.savepointSeq++
+	name := transaction.NewSavepointName(s.savepointSeq)
+	sctx, cancelSavepoint := recoveryContext(ctx)
+	defer cancelSavepoint()
+	return name, savepoints.Savepoint(sctx, name)
 }
 
 func recoveryContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -327,7 +440,7 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 		// way Commit/Rollback already do on driver error, or the session
 		// would keep reporting Open=true with no working recovery path.
 		_ = savepoints.Rollback(rctx)
-		s.pendingStatements = nil
+		s.transactionEnded()
 	}
 }
 
@@ -355,6 +468,9 @@ func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 func (s *Session) CommitTransaction(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok || !controller.InTransaction() {
 		return transaction.ErrNoOpenTransaction
@@ -372,7 +488,7 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 	// gone. Clear local bookkeeping to match, or a commit that fails because the
 	// connection died leaves the session reporting a stale pending-statement count
 	// with no way to commit or roll back it away.
-	s.pendingStatements = nil
+	s.transactionEnded()
 	s.touch()
 	return err
 }
@@ -383,6 +499,9 @@ func (s *Session) CommitTransaction(ctx context.Context) error {
 func (s *Session) RollbackTransaction(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok {
 		return transaction.ErrNoOpenTransaction
@@ -397,7 +516,7 @@ func (s *Session) RollbackTransaction(ctx context.Context) error {
 	// See the matching comment in CommitTransaction: the driver's own tx
 	// state is gone after this call regardless of error, so local bookkeeping
 	// must follow rather than leave a stale open/pending status behind.
-	s.pendingStatements = nil
+	s.transactionEnded()
 	s.touch()
 	return err
 }
@@ -422,6 +541,8 @@ func (s *Session) TransactionStatus() TransactionStatus {
 		Open:              open,
 		PendingStatements: len(statements),
 		Statements:        statements,
+
+		CancelDiscardsChanges: open && s.uncommitted && !s.CancelsStatements(),
 	}
 }
 
@@ -494,19 +615,31 @@ func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
 
 	controller, ok := s.Conn.(transaction.Controller)
 	if !ok {
+		if !start(ctx, false) {
+			return ErrNotStarted
+		}
 		return fn(s.Conn)
 	}
 	if controller.InTransaction() {
 		if err := s.closeCursorsLocked(ctx, ErrStoppedByStatement); err != nil {
 			return err
 		}
-		return fn(s.Conn)
+		if !start(ctx, true) {
+			return ErrNotStarted
+		}
+		return interruptedInTransaction(ctx, controller, fn(s.Conn))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if !start(ctx, false) {
+		return ErrNotStarted
 	}
 	// A done context would end the transaction before fn has reset what it
 	// changed on the connection.
@@ -626,25 +759,47 @@ func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	if !ok {
 		return ddl.ErrUnsupported
 	}
-	return s.runInTransaction(ctx, request.Summary(), false, func(ctx context.Context) error {
+	err := s.runInTransaction(ctx, request.Summary(), false, func(ctx context.Context) error {
 		return executor.ApplyDDL(ctx, request)
 	})
+	if err == nil && s.uncommitted {
+		// The summary is not SQL, so it cannot be classified.
+		s.noteChanges(classifier.KindDDL)
+	}
+	return err
 }
 
 // Manager maintains in-memory database sessions with TTL reaping.
+//
+// One manager serves every user, so mu guards only the fields below it and is
+// held for map work only. Opening or closing a session, the hooks, and every
+// wait for a session run without it: one slow database must not stop the users
+// of the others.
 type Manager struct {
-	mu                sync.RWMutex
-	byKey             map[string]*Session // key: "accountID:connID"
-	byID              map[string]*Session // key: session ULID
-	idleTimeout       time.Duration
-	stop              chan struct{}
-	stopped           chan struct{}
-	closeOnce         sync.Once
+	idleTimeout time.Duration
+	stop        chan struct{}
+	stopped     chan struct{}
+	closeOnce   sync.Once
+	opens       sync.WaitGroup // running attempts, including stopped ones
+
+	mu    sync.RWMutex
+	byKey map[string]*Session // key: Owner.key; private sessions are absent
+	byID  map[string]*Session // key: session ULID
+	// openings holds the callers that are about to get a session, attempts the
+	// connects in flight, and attemptByKey the attempts that a caller can join.
+	openings     map[*Opening]struct{}
+	attempts     map[*attempt]struct{}
+	attemptByKey map[string]*attempt
+	// closing holds the sessions that are unlinked but not closed yet.
+	closing           map[*closing]struct{}
+	removals          uint64 // see Removals
+	closed            bool
 	onConnectionEmpty func(string)
+	onCloseFailure    func(sessionID, connectionID string, err error)
 }
 
 // SetOnConnectionEmpty registers a lifecycle hook invoked after the final
-// database session for a connection is removed. The hook always runs without
+// database session for a connection is closed. The hook always runs without
 // m.mu held.
 func (m *Manager) SetOnConnectionEmpty(hook func(connectionID string)) {
 	m.mu.Lock()
@@ -652,14 +807,26 @@ func (m *Manager) SetOnConnectionEmpty(hook func(connectionID string)) {
 	m.mu.Unlock()
 }
 
+// SetOnCloseFailure registers a hook for a session whose driver or tunnel
+// panicked while it was closed. The hook always runs without m.mu held.
+func (m *Manager) SetOnCloseFailure(hook func(sessionID, connectionID string, err error)) {
+	m.mu.Lock()
+	m.onCloseFailure = hook
+	m.mu.Unlock()
+}
+
 // New creates a new Manager with the given idle timeout and starts the background reaper.
 func New(idleTimeout time.Duration) *Manager {
 	m := &Manager{
-		byKey:       make(map[string]*Session),
-		byID:        make(map[string]*Session),
-		idleTimeout: idleTimeout,
-		stop:        make(chan struct{}),
-		stopped:     make(chan struct{}),
+		byKey:        make(map[string]*Session),
+		byID:         make(map[string]*Session),
+		openings:     make(map[*Opening]struct{}),
+		attempts:     make(map[*attempt]struct{}),
+		attemptByKey: make(map[string]*attempt),
+		closing:      make(map[*closing]struct{}),
+		idleTimeout:  idleTimeout,
+		stop:         make(chan struct{}),
+		stopped:      make(chan struct{}),
 	}
 	go m.reap()
 	return m
@@ -672,68 +839,33 @@ func (m *Manager) GetOrCreate(accountID, connID string, open func() (engine.Driv
 }
 
 // GetOrCreateWithMetadata returns an existing session or creates one with
-// resource metadata used for workspace-scoped listing and revocation.
+// resource metadata used for workspace-scoped listing and revocation. Use Begin
+// when the caller can stop waiting, or reads settings that a revocation may
+// change before it opens.
 func (m *Manager) GetOrCreateWithMetadata(accountID, connID string, metadata SessionMetadata, open func() (engine.Driver, func(), error)) (*Session, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	key := fmt.Sprintf("%s:%s", accountID, connID)
-	if sess, ok := m.byKey[key]; ok {
-		sess.touch()
-		// Identity fields are only back-filled, never rewritten, so readers
-		// holding the session after the manager lock is released never race a
-		// writer.
-		if sess.Driver == "" && metadata.Driver != "" {
-			sess.Driver = metadata.Driver
-		}
-		if sess.OrgID == "" && metadata.OrgID != "" {
-			sess.OrgID = metadata.OrgID
-		}
-		if sess.WorkspaceID == "" && metadata.WorkspaceID != "" {
-			sess.WorkspaceID = metadata.WorkspaceID
-		}
-		return sess, false, nil
-	}
-
-	d, teardown, err := open()
-	if err != nil {
-		return nil, false, err
-	}
-
-	sess := newSession(accountID, connID, metadata, d, teardown)
-	m.byKey[key] = sess
-	m.byID[sess.ID] = sess
-
-	return sess, true, nil
+	opening := m.Begin(Owner{AccountID: accountID, ConnectionID: connID, OrgID: metadata.OrgID, WorkspaceID: metadata.WorkspaceID})
+	defer opening.End()
+	return opening.Session(context.Background(), metadata.Driver, func(context.Context) (Target, error) {
+		d, teardown, err := open()
+		return Target{Driver: d, Teardown: teardown}, err
+	})
 }
 
-// CreatePrivate opens a session that is never shared: it is not stored under
-// the (accountID, connID) pool key, so it cannot be returned by, or evict, a
-// pooled session for the same pair. It is reachable only by its ID.
-func (m *Manager) CreatePrivate(accountID, connID string, metadata SessionMetadata, open func() (engine.Driver, func(), error)) (*Session, error) {
-	d, teardown, err := open()
-	if err != nil {
-		return nil, err
-	}
-	sess := newSession(accountID, connID, metadata, d, teardown)
-	sess.private = true
-	m.mu.Lock()
-	m.byID[sess.ID] = sess
-	m.mu.Unlock()
-	return sess, nil
-}
-
-func newSession(accountID, connID string, metadata SessionMetadata, d engine.Driver, teardown func()) *Session {
+func newSession(owner Owner, driver string, target Target) *Session {
 	s := &Session{
 		ID:           newULID(),
-		AccountID:    accountID,
-		ConnectionID: connID,
-		OrgID:        metadata.OrgID,
-		WorkspaceID:  metadata.WorkspaceID,
-		Driver:       metadata.Driver,
-		Conn:         d,
-		teardown:     teardown,
+		AccountID:    owner.AccountID,
+		ConnectionID: owner.ConnectionID,
+		OrgID:        owner.OrgID,
+		WorkspaceID:  owner.WorkspaceID,
+		Driver:       driver,
+		private:      owner.Private,
+		Conn:         target.Driver,
+		teardown:     target.Teardown,
 		txMode:       TxModeAuto,
+	}
+	if target.TunnelHealth != nil {
+		s.SetTunnelHealth(target.TunnelHealth)
 	}
 	s.touch()
 	return s
@@ -742,14 +874,6 @@ func newSession(accountID, connID string, metadata SessionMetadata, d engine.Dri
 func (s *Session) touch() { s.lastUsed.Store(time.Now().UnixNano()) }
 
 func (s *Session) lastUsedAt() time.Time { return time.Unix(0, s.lastUsed.Load()) }
-
-// unlinkLocked removes sess from both indexes. Must be called with m.mu held.
-func (m *Manager) unlinkLocked(sess *Session) {
-	if !sess.private {
-		delete(m.byKey, sess.AccountID+":"+sess.ConnectionID)
-	}
-	delete(m.byID, sess.ID)
-}
 
 // SessionRef is a lightweight summary of an active session.
 type SessionRef struct {
@@ -766,8 +890,8 @@ type SessionRef struct {
 }
 
 // SetTunnelHealth registers a probe for this session's SSH tunnel health.
-// fn returns nil when there is no tunnel. Safe to call once, right after the
-// session is created.
+// fn returns nil when there is no tunnel. It must not block, because sessions
+// are listed under the manager lock.
 func (s *Session) SetTunnelHealth(fn func() *bool) {
 	s.tunnelHealth.Store(&fn)
 }
@@ -797,7 +921,7 @@ func (m *Manager) AllForAccount(accountID string) []SessionRef {
 	return refs
 }
 
-// ref builds a SessionRef snapshot, probing tunnel health under s.mu.
+// ref builds a SessionRef snapshot. It takes no session lock.
 func (s *Session) ref() SessionRef {
 	tunnelHealthy := s.TunnelHealthy()
 	return SessionRef{
@@ -836,207 +960,4 @@ func (m *Manager) Get(sessionID string) (*Session, bool) {
 	}
 	sess.touch()
 	return sess, true
-}
-
-// Remove closes and removes a session by ID.
-func (m *Manager) Remove(sessionID string) {
-	m.mu.Lock()
-	sess, ok := m.byID[sessionID]
-	if !ok {
-		m.mu.Unlock()
-		return
-	}
-
-	sess.close()
-	m.unlinkLocked(sess)
-	connectionID := sess.ConnectionID
-	m.mu.Unlock()
-	m.notifyConnectionEmpty(connectionID)
-}
-
-// CountForConnection returns the number of live user-visible sessions for the
-// given connection ID. Private sessions are not counted, but are still closed by
-// the Remove* methods.
-func (m *Manager) CountForConnection(connID string) int {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	count := 0
-	for _, sess := range m.byID {
-		if sess.ConnectionID == connID && !sess.private {
-			count++
-		}
-	}
-	return count
-}
-
-// RemoveForConnection closes and removes all database sessions for the given connection
-// ID. Returns the number of removed sessions.
-func (m *Manager) RemoveForConnection(connID string) int {
-	m.mu.Lock()
-	removed := 0
-	for _, sess := range m.byID {
-		if sess.ConnectionID != connID {
-			continue
-		}
-		sess.close()
-		m.unlinkLocked(sess)
-		removed++
-	}
-	m.mu.Unlock()
-	if removed > 0 {
-		m.notifyConnectionEmpty(connID)
-	}
-	return removed
-}
-
-// RemoveForAccount closes and removes all database sessions owned by accountID.
-func (m *Manager) RemoveForAccount(accountID string) int {
-	m.mu.Lock()
-	connectionIDs := make(map[string]struct{})
-	removed := 0
-	for _, sess := range m.byID {
-		if sess.AccountID != accountID {
-			continue
-		}
-		sess.close()
-		m.unlinkLocked(sess)
-		removed++
-		connectionIDs[sess.ConnectionID] = struct{}{}
-	}
-	m.mu.Unlock()
-	m.notifyConnectionsEmpty(connectionIDs)
-	return removed
-}
-
-// RemoveForWorkspaceAccount closes and removes all database sessions for an
-// account inside one workspace.
-func (m *Manager) RemoveForWorkspaceAccount(workspaceID, accountID string) int {
-	m.mu.Lock()
-	connectionIDs := make(map[string]struct{})
-	removed := 0
-	for _, sess := range m.byID {
-		if sess.WorkspaceID != workspaceID || sess.AccountID != accountID {
-			continue
-		}
-		sess.close()
-		m.unlinkLocked(sess)
-		removed++
-		connectionIDs[sess.ConnectionID] = struct{}{}
-	}
-	m.mu.Unlock()
-	m.notifyConnectionsEmpty(connectionIDs)
-	return removed
-}
-
-// RemoveForOrgAccount closes and removes all database sessions for an account
-// in an organization.
-func (m *Manager) RemoveForOrgAccount(orgID, accountID string) int {
-	m.mu.Lock()
-	connectionIDs := make(map[string]struct{})
-	removed := 0
-	for _, sess := range m.byID {
-		if sess.OrgID != orgID || sess.AccountID != accountID {
-			continue
-		}
-		sess.close()
-		m.unlinkLocked(sess)
-		removed++
-		connectionIDs[sess.ConnectionID] = struct{}{}
-	}
-	m.mu.Unlock()
-	m.notifyConnectionsEmpty(connectionIDs)
-	return removed
-}
-
-// Close closes all sessions and stops the reaper goroutine. Safe to call multiple times.
-func (m *Manager) Close() {
-	m.closeOnce.Do(func() {
-		close(m.stop)
-	})
-	<-m.stopped
-
-	m.mu.Lock()
-	connectionIDs := make(map[string]struct{})
-	for _, sess := range m.byID {
-		sess.close()
-		m.unlinkLocked(sess)
-		connectionIDs[sess.ConnectionID] = struct{}{}
-	}
-	m.mu.Unlock()
-	m.notifyConnectionsEmpty(connectionIDs)
-}
-
-func (m *Manager) reap() {
-	defer close(m.stopped)
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-m.stop:
-			return
-		case <-ticker.C:
-			m.reapIdle()
-		}
-	}
-}
-
-func (m *Manager) reapIdle() {
-	m.mu.Lock()
-	connectionIDs := make(map[string]struct{})
-	now := time.Now()
-	for _, sess := range m.byID {
-		if now.Sub(sess.lastUsedAt()) > m.idleTimeout {
-			sess.close()
-			m.unlinkLocked(sess)
-			connectionIDs[sess.ConnectionID] = struct{}{}
-		}
-	}
-	m.mu.Unlock()
-	m.notifyConnectionsEmpty(connectionIDs)
-}
-
-func (m *Manager) notifyConnectionsEmpty(connectionIDs map[string]struct{}) {
-	for connectionID := range connectionIDs {
-		m.notifyConnectionEmpty(connectionID)
-	}
-}
-
-func (m *Manager) notifyConnectionEmpty(connectionID string) {
-	m.mu.RLock()
-	hook := m.onConnectionEmpty
-	for _, session := range m.byID {
-		if session.ConnectionID == connectionID {
-			m.mu.RUnlock()
-			return
-		}
-	}
-	m.mu.RUnlock()
-	if hook != nil {
-		hook(connectionID)
-	}
-}
-
-func (s *Session) close() {
-	// Interrupt the running statement first; otherwise closing waits for it
-	// to finish on its own while holding the caller (and the manager) up.
-	s.CancelStatement()
-	s.mu.Lock()
-	// Closing a cursor can read the rest of its result, so interrupt idle
-	// cursors too.
-	for _, handle := range s.trackedCursors() {
-		handle.statement.cancel(ErrStatementCanceled)
-		handle.abandon()
-		_ = handle.Close()
-		s.forgetCursor(handle)
-	}
-	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
-		_ = controller.Rollback(context.Background())
-	}
-	teardown := s.teardown
-	s.mu.Unlock()
-	_ = s.Conn.Close()
-	if teardown != nil {
-		teardown()
-	}
 }

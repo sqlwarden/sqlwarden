@@ -217,6 +217,10 @@ export function updateOrgTeam(slug: string, teamSlug: string, body: { name: stri
   return api.patch<Team | undefined>(`/api/v1/orgs/${slug}/teams/${teamSlug}`, body)
 }
 
+export function deleteOrgTeam(slug: string, teamSlug: string) {
+  return sendRemoval((options) => api.delete(`/api/v1/orgs/${slug}/teams/${teamSlug}`, options))
+}
+
 export function addOrgTeamMember(slug: string, teamSlug: string, accountId: number) {
   return api.post<void>(`/api/v1/orgs/${slug}/teams/${teamSlug}/members`, {
     account_id: accountId,
@@ -237,6 +241,10 @@ export function updateOrgMemberRole(slug: string, accountId: string | number, ro
       options,
     ),
   )
+}
+
+export function removeOrgMember(slug: string, accountId: string | number) {
+  return sendRemoval((options) => api.delete(`/api/v1/orgs/${slug}/members/${accountId}`, options))
 }
 
 export function inviteOrgUser(slug: string, email: string) {

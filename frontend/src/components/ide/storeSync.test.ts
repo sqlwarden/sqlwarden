@@ -16,6 +16,8 @@ function testStore() {
     tabs: [],
     sessions: {},
     transactions: {},
+    abortControllers: {},
+    resultRuns: {},
     lastDisconnect: null,
     disconnectSession: vi.fn(),
     setTransactionState: (connectionId, transaction) =>

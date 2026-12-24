@@ -97,7 +97,8 @@ func (s *Service) CreateWorkspaceRole(ctx context.Context, p access.Principal, i
 		return Role{}, &ValidationError{Fields: fields}
 	}
 
-	roleID, err := s.store.CreateRole(ctx, orgID, &workspaceID, in.Name, in.Description, in.ScopeType, in.Permissions)
+	roleID, err := s.store.CreateRole(ctx, orgID, &workspaceID, in.Name, in.Description, in.ScopeType, in.Permissions,
+		database.AccessActor{AccountID: p.Subject.ID})
 	switch {
 	case err == nil:
 	case isPermissionError(err):
@@ -167,7 +168,7 @@ func (s *Service) UpdateWorkspaceRole(ctx context.Context, p access.Principal, i
 	if err := s.checkRoleUpdate(ctx, p, orgID, current, in.Permissions); err != nil {
 		return Role{}, revocation.Status{}, err
 	}
-	err = s.store.UpdateRole(ctx, roleID, orgID, in.Name, in.Description, current.Permissions, in.Permissions)
+	err = s.updateRole(ctx, p, orgID, current, in.UpdateRoleInput)
 	switch {
 	case err == nil:
 	case errors.Is(err, access.ErrRoleChanged):
@@ -380,6 +381,9 @@ func (s *Service) GrantWorkspacePolicy(ctx context.Context, p access.Principal, 
 		GrantedBy:    p.Subject.ID,
 		Privileged:   PrivilegedPermissions(role),
 	})
+	if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+		return 0, &RefusalError{Err: ErrPrivilegedPolicy, Role: role}
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -449,7 +453,10 @@ func (s *Service) RevokeWorkspacePolicy(ctx context.Context, p access.Principal,
 	if !s.holdsPrivileged(ctx, p, orgID, role) {
 		return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
 	}
-	if err := s.store.UnbindRole(ctx, binding.ID, orgID); err != nil {
+	if err := s.store.UnbindRole(ctx, binding.ID, orgID, PrivilegedActor(ctx, s.requirer, p, orgID)); err != nil {
+		if DenyPrivileged(ctx, s.requirer, p, orgID, err) {
+			return Binding{}, revocation.Status{}, &RefusalError{Err: ErrPrivilegedPolicy, Role: role, Binding: binding}
+		}
 		return Binding{}, revocation.Status{}, err
 	}
 	s.emit(ctx, p, orgID, ActionPolicyRevoked, "role_binding", binding.ID, map[string]string{

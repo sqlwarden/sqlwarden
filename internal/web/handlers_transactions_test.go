@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/sqlwarden/internal/assert"
 )
@@ -273,4 +274,41 @@ func TestStoppedCursorIsReported(t *testing.T) {
 	if stopped, ok := call(http.MethodGet, "/transaction", nil).BodyFields["stopped_cursors"]; ok {
 		t.Fatalf("stopped_cursors = %v, want none left", stopped)
 	}
+}
+
+// SQLite rolls the whole transaction back when it stops a write.
+func TestCancelledWriteReportsTheLostTransaction(t *testing.T) {
+	t.Parallel()
+	const slowWrite = "INSERT INTO t WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT x FROM c WHERE x < 0"
+	app, tok, connURL := setUpTransactionTestConnection(t, "tx-cancelled-write")
+	connectRes := send(t, newAuthRequest(t, http.MethodPost, connURL+"/connect", nil, tok), app.routes())
+	assert.Equal(t, connectRes.StatusCode, http.StatusOK)
+	sessionID := connectRes.BodyFields["session_id"].(string)
+	call := func(method, path string, body map[string]any) testResponse {
+		req := newAuthRequest(t, method, connURL+path, body, tok)
+		req.Header.Set("X-Warden-Session", sessionID)
+		return send(t, req, app.routes())
+	}
+	assert.Equal(t, call(http.MethodPost, "/transaction/mode", map[string]any{"mode": "manual"}).StatusCode, http.StatusOK)
+	assert.Equal(t, call(http.MethodPost, "/query", map[string]any{"sql": "CREATE TABLE t (id INTEGER)"}).StatusCode, http.StatusOK)
+
+	done := make(chan testResponse, 1)
+	go func() { done <- call(http.MethodPost, "/query", map[string]any{"sql": slowWrite}) }()
+	var res testResponse
+	for waiting := true; waiting; {
+		select {
+		case res = <-done:
+			waiting = false
+		case <-time.After(50 * time.Millisecond):
+			assert.Equal(t, call(http.MethodPost, "/session/cancel", nil).StatusCode, http.StatusNoContent)
+		}
+	}
+	assert.Equal(t, res.StatusCode, statusClientClosedRequest)
+	apiErr := res.BodyFields["error"].(map[string]any)
+	assert.Equal(t, apiErr["code"], any(apiErrorQueryCancelled))
+	assert.Equal(t, fmt.Sprint(apiErr["details"]), fmt.Sprint(map[string]any{"transaction_rolled_back": true}))
+	status := call(http.MethodGet, "/transaction", nil)
+	assert.Equal(t, status.StatusCode, http.StatusOK)
+	assert.Equal(t, status.BodyFields["open"], any(false))
+	assert.Equal(t, status.BodyFields["mode"], any("manual"))
 }

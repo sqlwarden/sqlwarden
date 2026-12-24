@@ -21,6 +21,7 @@ import {
 } from '#/lib/api/query'
 import type { Team } from '#/lib/api/types'
 import { builtinRole, hasPermission, permission } from '#/lib/permissions'
+import { RemoveMemberDialog } from '#/components/access-control/RemoveMemberDialog'
 import { InfoBlock } from '#/components/InfoBlock'
 import { entityColor } from '#/lib/entity-colors'
 import { getInitials } from '#/lib/initials'
@@ -124,8 +125,9 @@ function OrganizationUserContextPage() {
   const displayName = member.data?.name || member.data?.email || `Member #${accountId}`
   const { organizationName } = usePageTitleScope()
   usePageTitle(displayName, organizationName)
-  const canManageTeams =
+  const canManageMembers =
     canReadUser && hasPermission(effectivePermissions.data?.permissions, permission.orgWrite)
+  const canManageTeams = canManageMembers
   const canManageMemberRole =
     canReadUser &&
     hasPermission(effectivePermissions.data?.permissions, permission.orgTransferOwnership)
@@ -231,54 +233,60 @@ function OrganizationUserContextPage() {
           </BreadcrumbList>
         </Breadcrumb>
 
-        <div className="flex min-w-0 items-center gap-3">
-          {member.data ? (
-            <UserAvatar value={member.data.name || member.data.email} size="lg" />
-          ) : (
-            <Skeleton className="size-10 shrink-0 rounded-full" />
-          )}
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance">
-                {displayName}
-              </h1>
-              {member.data && canManageMemberRole ? (
-                <Select
-                  value={member.data.role}
-                  onValueChange={(value) => {
-                    if (value && value !== member.data?.role) {
-                      updateRole.mutate(value)
-                    }
-                  }}
-                  disabled={updateRole.isPending}
-                >
-                  <SelectTrigger size="sm" className="w-auto">
-                    <SelectValue>{roleLabel(member.data.role)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value={builtinRole.organizationOwner}>
-                        {builtinRole.organizationOwner}
-                      </SelectItem>
-                      <SelectItem value={builtinRole.organizationAdmin}>
-                        {builtinRole.organizationAdmin}
-                      </SelectItem>
-                      <SelectItem value={builtinRole.organizationMember}>
-                        {builtinRole.organizationMember}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              ) : member.data ? (
-                <Badge variant={roleBadgeVariant(member.data.role)}>
-                  {roleLabel(member.data.role)}
-                </Badge>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            {member.data ? (
+              <UserAvatar value={member.data.name || member.data.email} size="lg" />
+            ) : (
+              <Skeleton className="size-10 shrink-0 rounded-full" />
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-heading text-2xl font-semibold tracking-tight text-balance">
+                  {displayName}
+                </h1>
+                {member.data && canManageMemberRole ? (
+                  <Select
+                    value={member.data.role}
+                    onValueChange={(value) => {
+                      if (value && value !== member.data?.role) {
+                        updateRole.mutate(value)
+                      }
+                    }}
+                    disabled={updateRole.isPending}
+                  >
+                    <SelectTrigger size="sm" className="w-auto">
+                      <SelectValue>{roleLabel(member.data.role)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value={builtinRole.organizationOwner}>
+                          {builtinRole.organizationOwner}
+                        </SelectItem>
+                        <SelectItem value={builtinRole.organizationAdmin}>
+                          {builtinRole.organizationAdmin}
+                        </SelectItem>
+                        <SelectItem value={builtinRole.organizationMember}>
+                          {builtinRole.organizationMember}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                ) : member.data ? (
+                  <Badge variant={roleBadgeVariant(member.data.role)}>
+                    {roleLabel(member.data.role)}
+                  </Badge>
+                ) : null}
+              </div>
+              {member.data ? (
+                <p className="mt-0.5 text-sm text-muted-foreground">{member.data.email}</p>
               ) : null}
             </div>
-            {member.data ? (
-              <p className="mt-0.5 text-sm text-muted-foreground">{member.data.email}</p>
-            ) : null}
           </div>
+
+          {member.data && canManageMembers ? (
+            <RemoveMemberDialog orgSlug={orgSlug} member={member.data} />
+          ) : null}
         </div>
       </div>
 

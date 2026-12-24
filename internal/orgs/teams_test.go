@@ -3,6 +3,7 @@ package orgs_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sqlwarden/internal/access"
@@ -26,6 +27,8 @@ type fakeTeamStore struct {
 	addErr    error
 	// vanished makes UpdateTeam find no row, like a concurrent delete.
 	vanished bool
+	// ownerTeam makes the team hold the owner role.
+	ownerTeam bool
 
 	inserted []string
 	updated  []string
@@ -82,7 +85,10 @@ func (s *fakeTeamStore) UpdateTeam(_ context.Context, id, orgID int64, name stri
 	return database.Team{ID: id, OrgID: orgID, Slug: "core", Name: name}, !s.vanished, nil
 }
 
-func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64) error {
+func (s *fakeTeamStore) DeleteTeam(_ context.Context, id, _ int64, actor database.AccessActor) error {
+	if err := refuseTaking(actor, 0, s.ownerTeam); err != nil {
+		return err
+	}
 	s.deleted = append(s.deleted, id)
 	return nil
 }
@@ -100,7 +106,10 @@ func (s *fakeTeamStore) AddTeamMember(_ context.Context, teamID, accountID int64
 	return nil
 }
 
-func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, teamID, accountID int64) (bool, error) {
+func (s *fakeTeamStore) RemoveTeamMember(_ context.Context, _, teamID, accountID int64, actor database.AccessActor) (bool, error) {
+	if err := refuseTaking(actor, accountID, s.ownerTeam); err != nil {
+		return false, err
+	}
 	s.removed = append(s.removed, [2]int64{teamID, accountID})
 	present := s.members[teamID][accountID]
 	delete(s.members[teamID], accountID)
@@ -339,6 +348,17 @@ func TestAddTeamMemberStoreViolations(t *testing.T) {
 	h.teams.addErr = errors.New("FOREIGN KEY constraint failed")
 	_, err := h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
 	accesstest.AssertNotFound(t, err, "foreign key violation")
+
+	h = newHarness(t)
+	h.teams.addErr = database.ErrOwnerLevelCustomRole
+	_, err = h.svc.AddTeamMember(context.Background(), account(writerID), orgs.AddTeamMemberInput{OrgID: testOrg, Slug: "core", AccountID: readerID})
+	var validation *orgs.ValidationError
+	if !errors.As(err, &validation) || validation.Fields["account_id"] == "" {
+		t.Fatalf("team with an owner-level custom role: %v", err)
+	}
+	if len(h.events)+len(h.cache.principals) != 0 {
+		t.Fatal("a refused change had side effects")
+	}
 }
 
 func TestRemoveTeamMemberRevokesDatabaseSessionsInWorkspaces(t *testing.T) {
@@ -355,6 +375,7 @@ func TestRemoveTeamMemberRevokesDatabaseSessionsInWorkspaces(t *testing.T) {
 		t.Fatalf("affected = %d, want 2", affected)
 	}
 	want := [][2]string{{"70", "8"}, {"71", "8"}}
+	slices.SortFunc(h.revoker.workspaceCalls, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
 	if len(h.revoker.workspaceCalls) != 2 || h.revoker.workspaceCalls[0] != want[0] || h.revoker.workspaceCalls[1] != want[1] {
 		t.Fatalf("workspace revocations = %v", h.revoker.workspaceCalls)
 	}

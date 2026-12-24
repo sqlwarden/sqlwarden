@@ -56,6 +56,12 @@ type Fixture struct {
 	// It is empty for an engine without such a statement.
 	ReturningInsert string
 
+	// LockingReads are reads of the whole widgets table that lock its rows
+	// against a DELETE until the transaction ends. Two sessions cannot hold the
+	// lock of the first one at the same time. It is empty for an engine without
+	// row locks.
+	LockingReads []string
+
 	// Explain shows the plan of a short read. Defaults to EXPLAIN SELECT 1.
 	Explain explain.Plan
 
@@ -134,6 +140,13 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 	})
 	t.Run("manual transactions", func(t *testing.T) { testTransactions(t, rt, fx, fx.isolated("tx")) })
 	t.Run("cursor paging", func(t *testing.T) { testCursorPaging(t, rt, fx, fx.isolated("cursor")) })
+	t.Run("execute returns rows on request", func(t *testing.T) { testExecuteReturnsRows(t, rt, fx, fx.isolated("exec-rows")) })
+	if len(fx.LockingReads) > 0 {
+		t.Run("a locking read returns rows and keeps its lock", func(t *testing.T) {
+			testLockingReads(t, rt, fx, fx.isolated("locks"))
+		})
+		t.Run("a cancelled locking read keeps the transaction", func(t *testing.T) { testCancelLockingRead(t, rt, fx) })
+	}
 	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx.isolated("meta")) })
 	t.Run("foreign scope is indistinguishable from unknown id", func(t *testing.T) {
 		owner := fx.isolated("owner")
@@ -311,6 +324,22 @@ func testTransactions(t *testing.T, rt execution.Runtime, fx Fixture, scope exec
 	}
 	if n := rowCount(t, rt, scope, id); n != 2 {
 		t.Fatalf("rows after auto-mode insert = %d, want 2", n)
+	}
+}
+
+func testExecuteReturnsRows(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
+	ctx := context.Background()
+	id := open(t, rt, scope).ID
+	exec(t, rt, scope, id, fx.widgetsDDL())
+	exec(t, rt, scope, id, "INSERT INTO widgets(name) VALUES ('a')")
+	if _, err := rt.SetMode(ctx, scope, id, execution.TxModeManual); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.Execute(ctx, scope, execution.ExecuteRequest{
+		SessionID: id, SQL: "SELECT name FROM widgets", Limits: execution.Limits{MaxRows: 10, MaxBytes: 1 << 20}, ReturnsRows: true,
+	})
+	if err != nil || len(res.Result.Rows) != 1 || res.Result.QueryCursorID != "" || !res.Transaction.Open {
+		t.Fatalf("Execute() = %+v, %v, want one row in an open transaction and no cursor", res, err)
 	}
 }
 
@@ -654,8 +683,12 @@ func testRevoker(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 		t.Fatalf("CountForConnection() = %d, %v, want 3 shared sessions", n, err)
 	}
 
+	before := rt.RevocationCount()
 	if n, err := rt.RevokeWorkspaceAccount(ctx, wsMember.WorkspaceID, wsMember.AccountID); err != nil || n != 1 {
 		t.Fatalf("RevokeWorkspaceAccount() = %d, %v, want 1", n, err)
+	}
+	if rt.RevocationCount() == before {
+		t.Fatal("RevocationCount() did not change with a revocation")
 	}
 	_, err := rt.Get(ctx, wsMember, wsID)
 	requireCode(t, err, execution.FailureSessionNotFound)

@@ -233,7 +233,7 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | GET | `/{org_slug}/members` | `orgMembersQueryOptions` | internal | 200 Page of OrgMember | 200 | `handlers_orgs_test.go` `TestListOrgMembers`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}` | `orgMemberQueryOptions` | internal | 200 OrgMember | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/{org_slug}/members/{account_id}` | `updateOrgMemberRole` | internal | 200 or 202 OrgMember; unreadable: 204 or 202 R | 200, 202, 204, 403, 404, 422 | `handlers_orgs_test.go` `TestListOrgMembers_SupportsPaginationSearchFilterAndSort`; `handlers_orgs_characterization_test.go` |
-| DELETE | `/{org_slug}/members/{account_id}` | none | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
+| DELETE | `/{org_slug}/members/{account_id}` | `removeOrgMember` | internal | 204 or 202 R | 202, 204, 403, 422 | `handlers_orgs_test.go` `TestRemoveOrgMember`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/teams` | `orgMemberTeamsQueryOptions` | internal | 200 Page of Team | 200, 404 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{org_slug}/members/{account_id}/sessions` | none | internal | 200 Page of organization access sessions | 200, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/members/{account_id}/sessions/{session_id}` | none | internal | 204 | 204, 403, 404 | `handlers_gap_characterization_test.go` `TestOwnOrgAccessSessionRevocationCharacterization`; `handlers_orgs_characterization_test.go` |
@@ -241,6 +241,8 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | POST | `/{org_slug}/invitations` | `inviteOrgUser` | internal | 201 `{invitation, invite_url?, delivery_status}` | 201, 400, 403, 404, 422 | `handlers_gap_characterization_test.go` `TestInvitationAcceptUnavailableCharacterization`; `handlers_orgs_characterization_test.go` |
 | POST | `/{org_slug}/invitations/{invitation_id}/resend` | `resendOrgInvitation` | internal | 200 same as create | 200, 403, 404 | `handlers_invitations_test.go` `TestOrganizationInvitationListResendAndRevoke`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/invitations/{invitation_id}` | `revokeOrgInvitation` | internal | 204 | 204, 403, 404 | `handlers_gap_characterization_test.go` `TestInvitationAcceptUnavailableCharacterization`; `handlers_orgs_characterization_test.go` |
+
+Removing a member, or changing a member's role, also answers 403 when it takes `org:delete` or `org:transfer_ownership` from someone else and the caller does not hold it. See [Taking Owner-Level Permissions](sqlwarden-architecture.md#taking-owner-level-permissions).
 
 ### Organization teams
 
@@ -252,10 +254,14 @@ Base path: `/api/v1/orgs/{org_slug}/teams`. Owner: `orgs.Service`. Authenticatio
 | POST | `(base)` | `createOrgTeam` | internal | 201 Team | 201, 400, 403, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}` | `orgTeamQueryOptions` | internal | 200 Team | 200, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/{team_slug}` | `updateOrgTeam` | internal | 200 Team; unreadable: 204 | 200, 204, 403, 404, 422 | `handlers_updates_test.go` `TestEveryRecordUpdateReturnsTheRecord`; `handlers_orgs_characterization_test.go` |
-| DELETE | `/{team_slug}` | none | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
+| DELETE | `/{team_slug}` | `deleteOrgTeam` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestGetAndDeleteTeam`; `handlers_orgs_characterization_test.go` |
 | GET | `/{team_slug}/members` | `orgTeamMembersQueryOptions` | internal | 200 Page of TeamMember | 200, 403, 404 | `handlers_teams_test.go` `TestAddTeamMemberRejectsNonOrgMember`; `handlers_orgs_characterization_test.go` |
 | POST | `/{team_slug}/members` | `addOrgTeamMember` | internal | 204 | 204, 403, 404, 422 | `handlers_orgs_test.go` `TestGetOrgMemberAndTeams`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{team_slug}/members/{account_id}` | `removeOrgTeamMember` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_teams_test.go` `TestTeamMemberManagement`; `handlers_orgs_characterization_test.go` |
+
+Deleting a team, or removing someone else from it, also answers 403 when the team's roles grant `org:delete` or `org:transfer_ownership` and the caller does not hold it. See [Taking Owner-Level Permissions](sqlwarden-architecture.md#taking-owner-level-permissions).
+
+Adding someone to a team answers 422 on `account_id` when a custom role gives the team one of these permissions. See [Owner-Level Permissions In Custom Roles](sqlwarden-architecture.md#owner-level-permissions-in-custom-roles).
 
 ### Organization RBAC
 
@@ -274,6 +280,13 @@ Base path: `/api/v1/orgs/{org_slug}`. Owner: `rbac.Service`. Authentication: Bea
 | POST | `/policies` | `createOrgPolicy` | internal | 204 | 204, 400, 403, 404, 422 | `handlers_access_test.go` `TestGetConnectionAccessibleViaOrgPermission`; `handlers_orgs_characterization_test.go` |
 | GET | `/policies/{binding_id}` | `orgPolicyQueryOptions` | internal | 200 PolicyBinding | 200, 403, 404 | `handlers_policy_test.go` `TestGetOrgPolicy`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/policies/{binding_id}` | `deleteOrgPolicy` | internal | 204 or 202 R | 202, 204, 403, 404, 422 | `handlers_policy_characterization_test.go` `TestOrgProtectedPolicyRevokeCharacterization`; `handlers_orgs_characterization_test.go` |
+
+Only the built-in Owner role can give `org:delete` or `org:transfer_ownership` to someone. For everyone, including owners:
+
+- Creating or updating a custom role answers 422 on `permissions` when the role would gain one of them. The permission catalog marks them with `owner_only: true`.
+- Assigning a custom role that has one from an earlier version answers 422 on `role_id`. Such a role has `is_assignable: false`; every other role has `true`. This field is also in workspace roles.
+
+See [Owner-Level Permissions In Custom Roles](sqlwarden-architecture.md#owner-level-permissions-in-custom-roles).
 
 ### Workspaces and environments
 

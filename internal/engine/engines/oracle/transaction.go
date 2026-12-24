@@ -8,7 +8,10 @@ import (
 	"github.com/sqlwarden/internal/engine/transaction"
 )
 
-var _ transaction.SavepointController = (*oracleDriver)(nil)
+var (
+	_ transaction.SavepointController = (*oracleDriver)(nil)
+	_ transaction.DDLCommitter        = (*oracleDriver)(nil)
+)
 
 var errAlreadyInTransaction = errors.New("transaction already open")
 
@@ -25,6 +28,9 @@ func (d *oracleDriver) BeginTx(ctx context.Context) error {
 	d.currentTx = tx
 	return nil
 }
+
+// CommitsOnDDL implements [transaction.DDLCommitter].
+func (d *oracleDriver) CommitsOnDDL() {}
 
 // Commit implements [transaction.Controller].
 func (d *oracleDriver) Commit(ctx context.Context) error {
