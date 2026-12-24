@@ -1076,7 +1076,7 @@ Closing:
 
 - A session is first unlinked under the lock and then closed outside it. Once unlinked it cannot be found, listed, counted, or reused, and work that was waiting for it does not start (`ErrSessionClosed`, answered as 410). A user who reconnects gets a new session.
 - One operation closes up to 32 sessions at a time and first interrupts the statements of all of them. A user's disconnect returns when that session has ended, so that nobody believes a connection to be free that is still busy. A cancel that discards the session does not wait (`RemoveInBackground`).
-- While 3 sessions of one account on one connection are closing (`MaxClosingSessions`), the account cannot open another there. Otherwise a user of an engine that cannot interrupt a statement could fill the target with connections by cancelling and connecting again. `Open` returns `ErrTooManyClosing`, answered as 409 `too_many_closing_sessions`.
+- While 3 sessions of one account on one connection are closing (`MaxClosingSessions`), private ones included, the account cannot open another there, private or not. Otherwise a user of an engine that cannot interrupt a statement could fill the target with connections by cancelling and connecting again. `Open` returns `ErrTooManyClosing`, answered as 409 `too_many_closing_sessions`. Reusing an open session and joining a connect in flight stay possible.
 - The connection-empty hook runs when no session of the connection is open or closing.
 - Shutdown refuses new sessions, stops the connects in flight, and returns when every session and connect has ended.
 

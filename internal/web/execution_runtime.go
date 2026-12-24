@@ -65,7 +65,7 @@ func (app *application) executionError(w http.ResponseWriter, r *http.Request, e
 	case errors.As(err, &target):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, target.Error(), nil)
 	case errors.Is(err, execution.ErrTooManyClosing):
-		app.apiError(w, r, http.StatusConflict, apiErrorTooManyClosingSessions, "The database is still busy with several queries that you cancelled on this connection. Wait until one of them has ended, then connect again.", response.APIError{}, nil)
+		app.apiError(w, r, http.StatusConflict, apiErrorTooManyClosingSessions, "Too many database sessions are still closing on this connection. Try connecting again after one finishes closing.", response.APIError{}, nil)
 	case errors.Is(err, execution.ErrCursorsUnsupported):
 		app.errorMessage(w, r, http.StatusUnprocessableEntity, "This database does not support query cursors.", nil)
 	case errors.Is(err, execution.ErrTransactionOpen):
