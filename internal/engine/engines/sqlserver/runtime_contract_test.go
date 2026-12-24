@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/credentials"
+	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/explain"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/executiontest"
 )
@@ -88,6 +90,10 @@ func newContractProvider(t *testing.T) *contractProvider {
 const slowPagesStatement = "SELECT n, REPLICATE('x', 8000) AS pad FROM (VALUES (1), (2), (3)) AS v(n) " +
 	"UNION ALL SELECT COUNT_BIG(*), 'last' FROM sys.all_objects a, sys.all_objects b, sys.all_objects c, sys.all_objects d OPTION (MAXDOP 1)"
 
+// returningInsert returns more data than the server can send before it is read.
+const returningInsert = "INSERT INTO widgets(name) OUTPUT inserted.id, inserted.name " +
+	"SELECT TOP (5000) REPLICATE('x', 5000) FROM sys.all_objects a, sys.all_objects b"
+
 func TestLocalRuntimeContract(t *testing.T) {
 	provider := newContractProvider(t)
 	factory := func(t testing.TB) execution.Runtime {
@@ -100,13 +106,12 @@ func TestLocalRuntimeContract(t *testing.T) {
 		return r
 	}
 	executiontest.RunRuntimeContract(t, factory, executiontest.Fixture{
-		Scope:      execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "c1"},
-		WidgetsDDL: "CREATE TABLE widgets (id INT IDENTITY(1,1) PRIMARY KEY, name VARCHAR(MAX))",
-		SlowQuery:  slowStatement,
-		SlowPages:  slowPagesStatement,
-		ManyRows:   manyRowsStatement,
-		ReturningInsert: "INSERT INTO widgets(name) OUTPUT inserted.id, inserted.name " +
-			"SELECT TOP (5000) REPLICATE('x', 5000) FROM sys.all_objects a, sys.all_objects b",
+		Scope:           execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "c1"},
+		WidgetsDDL:      "CREATE TABLE widgets (id INT IDENTITY(1,1) PRIMARY KEY, name VARCHAR(MAX))",
+		SlowQuery:       slowStatement,
+		SlowPages:       slowPagesStatement,
+		ManyRows:        manyRowsStatement,
+		ReturningInsert: returningInsert,
 		LockingReads: []string{
 			"SELECT id, name FROM widgets WITH (UPDLOCK) ORDER BY id",
 			"SELECT id, name FROM widgets WITH (HOLDLOCK)",
@@ -115,6 +120,7 @@ func TestLocalRuntimeContract(t *testing.T) {
 		RunningStatements: provider.runningStatements,
 	})
 	t.Run("XACT_ABORT", func(t *testing.T) { testXactAbort(t, factory(t)) })
+	t.Run("limits of an open session", func(t *testing.T) { testLimitsOfOpenSession(t, factory(t)) })
 	t.Run("SELECT INTO rolls back", func(t *testing.T) {
 		rt := factory(t)
 		s := newContractSession(t, rt, "select-into", "")
@@ -126,6 +132,127 @@ func TestLocalRuntimeContract(t *testing.T) {
 		s.requireWidgets(t, 0)
 	})
 	t.Run("cancelled explain", func(t *testing.T) { testCancelledExplain(t, factory(t), provider) })
+}
+
+// testLimitsOfOpenSession checks that a statement uses the limits of its own
+// request, also when they differ from the ones the session was opened with.
+func testLimitsOfOpenSession(t *testing.T, rt execution.Runtime) {
+	ctx := context.Background()
+	for _, tt := range []struct {
+		name    string
+		mode    execution.TxMode
+		setting string
+	}{
+		{"auto", execution.TxModeAuto, ""},
+		{"manual", execution.TxModeManual, ""},
+		{"manual with XACT_ABORT", execution.TxModeManual, xactAbortOn},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "limits-" + tt.name}
+			info, err := rt.Open(ctx, execution.OpenRequest{Scope: scope, Limits: execution.Limits{MaxRows: 6, MaxBytes: 60}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := contractSession{rt: rt, scope: scope, id: info.ID}
+			s.exec(t, "CREATE TABLE widgets (id INT IDENTITY(1,1) PRIMARY KEY, name VARCHAR(MAX))")
+			if _, err := rt.SetMode(ctx, scope, s.id, tt.mode); err != nil {
+				t.Fatal(err)
+			}
+			if tt.setting != "" {
+				s.exec(t, tt.setting)
+			}
+			s.exec(t, "INSERT INTO widgets(name) VALUES ('kept')")
+
+			t.Run("read", s.testReadLimits)
+			t.Run("explain", s.testExplainLimits)
+			t.Run("write", s.testWriteLimits)
+
+			if tt.mode == execution.TxModeManual {
+				if status := s.status(t); !status.Open {
+					t.Fatalf("Status() = %+v, want the transaction open", status)
+				}
+				if _, err := rt.Commit(ctx, scope, s.id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.requireWidgets(t, 1+3+executiontest.ReturningInsertRows)
+		})
+	}
+}
+
+func (s contractSession) testReadLimits(t *testing.T) {
+	ctx := context.Background()
+	const letters = "ABCDEFGH"
+	const sql = "SELECT REPLICATE(CHAR(64 + n), 10) AS pad FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8)) AS v(n) ORDER BY n"
+	for _, tt := range []struct {
+		name   string
+		limits execution.Limits
+		rows   int
+		reason string
+	}{
+		{"fewer rows", execution.Limits{MaxRows: 3, MaxBytes: 1000}, 3, cursor.TruncationReasonMaxRows},
+		{"fewer bytes", execution.Limits{MaxRows: 100, MaxBytes: 25}, 2, cursor.TruncationReasonMaxBytes},
+		{"more of both", execution.Limits{MaxRows: 100, MaxBytes: 1000}, 8, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			query, err := s.rt.Query(ctx, s.scope, execution.QueryRequest{SessionID: s.id, SQL: sql, Limits: tt.limits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			executed, err := s.rt.Execute(ctx, s.scope, execution.ExecuteRequest{SessionID: s.id, SQL: sql, Limits: tt.limits, ReturnsRows: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for call, rs := range map[string]*result.ResultSet{"Query": query.Result, "Execute": executed.Result} {
+				if len(rs.Rows) != tt.rows || rs.Truncated != (tt.reason != "") || rs.TruncationReason != tt.reason {
+					t.Fatalf("%s() = %d rows, truncated %v %q, want %d rows, %q", call, len(rs.Rows), rs.Truncated, rs.TruncationReason, tt.rows, tt.reason)
+				}
+				for i, row := range rs.Rows {
+					if want := strings.Repeat(letters[i:i+1], 10); row[0].Text != want {
+						t.Errorf("%s() row %d = %q, want %q", call, i, row[0].Text, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func (s contractSession) testExplainLimits(t *testing.T) {
+	plan := explainPlan(t, "SELECT id FROM widgets")
+	for maxBytes, reason := range map[int64]string{1: cursor.TruncationReasonMaxBytes, 1 << 20: ""} {
+		res, err := s.rt.Execute(context.Background(), s.scope, execution.ExecuteRequest{
+			SessionID: s.id, Explain: &plan, Limits: execution.Limits{MaxRows: 100, MaxBytes: maxBytes},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rs := res.Result; rs.TruncationReason != reason || (len(rs.Rows) == 0) != (reason != "") {
+			t.Errorf("explain within %d bytes = %d rows, %q, want %q", maxBytes, len(rs.Rows), rs.TruncationReason, reason)
+		}
+	}
+	s.requireWidgets(t, 1)
+}
+
+func (s contractSession) testWriteLimits(t *testing.T) {
+	ctx := context.Background()
+	oneRow := execution.Limits{MaxRows: 1, MaxBytes: 1 << 20}
+	res, err := s.rt.Execute(ctx, s.scope, execution.ExecuteRequest{
+		SessionID: s.id, SQL: "INSERT INTO widgets(name) VALUES ('a'), ('b'), ('c')", Limits: oneRow,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if affected := res.Result.RowsAffected; affected == nil || *affected != 3 {
+		t.Fatalf("Execute() = %+v, want 3 affected rows", res.Result)
+	}
+	res, err = s.rt.Execute(ctx, s.scope, execution.ExecuteRequest{SessionID: s.id, SQL: returningInsert, Limits: oneRow, ReturnsRows: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs := res.Result; len(rs.Rows) != 1 || rs.TruncationReason != cursor.TruncationReasonMaxRows {
+		t.Fatalf("Execute() = %d rows, %q, want one row of a truncated result", len(rs.Rows), rs.TruncationReason)
+	}
+	s.requireWidgets(t, 1+3+executiontest.ReturningInsertRows)
 }
 
 // openCursor opens a cursor on sql and reads only its first row.
@@ -234,6 +361,18 @@ func testXactAbort(t *testing.T, rt execution.Runtime) {
 		s.requireWidgets(t, 0)
 	})
 
+	t.Run("a cancel stops a truncated result that is read to its end", func(t *testing.T) {
+		s := newContractSession(t, rt, "xact-cancel-truncated", xactAbortOn)
+		cancelled, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		_, err := rt.Query(cancelled, s.scope, execution.QueryRequest{SessionID: s.id, SQL: slowPagesStatement, Limits: execution.Limits{MaxRows: 1}})
+		var interrupted *execution.InterruptedError
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack || interrupted.SessionClosed {
+			t.Fatalf("Query() = %#v, want a stop that ended only the transaction", err)
+		}
+		s.requireWidgets(t, 0)
+	})
+
 	t.Run("a rollback stops a half-read result", func(t *testing.T) {
 		s := newContractSession(t, rt, "xact-rollback", xactAbortOn)
 		s.openCursor(t, slowPagesStatement)
@@ -297,17 +436,22 @@ func testXactAbortKeepsTransaction(t *testing.T, rt execution.Runtime) {
 			s.requireWidgets(t, tt.widgets)
 		})
 	}
-	t.Run("a truncated result keeps the transaction", func(t *testing.T) {
-		s := newContractSession(t, rt, "xact-truncated", xactAbortOn)
-		res, err := rt.Query(ctx, s.scope, execution.QueryRequest{SessionID: s.id, SQL: xactLongRead, Limits: execution.Limits{MaxBytes: 10}})
-		if err != nil {
-			t.Fatalf("Query() = %+v, %v", res, err)
-		}
-		if _, err := rt.Commit(ctx, s.scope, s.id); err != nil {
-			t.Fatalf("Commit() = %v", err)
-		}
-		s.requireWidgets(t, 1)
-	})
+	for name, limits := range map[string]execution.Limits{"rows": {MaxRows: 1}, "bytes": {MaxBytes: 10}} {
+		t.Run("a result truncated by "+name+" keeps the transaction", func(t *testing.T) {
+			s := newContractSession(t, rt, "xact-truncated-"+name, xactAbortOn)
+			res, err := rt.Query(ctx, s.scope, execution.QueryRequest{SessionID: s.id, SQL: xactLongRead, Limits: limits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !res.Result.Truncated {
+				t.Fatalf("Query() = %d rows, want a truncated result", len(res.Result.Rows))
+			}
+			if _, err := rt.Commit(ctx, s.scope, s.id); err != nil {
+				t.Fatalf("Commit() = %v", err)
+			}
+			s.requireWidgets(t, 1)
+		})
+	}
 }
 
 // SHOWPLAN_XML makes the server describe statements instead of running them, so

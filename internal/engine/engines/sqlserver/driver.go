@@ -102,17 +102,29 @@ func (d *Driver) Close() error {
 
 // Query implements [engine.Driver].
 func (d *Driver) Query(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
+	return d.QueryWithOptions(ctx, query, d.scanOptions, args...)
+}
+
+// QueryWithOptions implements [cursor.ResultLimitDriver].
+func (d *Driver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
 	rows, err := d.conn().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: query: %w", err)
 	}
-	return cursor.ScanRowsClosing(rows, d.scanOptions, d.rowsCloser(ctx, query))
+	return cursor.ScanRowsClosing(rows, opts, d.rowsCloser(ctx, query))
 }
 
 // Execute implements [engine.Driver]. It reports only the affected row count.
 func (d *Driver) Execute(ctx context.Context, query string, args ...any) (*result.ResultSet, error) {
+	return d.ExecuteWithOptions(ctx, query, d.scanOptions, args...)
+}
+
+// ExecuteWithOptions implements [cursor.ResultLimitDriver]. It ignores the
+// limits and reports only the affected row count. Use QueryWithOptions for a
+// statement that returns rows.
+func (d *Driver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
 	execResult, err := d.conn().ExecContext(ctx, query, args...)
