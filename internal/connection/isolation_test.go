@@ -101,8 +101,12 @@ var sessionEndings = map[string]func(m *Manager, sess *Session){
 		_, _ = m.RemoveForWorkspaceAccount(context.Background(), s.WorkspaceID, s.AccountID)
 	},
 	"RemoveForOrgAccount": func(m *Manager, s *Session) { _, _ = m.RemoveForOrgAccount(context.Background(), s.OrgID, s.AccountID) },
-	"reapIdle":            func(m *Manager, s *Session) { s.lastUsed.Store(0); m.reapIdle() },
-	"Close":               func(m *Manager, _ *Session) { m.Close() },
+	"RemoveForGrant": func(m *Manager, s *Session) {
+		s.GrantID = "grant"
+		_, _ = m.RemoveForGrant(context.Background(), "grant")
+	},
+	"reapIdle": func(m *Manager, s *Session) { s.lastUsed.Store(0); m.reapIdle() },
+	"Close":    func(m *Manager, _ *Session) { m.Close() },
 }
 
 func TestEveryRemoveMethodIsCheckedForTheManagerLock(t *testing.T) {
@@ -217,7 +221,7 @@ type openResult struct {
 	err     error
 }
 
-var probeOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
+var probeOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws", GrantID: "grant"}
 
 func openInBackground(ctx context.Context, m *Manager, owner Owner, open func(context.Context) (Target, error)) <-chan openResult {
 	result := make(chan openResult, 1)
@@ -392,6 +396,10 @@ var openingEndings = map[string]struct {
 		_, err := m.RemoveForOrgAccount(context.Background(), probeOwner.OrgID, probeOwner.AccountID)
 		return err
 	}, ErrOpeningRevoked},
+	"RemoveForGrant": {func(m *Manager) error {
+		_, err := m.RemoveForGrant(context.Background(), probeOwner.GrantID)
+		return err
+	}, ErrOpeningRevoked},
 }
 
 func TestRevocationEndsASessionThatIsBeingOpened(t *testing.T) {
@@ -464,6 +472,7 @@ func TestRevocationLeavesOtherOpeningsAlone(t *testing.T) {
 		func() (int, error) { return m.RemoveForAccount(context.Background(), "bob") },
 		func() (int, error) { return m.RemoveForWorkspaceAccount(context.Background(), "other", "alice") },
 		func() (int, error) { return m.RemoveForOrgAccount(context.Background(), "other", "alice") },
+		func() (int, error) { return m.RemoveForGrant(context.Background(), "other") },
 	} {
 		if n, err := end(); n != 0 || err != nil {
 			t.Fatalf("removal = %d, %v", n, err)

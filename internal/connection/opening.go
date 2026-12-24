@@ -23,19 +23,21 @@ var (
 
 // Owner says for whom a session is opened and on which connection. A private
 // session is never shared: it is not returned to, listed for or counted for
-// anyone, and is reachable only by its ID.
+// anyone, and is reachable only by its ID. GrantID is empty for a session that the
+// account opens for itself.
 type Owner struct {
 	AccountID    string
 	ConnectionID string
 	OrgID        string
 	WorkspaceID  string
+	GrantID      string
 	Private      bool
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
 
 func (s *Session) owner() Owner {
-	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, Private: s.private}
+	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private}
 }
 
 // Target is an open link to a target database. Teardown runs after the driver

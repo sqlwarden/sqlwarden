@@ -11,6 +11,7 @@ import (
 )
 
 // AuthorizeDelegatedReadInput is a statement a delegated principal asks to run.
+// Ref may name the connection only, and the grant then supplies the rest.
 type AuthorizeDelegatedReadInput struct {
 	Ref access.ConnRef
 	SQL string
@@ -44,6 +45,11 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	grant, ok := p.Grant()
 	if !ok {
 		return DelegatedRead{}, ErrForbidden
+	}
+	if in.Ref.WorkspaceID == 0 {
+		if in.Ref, err = s.deps.Requirer.GrantedConnection(authz, p, in.Ref.ConnectionID); err != nil {
+			return DelegatedRead{}, err
+		}
 	}
 	conn, ws, err := s.runtimeConnection(authz, p, in.Ref)
 	if err != nil {

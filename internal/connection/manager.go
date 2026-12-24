@@ -76,6 +76,7 @@ type Session struct {
 	ConnectionID      string
 	OrgID             string
 	WorkspaceID       string
+	GrantID           string
 	Driver            string                       // registered name of the engine the session was opened with
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
@@ -858,6 +859,7 @@ func newSession(owner Owner, driver string, target Target) *Session {
 		ConnectionID: owner.ConnectionID,
 		OrgID:        owner.OrgID,
 		WorkspaceID:  owner.WorkspaceID,
+		GrantID:      owner.GrantID,
 		Driver:       driver,
 		private:      owner.Private,
 		Conn:         target.Driver,

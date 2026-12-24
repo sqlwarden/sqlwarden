@@ -107,6 +107,25 @@ func (r *Requirer) Delegate(ctx context.Context, p Principal, operation string) 
 	return p, nil
 }
 
+// GrantedConnection returns where a connection that the principal's grant selects
+// is. It checks no permission, so authorize the principal on the result. A
+// connection that the grant does not select is ErrForbidden, whether it exists or
+// not.
+func (r *Requirer) GrantedConnection(ctx context.Context, p Principal, connectionID int64) (ConnRef, error) {
+	grant, _ := p.Grant()
+	if reason := p.grantRefusal("connection", connectionID); reason != "" {
+		return ConnRef{}, r.deny(ctx, ErrForbidden, Denial{Principal: p, OrgID: grant.OrgID, ResourceType: "connection", ResourceID: connectionID, Reason: reason})
+	}
+	conn, found, err := r.dir.GetConnection(ctx, connectionID)
+	if err != nil {
+		return ConnRef{}, err
+	}
+	if !found {
+		return ConnRef{}, ErrNotFound
+	}
+	return ConnRef{OrgID: grant.OrgID, WorkspaceID: conn.WorkspaceID, ConnectionID: connectionID}, nil
+}
+
 // refusal returns why the grant does not admit p to operation, or "".
 func (g Grant) refusal(p Principal, operation string, now time.Time) string {
 	c := p.Credential

@@ -24,6 +24,9 @@ type Scope struct {
 	WorkspaceID  string
 	AccountID    string
 	ConnectionID string
+	// GrantID is set for work under a grant. Its sessions are always ephemeral,
+	// and neither the account nor another grant can reach them.
+	GrantID string
 }
 
 // Valid reports whether every identifier is present.

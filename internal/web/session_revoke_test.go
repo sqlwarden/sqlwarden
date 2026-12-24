@@ -56,6 +56,10 @@ func (f *fakeRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID str
 	return f.record(ctx, "org_account:"+orgID+":"+accountID)
 }
 
+func (f *fakeRevoker) RevokeGrant(ctx context.Context, grantID string) (int, error) {
+	return f.record(ctx, "grant:"+grantID)
+}
+
 func sessionRevokeJobs(t *testing.T, app *application) []jobs.Record {
 	t.Helper()
 	var records []jobs.Record

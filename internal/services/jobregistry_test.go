@@ -45,6 +45,11 @@ func (r *stubRevoker) RevokeOrgAccount(_ context.Context, org, acct string) (int
 	return 1, nil
 }
 
+func (r *stubRevoker) RevokeGrant(_ context.Context, id string) (int, error) {
+	r.calls = append(r.calls, "grant:"+id)
+	return 1, nil
+}
+
 func stubInfra() *Infra {
 	return &Infra{contents: &stubReaper{}, exports: &stubExports{}, revoker: &stubRevoker{}, logger: slog.New(slog.DiscardHandler)}
 }

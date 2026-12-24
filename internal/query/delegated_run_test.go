@@ -1,0 +1,607 @@
+package query
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/credentials"
+	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/result"
+	"github.com/sqlwarden/internal/execution"
+)
+
+// blockingTarget is a target database whose connects and statements run the
+// hooks that the test sets.
+type blockingTarget struct {
+	engine                    string
+	mu                        sync.Mutex
+	connects, closes, queries int
+	cursorCloses              int
+	moreRows, unconfirmed     bool
+	config                    engine.ConnectionConfig
+	limits                    cursor.ScanOptions
+	onConnect, onQuery        func(ctx context.Context) error
+}
+
+func untilDone(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (b *blockingTarget) count(n *int, record func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	*n++
+	record()
+}
+
+type blockingDriver struct {
+	engine.Driver
+	target *blockingTarget
+}
+
+func (d *blockingDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error {
+	if d.target.onConnect != nil {
+		if err := d.target.onConnect(ctx); err != nil {
+			return err
+		}
+	}
+	d.target.count(&d.target.connects, func() { d.target.config = cfg })
+	return nil
+}
+
+func (d *blockingDriver) Close() error {
+	d.target.count(&d.target.closes, func() {})
+	return nil
+}
+
+func (d *blockingDriver) StatementContext(ctx context.Context) (context.Context, func() bool) {
+	return ctx, func() bool { return !d.target.unconfirmed }
+}
+
+func (d *blockingDriver) StartQuery(context.Context, cursor.QueryRequest) (cursor.QueryCursor, error) {
+	return &blockingCursor{target: d.target}, nil
+}
+
+func (*blockingDriver) Classify(context.Context, classifier.Request) (classifier.Result, error) {
+	return classifier.Result{Kind: classifier.KindDQL}, nil
+}
+
+type blockingCursor struct{ target *blockingTarget }
+
+func (*blockingCursor) Columns() []result.Column { return nil }
+
+func (c *blockingCursor) Fetch(ctx context.Context, opts cursor.ScanOptions) (*result.ResultSet, cursor.QueryCursorState, error) {
+	c.target.count(&c.target.queries, func() { c.target.limits = opts })
+	if c.target.onQuery != nil {
+		if err := c.target.onQuery(ctx); err != nil {
+			return nil, cursor.QueryCursorState{}, err
+		}
+	}
+	return &result.ResultSet{RowsReturned: 1}, cursor.QueryCursorState{Exhausted: !c.target.moreRows}, nil
+}
+
+func (c *blockingCursor) Close() error {
+	c.target.count(&c.target.cursorCloses, func() {})
+	return nil
+}
+
+// uncancelableDriver has no cancel.StatementCanceler, like the Oracle driver.
+type uncancelableDriver struct {
+	engine.Driver
+	cursor.QueryCursorDriver
+}
+
+// currentTarget is what the engines of these tests connect to. The tests that use it
+// do not run in parallel.
+var currentTarget *blockingTarget
+
+func init() {
+	engine.Register(engine.Registration{
+		ID: "blocking", DisplayName: "Blocking", Dialect: engine.DialectSQLite,
+		New: func() engine.Driver { return &blockingDriver{target: currentTarget} },
+	})
+	engine.Register(engine.Registration{
+		ID: "uncancelable", DisplayName: "Uncancelable", Dialect: engine.DialectSQLite,
+		New: func() engine.Driver {
+			d := &blockingDriver{target: currentTarget}
+			return uncancelableDriver{d, d}
+		},
+	})
+}
+
+type blockingCredentials struct{}
+
+func (blockingCredentials) Resolve(context.Context, credentials.ConnectionRef) (credentials.Credentials, error) {
+	return credentials.Credentials{Driver: currentTarget.engine, DSN: "x"}, nil
+}
+
+type openPolicy struct{}
+
+func (openPolicy) Check(context.Context, string, string) error { return nil }
+
+type memoryGrants map[string]access.Grant
+
+func (g memoryGrants) GetGrant(_ context.Context, id string) (access.Grant, bool, error) {
+	grant, ok := g[id]
+	return grant, ok, nil
+}
+
+// delegatedHarness runs delegated reads of dqlUser on a real runtime over a
+// blockingTarget. Grants g and h are for the same connection.
+type delegatedHarness struct {
+	svc     *Service
+	runtime *execution.LocalRuntime
+	target  *blockingTarget
+	grants  memoryGrants
+	policy  *fakeSettings
+	logs    *bytes.Buffer
+}
+
+// delegatedTest runs test on a fake clock, and then checks that every session was
+// closed once and that no read is still registered.
+func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		h := &delegatedHarness{target: &blockingTarget{engine: "blocking"}, grants: memoryGrants{}, policy: &fakeSettings{policy: Policy{MaxRows: 200, MaxBytes: 1000}}, logs: &bytes.Buffer{}}
+		currentTarget = h.target
+		for _, id := range []string{"g", "h"} {
+			h.grants[id] = access.Grant{
+				ID: id, AccountID: dqlUser, Resource: "mcp", OrgID: testOrg, ConnectionIDs: []int64{testConn},
+				Operations: []string{access.OperationQueriesRead}, ExpiresAt: time.Now().Add(2 * time.Hour),
+			}
+		}
+		h.runtime = execution.NewLocal(execution.LocalConfig{Credentials: blockingCredentials{}, Policy: openPolicy{}, IdleTimeout: time.Hour, Logger: slog.New(slog.NewTextHandler(h.logs, nil))})
+		defer h.runtime.Shutdown()
+		h.svc = New(Deps{
+			Settings: h.policy, Runtime: h.runtime, Analyzers: &fakeAnalyzers{},
+			Requirer: access.NewRequirer(fakeDirectory{}, fakePolicy{}, access.WithGrants(h.grants)),
+		})
+		test(t, h)
+		synctest.Wait()
+		if h.target.closes != h.target.connects {
+			t.Errorf("connects = %d, closes = %d, want every session closed once", h.target.connects, h.target.closes)
+		}
+		h.svc.reads.Range(func(key, _ any) bool {
+			t.Errorf("read %+v is still registered", key)
+			return true
+		})
+		if n, err := h.runtime.RevokeOrgAccount(t.Context(), "1", "40"); n != 0 || err != nil {
+			t.Errorf("sessions left = %d, %v", n, err)
+		}
+	})
+}
+
+func delegatedPrincipal(grant, credential string) access.Principal {
+	p := principal(dqlUser)
+	p.Credential = access.CredentialInfo{Kind: access.CredentialAPIKey, ID: credential, GrantID: grant, Resource: "mcp", ExpiresAt: time.Now().Add(time.Hour)}
+	return p
+}
+
+func delegatedRead(requestID string) RunDelegatedReadInput {
+	return RunDelegatedReadInput{RequestID: requestID, ConnectionID: testConn, SQL: "SELECT 1", ServerDeadline: time.Now().Add(24 * time.Hour)}
+}
+
+// start runs a read in the background and returns once it blocks or has ended.
+func (h *delegatedHarness) start(ctx context.Context, p access.Principal, in RunDelegatedReadInput) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.svc.RunDelegatedRead(ctx, p, in)
+		done <- err
+	}()
+	synctest.Wait()
+	return done
+}
+
+func requireRunning(t *testing.T, what string, done <-chan error) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-done:
+		t.Fatalf("%s: the read ended with %v", what, err)
+	default:
+	}
+}
+
+func requireEnded(t *testing.T, what string, done <-chan error, want error) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case err := <-done:
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: error = %v, want %v", what, err, want)
+		}
+	default:
+		t.Fatalf("%s: the read is still running", what)
+	}
+}
+
+func TestDelegatedReadLimits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows         int
+		bytes        int64
+		wantRows     int
+		wantBytes    int64
+		wantConnects int
+		want         error
+	}{
+		"grant above the workspace": {500, 5000, 200, 1000, 1, nil},
+		"grant below the workspace": {50, 10, 50, 10, 1, nil},
+		"grant at the workspace":    {200, 1000, 200, 1000, 1, nil},
+		"stricter rows only":        {1, 5000, 1, 1000, 1, nil},
+		"stricter bytes only":       {500, 1, 200, 1, 1, nil},
+		"inherited":                 {0, 0, 200, 1000, 1, nil},
+		"negative rows":             {-1, 0, 0, 0, 0, ErrForbidden},
+		"negative bytes":            {0, -1, 0, 0, 0, ErrForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				grant := h.grants["g"]
+				grant.MaxRows, grant.MaxBytes = tc.rows, tc.bytes
+				h.grants["g"] = grant
+				rs, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+				if !errors.Is(err, tc.want) || (rs == nil) != (tc.want != nil) || h.target.connects != tc.wantConnects {
+					t.Fatalf("read = %+v, %v after %d connects", rs, err, h.target.connects)
+				}
+				if got := h.target.limits; got.MaxRows != tc.wantRows || got.MaxBytes != tc.wantBytes {
+					t.Errorf("statement limits = %+v, want %d rows and %d bytes", got, tc.wantRows, tc.wantBytes)
+				}
+				if got := h.target.config; got.MaxResultRows != tc.wantRows || got.MaxResultBytes != tc.wantBytes {
+					t.Errorf("connect limits = %d rows and %d bytes, want %d and %d", got.MaxResultRows, got.MaxResultBytes, tc.wantRows, tc.wantBytes)
+				}
+			})
+		})
+	}
+}
+
+func TestDelegatedReadEndsAtTheEarliestBound(t *testing.T) {
+	const second = time.Second
+	for name, tc := range map[string]struct{ server, credential, grantExpiry, maxDuration, connect, want time.Duration }{
+		"grant duration":             {30 * second, time.Hour, time.Hour, 15 * second, 0, 15 * second},
+		"credential expiry":          {30 * second, 5 * second, time.Hour, 15 * second, 0, 5 * second},
+		"grant expiry":               {30 * second, time.Hour, 4 * second, 15 * second, 0, 4 * second},
+		"server deadline":            {2 * second, 5 * second, time.Hour, 15 * second, 0, 2 * second},
+		"no grant duration":          {30 * second, time.Hour, time.Hour, 0, 0, 30 * second},
+		"server deadline connecting": {5 * second, time.Hour, time.Hour, 0, 6 * second, 5 * second},
+		"duration includes connect":  {30 * second, time.Hour, time.Hour, 8 * second, 6 * second, 8 * second},
+		"expiry while connecting":    {30 * second, 3 * second, time.Hour, 0, 6 * second, 3 * second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.target.onQuery = untilDone
+				h.target.onConnect = func(ctx context.Context) error {
+					select {
+					case <-time.After(tc.connect):
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				grant := h.grants["g"]
+				grant.ExpiresAt, grant.MaxDuration = time.Now().Add(tc.grantExpiry), tc.maxDuration
+				h.grants["g"] = grant
+				p := delegatedPrincipal("g", "c")
+				p.Credential.ExpiresAt = time.Now().Add(tc.credential)
+				start := time.Now()
+				in := delegatedRead("1")
+				in.ServerDeadline = start.Add(tc.server)
+				_, err := h.svc.RunDelegatedRead(t.Context(), p, in)
+				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != tc.want {
+					t.Fatalf("read ended with %v after %v, want the deadline after %v", err, time.Since(start), tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A driver may return rows although its context is done.
+func TestDelegatedReadDropsAResultAfterItsDeadline(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.onQuery = func(ctx context.Context) error { <-ctx.Done(); return nil }
+		p := delegatedPrincipal("g", "c")
+		p.Credential.ExpiresAt = time.Now().Add(time.Second)
+		if rs, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("1")); rs != nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("read = %+v, %v, want no result", rs, err)
+		}
+	})
+}
+
+func TestRotatedCredentialDoesNotExtendARunningRead(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.onQuery = untilDone
+		old := delegatedPrincipal("g", "old")
+		old.Credential.ExpiresAt = time.Now().Add(5 * time.Second)
+		first := h.start(t.Context(), old, delegatedRead("1"))
+		second := h.start(t.Context(), delegatedPrincipal("g", "rotated"), delegatedRead("1"))
+		time.Sleep(5 * time.Second)
+		requireEnded(t, "old credential", first, context.DeadlineExceeded)
+		requireRunning(t, "rotated credential", second)
+		if n, err := h.runtime.RevokeGrant(t.Context(), "g"); n != 1 || err != nil {
+			t.Fatalf("RevokeGrant = %d, %v", n, err)
+		}
+		requireEnded(t, "rotated credential", second, context.Canceled)
+	})
+}
+
+func TestCancelDelegatedRead(t *testing.T) {
+	for _, phase := range []string{"connect", "query"} {
+		t.Run(phase, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				if phase == "connect" {
+					h.target.onConnect = untilDone
+				}
+				h.target.onQuery = untilDone
+				owner := delegatedPrincipal("g", "c")
+				h.svc.CancelDelegatedRead(t.Context(), owner, "1")
+				read := h.start(t.Context(), owner, delegatedRead("1"))
+				requireRunning(t, "cancel before the read started", read)
+
+				client, account := owner, owner
+				client.Credential.ClientID = "other"
+				account.Subject.ID = userA
+				for name, p := range map[string]access.Principal{
+					"other grant": delegatedPrincipal("h", "c"), "other credential": delegatedPrincipal("g", "d"),
+					"other client": client, "other account": account, "browser": principal(dqlUser),
+				} {
+					h.svc.CancelDelegatedRead(t.Context(), p, "1")
+					requireRunning(t, name, read)
+				}
+				h.svc.CancelDelegatedRead(t.Context(), owner, "2")
+				requireRunning(t, "other request", read)
+
+				h.svc.CancelDelegatedRead(t.Context(), owner, "1")
+				h.svc.CancelDelegatedRead(t.Context(), owner, "1")
+				requireEnded(t, "owner", read, context.Canceled)
+				h.svc.CancelDelegatedRead(t.Context(), owner, "1")
+			})
+		})
+	}
+}
+
+func TestDelegatedReadRequestIDIsUniqueWhileItRuns(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.onQuery = untilDone
+		first := h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		requireEnded(t, "same request", h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1")), ErrDelegatedReadActive)
+		other := h.start(t.Context(), delegatedPrincipal("h", "c"), delegatedRead("1"))
+		h.svc.CancelDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), "1")
+		requireEnded(t, "first", first, context.Canceled)
+		requireRunning(t, "other grant", other)
+		h.target.onQuery = nil
+		requireEnded(t, "request id used again", h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1")), nil)
+		h.svc.CancelDelegatedRead(t.Context(), delegatedPrincipal("h", "c"), "1")
+		requireEnded(t, "other grant", other, context.Canceled)
+	})
+}
+
+func TestDelegatedReadRacesARevocation(t *testing.T) {
+	revoke := func(h *delegatedHarness) {
+		grant, now := h.grants["g"], time.Now()
+		grant.RevokedAt = &now
+		h.grants["g"] = grant
+	}
+	for name, tc := range map[string]struct {
+		connected bool
+		sessions  bool
+		want      error
+	}{
+		"stored while connecting":  {want: ErrForbidden},
+		"applied while connecting": {sessions: true, want: execution.ErrOpenRevoked},
+		"applied while reading":    {connected: true, sessions: true, want: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				connect := make(chan struct{})
+				if tc.connected {
+					close(connect)
+				}
+				h.target.onConnect = func(context.Context) error { <-connect; return nil }
+				h.target.onQuery = untilDone
+				read := h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+				other := h.start(t.Context(), delegatedPrincipal("h", "c"), delegatedRead("1"))
+				revoke(h)
+				if tc.sessions {
+					for range 2 {
+						if _, err := h.runtime.RevokeGrant(t.Context(), "g"); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if !tc.connected {
+					close(connect)
+				}
+				requireEnded(t, "revoked grant", read, tc.want)
+				requireRunning(t, "other grant", other)
+				wantQueries := 1
+				if tc.connected {
+					wantQueries = 2
+				}
+				if h.target.queries != wantQueries {
+					t.Errorf("queries = %d, want %d", h.target.queries, wantQueries)
+				}
+				connects := h.target.connects
+				requireEnded(t, "next read", h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("2")), ErrForbidden)
+				if h.target.connects != connects {
+					t.Error("a revoked grant opened the target")
+				}
+				h.svc.CancelDelegatedRead(t.Context(), delegatedPrincipal("h", "c"), "1")
+				requireEnded(t, "other grant", other, context.Canceled)
+			})
+		})
+	}
+}
+
+func TestRevokedGrantStaysRevokedAfterARestart(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		grant, now := h.grants["g"], time.Now()
+		grant.RevokedAt = &now
+		h.grants["g"] = grant
+		h.svc = New(h.svc.deps)
+		requireEnded(t, "revoked grant", h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1")), ErrForbidden)
+		requireEnded(t, "other grant", h.start(t.Context(), delegatedPrincipal("h", "c"), delegatedRead("1")), nil)
+		if h.target.connects != 1 {
+			t.Errorf("connects = %d, want the other grant's only", h.target.connects)
+		}
+	})
+}
+
+func TestDelegatedReadEndsWithItsSession(t *testing.T) {
+	broken := errors.New("broken")
+	fail := func(context.Context) error { return broken }
+	for name, tc := range map[string]struct {
+		onConnect, onQuery func(context.Context) error
+		want               error
+		connects           int
+	}{
+		"success":        {nil, nil, nil, 1},
+		"failed connect": {fail, nil, broken, 0},
+		"failed query":   {nil, fail, broken, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.target.onConnect, h.target.onQuery = tc.onConnect, tc.onQuery
+				_, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+				if !errors.Is(err, tc.want) || h.target.connects != tc.connects {
+					t.Fatalf("error = %v after %d connects, want %v after %d", err, h.target.connects, tc.want, tc.connects)
+				}
+			})
+		})
+	}
+}
+
+// A deadline on the context can come from a hint of the client, which may only
+// shorten the read.
+func TestDelegatedReadNeedsAServerDeadline(t *testing.T) {
+	for name, tc := range map[string]struct {
+		server time.Duration
+		want   error
+	}{"missing": {0, ErrServerDeadlineRequired}, "now": {time.Nanosecond, context.DeadlineExceeded}, "expired": {-time.Second, context.DeadlineExceeded}} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				grant := h.grants["g"]
+				grant.MaxDuration = time.Second
+				h.grants["g"] = grant
+				ctx, cancelRequest := context.WithTimeout(t.Context(), time.Second)
+				defer cancelRequest()
+				in := delegatedRead("1")
+				in.ServerDeadline = time.Time{}
+				if tc.server != 0 {
+					in.ServerDeadline = time.Now().Add(tc.server)
+				}
+				time.Sleep(time.Nanosecond)
+				if _, err := h.svc.RunDelegatedRead(ctx, delegatedPrincipal("g", "c"), in); !errors.Is(err, tc.want) || h.target.connects != 0 {
+					t.Fatalf("error = %v after %d connects, want %v and none", err, h.target.connects, tc.want)
+				}
+			})
+		})
+	}
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.onQuery = untilDone
+		ctx, cancelRequest := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancelRequest()
+		start := time.Now()
+		if _, err := h.svc.RunDelegatedRead(ctx, delegatedPrincipal("g", "c"), delegatedRead("1")); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 3*time.Second {
+			t.Fatalf("read ended with %v after %v, want the earlier deadline of the request", err, time.Since(start))
+		}
+	})
+}
+
+// The driver supports a statement cancel, but the target does not confirm it.
+func TestDelegatedReadWhenTheTargetDoesNotConfirmACancel(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.unconfirmed = true
+		h.target.onQuery = untilDone
+		read := h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		h.svc.CancelDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), "1")
+		requireEnded(t, "canceled read", read, execution.ErrStopUnconfirmed)
+		if h.target.closes != 1 {
+			t.Errorf("closes = %d, want the session closed", h.target.closes)
+		}
+
+		h.target.onQuery, h.target.moreRows = nil, true
+		h.logs.Reset()
+		result, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		if result != nil || !errors.Is(err, execution.ErrStopUnconfirmed) {
+			t.Errorf("read returned %v, %v; want an unconfirmed stop and no result", result, err)
+		}
+		if !strings.Contains(h.logs.String(), "stop_unconfirmed=true") {
+			t.Errorf("an unconfirmed stop after a full page left no trace: %s", h.logs.String())
+		}
+	})
+}
+
+func TestDelegatedReadReturnsOnePageAndNoCursor(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.moreRows = true
+		rs, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		if err != nil || rs.QueryCursorID != "" || rs.Exhausted == nil || *rs.Exhausted {
+			t.Fatalf("read = %+v, %v, want an incomplete page without a cursor id", rs, err)
+		}
+		if h.target.queries != 1 || h.target.cursorCloses != 1 {
+			t.Errorf("pages = %d, cursor closes = %d, want one each", h.target.queries, h.target.cursorCloses)
+		}
+	})
+}
+
+// The caller does not wait for a driver that ignores the end of its context, and
+// learns that the target may still be working.
+func TestDelegatedReadReportsAnUnconfirmedStop(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		release := make(chan struct{})
+		h.target.engine = "uncancelable"
+		h.target.onQuery = func(context.Context) error { <-release; return nil }
+		read := h.start(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		h.svc.CancelDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), "1")
+		requireEnded(t, "canceled read", read, execution.ErrStopUnconfirmed)
+		if h.target.closes != 0 {
+			t.Error("the session closed while its statement was running")
+		}
+		revoking, giveUp := context.WithTimeout(t.Context(), time.Second)
+		defer giveUp()
+		if _, err := h.runtime.RevokeGrant(revoking, "g"); !errors.Is(err, execution.ErrStillClosing) {
+			t.Errorf("RevokeGrant = %v, want ErrStillClosing", err)
+		}
+		close(release)
+	})
+}
+
+func TestRefusedDelegatedReadDoesNotOpenTheTarget(t *testing.T) {
+	canceled, cancelRequest := context.WithCancel(context.Background())
+	cancelRequest()
+	write, foreign := delegatedRead("1"), delegatedRead("1")
+	write.SQL = "DELETE FROM t"
+	foreign.ConnectionID = testConn + 1
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		browser bool
+		in      RunDelegatedReadInput
+		want    error
+	}{
+		"browser":               {context.Background(), true, delegatedRead("1"), ErrForbidden},
+		"write":                 {context.Background(), false, write, ErrForbidden},
+		"unselected connection": {context.Background(), false, foreign, ErrForbidden},
+		"canceled request":      {canceled, false, delegatedRead("1"), context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				p := delegatedPrincipal("g", "c")
+				if tc.browser {
+					p = principal(dqlUser)
+				}
+				if _, err := h.svc.RunDelegatedRead(tc.ctx, p, tc.in); !errors.Is(err, tc.want) || h.target.connects != 0 {
+					t.Fatalf("error = %v after %d connects, want %v and none", err, h.target.connects, tc.want)
+				}
+			})
+		})
+	}
+}
