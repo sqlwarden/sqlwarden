@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sync"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
@@ -101,6 +102,8 @@ type Deps struct {
 // authorizes the principal itself.
 type Service struct {
 	deps Deps
+	// reads maps the readKey of each running delegated read to its cancel function.
+	reads sync.Map
 }
 
 // New returns a Service and fills in the optional dependencies that are nil.

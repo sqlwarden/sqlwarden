@@ -133,7 +133,8 @@ func ownedBy(sess *connection.Session, scope Scope) bool {
 		sess.AccountID == scope.AccountID &&
 		sess.ConnectionID == scope.ConnectionID &&
 		sess.OrgID == scope.OrgID &&
-		sess.WorkspaceID == scope.WorkspaceID
+		sess.WorkspaceID == scope.WorkspaceID &&
+		sess.GrantID == scope.GrantID
 }
 
 func infoOf(sess *connection.Session, reused bool) SessionInfo {
@@ -144,6 +145,7 @@ func infoOf(sess *connection.Session, reused bool) SessionInfo {
 			WorkspaceID:  sess.WorkspaceID,
 			AccountID:    sess.AccountID,
 			ConnectionID: sess.ConnectionID,
+			GrantID:      sess.GrantID,
 		},
 		Driver:        sess.Driver,
 		TunnelHealthy: sess.TunnelHealthy(),
@@ -166,7 +168,8 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		ConnectionID: scope.ConnectionID,
 		OrgID:        scope.OrgID,
 		WorkspaceID:  scope.WorkspaceID,
-		Private:      req.Ephemeral,
+		GrantID:      scope.GrantID,
+		Private:      req.Ephemeral || scope.GrantID != "",
 	})
 	defer opening.End()
 	// Credentials and policy are re-evaluated even when a pooled session will
@@ -355,6 +358,14 @@ func (r *LocalRuntime) RevokeOrgAccount(ctx context.Context, orgID, accountID st
 		return 0, err
 	}
 	return revoked(r.manager.RemoveForOrgAccount(ctx, orgID, accountID))
+}
+
+// RevokeGrant implements [Revoker].
+func (r *LocalRuntime) RevokeGrant(ctx context.Context, grantID string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return revoked(r.manager.RemoveForGrant(ctx, grantID))
 }
 
 // Probe connects and pings before handing fn the inspector. It accepts a scope

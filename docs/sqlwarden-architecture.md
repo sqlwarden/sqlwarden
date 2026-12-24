@@ -695,8 +695,11 @@ A principal with a personal access token or an OAuth access token is a delegated
 - `catalog.ListDelegatedConnections` lists the grant's connections that the account can still list, across workspaces, with workspace and environment names only.
 - Schema reads and completion answer from cached metadata. A database session that the request names is ignored, because it belongs to the account.
 - `query.AuthorizeDelegatedRead` authorizes one read statement and returns its owner, limits, and deadline. It runs nothing.
+- `query.RunDelegatedRead` authorizes a read by its connection id, runs it on a private database session, and authorizes it again after the session opened. The workspace comes from the grant's connection. It returns one page within the row and byte limits and no cursor or session id. The caller must supply a server deadline, and without one the read does not open the target. The read ends at the first of that deadline, the deadline of the request context, the credential expiry, the grant expiry, and the grant's duration. A workspace has no duration setting. If the target has not confirmed a stop, including after a partial result, the read reports `ErrStopUnconfirmed` instead of returning rows. Driver cleanup can outlast the deadline. The byte limit counts column values, not the encoded response.
+- `query.CancelDelegatedRead` stops a running read by request id, which the server issues. Only the credential that started the read can cancel it. Running reads are kept in memory only.
+- `revocation.Grant` targets the database sessions of one grant, with the same pending status and `session_revoke` retry as the other targets. The caller first stores the revocation, so that a read that is opening a session then fails its second check.
 
-The existing execution, cursor, export, and job methods refuse delegated principals. The static engine catalog and completion vocabulary do not return account or connection data. Only tests supply a grant store, and no production verifier or route accepts delegated credentials.
+The existing execution, cursor, export, and job methods refuse delegated principals. The static engine catalog and completion vocabulary do not return account or connection data. Only tests supply a grant store, and no production verifier or route accepts delegated credentials. Before enabling an engine for delegated reads, verify read-only execution, cancellation and cleanup, and enforce the encoded response size and rate and concurrency limits. Classification and a returned cancellation error do not prove that a target stopped. The revocation worker and database sessions must be in the same process for queued cleanup to reach them.
 
 Background work uses an `access.Principal` with `access.CredentialJob` and is authorized again when the job runs.
 
@@ -979,7 +982,7 @@ The contract is a set of narrow interfaces composed into `Runtime`:
 - `Transactions`: status, set mode, commit, rollback.
 - `Metadata`: load children, inspect objects/relationships/definitions, current scope.
 - `Capabilities`: session capabilities and DDL application.
-- `Revoker`: count and revoke sessions by connection, workspace account, or org account. See [Opening And Closing Database Sessions](#opening-and-closing-database-sessions).
+- `Revoker`: count and revoke sessions by connection, workspace account, org account, or grant. See [Opening And Closing Database Sessions](#opening-and-closing-database-sessions).
 - `Prober`: connect and ping a target, then run a callback against a short-lived inspector.
 - `TargetPolicy`: vets a driver and the resolved DSN before any connection attempt.
 
@@ -992,7 +995,7 @@ the byte limit. It opens no session and performs no authorization.
 
 Rules every implementation follows:
 
-- Every operation takes a `Scope`, which is never empty. Sessions and cursors owned by another scope and ids that do not exist are indistinguishable to the caller.
+- Every operation takes a `Scope`, which is never empty. A scope with a grant always gets a private session, which neither the account's own scope nor another grant can reach. Sessions and cursors owned by another scope and ids that do not exist are indistinguishable to the caller.
 - Operations are keyed by opaque session and cursor ids. Request contexts bound only the single operation, never the lifetime of a session or cursor.
 - Failures map to stable codes: `session_not_found`, `cursor_lost`, `transaction_lost`, `execution_outcome_unknown`, and `limit_exceeded`. A statement is never retried automatically, because the outcome of a statement that was in flight when the session was lost is unknown.
 - Credentials arrive through the `credentials.Provider` seam, which resolves a connection's driver, DSN, TLS settings, and SSH tunnel settings from its structured storage (see Connection Credentials). Background exports go through the same path, so they honor the connection's stored TLS and SSH settings.
@@ -1079,7 +1082,7 @@ Closing:
 
 Revocation during an open:
 
-- `RevokeConnection`, `RevokeWorkspaceAccount`, and `RevokeOrgAccount` also stop matching requests and attempts. Their callers get `ErrOpenRevoked` at once. A connect that finishes later is closed and never becomes a session, so none can appear after the revocation has returned.
+- `RevokeConnection`, `RevokeWorkspaceAccount`, `RevokeOrgAccount`, and `RevokeGrant` also stop matching requests and attempts. Their callers get `ErrOpenRevoked` at once. A connect that finishes later is closed and never becomes a session, so none can appear after the revocation has returned.
 - `query.Service.Connect` then authorizes again and starts over, at most three times. The user gets a session with the current settings, or the usual 403 or 404.
 - A revocation between the authorization and `Runtime.Open` finds nothing to stop. `Connect` compares `RevocationCount` from before and after, and authorizes again when it changed. A background export always authorizes again after it opened its session.
 - Services drop the cached access before they revoke. Otherwise the account could connect again on the old access while a slow session closes.

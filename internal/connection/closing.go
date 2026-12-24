@@ -212,6 +212,12 @@ func (m *Manager) RemoveForOrgAccount(ctx context.Context, orgID, accountID stri
 	return m.removeWhere(ctx, func(o Owner) bool { return o.OrgID == orgID && o.AccountID == accountID })
 }
 
+// RemoveForGrant ends all database sessions of a grant. An empty grantID matches
+// none. See removeWhere for the result.
+func (m *Manager) RemoveForGrant(ctx context.Context, grantID string) (int, error) {
+	return m.removeWhere(ctx, func(o Owner) bool { return grantID != "" && o.GrantID == grantID })
+}
+
 // removeWhere unlinks every matching session, stops every matching opening, and
 // waits until the matching sessions have ended, also those that something else
 // had already started to close. It returns how many sessions it unlinked. When

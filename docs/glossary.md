@@ -127,7 +127,7 @@ Use these words in comments, test names, and developer documentation. Do not use
 | --- | --- | --- |
 | **Role scope** | The level a role is made for: organization, workspace, environment, or connection. | A role with connection scope cannot contain "Create workspaces". |
 | **Schema scope** | A place inside a target database that contains objects, such as a database or schema. | `sales.public` in PostgreSQL. |
-| **Execution scope** | The account, organization, workspace, and connection a database session belongs to. | Ana's session id does not work in Ben's execution scope. |
+| **Execution scope** | The account, organization, workspace, and connection a database session belongs to, and the grant when it was opened under one. | Ana's session id does not work in Ben's execution scope. |
 | **Discovery scope** | The limits a list query applies so that a list shows only what the principal can open. | An expired role binding does not make a connection appear in the list. |
 
 ## Names that stay as they are

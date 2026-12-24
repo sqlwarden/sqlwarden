@@ -33,6 +33,7 @@ func TestRevocationStopsAnOpenThatIsReadingItsCredentials(t *testing.T) {
 		"connection":        func(r *LocalRuntime) (int, error) { return r.RevokeConnection(ctx, "c1") },
 		"workspace account": func(r *LocalRuntime) (int, error) { return r.RevokeWorkspaceAccount(ctx, "w1", "a1") },
 		"org account":       func(r *LocalRuntime) (int, error) { return r.RevokeOrgAccount(ctx, "o1", "a1") },
+		"grant":             func(r *LocalRuntime) (int, error) { return r.RevokeGrant(ctx, "g") },
 	} {
 		for _, ephemeral := range []bool{false, true} {
 			t.Run(name, func(t *testing.T) {
@@ -41,8 +42,12 @@ func TestRevocationStopsAnOpenThatIsReadingItsCredentials(t *testing.T) {
 				r := NewLocal(LocalConfig{Credentials: p, Policy: allowAll(), IdleTimeout: time.Hour})
 				defer r.Shutdown()
 				opened := make(chan error, 1)
+				scope := baseScope
+				if name == "grant" {
+					scope.GrantID = "g"
+				}
 				go func() {
-					_, err := r.Open(ctx, OpenRequest{Scope: baseScope, Ephemeral: ephemeral})
+					_, err := r.Open(ctx, OpenRequest{Scope: scope, Ephemeral: ephemeral})
 					opened <- err
 				}()
 				<-p.entered

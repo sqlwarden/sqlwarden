@@ -26,6 +26,11 @@ func (f *fakeSessionRevoker) RevokeOrgAccount(_ context.Context, org, acct strin
 	return 3, f.err
 }
 
+func (f *fakeSessionRevoker) RevokeGrant(_ context.Context, id string) (int, error) {
+	f.calls = append(f.calls, "grant:"+id)
+	return 3, f.err
+}
+
 func revokeRuntime(input string) Runtime {
 	return Runtime{Job: Record{InputJSON: input}}
 }
@@ -38,6 +43,7 @@ func TestSessionRevokeHandlerRevokesEachKind(t *testing.T) {
 		{`{"kind":"connection","connection_id":"4"}`, "connection:4"},
 		{`{"kind":"workspace_account","workspace_id":"7","account_id":"9"}`, "workspace_account:7:9"},
 		{`{"kind":"org_account","org_id":"2","account_id":"9"}`, "org_account:2:9"},
+		{`{"kind":"grant","grant_id":"g:1"}`, "grant:g:1"},
 	}
 	for _, tc := range tests {
 		fake := &fakeSessionRevoker{}

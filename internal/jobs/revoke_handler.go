@@ -17,6 +17,8 @@ type SessionRevoker interface {
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error)
 	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
+	// RevokeGrant closes the database sessions opened under the grant.
+	RevokeGrant(ctx context.Context, grantID string) (int, error)
 }
 
 // SessionRevokeHandler runs session_revoke jobs against r. Undecodable input
@@ -28,7 +30,7 @@ func SessionRevokeHandler(r SessionRevoker) Handler {
 			return nil, Permanent("invalid_session_revoke_input", "Session revoke job input is invalid.")
 		}
 		switch in.Kind {
-		case SessionRevokeConnection, SessionRevokeWorkspaceAccount, SessionRevokeOrgAccount:
+		case SessionRevokeConnection, SessionRevokeWorkspaceAccount, SessionRevokeOrgAccount, SessionRevokeGrant:
 		default:
 			return nil, Permanent("invalid_session_revoke_input", "Session revoke job kind is unknown.")
 		}
@@ -51,6 +53,8 @@ func applySessionRevoke(ctx context.Context, r SessionRevoker, in SessionRevokeI
 		return r.RevokeWorkspaceAccount(ctx, in.WorkspaceID, in.AccountID)
 	case SessionRevokeOrgAccount:
 		return r.RevokeOrgAccount(ctx, in.OrgID, in.AccountID)
+	case SessionRevokeGrant:
+		return r.RevokeGrant(ctx, in.GrantID)
 	default:
 		return 0, fmt.Errorf("unknown session revoke kind %q", in.Kind)
 	}

@@ -316,6 +316,10 @@ func (r *fakeRevoker) RevokeOrgAccount(context.Context, string, string) (revocat
 	return revocation.Status{}, nil
 }
 
+func (r *fakeRevoker) RevokeGrant(context.Context, string) (revocation.Status, error) {
+	return revocation.Status{}, nil
+}
+
 func (r *fakeRevoker) CountForConnection(context.Context, string) (int, error) {
 	r.counts++
 	if r.counts > 1 {

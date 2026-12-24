@@ -39,6 +39,8 @@ type Revoker interface {
 	RevokeWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (Status, error)
 	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (Status, error)
+	// RevokeGrant closes the database sessions opened under the grant.
+	RevokeGrant(ctx context.Context, grantID string) (Status, error)
 }
 
 type kind uint8
@@ -47,6 +49,7 @@ const (
 	kindConnection kind = iota + 1
 	kindWorkspaceAccount
 	kindOrgAccount
+	kindGrant
 )
 
 // Target names the database sessions to close.
@@ -54,6 +57,7 @@ type Target struct {
 	kind      kind
 	scopeID   int64
 	accountID int64
+	grantID   string
 }
 
 // Connection targets every database session on a connection.
@@ -71,6 +75,11 @@ func OrgAccount(orgID, accountID int64) Target {
 	return Target{kind: kindOrgAccount, scopeID: orgID, accountID: accountID}
 }
 
+// Grant targets the database sessions opened under a grant.
+func Grant(grantID string) Target {
+	return Target{kind: kindGrant, grantID: grantID}
+}
+
 func (t Target) apply(ctx context.Context, r Revoker) (Status, error) {
 	scope := strconv.FormatInt(t.scopeID, 10)
 	account := strconv.FormatInt(t.accountID, 10)
@@ -81,6 +90,8 @@ func (t Target) apply(ctx context.Context, r Revoker) (Status, error) {
 		return r.RevokeWorkspaceAccount(ctx, scope, account)
 	case kindOrgAccount:
 		return r.RevokeOrgAccount(ctx, scope, account)
+	case kindGrant:
+		return r.RevokeGrant(ctx, t.grantID)
 	default:
 		return Status{}, nil
 	}
@@ -94,6 +105,8 @@ func (t Target) logAttrs() []any {
 		return []any{slog.Int64("workspace_id", t.scopeID), slog.Int64("target_account_id", t.accountID)}
 	case kindOrgAccount:
 		return []any{slog.Int64("org_id", t.scopeID), slog.Int64("target_account_id", t.accountID)}
+	case kindGrant:
+		return []any{slog.String("grant_id", t.grantID)}
 	default:
 		return nil
 	}

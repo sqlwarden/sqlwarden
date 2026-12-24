@@ -41,6 +41,10 @@ func (f *fakeRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID str
 	return f.record(ctx, call{"org", orgID, accountID})
 }
 
+func (f *fakeRevoker) RevokeGrant(ctx context.Context, grantID string) (revocation.Status, error) {
+	return f.record(ctx, call{"grant", grantID, ""})
+}
+
 func TestRevokeDispatchesEachTargetOnce(t *testing.T) {
 	r := &fakeRevoker{result: revocation.Status{Revoked: 2}}
 	status := revocation.Revoke(context.Background(), r, nil,
@@ -48,8 +52,11 @@ func TestRevokeDispatchesEachTargetOnce(t *testing.T) {
 		revocation.WorkspaceAccount(3, 9),
 		revocation.OrgAccount(1, 9),
 		revocation.WorkspaceAccount(3, 9),
+		revocation.Grant("g:1"),
+		revocation.Grant("h"),
+		revocation.Grant("g:1"),
 	)
-	want := []call{{"connection", "7", ""}, {"workspace", "3", "9"}, {"org", "1", "9"}}
+	want := []call{{"connection", "7", ""}, {"workspace", "3", "9"}, {"org", "1", "9"}, {"grant", "g:1", ""}, {"grant", "h", ""}}
 	if len(r.calls) != len(want) {
 		t.Fatalf("calls = %+v, want %+v", r.calls, want)
 	}
@@ -58,8 +65,8 @@ func TestRevokeDispatchesEachTargetOnce(t *testing.T) {
 			t.Fatalf("calls = %+v, want %+v among them", r.calls, c)
 		}
 	}
-	if status.Revoked != 6 || status.Pending {
-		t.Fatalf("status = %+v, want 6 revoked and nothing pending", status)
+	if status.Revoked != 10 || status.Pending {
+		t.Fatalf("status = %+v, want 10 revoked and nothing pending", status)
 	}
 }
 

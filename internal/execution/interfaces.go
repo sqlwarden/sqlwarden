@@ -58,7 +58,8 @@ type Queries interface {
 	// CloseCursor releases a cursor early and stops its statement on the target
 	// when the engine can do that without losing data or the session. What a
 	// stopped read changed through a function is undone. Closing an unknown
-	// cursor is not an error.
+	// cursor is not an error. A cursor under a grant returns cleanup errors,
+	// including ErrStopUnconfirmed when the statement may still be running.
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
 	// Execute runs a statement that may change data. When ctx ends before the
 	// statement does, the error matches ErrOutcomeUnknown because the target may
@@ -131,6 +132,8 @@ type Revoker interface {
 	RevokeWorkspaceAccount(ctx context.Context, wsID, accountID string) (int, error)
 	// RevokeOrgAccount closes the account's database sessions in the organization.
 	RevokeOrgAccount(ctx context.Context, orgID, accountID string) (int, error)
+	// RevokeGrant closes the database sessions opened under the grant.
+	RevokeGrant(ctx context.Context, grantID string) (int, error)
 }
 
 // Runtime is the full execution contract. Every operation is keyed by an

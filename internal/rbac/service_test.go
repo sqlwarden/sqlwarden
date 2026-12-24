@@ -348,6 +348,10 @@ func (r *fakeRevoker) RevokeOrgAccount(_ context.Context, orgID, accountID strin
 	return r.status()
 }
 
+func (r *fakeRevoker) RevokeGrant(context.Context, string) (revocation.Status, error) {
+	return revocation.Status{}, nil
+}
+
 func (r *fakeRevoker) RevokeWorkspaceAccount(_ context.Context, workspaceID, accountID string) (revocation.Status, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

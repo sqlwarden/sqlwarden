@@ -526,6 +526,14 @@ func (r queuedRevoker) RevokeOrgAccount(ctx context.Context, orgID, accountID st
 	})
 }
 
+// RevokeGrant implements [revocation.Revoker].
+func (r queuedRevoker) RevokeGrant(ctx context.Context, grantID string) (revocation.Status, error) {
+	in := jobs.SessionRevokeInput{Kind: jobs.SessionRevokeGrant, GrantID: grantID}
+	return r.revoke(ctx, in, func(ctx context.Context) (int, error) {
+		return r.revoker.RevokeGrant(ctx, grantID)
+	})
+}
+
 // revoke runs after the access change committed, so a caller's cancellation
 // must neither skip the revocation nor lose the retry. An already queued retry
 // for the same target covers this one, so it is still pending, not failed.
