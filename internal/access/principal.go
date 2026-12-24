@@ -56,6 +56,11 @@ type CredentialInfo struct {
 	AuthTime  time.Time
 	Assurance AAL
 	ClientID  string
+	GrantID   string
+	Resource  string
+	ExpiresAt time.Time
+	// Operations narrows the grant. Nil adds no limit; empty permits none.
+	Operations []string
 }
 
 // Signal is an observed request signal with provenance and validity metadata.

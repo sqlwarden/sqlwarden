@@ -82,6 +82,7 @@ type InstanceAdminLookup interface {
 // the instance administrator flag, collects posture and evaluates request
 // policies.
 type Chain struct {
+	mcp            bool
 	Authenticators []Authenticator
 	// InstanceAdmins is the only source of Principal.InstanceAdmin. A nil
 	// lookup leaves every principal without instance administrator rights.
@@ -94,17 +95,20 @@ type Chain struct {
 func (c Chain) Authenticate(ctx context.Context, p Presented) (Authenticated, error) {
 	for _, a := range c.Authenticators {
 		result, ok, err := a.Authenticate(ctx, p)
+		if err != nil {
+			return Authenticated{}, err
+		}
 		if !ok {
 			continue
 		}
-		if err != nil {
-			return Authenticated{}, err
+		if c.mcp != delegatedKind(result.Principal.Credential.Kind) {
+			return Authenticated{}, &CredentialError{Reason: "token_invalid"}
 		}
 		result.Principal.Request = p.Request
 		// Authenticators never decide instance administrator rights; the flag is
 		// looked up per request so a grant or removal applies immediately.
 		result.Principal.InstanceAdmin = false
-		if c.InstanceAdmins != nil && result.Principal.Subject.Kind == access.SubjectAccount && result.Principal.Subject.ID != 0 {
+		if !c.mcp && c.InstanceAdmins != nil && result.Principal.Subject.Kind == access.SubjectAccount && result.Principal.Subject.ID != 0 {
 			admin, err := c.InstanceAdmins.IsInstanceAdmin(ctx, result.Principal.Subject.ID)
 			if err != nil {
 				return Authenticated{}, err
@@ -122,7 +126,12 @@ func (c Chain) Authenticate(ctx context.Context, p Presented) (Authenticated, er
 				if reason == "" {
 					reason = "request_policy_denied"
 				}
-				return Authenticated{}, &CredentialError{Reason: reason}
+				denial := &CredentialError{Reason: reason}
+				if c.mcp {
+					denial.AccountID = result.Principal.Subject.ID
+					denial.CredentialID = result.Principal.Credential.ID
+				}
+				return Authenticated{}, denial
 			}
 		}
 		return result, nil
