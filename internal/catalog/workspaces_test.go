@@ -102,6 +102,9 @@ func (f *fakeWorkspaceStore) ListAccessibleEnvironments(_ context.Context, _, _,
 	}
 	return out, nil
 }
+func (f *fakeWorkspaceStore) ListConnectionLabels(context.Context, int64, []int64) ([]database.ConnectionLabel, error) {
+	return nil, errors.New("not used by these tests")
+}
 func (f *fakeWorkspaceStore) HasAccessibleEnvironment(_ context.Context, _, _, _, environmentID int64, scope access.DiscoveryScope) (bool, error) {
 	f.scopes["get environment"] = scope
 	return f.accessibleEnvs[environmentID], nil

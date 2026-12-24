@@ -410,6 +410,34 @@ WHERE c.workspace_id = ?
 	return conns, err
 }
 
+// ConnectionLabel names a connection and where it is, without its configuration.
+type ConnectionLabel struct {
+	ID              int64
+	Name            string
+	WorkspaceName   string
+	EnvironmentName string
+}
+
+// ListConnectionLabels returns the labels of those connections in ids that belong
+// to an org-owned workspace of orgID, ordered by workspace, environment and name.
+// It checks no permission.
+func (db *DB) ListConnectionLabels(ctx context.Context, orgID int64, ids []int64) ([]ConnectionLabel, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+
+	var labels []ConnectionLabel
+	err := db.NewSelect().
+		TableExpr("connections AS c").
+		ColumnExpr("c.id, c.name, w.name AS workspace_name, e.name AS environment_name").
+		Join("JOIN workspaces AS w ON w.id = c.workspace_id").
+		Join("JOIN environments AS e ON e.id = c.environment_id").
+		Where("w.owner_type = 'org' AND w.org_id = ?", orgID).
+		Where("c.id IN (?)", bun.List(ids)).
+		OrderExpr("w.name, e.name, c.name, c.id").
+		Scan(ctx, &labels)
+	return labels, err
+}
+
 // ListConnectionIDsByEnvironment returns the IDs of all connections tagged to the given environment.
 // Used before environment deletion to know which connection ancestry caches need invalidation.
 func (db *DB) ListConnectionIDsByEnvironment(ctx context.Context, envID int64) ([]int64, error) {

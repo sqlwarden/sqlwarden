@@ -67,13 +67,15 @@ type ConnRef struct {
 // ErrForbidden.
 //
 // The effective permission is RBAC intersected with the principal's Ceiling
-// and OrgBinding, so a credential never exceeds its subject. Every denial is
-// reported to the DenialRecorder.
+// and OrgBinding, so a credential never exceeds its subject. A delegated
+// principal must enter through Delegate first. Every denial is reported to
+// the DenialRecorder.
 type Requirer struct {
 	dir      Directory
 	policy   PolicyEvaluator
 	denials  DenialRecorder
 	sessions OrgSessions
+	grants   GrantStore
 	clock    func() time.Time
 }
 
@@ -135,6 +137,10 @@ func (r *Requirer) member(ctx context.Context, p Principal, orgID int64) error {
 		denial.Reason = reason
 		return r.deny(ctx, &OrgSessionRejectedError{Reason: reason}, denial)
 	}
+	if p.Credential.Kind.Delegated() && p.grant == nil {
+		denial.Reason = DenyReasonNotDelegated
+		return r.deny(ctx, ErrForbidden, denial)
+	}
 	return nil
 }
 
@@ -143,6 +149,9 @@ func (r *Requirer) member(ctx context.Context, p Principal, orgID int64) error {
 func (r *Requirer) decide(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) (bool, string) {
 	if p.OrgBinding != nil && *p.OrgBinding != orgID {
 		return false, DenyReasonOrgBinding
+	}
+	if reason := p.grantRefusal(resourceType, resourceID); reason != "" {
+		return false, reason
 	}
 	if !p.Ceiling.Allows(permission) {
 		return false, DenyReasonCeiling
@@ -309,7 +318,7 @@ func (r *Requirer) Authorize(ctx context.Context, p Principal, orgID int64, owne
 // resource: RBAC narrowed by the principal's Ceiling and OrgBinding. Like Can
 // it does not resolve the resource or check org membership.
 func (r *Requirer) EffectivePermissions(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64) ([]string, error) {
-	if r.policy == nil || (p.OrgBinding != nil && *p.OrgBinding != orgID) {
+	if r.policy == nil || (p.OrgBinding != nil && *p.OrgBinding != orgID) || p.grantRefusal(resourceType, resourceID) != "" {
 		return []string{}, nil
 	}
 	permissions, err := r.policy.EffectivePermissions(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID)
@@ -364,12 +373,13 @@ func (r *Requirer) DiscoveryScope(p Principal) DiscoveryScope {
 // holds any of anyOf on, without recording denials. Discovery queries already
 // apply role bindings, their expiry, and the principal's DiscoveryScope, so
 // unless the Requirer's evaluator is Restricting the items are returned
-// unchanged and none is evaluated.
+// unchanged and none is evaluated. Every item is evaluated for a delegated
+// principal.
 //
 // The evaluator prefetches its facts for all items together, and then decides
 // every item with Can like any other check, so decorators see each of them.
 func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgID int64, ownerType, resourceType string, anyOf []string, items []T, resourceID func(T) int64) []T {
-	if _, ok := r.policy.(Restricting); !ok {
+	if _, ok := r.policy.(Restricting); !ok && !p.Credential.Kind.Delegated() {
 		return items
 	}
 	ctx = withinOperation(ctx)

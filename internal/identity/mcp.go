@@ -65,10 +65,6 @@ type mcpAuthenticator struct {
 	verifier TokenVerifier
 }
 
-func delegatedKind(kind access.CredentialKind) bool {
-	return kind == access.CredentialAPIKey || kind == access.CredentialOAuthToken
-}
-
 // Authenticate implements [Authenticator].
 func (a mcpAuthenticator) Authenticate(ctx context.Context, p Presented) (Authenticated, bool, error) {
 	if p.Authorization == "" {
@@ -82,7 +78,7 @@ func (a mcpAuthenticator) Authenticate(ctx context.Context, p Presented) (Authen
 		return &CredentialError{Reason: reason, AccountID: v.AccountID, CredentialID: v.ID}
 	}
 	if v.AccountID <= 0 || v.ID == "" || v.GrantID == "" || v.Resource == "" || v.Resource != a.config.Resource ||
-		!delegatedKind(v.Kind) ||
+		!v.Kind.Delegated() ||
 		(v.Kind == access.CredentialOAuthToken && v.ClientID == "") || !a.config.Now().Before(v.ExpiresAt) {
 		return Authenticated{}, true, reject("token_invalid")
 	}

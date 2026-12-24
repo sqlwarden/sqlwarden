@@ -110,6 +110,8 @@ Use these words in comments, test names, and developer documentation. Do not use
 | Term | Definition | Example |
 | --- | --- | --- |
 | **Principal** | Who makes one request, with the limits of that request: the subject, the credential, and an optional ceiling. | Ana's request, made with her sign-in session. |
+| **Delegated principal** | A principal that acts under a grant, with a personal access token or an OAuth access token. | A request from Ana's reporting tool. |
+| **Delegated operation** | One kind of work a grant allows, such as `queries:read`. It is not a permission: the account must also hold one that allows the work. | Ana's grant allows `queries:read`, but after she loses "Run read queries" the reporting tool cannot read. |
 | **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |
 | **Matching subjects** | The subjects through which one account can receive role bindings in an organization: the account itself, its teams, and its organization and workspace memberships. The Go type is `access.Principals`. | Ana's matching subjects are her account, the Data team, and all members of Acme. |
 | **Organization access rules** | All role permissions and role bindings of one organization, as the permission check loads them. Do not write "org policy" for this. The Go type is `access.OrgPolicy`. | After Ana gets a new role, SQLWarden drops the cached access rules of Acme. |

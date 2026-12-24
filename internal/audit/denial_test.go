@@ -50,3 +50,12 @@ func TestDenialEventOmitsEmptyPermission(t *testing.T) {
 		t.Fatalf("metadata = %v, want nil", e.Metadata)
 	}
 }
+
+func TestDenialEventNamesOnlyAKnownOrganization(t *testing.T) {
+	if e := DenialEvent(access.Denial{Reason: access.DenyReasonGrantInvalid}); e.OrgID != nil {
+		t.Fatalf("org id = %d, want nil", *e.OrgID)
+	}
+	if e := DenialEvent(access.Denial{OrgID: 7}); e.OrgID == nil || *e.OrgID != 7 {
+		t.Fatalf("org id = %v, want 7", e.OrgID)
+	}
+}

@@ -43,15 +43,16 @@ func (r DenialRecorder) RecordDenial(ctx context.Context, d access.Denial) {
 
 // DenialEvent builds the audit event that records d.
 func DenialEvent(d access.Denial) Event {
-	orgID := d.OrgID
 	event := Event{
-		OrgID:          &orgID,
 		Actor:          ActorFromPrincipal(d.Principal),
 		Action:         ActionAccessDenied,
 		Resource:       d.ResourceType,
 		ResourceID:     strconv.FormatInt(d.ResourceID, 10),
 		Outcome:        OutcomeDenied,
 		DecisionReason: d.Reason,
+	}
+	if d.OrgID != 0 {
+		event.OrgID = &d.OrgID
 	}
 	if d.Permission != "" {
 		event.Metadata = map[string]string{"permission": d.Permission}
