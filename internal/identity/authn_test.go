@@ -24,6 +24,18 @@ func (f fakeAuthenticator) Authenticate(context.Context, Presented) (Authenticat
 	return Authenticated{Principal: access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: f.id}}}, true, nil
 }
 
+type failedAuthenticator struct{}
+
+func (failedAuthenticator) Authenticate(context.Context, Presented) (Authenticated, bool, error) {
+	return Authenticated{}, false, &CredentialError{Reason: "token_invalid"}
+}
+
+func TestChainOnlyDeclinesWithoutError(t *testing.T) {
+	chain := Chain{Authenticators: []Authenticator{failedAuthenticator{}, fakeAuthenticator{claim: true, id: 7}}}
+	_, err := chain.Authenticate(t.Context(), Presented{})
+	requireCredentialReason(t, err, "token_invalid")
+}
+
 type denyPolicy struct{}
 
 func (denyPolicy) Evaluate(context.Context, access.Principal) access.Decision {

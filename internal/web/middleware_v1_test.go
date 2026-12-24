@@ -471,6 +471,44 @@ func TestAuthenticatePutsPrincipalOnContext(t *testing.T) {
 	assert.Equal(t, got.Request.ClientIP.String(), "203.0.113.9")
 }
 
+func TestBrowserSessionBeforeAndAfterRefresh(t *testing.T) {
+	app := newTestApp(t)
+	setupInstance(t, app, "admin@example.com", "Admin", "securepass99")
+	login := loginTestUser(t, app, "admin@example.com", "securepass99")
+	cookie := extractRefreshCookie(t, login)
+	var original access.Principal
+	handler := app.authenticateV1(app.requireAccount(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := contextGetPrincipal(r)
+		if !ok || p.Subject.ID == 0 || p.Credential.Kind != access.CredentialSession || p.Credential.ID == "" || !p.InstanceAdmin {
+			t.Fatalf("unexpected principal: %+v", p)
+		}
+		if original.Subject.ID == 0 {
+			original = p
+		}
+		assert.Equal(t, p.Subject.ID, original.Subject.ID)
+		assert.Equal(t, p.Credential.ID, original.Credential.ID)
+	})))
+	check := func(tok string) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/account", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		assert.Equal(t, rec.Code, http.StatusOK)
+		accountReq := newAuthRequest(t, http.MethodGet, "/api/v1/account", nil, tok)
+		assert.Equal(t, send(t, accountReq, app.routes()).StatusCode, http.StatusOK)
+	}
+	check(extractAccessToken(t, login))
+	for _, header := range []string{"Bearer fake-pat", "Bearer fake-oauth"} {
+		req := newTestRequest(t, http.MethodGet, "/api/v1/account", nil)
+		req.Header.Set("Authorization", header)
+		req.AddCookie(cookie)
+		assert.Equal(t, send(t, req, app.routes()).StatusCode, http.StatusUnauthorized)
+	}
+	req := newTestRequest(t, http.MethodPost, "/api/v1/auth/refresh", nil)
+	req.AddCookie(cookie)
+	check(extractAccessToken(t, send(t, req, app.routes())))
+}
+
 func TestClientIPHonorsTrustedProxy(t *testing.T) {
 	app := newTestApplication(t)
 	app.clientIPs = clientip.New([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})

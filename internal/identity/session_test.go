@@ -110,6 +110,40 @@ func TestAuthenticationUsesTheStoreForSessionsAndInstanceAdmins(t *testing.T) {
 	}
 }
 
+func TestBrowserChainSessionRecognition(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	valid := issueSessionBearer(t, 42, "session-1")
+	for _, tc := range []struct {
+		name, header, reason string
+		actor                int64
+	}{
+		{"valid", valid, "", 42},
+		{"absent", "", "", 7},
+		{"malformed header", "Bearer two words", "", 7},
+		{"invalid bearer", "Bearer garbage", "token_invalid", 0},
+		{"expired", valid, "auth_session_expired", 0},
+		{"revoked", valid, "auth_session_revoked", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeSessionStore(now)
+			switch tc.name {
+			case "expired":
+				store.session.ExpiresAt = now.Add(-time.Second)
+			case "revoked":
+				store.session.RevokedAt = &now
+			}
+			session := NewSessionAuthenticator(store, sessionTestSecret, func(context.Context) bool { return true }, func() time.Time { return now })
+			chain := Chain{Authenticators: []Authenticator{session, fakeAuthenticator{claim: true, id: 7}}}
+			got, err := chain.Authenticate(t.Context(), Presented{Authorization: tc.header})
+			if tc.reason != "" {
+				requireCredentialReason(t, err, tc.reason)
+			} else if err != nil || got.Principal.Subject.ID != tc.actor {
+				t.Fatalf("actor = %d, err = %v", got.Principal.Subject.ID, err)
+			}
+		})
+	}
+}
+
 func TestSessionAuthenticatorEmptyHeaderIsUnclaimed(t *testing.T) {
 	store := newFakeSessionStore(time.Now())
 	_, ok, err := authenticateSession(store, true, time.Now(), "")
