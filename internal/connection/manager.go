@@ -791,7 +791,8 @@ type Manager struct {
 	openings     map[*Opening]struct{}
 	attempts     map[*attempt]struct{}
 	attemptByKey map[string]*attempt
-	// closing holds the sessions that are unlinked but not closed yet.
+	// closing holds the sessions that are unlinked, or were never linked, but not
+	// closed yet.
 	closing           map[*closing]struct{}
 	removals          uint64 // see Removals
 	closed            bool

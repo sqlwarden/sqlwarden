@@ -717,6 +717,180 @@ func TestClosingPrivateSessionsDoNotBlockReuse(t *testing.T) {
 	}
 }
 
+// closeLate abandons an open for owner whose driver connects anyway. It returns
+// while the late session is being closed. The session does not finish closing
+// until release is called, which waits for every connect of m to end.
+func closeLate(t *testing.T, m *Manager, owner Owner) (driver *probeDriver, release func()) {
+	t.Helper()
+	gate := newGatedOpen()
+	connected := sync.OnceFunc(func() { close(gate.release) })
+	closing, finish := make(chan struct{}), make(chan struct{})
+	finished := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(func() { connected(); finished() })
+	var closes atomic.Int32
+	gate.driver.onClose = func() {
+		probeManager(t, m, "the Close of a late session")
+		if closes.Add(1) > 1 {
+			t.Error("the late session was closed twice")
+			return
+		}
+		close(closing)
+		<-finish
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	abandoned := openInBackground(ctx, m, owner, gate.open)
+	waitFor(t, "the connect", gate.started)
+	cancel()
+	if r := resultOf(t, abandoned); !errors.Is(r.err, context.Canceled) || r.sess != nil {
+		t.Fatalf("caller got %+v, want its cancellation", r)
+	}
+	connected()
+	waitFor(t, "the late session to start closing", closing)
+	return gate.driver, func() {
+		t.Helper()
+		finished()
+		waitFor(t, "the late session to end", inBackground(m.opens.Wait))
+	}
+}
+
+func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
+	shared, private := probeOwner, probeOwner
+	private.Private = true
+	otherAccount, otherConnection := shared, shared
+	otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
+	kinds := map[string]Owner{"shared": shared, "private": private}
+
+	for lateKind, late := range kinds {
+		for kind, owner := range kinds {
+			t.Run(lateKind+" late/"+kind+" open", func(t *testing.T) {
+				m := New(time.Hour)
+				t.Cleanup(m.Close)
+				var connects atomic.Int32
+				open := func(owner Owner) error {
+					return resultOf(t, openInBackground(context.Background(), m, owner, func(context.Context) (Target, error) {
+						connects.Add(1)
+						return Target{Driver: &mockDriver{}}, nil
+					})).err
+				}
+				driver, release := closeLate(t, m, late)
+				for range MaxClosingSessions - 1 {
+					closeSlowly(t, m, private)
+				}
+
+				m.mu.RLock()
+				linked := len(m.byID) + len(m.byKey)
+				m.mu.RUnlock()
+				if n := m.CountForConnection("conn"); linked != 0 || n != 0 {
+					t.Fatalf("linked = %d, CountForConnection = %d; want the late session hidden", linked, n)
+				}
+				if err := open(owner); !errors.Is(err, ErrTooManyClosing) || connects.Load() != 0 {
+					t.Fatalf("open = %v after %d connects, want ErrTooManyClosing and no connect", err, connects.Load())
+				}
+				for _, other := range []Owner{otherAccount, otherConnection} {
+					if err := open(other); err != nil {
+						t.Fatalf("open for %s on %s = %v", other.AccountID, other.ConnectionID, err)
+					}
+				}
+				release()
+				if !driver.isClosed() {
+					t.Fatal("the late session was not closed")
+				}
+				if err := open(owner); err != nil {
+					t.Fatalf("open after the late session ended = %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestLateSessionLeavesANewerConnectAlone(t *testing.T) {
+	m := New(time.Hour)
+	t.Cleanup(m.Close)
+	private := probeOwner
+	private.Private = true
+	old, newer := newGatedOpen(), newGatedOpen()
+	connectOld := sync.OnceFunc(func() { close(old.release) })
+	connectNewer := sync.OnceFunc(func() { close(newer.release) })
+	t.Cleanup(func() { connectOld(); connectNewer() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	abandoned := openInBackground(ctx, m, probeOwner, old.open)
+	waitFor(t, "the old connect", old.started)
+	cancel()
+	resultOf(t, abandoned)
+	first := openInBackground(context.Background(), m, probeOwner, newer.open)
+	waitFor(t, "the newer connect", newer.started)
+	closing, finish := make(chan struct{}), make(chan struct{})
+	finishOld := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(finishOld)
+	old.driver.onClose = func() { close(closing); <-finish }
+	connectOld()
+	waitFor(t, "the late session to start closing", closing)
+	for range MaxClosingSessions - 1 {
+		closeSlowly(t, m, private)
+	}
+
+	second := openInBackground(context.Background(), m, probeOwner, newer.open)
+	waitForWaiters(t, m, probeOwner, 2)
+	connectNewer()
+	opened, joined := resultOf(t, first), resultOf(t, second)
+	finishOld()
+	waitFor(t, "the late session to end", inBackground(m.opens.Wait))
+	reused := resultOf(t, openInBackground(context.Background(), m, probeOwner, newer.open))
+	for _, r := range []openResult{opened, joined, reused} {
+		if r.err != nil || r.sess == nil || r.sess != opened.sess || r.sess.Conn != newer.driver {
+			t.Fatalf("open = %+v, want the session of the newer connect", r)
+		}
+	}
+}
+
+// Nobody ever had the late session, so neither the removals nor the hook speak
+// of it.
+func TestLateSessionDoesNotAffectRemovalsOrTheEmptyHook(t *testing.T) {
+	m := New(time.Hour)
+	t.Cleanup(m.Close)
+	var emptied atomic.Int32
+	m.SetOnConnectionEmpty(func(string) { emptied.Add(1) })
+	_, release := closeLate(t, m, probeOwner)
+	for name, tc := range openingEndings {
+		var err error
+		waitFor(t, name, inBackground(func() { err = tc.end(m) }))
+		if err != nil {
+			t.Fatalf("%s = %v", name, err)
+		}
+	}
+	sess := mustSession(t, m, "bob", "conn", &mockDriver{})
+	m.Remove(sess.ID)
+	if n := emptied.Load(); n != 1 {
+		t.Fatalf("hook ran %d times after the last session, want once", n)
+	}
+	release()
+	if n := emptied.Load(); n != 1 {
+		t.Fatalf("hook ran %d times after the late session ended, want once", n)
+	}
+}
+
+func TestCloseWaitsForALateSession(t *testing.T) {
+	m := New(time.Hour)
+	t.Cleanup(m.Close)
+	driver, release := closeLate(t, m, probeOwner)
+	closed := inBackground(m.Close)
+	waitFor(t, "the shutdown to start", m.stopped)
+	select {
+	case <-closed:
+		t.Fatal("Close returned while a late session was closing")
+	default:
+	}
+	release()
+	waitFor(t, "Close", closed)
+	if !driver.isClosed() || len(m.closing) != 0 {
+		t.Fatalf("closed = %v, still tracked = %d; want the late session gone", driver.isClosed(), len(m.closing))
+	}
+}
+
 func TestReaperKeepsASessionThatIsRunningAStatement(t *testing.T) {
 	m := New(time.Hour)
 	defer m.Close()

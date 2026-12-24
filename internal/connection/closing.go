@@ -29,12 +29,16 @@ var ErrTooManyClosing = errors.New("connection: too many database sessions are s
 // session had ended. The sessions can no longer be used, and they go on closing.
 var ErrStillClosing = errors.New("connection: database sessions are still closing")
 
-// closing is a session that is no longer linked. done is closed once the target
-// has released it, after which err is final.
+// closing tracks a session that cannot be used while its target is released.
+// Once done is closed, err is final.
 type closing struct {
 	sess *Session
 	done chan struct{}
 	err  error
+	// late marks a session of an attempt that was settled before it connected.
+	// Nobody ever had it, so it counts only towards MaxClosingSessions: removals
+	// do not wait for it, and it does not keep its connection in use.
+	late bool
 }
 
 // unlinkLocked removes sess from every index, so that nobody can find, list or
@@ -68,7 +72,7 @@ func (m *Manager) finishClosing(c *closing) {
 	m.mu.Lock()
 	delete(m.closing, c)
 	hook := m.onConnectionEmpty
-	empty := !m.connectionInUseLocked(connectionID)
+	empty := !c.late && !m.connectionInUseLocked(connectionID)
 	m.mu.Unlock()
 	if empty && hook != nil {
 		hook(connectionID)
@@ -82,7 +86,7 @@ func (m *Manager) connectionInUseLocked(connectionID string) bool {
 		}
 	}
 	for c := range m.closing {
-		if c.sess.ConnectionID == connectionID {
+		if !c.late && c.sess.ConnectionID == connectionID {
 			return true
 		}
 	}
@@ -219,16 +223,16 @@ func (m *Manager) RemoveForGrant(ctx context.Context, grantID string) (int, erro
 }
 
 // removeWhere unlinks every matching session, stops every matching opening, and
-// waits until the matching sessions have ended, also those that something else
-// had already started to close. It returns how many sessions it unlinked. When
-// ctx is done first, the error matches ErrStillClosing.
+// waits until the matching sessions that were linked have ended, including
+// those that something else had already started to close. It returns how many
+// sessions it unlinked. When ctx is done first, the error matches ErrStillClosing.
 func (m *Manager) removeWhere(ctx context.Context, match func(Owner) bool) (int, error) {
 	var unlinked, pending []*closing
 	m.mu.Lock()
 	m.removals++
 	m.stopOpeningsLocked(match, ErrOpeningRevoked)
 	for c := range m.closing {
-		if match(c.sess.owner()) {
+		if !c.late && match(c.sess.owner()) {
 			pending = append(pending, c)
 		}
 	}

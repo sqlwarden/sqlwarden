@@ -196,10 +196,14 @@ func (m *Manager) connect(ctx context.Context, a *attempt, open func(ctx context
 	defer m.opens.Done()
 	defer func() {
 		m.mu.Lock()
-		kept := m.settleLocked(a, sess, err)
+		var late *closing
+		if !m.settleLocked(a, sess, err) && sess != nil {
+			late = &closing{sess: sess, done: make(chan struct{}), late: true}
+			m.closing[late] = struct{}{}
+		}
 		m.mu.Unlock()
-		if !kept && sess != nil {
-			m.reportCloseFailure(sess, sess.close())
+		if late != nil {
+			m.finishClosing(late)
 		}
 	}()
 	var target Target
