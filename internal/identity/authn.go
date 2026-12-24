@@ -101,7 +101,7 @@ func (c Chain) Authenticate(ctx context.Context, p Presented) (Authenticated, er
 		if !ok {
 			continue
 		}
-		if c.mcp != delegatedKind(result.Principal.Credential.Kind) {
+		if c.mcp != result.Principal.Credential.Kind.Delegated() {
 			return Authenticated{}, &CredentialError{Reason: "token_invalid"}
 		}
 		result.Principal.Request = p.Request

@@ -94,8 +94,17 @@ type schemaRequest struct {
 }
 
 // authorizeSchema checks that the principal may use a database session on the
-// connection, which is also what reading its schema requires.
+// connection, which is also what reading its schema requires. A delegated
+// principal also needs access.OperationSchemaRead and reads cached metadata only: a
+// database session belongs to the account, so the one it names is not used.
 func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (*schemaRequest, error) {
+	p, err := s.deps.Requirer.Delegate(ctx, p, access.OperationSchemaRead)
+	if err != nil {
+		return nil, err
+	}
+	if p.Credential.Kind.Delegated() {
+		id = ""
+	}
 	conn, _, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
 		return nil, err
@@ -185,11 +194,11 @@ func (s *Service) navigatorTree(driver string) (metadata.Tree, bool) {
 // SchemaTree returns the navigator tree of the connection's engine. It needs no
 // database session because the tree is static per engine.
 func (s *Service) SchemaTree(ctx context.Context, p access.Principal, ref access.ConnRef) (SchemaTreeSpec, error) {
-	conn, _, err := s.runtimeConnection(ctx, p, ref)
+	req, err := s.authorizeSchema(ctx, p, ref, "")
 	if err != nil {
 		return SchemaTreeSpec{}, err
 	}
-	set, ok := s.deps.Engines.Describe(conn.Driver)
+	set, ok := s.deps.Engines.Describe(req.conn.Driver)
 	if !ok || set.Tree == nil {
 		return SchemaTreeSpec{}, ErrSchemaNavigatorUnsupported
 	}

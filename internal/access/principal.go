@@ -113,6 +113,8 @@ type Principal struct {
 	OrgBinding    *int64
 	InstanceAdmin bool
 	Request       RequestAttributes
+	// grant is set by Requirer.Delegate for the service call it admitted.
+	grant *Grant
 }
 
 // Effect identifies the outcome of an access decision.

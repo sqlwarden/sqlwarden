@@ -430,7 +430,7 @@ func clientIP(attrs access.RequestAttributes) string {
 }
 
 func requireAccount(p access.Principal) error {
-	if p.Subject.Kind != access.SubjectAccount || p.Subject.ID == 0 {
+	if p.Subject.Kind != access.SubjectAccount || p.Subject.ID == 0 || p.Credential.Kind.Delegated() {
 		return ErrForbidden
 	}
 	return nil

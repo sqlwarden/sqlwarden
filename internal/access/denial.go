@@ -11,11 +11,19 @@ const (
 	DenyReasonNotWorkspaceMember = "not_workspace_member"
 	DenyReasonCeiling            = "credential_ceiling"
 	DenyReasonMissingPermission  = "missing_permission"
+	DenyReasonNotDelegated       = "operation_not_delegated"
+	DenyReasonCredentialExpired  = "credential_expired"
+	DenyReasonGrantInvalid       = "grant_invalid"
+	DenyReasonGrantRevoked       = "grant_revoked"
+	DenyReasonGrantExpired       = "grant_expired"
+	DenyReasonGrantOperation     = "grant_operation"
+	DenyReasonGrantResource      = "grant_resource"
 )
 
 // Denial describes one refused authorization decision. Permission is empty
 // for a membership denial and comma-joined when any of several permissions
-// would have been enough.
+// would have been enough. OrgID is zero when no organization is known, such as
+// for an unknown grant.
 type Denial struct {
 	Principal    Principal
 	OrgID        int64

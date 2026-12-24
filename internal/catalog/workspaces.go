@@ -75,6 +75,9 @@ type WorkspaceStore interface {
 	// ListAccessibleConnections returns the workspace's connections the account
 	// can discover within scope.
 	ListAccessibleConnections(ctx context.Context, accountID, orgID, workspaceID int64, scope access.DiscoveryScope) ([]database.Connection, error)
+	// ListConnectionLabels returns the labels of the organization's connections
+	// in ids. It checks no permission.
+	ListConnectionLabels(ctx context.Context, orgID int64, ids []int64) ([]database.ConnectionLabel, error)
 	// DeleteEnvironment refuses an environment that still holds connections
 	// with database.ErrEnvironmentHasConnections.
 	DeleteEnvironment(ctx context.Context, id int64) error

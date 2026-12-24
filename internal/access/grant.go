@@ -1,0 +1,153 @@
+package access
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// Operations a Grant can allow. They are not RBAC permissions: the account must
+// also hold a permission that allows the operation.
+const (
+	OperationConnectionsRead = "connections:read"
+	OperationSchemaRead      = "schema:read"
+	OperationQueriesRead     = "queries:read"
+)
+
+// operationPermissions holds the RBAC permissions that each allow an operation.
+var operationPermissions = map[string][]string{
+	OperationConnectionsRead: ListableConnectionPermissions,
+	OperationSchemaRead:      RuntimeConnectionPermissions,
+	OperationQueriesRead:     {PermConnExecute, PermConnDQL},
+}
+
+// Grant is an account's approval for a personal access token or an OAuth client
+// to act for it. It only narrows what the account may do now. All Operations
+// apply to all ConnectionIDs, which belong to one organization.
+type Grant struct {
+	ID        string
+	AccountID int64
+	// Resource is the audience the credential was issued for. ClientID is the
+	// verified OAuth client and is empty for a personal access token.
+	Resource      string
+	ClientID      string
+	OrgID         int64
+	ConnectionIDs []int64
+	Operations    []string
+	ExpiresAt     time.Time
+	RevokedAt     *time.Time
+	// Positive limits only lower the limits in effect. Zero adds no limit of its
+	// own, and a negative value makes the grant invalid.
+	MaxRows     int
+	MaxBytes    int64
+	MaxDuration time.Duration
+}
+
+// GrantStore reads the current state of grants.
+type GrantStore interface {
+	// GetGrant returns the grant, also when it is revoked or expired, or false
+	// when it does not exist. The caller does not modify the grant's slices.
+	GetGrant(ctx context.Context, id string) (Grant, bool, error)
+}
+
+// WithGrants makes the Requirer load the grants of delegated principals from s.
+// Without it every delegated principal is refused.
+func WithGrants(s GrantStore) RequirerOption {
+	return func(r *Requirer) { r.grants = s }
+}
+
+// Delegated reports whether credentials of this kind act under a Grant instead
+// of with the whole authority of their account.
+func (k CredentialKind) Delegated() bool {
+	return k == CredentialAPIKey || k == CredentialOAuthToken
+}
+
+// Grant returns the grant that Requirer.Delegate admitted the principal under.
+// It is false for a principal that Delegate did not narrow.
+func (p Principal) Grant() (Grant, bool) {
+	if p.grant == nil {
+		return Grant{}, false
+	}
+	return *p.grant, true
+}
+
+// Delegate admits a delegated principal to one operation. Other checks refuse a
+// delegated principal that did not pass through it, so a service method is closed
+// to delegated principals unless it calls Delegate.
+//
+// It needs a current grant that matches the credential and allows the operation,
+// and it does not check org membership or permissions. The returned principal is
+// bound to the grant's organization and limited to its connections and to the
+// permissions the operation can use; use it for this service call only. Any other
+// principal is returned unchanged. A refusal is ErrForbidden and is recorded, and
+// a failed grant lookup is returned as an error.
+func (r *Requirer) Delegate(ctx context.Context, p Principal, operation string) (Principal, error) {
+	if !p.Credential.Kind.Delegated() {
+		return p, nil
+	}
+	var grant Grant
+	if r.grants != nil {
+		stored, found, err := r.grants.GetGrant(ctx, p.Credential.GrantID)
+		if err != nil {
+			return Principal{}, fmt.Errorf("access: load grant: %w", err)
+		}
+		if found {
+			grant = stored
+		}
+	}
+	if reason := grant.refusal(p, operation, r.now()); reason != "" {
+		return Principal{}, r.deny(ctx, ErrForbidden, Denial{Principal: p, OrgID: grant.OrgID, ResourceType: "org", ResourceID: grant.OrgID, Reason: reason})
+	}
+	p.grant = &grant
+	p.OrgBinding = &grant.OrgID
+	p.Ceiling = &ScopeSet{Permissions: slices.DeleteFunc(slices.Clone(operationPermissions[operation]), func(permission string) bool {
+		return !p.Ceiling.Allows(permission)
+	})}
+	return p, nil
+}
+
+// refusal returns why the grant does not admit p to operation, or "".
+func (g Grant) refusal(p Principal, operation string, now time.Time) string {
+	c := p.Credential
+	switch {
+	case !now.Before(c.ExpiresAt):
+		return DenyReasonCredentialExpired
+	case g.ID == "" || g.ID != c.GrantID || g.AccountID != p.Subject.ID || !g.issuedFor(c) || !g.wellFormed():
+		return DenyReasonGrantInvalid
+	case p.OrgBinding != nil && *p.OrgBinding != g.OrgID:
+		return DenyReasonOrgBinding
+	case g.RevokedAt != nil:
+		return DenyReasonGrantRevoked
+	case !now.Before(g.ExpiresAt):
+		return DenyReasonGrantExpired
+	case !slices.Contains(g.Operations, operation) || (c.Operations != nil && !slices.Contains(c.Operations, operation)):
+		return DenyReasonGrantOperation
+	}
+	return ""
+}
+
+func (g Grant) issuedFor(c CredentialInfo) bool {
+	return g.Resource != "" && g.Resource == c.Resource && g.ClientID == c.ClientID &&
+		(g.ClientID != "") == (c.Kind == CredentialOAuthToken)
+}
+
+func (g Grant) wellFormed() bool {
+	unknown := func(operation string) bool { return operationPermissions[operation] == nil }
+	return g.OrgID != 0 && len(g.ConnectionIDs) > 0 && len(g.Operations) > 0 && !slices.ContainsFunc(g.Operations, unknown) &&
+		g.MaxRows >= 0 && g.MaxBytes >= 0 && g.MaxDuration >= 0
+}
+
+// grantRefusal returns why a delegated principal may not use the resource, or
+// "" when its grant selects it or the principal is not delegated.
+func (p Principal) grantRefusal(resourceType string, resourceID int64) string {
+	switch {
+	case !p.Credential.Kind.Delegated():
+		return ""
+	case p.grant == nil:
+		return DenyReasonNotDelegated
+	case resourceType != "connection" || !slices.Contains(p.grant.ConnectionIDs, resourceID):
+		return DenyReasonGrantResource
+	}
+	return ""
+}
