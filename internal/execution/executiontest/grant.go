@@ -43,7 +43,7 @@ func testGrantIsolation(t *testing.T, rt execution.Runtime, fx Fixture, browser 
 	}
 	testForeignGrantCursor(t, rt, g, gID, h, browser)
 	if n, err := rt.CountForConnection(ctx, browser.ConnectionID); err != nil || n != 1 {
-		t.Fatalf("CountForConnection() = %d, %v, want the browser session only", n, err)
+		t.Fatalf("CountForConnection() = %d, %v, want the one account", n, err)
 	}
 	listed, err := rt.List(ctx, execution.SessionFilter{AccountID: browser.AccountID, WorkspaceID: browser.WorkspaceID})
 	if err != nil {

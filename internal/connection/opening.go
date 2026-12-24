@@ -22,8 +22,8 @@ var (
 )
 
 // Owner says for whom a session is opened and on which connection. A private
-// session is never shared: it is not returned to, listed for or counted for
-// anyone, and is reachable only by its ID. GrantID is empty for a session that the
+// session is never shared: it is not returned to or listed for anyone, and is
+// reachable only by its ID. GrantID is empty for a session that the
 // account opens for itself.
 type Owner struct {
 	AccountID    string

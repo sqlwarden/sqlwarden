@@ -183,7 +183,7 @@ func TestLocalSessionsList(t *testing.T) {
 		t.Fatalf("ephemeral session must not be listed: %+v", byAccount)
 	}
 	if n, _ := r.CountForConnection(context.Background(), "c1"); n != 2 {
-		t.Fatalf("ephemeral session must not be counted, got %d", n)
+		t.Fatalf("an account with an ephemeral and a shared session must be counted once, got %d accounts", n)
 	}
 	if err := r.Close(context.Background(), scopeOf("o1", "w1", "a1", "c1"), eph.ID); err != nil {
 		t.Fatalf("ephemeral session must stay closable: %v", err)

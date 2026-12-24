@@ -673,15 +673,21 @@ func testRevoker(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	kept := withAccount("kept")
 	wsMember := withAccount("ws")
 	orgMember := withAccount("org")
+	private := withAccount("private")
 	keptID := open(t, rt, kept).ID
 	wsID := open(t, rt, wsMember).ID
 	orgID := open(t, rt, orgMember).ID
-	if _, err := rt.Open(ctx, execution.OpenRequest{Scope: kept, Ephemeral: true}); err != nil {
-		t.Fatal(err)
+	for _, s := range []execution.Scope{kept, private} {
+		if _, err := rt.Open(ctx, execution.OpenRequest{Scope: s, Ephemeral: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 3 {
-		t.Fatalf("CountForConnection() = %d, %v, want 3 shared sessions", n, err)
+	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 4 {
+		t.Fatalf("CountForConnection() = %d, %v, want 4 accounts", n, err)
+	}
+	if listed, err := rt.List(ctx, execution.SessionFilter{AccountID: private.AccountID}); err != nil || len(listed) != 0 {
+		t.Fatalf("List() = %+v, %v, want no ephemeral session", listed, err)
 	}
 
 	before := rt.RevocationCount()
@@ -703,12 +709,12 @@ func testRevoker(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 	if _, err := rt.Get(ctx, kept, keptID); err != nil {
 		t.Fatalf("Get() of an unrevoked session: %v", err)
 	}
-	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 1 {
-		t.Fatalf("CountForConnection() after account revocations = %d, %v, want 1", n, err)
+	if n, err := rt.CountForConnection(ctx, scope.ConnectionID); err != nil || n != 2 {
+		t.Fatalf("CountForConnection() after account revocations = %d, %v, want 2", n, err)
 	}
 
-	if n, err := rt.RevokeConnection(ctx, scope.ConnectionID); err != nil || n != 2 {
-		t.Fatalf("RevokeConnection() = %d, %v, want the shared and the ephemeral session", n, err)
+	if n, err := rt.RevokeConnection(ctx, scope.ConnectionID); err != nil || n != 3 {
+		t.Fatalf("RevokeConnection() = %d, %v, want the shared and both ephemeral sessions", n, err)
 	}
 	_, err = rt.Get(ctx, kept, keptID)
 	requireCode(t, err, execution.FailureSessionNotFound)
