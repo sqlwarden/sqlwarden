@@ -334,13 +334,18 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 // CloseCursor stops the cursor's statement when its result was not read to the
 // end (see connection.Session.CloseCursor). It is idempotent. A cursor that is unknown or owned by another
 // scope is a no-op so the two cases are indistinguishable. A cursor under a grant
-// returns a cleanup error if the target did not stop normally.
+// returns a cleanup error if the target did not stop normally, also when the end
+// of its session closed the cursor first.
 func (r *LocalRuntime) CloseCursor(ctx context.Context, scope Scope, id SessionID, cursorID CursorID) error {
 	record, owned := r.ownedCursor(scope, id, cursorID)
 	if !owned {
 		return nil
 	}
 	removed, err := r.releaseCursor(record)
+	if err == nil && scope.GrantID != "" {
+		// The end of the session can close the cursor first and get the outcome.
+		err = record.Cursor.StopErr()
+	}
 	if err != nil {
 		// The cursor is gone either way, so the caller has nothing to retry.
 		r.logger.WarnContext(ctx, "query cursor closed with an error",
