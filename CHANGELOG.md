@@ -1,5 +1,129 @@
 # Changelog
 
+## [0.10.0](https://github.com/sqlwarden/sqlwarden/compare/v0.9.6...v0.10.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** return the changed record from every update (SQLW-291)
+* **connections:** refuse stale saves and separate the conflict codes (SQLW-283)
+* **web:** make list keys and error codes consistent (SQLW-263)
+* **web:** remove GET /me and environment URLs for one connection (SQLW-265)
+
+### Features
+
+* **api:** return the changed record from every update (SQLW-291) ([c5d5e3e](https://github.com/sqlwarden/sqlwarden/commit/c5d5e3eea163f6d62c82271a0364f1ef9b8b6a47))
+* **execution:** answer a cancel at once and close the session in the background (SQLW-309) ([36fbee0](https://github.com/sqlwarden/sqlwarden/commit/36fbee08d3484924590043b77ebdf48e866a6290))
+* **execution:** report what a cancel ends besides the statement (SQLW-305) ([5090f98](https://github.com/sqlwarden/sqlwarden/commit/5090f9880c5569c6e92b2b3b732cdc04a9f13859))
+* **frontend:** explain and block owner-level permissions in custom roles (SQLW-314) ([765713f](https://github.com/sqlwarden/sqlwarden/commit/765713f633415c45388018837811bab08b8d607f))
+* **ide:** ask about an open transaction before a tab switches its connection (SQLW-300) ([80d1a6c](https://github.com/sqlwarden/sqlwarden/commit/80d1a6c4a119e2947f64c9efd91490acb1afd29c))
+* **ide:** ask before a cancel that rolls back changes and say what it ended (SQLW-305) ([c0d1cb3](https://github.com/sqlwarden/sqlwarden/commit/c0d1cb3dc231a3056c57a6900247f2a449599544))
+* **ide:** stop half-read results and guard open transactions (SQLW-300) ([2c91a54](https://github.com/sqlwarden/sqlwarden/commit/2c91a54b1203e1b0e81b218013b9efc73451d841))
+* **rbac:** keep owner-level permissions to the built-in Owner role (SQLW-314) ([4b13f17](https://github.com/sqlwarden/sqlwarden/commit/4b13f1778df3001c39a77017212712c1078cdcc6))
+* **sqlserver:** cancel only the running statement and keep the session (SQLW-301) ([7aa93c1](https://github.com/sqlwarden/sqlwarden/commit/7aa93c1201375eb714be7dad5509f8f4dcc6004e))
+* **ui:** remove a member and delete a team (SQLW-307) ([b8ae240](https://github.com/sqlwarden/sqlwarden/commit/b8ae240388763c282380023bd1ce8151397be606))
+* **ui:** say when database sessions are still open after a removal (SQLW-298) ([4dce37a](https://github.com/sqlwarden/sqlwarden/commit/4dce37a9dcb21e3d7e5cbfeda00bd2de29a120cf))
+
+
+### Bug Fixes
+
+* **access:** use the glossary words in built-in role descriptions (SQLW-292) ([222e1ed](https://github.com/sqlwarden/sqlwarden/commit/222e1edf9058f62fb59ca7d5cca57ec3e1cbde62))
+* **connections:** refuse stale saves and separate the conflict codes (SQLW-283) ([652cd6f](https://github.com/sqlwarden/sqlwarden/commit/652cd6fe56c8bef43d02a3518b738a2e253ff334))
+* **connection:** switch explain settings off after a cancelled explain (SQLW-301) ([ed0c51c](https://github.com/sqlwarden/sqlwarden/commit/ed0c51cf0df3a67207d2fb9bd884ec72a5ed0ca8))
+* **database:** enforce SQLite foreign keys on every connection (SQLW-288) ([b383316](https://github.com/sqlwarden/sqlwarden/commit/b3833168d4dfe17d8e165dc62694a1ec71d55b76))
+* **deps:** bump github.com/klauspost/compress ([a60b305](https://github.com/sqlwarden/sqlwarden/commit/a60b305118845de7736c6917e1625cecb388e449))
+* **deps:** bump github.com/klauspost/compress from 1.18.7 to 1.20.2 in the go-security group across 1 directory ([#83](https://github.com/sqlwarden/sqlwarden/issues/83)) ([a60b305](https://github.com/sqlwarden/sqlwarden/commit/a60b305118845de7736c6917e1625cecb388e449))
+* end an SSH handshake with the connect timeout (SQLW-303) ([1431a95](https://github.com/sqlwarden/sqlwarden/commit/1431a9561d7c00f685f672e064b9d40ae10f4f32))
+* **engine:** keep the guessing SQL classifier out of release builds (SQLW-289) ([cdf3846](https://github.com/sqlwarden/sqlwarden/commit/cdf3846b3e63720169c116a579d484f214b7ad78))
+* **engine:** return the rows of locking reads (SQLW-312) ([b40aeb5](https://github.com/sqlwarden/sqlwarden/commit/b40aeb5ae9e016b6947c27bd624dc4866c14b1d3))
+* **execution:** stop cancelled cursor queries on the database (SQLW-294) ([ab0b3a8](https://github.com/sqlwarden/sqlwarden/commit/ab0b3a804466af642f82685cc65bf4515c1cc93f))
+* **execution:** stop the query when a half-read result is closed (SQLW-300) ([f3e047a](https://github.com/sqlwarden/sqlwarden/commit/f3e047aff28d63076b461d97433457b7e8f2e1ba))
+* **frontend:** show disabled checkboxes as disabled (SQLW-314) ([e8de3f7](https://github.com/sqlwarden/sqlwarden/commit/e8de3f7df0030b37927e178a19e8433e0d73056e))
+* **ide:** confirm and cancel runs from every entry point (SQLW-287) ([7bdb78c](https://github.com/sqlwarden/sqlwarden/commit/7bdb78c882df8f07245068e97e34fcef014fff21))
+* **ide:** keep the schema tree open when a database session expires (SQLW-302) ([550c227](https://github.com/sqlwarden/sqlwarden/commit/550c227855d0eea8dec2234a202ecfa9c0f37a72))
+* **ide:** load expanded tree folders when a database session opens (SQLW-299) ([43fdda1](https://github.com/sqlwarden/sqlwarden/commit/43fdda1b14a368ac204caae479bc99be30889408))
+* **ide:** refresh the transaction state after a failed page of a result (SQLW-301) ([2b8af36](https://github.com/sqlwarden/sqlwarden/commit/2b8af36a5e30c67d4d9c1624d74936e90757e068))
+* keep a slow database from blocking other users' sessions (SQLW-303) ([5b321ab](https://github.com/sqlwarden/sqlwarden/commit/5b321ab4e7a4eb45ba33d10abc756328f70bfcd2))
+* **mysql:** do not count TABLE INTO and executable comments as reads (SQLW-304) ([558cc75](https://github.com/sqlwarden/sqlwarden/commit/558cc75f48c147d8ad2a42cf18adef746d5afa38))
+* **mysql:** require conn:execute for every executable comment (SQLW-315) ([0556f86](https://github.com/sqlwarden/sqlwarden/commit/0556f86a3294972c160b39a0dbf383dc4539b368))
+* **oracle:** read spacing like the server so FOR UPDATE is never a read (SQLW-308) ([5aeaec8](https://github.com/sqlwarden/sqlwarden/commit/5aeaec86eb5f138bbf650ae177903cff98a76da8))
+* **orgs:** refuse removals that take owner-level permissions the caller lacks (SQLW-310) ([4af00bb](https://github.com/sqlwarden/sqlwarden/commit/4af00bb214562446c892fc33c41527aad76c398b))
+* **orgs:** refuse role changes that take owner-level permissions the caller lacks (SQLW-310) ([1205ece](https://github.com/sqlwarden/sqlwarden/commit/1205ece1afcea0333fdb183fd485f232a5137847))
+* **postgres:** require conn:execute for COPY with programs or server files (SQLW-316) ([c5e38fa](https://github.com/sqlwarden/sqlwarden/commit/c5e38fa1714b6fefd5488751d21b05ee0102ac2e))
+* **query:** ask before a missing WHERE in scripts of unknown class (SQLW-295) ([c5a0354](https://github.com/sqlwarden/sqlwarden/commit/c5a03540e49b789443c569ad60fe6c8b98b6c257))
+* **rbac:** check the caller again while granting or revoking owner-level roles (SQLW-313) ([2408d4d](https://github.com/sqlwarden/sqlwarden/commit/2408d4ddea7b61273a1860b61072b132ff9df0eb))
+* **rbac:** refuse duplicate role names without changing the existing role (SQLW-317) ([f7475e2](https://github.com/sqlwarden/sqlwarden/commit/f7475e2783e40b981a0cac033ec08ebb919a5f10))
+* **sqlserver:** require conn:ddl for SELECT INTO and read spacing like the server (SQLW-304) ([ef22b61](https://github.com/sqlwarden/sqlwarden/commit/ef22b615283500bbe30ec5eda016baaa81c92742))
+* **sqlserver:** require conn:execute for INSERT ... EXEC (SQLW-311) ([6928806](https://github.com/sqlwarden/sqlwarden/commit/69288064ef7c055ffe189edeaefec828d64fcb7f))
+* **sqlserver:** require conn:execute for locking hints and OPENQUERY and keep showing their rows (SQLW-308) ([9fc71b1](https://github.com/sqlwarden/sqlwarden/commit/9fc71b1f3ee2bd4fc4957b094bf1007ba7e32e48))
+* **ui:** apply the glossary to UI text, errors and docs (SQLW-262) ([73a0462](https://github.com/sqlwarden/sqlwarden/commit/73a04622ba72edeb65f78c457778adeaecce1e35))
+* **ui:** open the confirmation from the keyboard in access lists (SQLW-306) ([088f7ca](https://github.com/sqlwarden/sqlwarden/commit/088f7ca72d6ea71de650e7b4bc69ef35fccbc28e))
+* **ui:** show team members on the page of an organization role assignment (SQLW-306) ([1c72c1f](https://github.com/sqlwarden/sqlwarden/commit/1c72c1f338d13e4e3e05e0459b920d0e5d9e6fc2))
+* **ui:** show the page of a workspace role assignment (SQLW-306) ([56ec880](https://github.com/sqlwarden/sqlwarden/commit/56ec8801f8470dcf7330c87368668bcd69a39003))
+
+
+### Performance Improvements
+
+* **access:** load authorization facts once per operation (SQLW-285) ([23b67c4](https://github.com/sqlwarden/sqlwarden/commit/23b67c4f89c270619e394654b42add075db52fb7))
+* **access:** prefetch policy facts for restricted lists in one batch (SQLW-286) ([d612bb9](https://github.com/sqlwarden/sqlwarden/commit/d612bb961561cd44c200d299521fca4b8147a88a))
+* **files:** read content metadata of listed files in one query (SQLW-279) ([1c948f1](https://github.com/sqlwarden/sqlwarden/commit/1c948f1c19fbaea47d2a8fff7493792eea9e23ba))
+
+
+### Documentation
+
+* add product glossary and correct outdated wording (SQLW-257) ([17f1fed](https://github.com/sqlwarden/sqlwarden/commit/17f1fedf91db34b49508d56abb84e4376f5e5b62))
+* add regression test inventory and removal batches (SQLW-259) ([c68f60f](https://github.com/sqlwarden/sqlwarden/commit/c68f60f069f9b18bf865834a5f0a336cc57b560f))
+* add the session isolation rules for contributors (SQLW-303) ([c71e528](https://github.com/sqlwarden/sqlwarden/commit/c71e52899d795e15c38130f510c45fbd1d44bfe3))
+* call it the application database and drop the dependency list and its test (SQLW-290) ([98f8c6a](https://github.com/sqlwarden/sqlwarden/commit/98f8c6a1f23e6bf9006bb7896eafa8fe43388143))
+* describe locking reads and hidden queries that are no longer reads (SQLW-308) ([d4af95a](https://github.com/sqlwarden/sqlwarden/commit/d4af95acfca4e49e32368ea0f0a147d6201b6c73))
+* describe locking reads that show their rows (SQLW-312) ([6b80334](https://github.com/sqlwarden/sqlwarden/commit/6b80334b8cd89149bc63c70f2caf09a51ae3cbb4))
+* describe owner-level permissions in custom roles (SQLW-314) ([733d926](https://github.com/sqlwarden/sqlwarden/commit/733d92697be532f8be3fa4d98f174cc1b20cd3eb))
+* describe sessions that close in the background after a cancel (SQLW-309) ([5d7c4fa](https://github.com/sqlwarden/sqlwarden/commit/5d7c4fae709efe3dee370454c895421465eb6719))
+* describe the frontend test command and the supported Node.js versions (SQLW-297) ([8ffd242](https://github.com/sqlwarden/sqlwarden/commit/8ffd2425d0e49148ca78e8c8355be7132cf41297))
+* describe the owner-level check inside the write transaction (SQLW-313) ([fadd04d](https://github.com/sqlwarden/sqlwarden/commit/fadd04d6bd96519675c58844940bada61ef168d7))
+* describe the permission for INSERT ... EXEC on SQL Server (SQLW-311) ([0fc4657](https://github.com/sqlwarden/sqlwarden/commit/0fc46575cfb6b61ea7e373b3d533801adf5b4133))
+* describe the question before a cancel and what a cancel reports (SQLW-305) ([91b3deb](https://github.com/sqlwarden/sqlwarden/commit/91b3deb409c30b1c6bf15a09599e0b12ebe98912))
+* describe the statements that are no longer reads (SQLW-304) ([64b95d9](https://github.com/sqlwarden/sqlwarden/commit/64b95d904a8f0e8225aa1a4a51686f6ea3182849))
+* describe who can take owner-level permissions (SQLW-310) ([f830d23](https://github.com/sqlwarden/sqlwarden/commit/f830d2330a7e574d1e874c735ea4951fa4ab4a37))
+* document exported identifiers of the domain packages (SQLW-261) ([44ebae4](https://github.com/sqlwarden/sqlwarden/commit/44ebae41f13c8ab3469f56c8d4c5f3201ee57343))
+* document exported identifiers of the engine, schema and transport packages (SQLW-261) ([5b7831f](https://github.com/sqlwarden/sqlwarden/commit/5b7831f22206249f53c2a76ce509c1406398e16c))
+* **frontend:** use the glossary words in comments (SQLW-290) ([2cc2987](https://github.com/sqlwarden/sqlwarden/commit/2cc298797cbb8028a20cdfccbeca9ae3832ce2bc))
+* inventory API routes and record support decisions (SQLW-258) ([1d65a6a](https://github.com/sqlwarden/sqlwarden/commit/1d65a6a45aa126bcc85ab9e226c02caa1d8ce0e5))
+* list what is new since v0.9.6 in the upgrade guide ([7ecd53a](https://github.com/sqlwarden/sqlwarden/commit/7ecd53aafa97baeda0745524704cc6f7a8c05381))
+* record results of the obsolete path removal (SQLW-265) ([e190ecb](https://github.com/sqlwarden/sqlwarden/commit/e190ecbcb172a5df102d7c4a819c64017d9e56c9))
+* record the approved package hierarchy (SQLW-260) ([05ed504](https://github.com/sqlwarden/sqlwarden/commit/05ed5049f4bdcb2ca2385aa9f91642d680d047ce))
+* require a real-world example in tickets ([0b93ddf](https://github.com/sqlwarden/sqlwarden/commit/0b93ddfbf4923246dd799e9fb1d154121570dd84))
+* use one glossary for product and code and list every Go package (SQLW-290) ([68578bd](https://github.com/sqlwarden/sqlwarden/commit/68578bdebe0bde898686888c018559eade75b707))
+* use the glossary words in Go comments (SQLW-290) ([ffd61d3](https://github.com/sqlwarden/sqlwarden/commit/ffd61d3b8f2e3319ba67d3169b3359b9efacd20b))
+
+
+### Code Refactoring
+
+* **catalog:** read secret states once per connection update plan (SQLW-279) ([d1215f7](https://github.com/sqlwarden/sqlwarden/commit/d1215f79faec57d7180671789e36791d43db78c7))
+* **catalog:** share one connect failure category between catalog and web (SQLW-280) ([65a393d](https://github.com/sqlwarden/sqlwarden/commit/65a393d4ccde98f5b655bf84be827810da79b530))
+* **completion:** clarify SQL completion package ownership (SQLW-249) ([55c6969](https://github.com/sqlwarden/sqlwarden/commit/55c6969bdbcbe1c5c1c858ef0b508391a676a785))
+* **edition:** move internal/community to internal/edition/community (SQLW-271) ([159de0f](https://github.com/sqlwarden/sqlwarden/commit/159de0fe4ed4be58ff0b8142562251bb2b14d5ee))
+* **encrypt:** move internal/encrypt to internal/platform/encrypt (SQLW-271) ([2db2046](https://github.com/sqlwarden/sqlwarden/commit/2db2046b1a121ea635e886ee0597826307107c13))
+* **engine:** move pkg/result to internal/engine/result (SQLW-269) ([b4a566b](https://github.com/sqlwarden/sqlwarden/commit/b4a566bd30313d69f94545e15039ee13f85483bc))
+* **engine:** split long inspection, DDL and completion functions (SQLW-276) ([f25d927](https://github.com/sqlwarden/sqlwarden/commit/f25d927b6559e6ca6003210007f10482479fe627))
+* **execution:** move internal/exports to execution/resultstream (SQLW-272) ([8a7b637](https://github.com/sqlwarden/sqlwarden/commit/8a7b637c59ae47de5f3794dcfdaaa468e11af911))
+* **execution:** replace the stateless resultstream service with a function (SQLW-281) ([6b6043a](https://github.com/sqlwarden/sqlwarden/commit/6b6043a87e00ce4ccb351ac50e27c59af96abede))
+* **exports:** rename internal/exportjob to internal/exports (SQLW-272) ([5a02254](https://github.com/sqlwarden/sqlwarden/commit/5a0225435961a1f449fb341614b681f481273d57))
+* **files:** move internal/filestore to internal/files/filestore (SQLW-272) ([236ab4d](https://github.com/sqlwarden/sqlwarden/commit/236ab4da379a5c3d1d166c7442b7a5df1429f606))
+* **frontend:** read API errors only from the standard envelope (SQLW-265) ([e3c81cb](https://github.com/sqlwarden/sqlwarden/commit/e3c81cbeac51a6c96854fb0b8bd78f7fe29842e4))
+* **frontend:** share one sign-out workflow across the user menus (SQLW-281) ([591f608](https://github.com/sqlwarden/sqlwarden/commit/591f608b9b8565f075e9e7f65c4181b0eb5806d4))
+* handle ignored errors and remove unused Go code (SQLW-284) ([116bb47](https://github.com/sqlwarden/sqlwarden/commit/116bb476c594a1f9aac5d2efc144399fe6e438b2))
+* **services:** narrow composition dependencies and drop forwarding adapters (SQLW-278) ([aafa9de](https://github.com/sqlwarden/sqlwarden/commit/aafa9de1a99e85dc76e77304d4bd8227dba8296b))
+* **services:** split long service and store functions (SQLW-276) ([cc35dcd](https://github.com/sqlwarden/sqlwarden/commit/cc35dcd4e8f9d513ea827bfe68deef1fe57a6832))
+* **settings:** keep the target denial message next to its errors (SQLW-280) ([6001844](https://github.com/sqlwarden/sqlwarden/commit/60018444b62b901c9818b02bcbcdaa021b1597f0))
+* **smtp:** move internal/smtp to internal/platform/smtp (SQLW-271) ([f1cf311](https://github.com/sqlwarden/sqlwarden/commit/f1cf311aab0867c493bdbdf9404ac1df4f846a0d))
+* **smtp:** remove dead utility packages and trim template helpers (SQLW-268) ([a12fbf7](https://github.com/sqlwarden/sqlwarden/commit/a12fbf7f60958cbe53a9581bb73e1923e0a61da6))
+* **version:** move internal/version to internal/platform/version (SQLW-271) ([bee1270](https://github.com/sqlwarden/sqlwarden/commit/bee12703078225320d2b757c907bc057a1e1d7d4))
+* **web:** make list keys and error codes consistent (SQLW-263) ([1d084bd](https://github.com/sqlwarden/sqlwarden/commit/1d084bdb0b86f866ee68ea2d9ee28ea501c50d35))
+* **web:** move request, response and clientip under internal/web (SQLW-270) ([524f5fd](https://github.com/sqlwarden/sqlwarden/commit/524f5fde9792bb639d7bedabcf0c4395764aa736))
+* **web:** register routes per resource (SQLW-276) ([524a3df](https://github.com/sqlwarden/sqlwarden/commit/524a3df7af4f6e14db26309ac946b3c0b3b3e831))
+* **web:** remove GET /me and environment URLs for one connection (SQLW-265) ([9c8be0b](https://github.com/sqlwarden/sqlwarden/commit/9c8be0b90dffc95f9a23e4d914f87714d5739fe9))
+
 ## [0.9.6](https://github.com/sqlwarden/sqlwarden/compare/v0.9.5...v0.9.6) (2026-12-22)
 
 
