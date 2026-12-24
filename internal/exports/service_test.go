@@ -632,6 +632,16 @@ func TestRunJobOpenAndStreamErrors(t *testing.T) {
 			t.Fatal("closed a session that never opened")
 		}
 	})
+	t.Run("too many database sessions closing", func(t *testing.T) {
+		f := newFixture(t)
+		f.runtime.openErr = fmt.Errorf("open: %w", execution.ErrTooManyClosing)
+		_, err := f.svc.RunJob(context.Background(), runtimeFor(validJob()))
+		requireCoded(t, err, "too_many_closing_sessions", false)
+		const message = "Too many database sessions are still closing on this connection. Start the export again after one finishes closing."
+		if err.Error() != message {
+			t.Fatalf("error = %q, want %q", err, message)
+		}
+	})
 	t.Run("size limit", func(t *testing.T) {
 		f := newFixture(t)
 		f.runtime.streamF = func(context.Context, io.Writer) (resultstream.StreamResult, error) {

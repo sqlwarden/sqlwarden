@@ -239,6 +239,9 @@ func TestReconnectIsRefusedWhileTooManySessionsClose(t *testing.T) {
 		s.d.hold, s.started = hold, s.d.started
 		held = append(held, func() { close(hold) })
 	}
+	if _, err := s.r.Open(ctx, OpenRequest{Scope: baseScope, Ephemeral: true}); !errors.Is(err, ErrTooManyClosing) {
+		t.Errorf("Open() of a private session = %v, want ErrTooManyClosing", err)
+	}
 	if _, err := s.r.Open(ctx, OpenRequest{Scope: scopeOf("o1", "w1", "another account", "c1")}); err != nil {
 		t.Fatalf("Open() for another account = %v", err)
 	}

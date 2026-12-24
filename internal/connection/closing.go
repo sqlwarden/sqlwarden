@@ -148,12 +148,12 @@ func (m *Manager) startRemoval(sessionID string) *closing {
 	return c
 }
 
-// closingOf counts the sessions of owner that are closing. Private sessions are
-// not counted. Must be called with m.mu held.
+// closingOf counts the closing sessions of the owner's account on its connection,
+// private or not. Must be called with m.mu held.
 func (m *Manager) closingOf(owner Owner) int {
 	n := 0
 	for c := range m.closing {
-		if !c.sess.private && c.sess.owner().key() == owner.key() {
+		if c.sess.owner().key() == owner.key() {
 			n++
 		}
 	}

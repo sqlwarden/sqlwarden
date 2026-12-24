@@ -622,6 +622,101 @@ func TestReconnectWhileTheOldSessionCloses(t *testing.T) {
 	}
 }
 
+// closeSlowly opens a session for owner and starts to close it. The session does
+// not finish closing until the returned function is called, which waits for it.
+func closeSlowly(t *testing.T, m *Manager, owner Owner) (release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	open := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(open)
+	r := resultOf(t, openInBackground(context.Background(), m, owner, func(context.Context) (Target, error) {
+		return Target{Driver: &probeDriver{onClose: func() { <-gate }}}, nil
+	}))
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	c := m.startRemoval(r.sess.ID)
+	return func() {
+		open()
+		waitFor(t, "the slow session to end", c.done)
+	}
+}
+
+func TestOpenIsRefusedWhileTooManySessionsOfTheAccountClose(t *testing.T) {
+	shared := Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
+	private, granted := shared, shared
+	private.Private = true
+	granted.Private, granted.GrantID = true, "grant"
+	otherAccount, otherConnection := private, private
+	otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
+
+	for name, closing := range map[string][MaxClosingSessions]Owner{
+		"private": {private, private, private},
+		"shared":  {shared, shared, shared},
+		"mixed":   {private, granted, shared},
+	} {
+		for kind, owner := range map[string]Owner{"private": private, "granted": granted, "shared": shared} {
+			t.Run(name+" closing/"+kind+" open", func(t *testing.T) {
+				m := New(time.Hour)
+				t.Cleanup(m.Close)
+				var connects atomic.Int32
+				open := func(owner Owner) error {
+					return resultOf(t, openInBackground(context.Background(), m, owner, func(context.Context) (Target, error) {
+						connects.Add(1)
+						return Target{Driver: &mockDriver{}}, nil
+					})).err
+				}
+				var releaseOne func()
+				for _, o := range closing {
+					releaseOne = closeSlowly(t, m, o)
+				}
+
+				if err := open(owner); !errors.Is(err, ErrTooManyClosing) || connects.Load() != 0 {
+					t.Fatalf("open = %v after %d connects, want ErrTooManyClosing and no connect", err, connects.Load())
+				}
+				for _, other := range []Owner{otherAccount, otherConnection} {
+					if err := open(other); err != nil {
+						t.Fatalf("open for %s on %s = %v", other.AccountID, other.ConnectionID, err)
+					}
+				}
+				releaseOne()
+				if err := open(owner); err != nil {
+					t.Fatalf("open after a session ended = %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestClosingPrivateSessionsDoNotBlockReuse(t *testing.T) {
+	m := New(time.Hour)
+	t.Cleanup(m.Close)
+	private := probeOwner
+	private.Private = true
+	gated := newGatedOpen()
+	release := sync.OnceFunc(func() { close(gated.release) })
+	t.Cleanup(release)
+	first := openInBackground(context.Background(), m, probeOwner, gated.open)
+	waitFor(t, "the connect", gated.started)
+	for range MaxClosingSessions {
+		closeSlowly(t, m, private)
+	}
+
+	second := openInBackground(context.Background(), m, probeOwner, gated.open)
+	waitForWaiters(t, m, probeOwner, 2)
+	release()
+	opened, joined := resultOf(t, first), resultOf(t, second)
+	reused := resultOf(t, openInBackground(context.Background(), m, probeOwner, gated.open))
+	for _, r := range []openResult{opened, joined, reused} {
+		if r.err != nil || r.sess != opened.sess {
+			t.Fatalf("open = %p, %v, want the shared session %p", r.sess, r.err, opened.sess)
+		}
+	}
+	if n := gated.calls.Load(); n != 1 {
+		t.Fatalf("connected %d times, want once", n)
+	}
+}
+
 func TestReaperKeepsASessionThatIsRunningAStatement(t *testing.T) {
 	m := New(time.Hour)
 	defer m.Close()

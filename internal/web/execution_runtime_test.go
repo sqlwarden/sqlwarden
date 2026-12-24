@@ -42,7 +42,7 @@ func TestExecutionErrorMapping(t *testing.T) {
 		{name: "target error", err: &execution.TargetError{Err: errors.New(`relation "missing" does not exist`)}, wantStatus: http.StatusUnprocessableEntity, wantMsg: `relation "missing" does not exist`},
 		{name: "cursors unsupported", err: execution.ErrCursorsUnsupported, wantStatus: http.StatusUnprocessableEntity, wantMsg: "This database does not support query cursors."},
 		{name: "not started", err: fmt.Errorf("%w: %w", execution.ErrNotStarted, context.Canceled), wantStatus: statusClientClosedRequest, wantCode: apiErrorQueryCancelled, wantMsg: "Cancelled before it started. Nothing was changed, and the database session is kept."},
-		{name: "too many closing sessions", err: execution.ErrTooManyClosing, wantStatus: http.StatusConflict, wantCode: apiErrorTooManyClosingSessions},
+		{name: "too many closing sessions", err: execution.ErrTooManyClosing, wantStatus: http.StatusConflict, wantCode: apiErrorTooManyClosingSessions, wantMsg: "Too many database sessions are still closing on this connection. Try connecting again after one finishes closing."},
 		{name: "transaction open", err: execution.ErrTransactionOpen, wantStatus: http.StatusConflict},
 		{name: "no open transaction", err: execution.ErrNoOpenTransaction, wantStatus: http.StatusConflict},
 		{name: "ddl unsupported", err: execution.ErrDDLUnsupported, wantStatus: http.StatusNotImplemented, wantCode: apiErrorNotSupported},

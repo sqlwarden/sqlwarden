@@ -70,6 +70,8 @@ func openError(err error) error {
 		return jobs.Permanent("export_target_blocked", settings.TargetDeniedMessage(err))
 	case errors.Is(err, credentials.ErrNotFound):
 		return jobs.Permanent("connection_not_found", "Connection was not found.")
+	case errors.Is(err, execution.ErrTooManyClosing):
+		return jobs.Permanent("too_many_closing_sessions", "Too many database sessions are still closing on this connection. Start the export again after one finishes closing.")
 	case errors.Is(err, execution.ErrOpenRevoked):
 		return jobs.Retryable("export_failed", "Export failed.")
 	case errors.As(err, &tunnelErr), errors.As(err, &connectErr):
