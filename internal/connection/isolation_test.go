@@ -643,20 +643,25 @@ func closeSlowly(t *testing.T, m *Manager, owner Owner) (release func()) {
 }
 
 func TestOpenIsRefusedWhileTooManySessionsOfTheAccountClose(t *testing.T) {
-	shared := Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
-	private, granted := shared, shared
-	private.Private = true
-	granted.Private, granted.GrantID = true, "grant"
-	otherAccount, otherConnection := private, private
-	otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
+	editor := Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
+	export := editor
+	export.Private = true
+	agent := func(grant string) Owner {
+		o := export
+		o.GrantID = grant
+		return o
+	}
 
 	for name, closing := range map[string][MaxClosingSessions]Owner{
-		"private": {private, private, private},
-		"shared":  {shared, shared, shared},
-		"mixed":   {private, granted, shared},
+		"editor": {editor, editor, editor},
+		"export": {export, export, export},
+		"agent":  {agent("g1"), agent("g2"), agent("g3")},
+		"mixed":  {editor, export, agent("g1")},
 	} {
-		for kind, owner := range map[string]Owner{"private": private, "granted": granted, "shared": shared} {
+		for kind, owner := range map[string]Owner{"editor": editor, "export": export, "agent": agent("g4")} {
 			t.Run(name+" closing/"+kind+" open", func(t *testing.T) {
+				otherAccount, otherConnection := owner, owner
+				otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
 				m := New(time.Hour)
 				t.Cleanup(m.Close)
 				var connects atomic.Int32
@@ -671,6 +676,12 @@ func TestOpenIsRefusedWhileTooManySessionsOfTheAccountClose(t *testing.T) {
 					releaseOne = closeSlowly(t, m, o)
 				}
 
+				if kind != name {
+					if err := open(owner); err != nil || connects.Load() != 1 {
+						t.Fatalf("open = %v after %d connects, want a session", err, connects.Load())
+					}
+					return
+				}
 				if err := open(owner); !errors.Is(err, ErrTooManyClosing) || connects.Load() != 0 {
 					t.Fatalf("open = %v after %d connects, want ErrTooManyClosing and no connect", err, connects.Load())
 				}
@@ -756,15 +767,18 @@ func closeLate(t *testing.T, m *Manager, owner Owner) (driver *probeDriver, rele
 }
 
 func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
-	shared, private := probeOwner, probeOwner
-	private.Private = true
-	otherAccount, otherConnection := shared, shared
-	otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
-	kinds := map[string]Owner{"shared": shared, "private": private}
+	editor := Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
+	export := editor
+	export.Private = true
+	agent := export
+	agent.GrantID = "grant"
+	kinds := map[string]Owner{"editor": editor, "export": export, "agent": agent}
 
 	for lateKind, late := range kinds {
 		for kind, owner := range kinds {
 			t.Run(lateKind+" late/"+kind+" open", func(t *testing.T) {
+				otherAccount, otherConnection := owner, owner
+				otherAccount.AccountID, otherConnection.ConnectionID = "bob", "other"
 				m := New(time.Hour)
 				t.Cleanup(m.Close)
 				var connects atomic.Int32
@@ -776,7 +790,7 @@ func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
 				}
 				driver, release := closeLate(t, m, late)
 				for range MaxClosingSessions - 1 {
-					closeSlowly(t, m, private)
+					closeSlowly(t, m, owner)
 				}
 
 				m.mu.RLock()
@@ -784,6 +798,12 @@ func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
 				m.mu.RUnlock()
 				if n := m.CountForConnection("conn"); linked != 0 || n != 0 {
 					t.Fatalf("linked = %d, CountForConnection = %d; want the late session hidden", linked, n)
+				}
+				if kind != lateKind {
+					if err := open(owner); err != nil || connects.Load() != 1 {
+						t.Fatalf("open = %v after %d connects, want a session", err, connects.Load())
+					}
+					return
 				}
 				if err := open(owner); !errors.Is(err, ErrTooManyClosing) || connects.Load() != 0 {
 					t.Fatalf("open = %v after %d connects, want ErrTooManyClosing and no connect", err, connects.Load())
@@ -808,8 +828,9 @@ func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
 func TestLateSessionLeavesANewerConnectAlone(t *testing.T) {
 	m := New(time.Hour)
 	t.Cleanup(m.Close)
-	private := probeOwner
-	private.Private = true
+	for range MaxClosingSessions - 1 {
+		closeSlowly(t, m, probeOwner)
+	}
 	old, newer := newGatedOpen(), newGatedOpen()
 	connectOld := sync.OnceFunc(func() { close(old.release) })
 	connectNewer := sync.OnceFunc(func() { close(newer.release) })
@@ -829,18 +850,16 @@ func TestLateSessionLeavesANewerConnectAlone(t *testing.T) {
 	old.driver.onClose = func() { close(closing); <-finish }
 	connectOld()
 	waitFor(t, "the late session to start closing", closing)
-	for range MaxClosingSessions - 1 {
-		closeSlowly(t, m, private)
-	}
 
 	second := openInBackground(context.Background(), m, probeOwner, newer.open)
 	waitForWaiters(t, m, probeOwner, 2)
 	connectNewer()
 	opened, joined := resultOf(t, first), resultOf(t, second)
+	reusedAtLimit := resultOf(t, openInBackground(context.Background(), m, probeOwner, newer.open))
 	finishOld()
 	waitFor(t, "the late session to end", inBackground(m.opens.Wait))
 	reused := resultOf(t, openInBackground(context.Background(), m, probeOwner, newer.open))
-	for _, r := range []openResult{opened, joined, reused} {
+	for _, r := range []openResult{opened, joined, reusedAtLimit, reused} {
 		if r.err != nil || r.sess == nil || r.sess != opened.sess || r.sess.Conn != newer.driver {
 			t.Fatalf("open = %+v, want the session of the newer connect", r)
 		}
