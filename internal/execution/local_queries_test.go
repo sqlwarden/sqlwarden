@@ -39,6 +39,28 @@ func requireFailure(t *testing.T, err error, code FailureCode) {
 	}
 }
 
+func TestReadOnlyNeverFallsBack(t *testing.T) {
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+	const statement = "DELETE FROM t RETURNING id"
+	for _, stream := range []bool{false, true} {
+		_, err := r.Query(t.Context(), baseScope, QueryRequest{SessionID: info.ID, SQL: statement, UseCursor: stream, ReadOnly: true})
+		if !errors.Is(err, ErrReadOnlyUnsupported) {
+			t.Fatalf("cursor=%t: %v", stream, err)
+		}
+	}
+	for _, rows := range []bool{false, true} {
+		_, err := r.Execute(t.Context(), baseScope, ExecuteRequest{SessionID: info.ID, SQL: statement, ReturnsRows: rows, ReadOnly: true})
+		if !errors.Is(err, ErrReadOnlyUnsupported) {
+			t.Fatalf("returns rows=%t: %v", rows, err)
+		}
+	}
+	out, err := r.Query(t.Context(), baseScope, QueryRequest{SessionID: info.ID, SQL: "SELECT id FROM t"})
+	if err != nil || len(out.Result.Rows) != 3 {
+		t.Fatal("unprotected statement reached the target")
+	}
+}
+
 func TestQueriesBufferedQuery(t *testing.T) {
 	r, _ := newTestRuntime(t, allowAll())
 	info := seededSession(t, r)

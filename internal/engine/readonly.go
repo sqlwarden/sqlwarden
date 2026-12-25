@@ -1,0 +1,153 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/result"
+)
+
+// rollbackTimeout bounds how long a target that no longer answers can hold up the
+// end of a read-only transaction. A driver that ignores its context can take longer.
+const rollbackTimeout = 5 * time.Second
+
+// ErrReadOnlyUnsupported means the target cannot enforce read-only mode for this action.
+var ErrReadOnlyUnsupported = errors.New("read-only execution is not supported for this action")
+
+// ErrReadOnlyTransactionOpen refuses to share a manual transaction with a read-only action.
+var ErrReadOnlyTransactionOpen = errors.New("cannot start a read-only action inside an open transaction")
+
+// ErrReadOnlyViolation means the target refused a change in read-only mode.
+var ErrReadOnlyViolation = errors.New("the database refused a change in read-only mode")
+
+// ReadOnlyDriver supplies a runner for one statement outside a manual transaction.
+type ReadOnlyDriver interface {
+	// ReadOnly refuses an open transaction without changing it.
+	ReadOnly() (ReadOnlyQueries, error)
+}
+
+// ReadOnlyQueries runs one statement under target-enforced read-only mode.
+// A cursor owns the transaction until it ends. Neither path commits.
+type ReadOnlyQueries interface {
+	cursor.QueryCursorDriver
+	// QueryWithOptions buffers the result within opts and ends the transaction.
+	QueryWithOptions(context.Context, string, cursor.ScanOptions, ...any) (*result.ResultSet, error)
+}
+
+// SQLReadOnly runs a prepared statement in a database/sql read-only transaction.
+type SQLReadOnly struct {
+	// Classifier excludes transaction control and statements with implicit commits.
+	Classifier classifier.Classifier
+	// BeginTx must use the connection chosen for statement cancellation.
+	BeginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	// IsViolation identifies a refusal from the target, including during Fetch.
+	IsViolation func(error) bool
+}
+
+func (q SQLReadOnly) mapError(err error) error {
+	if err != nil && q.IsViolation(err) {
+		return ErrReadOnlyViolation
+	}
+	return err
+}
+
+// begin starts a transaction that ctx can end only while it starts. After that
+// only the statement reacts to ctx: an automatic rollback could race the driver's
+// interrupt and release its connection too early.
+func (q SQLReadOnly) begin(ctx context.Context) (tx *sql.Tx, rollback func() error, err error) {
+	txCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	detach := context.AfterFunc(ctx, cancel)
+	tx, err = q.BeginTx(txCtx, &sql.TxOptions{ReadOnly: true})
+	detach()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return tx, func() error {
+		defer cancel()
+		defer time.AfterFunc(rollbackTimeout, cancel).Stop()
+		return tx.Rollback()
+	}, nil
+}
+
+func (q SQLReadOnly) open(ctx context.Context, req cursor.QueryRequest) (*sql.Rows, func() error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	classification, err := q.Classifier.Classify(ctx, classifier.Request{SQL: req.SQL})
+	if err != nil {
+		return nil, nil, err
+	}
+	if classification.Kind != classifier.KindDQL {
+		return nil, nil, ErrReadOnlyUnsupported
+	}
+	tx, rollback, err := q.begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Server preparation rejects scripts even when the text protocol allows them.
+	stmt, err := tx.PrepareContext(ctx, req.SQL)
+	if err != nil {
+		_ = rollback()
+		return nil, nil, q.mapError(err)
+	}
+	rows, err := stmt.QueryContext(ctx, req.Args...)
+	if err != nil {
+		_ = rollback()
+		return nil, nil, q.mapError(err)
+	}
+	return rows, rollback, nil
+}
+
+// QueryWithOptions implements [ReadOnlyQueries].
+func (q SQLReadOnly) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
+	rows, rollback, err := q.open(ctx, cursor.QueryRequest{SQL: query, Args: args})
+	if err != nil {
+		return nil, err
+	}
+	rs, err := cursor.ScanRows(rows, opts)
+	rollbackErr := rollback()
+	if err != nil {
+		return nil, q.mapError(err)
+	}
+	return rs, rollbackErr
+}
+
+// StartQuery implements [cursor.QueryCursorDriver].
+func (q SQLReadOnly) StartQuery(ctx context.Context, req cursor.QueryRequest) (cursor.QueryCursor, error) {
+	rows, rollback, err := q.open(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	c, err := cursor.NewSQLRowsCursorClosing(rows, func(rows *sql.Rows) error {
+		closeErr := rows.Close()
+		rollbackErr := rollback()
+		if closeErr != nil {
+			return q.mapError(closeErr)
+		}
+		return rollbackErr
+	})
+	if err != nil {
+		_ = rollback()
+		return nil, q.mapError(err)
+	}
+	return readOnlyCursor{c, q}, nil
+}
+
+type readOnlyCursor struct {
+	cursor.QueryCursor
+	query SQLReadOnly
+}
+
+// Fetch implements [cursor.QueryCursor].
+func (c readOnlyCursor) Fetch(ctx context.Context, opts cursor.ScanOptions) (*result.ResultSet, cursor.QueryCursorState, error) {
+	rs, state, err := c.QueryCursor.Fetch(ctx, opts)
+	if err != nil {
+		_ = c.Close()
+	}
+	return rs, state, c.query.mapError(err)
+}

@@ -1,6 +1,16 @@
 package execution
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/sqlwarden/internal/engine"
+)
+
+// ErrReadOnlyUnsupported means the requested action cannot run in read-only mode.
+var ErrReadOnlyUnsupported = engine.ErrReadOnlyUnsupported
+
+// ErrReadOnlyViolation means the target refused a change in read-only mode.
+var ErrReadOnlyViolation = engine.ErrReadOnlyViolation
 
 // FailureCode is stable across local errors and future remote status mapping.
 type FailureCode string

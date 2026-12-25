@@ -4,8 +4,23 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 )
+
+// Only the registered engine opts in. Compatible engines embed Driver.
+type registeredDriver struct{ Driver }
+
+// ReadOnly implements [engine.ReadOnlyDriver].
+func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	if d.InTransaction() {
+		return nil, engine.ErrReadOnlyTransactionOpen
+	}
+	return engine.SQLReadOnly{Classifier: d, BeginTx: d.db.BeginTx, IsViolation: func(err error) bool {
+		code, _ := d.ErrorCode(err)
+		return code == "25006"
+	}}, nil
+}
 
 var _ cursor.QueryCursorDriver = (*Driver)(nil)
 

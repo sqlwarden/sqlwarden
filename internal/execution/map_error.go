@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sqlwarden/internal/connection"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/transaction"
@@ -84,7 +85,7 @@ func mapError(err error, op operation) error {
 		return &Failure{Code: FailureLimitExceeded, Err: fmt.Errorf("%w: %w", ErrLimitExceeded, err)}
 	case errors.Is(err, connection.ErrQueryCursorsUnsupported), errors.Is(err, resultstream.ErrCursorUnsupported):
 		return fmt.Errorf("%w: %w", ErrCursorsUnsupported, err)
-	case errors.Is(err, connection.ErrTransactionOpen):
+	case errors.Is(err, connection.ErrTransactionOpen), errors.Is(err, engine.ErrReadOnlyTransactionOpen):
 		return fmt.Errorf("%w: %w", ErrTransactionOpen, err)
 	case errors.Is(err, transaction.ErrNoOpenTransaction):
 		return fmt.Errorf("%w: %w", ErrNoOpenTransaction, err)
@@ -102,7 +103,7 @@ func mapError(err error, op operation) error {
 // themselves and that must not be presented as target errors.
 func isRuntimeSentinel(err error) bool {
 	for _, sentinel := range []error{
-		ErrTransactionOpen, ErrNoOpenTransaction, ErrCursorsUnsupported, ErrSchemaUnsupported,
+		ErrReadOnlyUnsupported, ErrReadOnlyViolation, ErrTransactionOpen, ErrNoOpenTransaction, ErrCursorsUnsupported, ErrSchemaUnsupported,
 		ErrRelationshipsUnsupported, ErrDefinitionUnsupported, ErrDDLRequiresApply, ErrInvalidTxMode,
 		ErrUnknownFolder, ErrInvalidDDL, ErrDDLUnsupported,
 	} {

@@ -31,6 +31,8 @@ const (
 	CapabilityDDL Capability = "schema.edit"
 	// CapabilityQueryCursor streams query results in bounded forward-only pages.
 	CapabilityQueryCursor Capability = "query.cursor"
+	// CapabilityReadOnly runs a single query in the target's read-only mode.
+	CapabilityReadOnly Capability = "query.read_only"
 	// CapabilitySQLParse strictly parses complete SQL and reports statement
 	// boundaries plus an engine-private syntax tree.
 	CapabilitySQLParse Capability = "sql.parse"
@@ -139,6 +141,7 @@ func capabilitiesOf(reg Registration) CapabilitySet {
 	if sc, ok := probe.(SSHTunnelCapable); ok {
 		caps[CapabilitySSHTunnel] = sc.SupportsSSHTunnel()
 	}
+	_, caps[CapabilityReadOnly] = probe.(ReadOnlyDriver)
 	_, caps[CapabilityQueryCursor] = probe.(cursor.QueryCursorDriver)
 	_, caps[CapabilitySQLClassify] = probe.(classifier.Classifier)
 	_, caps[CapabilitySQLSafetyCheck] = probe.(safety.Checker)

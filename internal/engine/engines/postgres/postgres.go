@@ -33,6 +33,6 @@ func init() {
 		ID:          "postgres",
 		DisplayName: "PostgreSQL",
 		Dialect:     engine.DialectPostgres,
-		New:         func() engine.Driver { return &Driver{} },
+		New:         func() engine.Driver { return &registeredDriver{} },
 	})
 }

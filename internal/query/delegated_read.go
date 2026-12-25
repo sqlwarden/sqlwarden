@@ -22,6 +22,7 @@ type AuthorizeDelegatedReadInput struct {
 // names the credential that asked for the read. The read must end at Deadline,
 // when the grant expires, and may take MaxDuration when that is not zero.
 type DelegatedRead struct {
+	driver       string
 	Ref          access.ConnRef
 	AccountID    int64
 	CredentialID string
@@ -77,6 +78,7 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		return DelegatedRead{}, err
 	}
 	return DelegatedRead{
+		driver:       conn.Driver,
 		Ref:          in.Ref,
 		AccountID:    p.Subject.ID,
 		CredentialID: p.Credential.ID,
