@@ -282,6 +282,34 @@ func requireAgentSessionLimit(t *testing.T, err error) {
 	}
 }
 
+func TestAgentActionAuditPostgres(t *testing.T) {
+	f := newTargetFixture(t, newTestDeps(t), startTarget(t))
+	ctx := t.Context()
+	p := f.delegate(t, access.CredentialOAuthToken)
+	mustFor(t)(f.run(ctx, p, "ok", "SELECT 1").err)
+	if err := f.run(ctx, p, "write", "DELETE FROM edits").err; !errors.Is(err, query.ErrForbidden) {
+		t.Fatalf("write error = %v", err)
+	}
+	_, err := f.admin.ExecContext(ctx, "CREATE FUNCTION write_edit() RETURNS int LANGUAGE sql AS 'INSERT INTO edits VALUES (1) RETURNING id'")
+	mustFor(t)(err)
+	if err := f.run(ctx, p, "function", "SELECT write_edit()").err; !errors.Is(err, execution.ErrReadOnlyViolation) {
+		t.Fatalf("writing function error = %v", err)
+	}
+	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
+	mustFor(t)(err)
+	if len(events) != 3 || events[0].Action != "agent.action" || events[0].Outcome != audit.OutcomeSuccess || events[0].Metadata["rows"] != "1" ||
+		events[1].Action != audit.ActionAccessDenied || events[1].Outcome != audit.OutcomeDenied ||
+		events[2].Action != "agent.action" || events[2].Outcome != audit.OutcomeFailure || events[2].DecisionReason != "read_only_violation" {
+		t.Fatalf("events = %+v", events)
+	}
+	for _, e := range events {
+		if e.Metadata["grant_id"] != p.Credential.GrantID || e.Actor.ClientID != p.Credential.ClientID ||
+			e.Actor.CredentialID != p.Credential.ID || e.ResourceID != fmt.Sprint(f.refs["x"].ConnectionID) {
+			t.Errorf("event = %+v", e)
+		}
+	}
+}
+
 func TestDelegatedReadOnlyPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	f := newTargetFixture(t, newTestDeps(t), dsn)
@@ -516,7 +544,8 @@ func (f *targetFixture) requireRevocationAudit(t *testing.T, p access.Principal)
 		actor := event.Actor
 		if event.Outcome != audit.OutcomeDenied || event.OrgID == nil || *event.OrgID != f.orgA ||
 			actor.SubjectKind != string(access.SubjectAccount) || actor.SubjectID == nil || *actor.SubjectID != p.Subject.ID ||
-			actor.CredentialKind != string(p.Credential.Kind) || actor.CredentialID != p.Credential.ID || actor.ClientID != p.Credential.ClientID || len(event.Metadata) != 0 {
+			actor.CredentialKind != string(p.Credential.Kind) || actor.CredentialID != p.Credential.ID || actor.ClientID != p.Credential.ClientID ||
+			len(event.Metadata) != 1 || event.Metadata["grant_id"] != p.Credential.GrantID {
 			t.Errorf("unexpected audit attribution: %+v", event)
 		}
 	}

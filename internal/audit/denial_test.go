@@ -45,6 +45,20 @@ func TestDenialRecorderSwallowsWriteErrors(t *testing.T) {
 	NewDenialRecorder(writer, nil).RecordDenial(context.Background(), access.Denial{Reason: access.DenyReasonNotOrgMember})
 }
 
+func TestDenialGrantMetadata(t *testing.T) {
+	d := access.Denial{Permission: access.PermConnDQL}
+	d.Principal.Credential = access.CredentialInfo{Kind: access.CredentialSession, GrantID: "g"}
+	if m := DenialEvent(d).Metadata; len(m) != 1 || m["permission"] != d.Permission {
+		t.Fatalf("session metadata = %v", m)
+	}
+	for _, kind := range []access.CredentialKind{access.CredentialAPIKey, access.CredentialOAuthToken} {
+		d.Principal.Credential.Kind = kind
+		if m := DenialEvent(d).Metadata; len(m) != 2 || m["permission"] != d.Permission || m["grant_id"] != "g" {
+			t.Errorf("%s metadata = %v", kind, m)
+		}
+	}
+}
+
 func TestDenialEventOmitsEmptyPermission(t *testing.T) {
 	if e := DenialEvent(access.Denial{Reason: access.DenyReasonNotOrgMember}); e.Metadata != nil {
 		t.Fatalf("metadata = %v, want nil", e.Metadata)
