@@ -56,7 +56,8 @@ func NewQueryCursorManager(idleTimeout time.Duration) *QueryCursorManager {
 	return m
 }
 
-// Create registers a live query cursor and returns its runtime record.
+// Create registers a cursor and returns its record. If shutdown has started,
+// it closes the cursor so a late first page cannot leave a live cursor behind.
 func (m *QueryCursorManager) Create(params QueryCursorCreateParams) *QueryCursorRecord {
 	now := time.Now()
 	qc := &QueryCursorRecord{
@@ -72,6 +73,11 @@ func (m *QueryCursorManager) Create(params QueryCursorCreateParams) *QueryCursor
 	m.mu.Lock()
 	m.cursors[qc.ID] = qc
 	m.mu.Unlock()
+	select {
+	case <-m.stop:
+		_, _ = qc.close((*Session).CloseCursor)
+	default:
+	}
 	return qc
 }
 
@@ -125,20 +131,20 @@ func (m *QueryCursorManager) Forget(id string) bool {
 	return ok
 }
 
-// Close stops the idle reaper and closes all remaining cursor records.
+// Close stops the idle reaper and closes all remaining cursors. Records stay
+// available so an agent action can check the target's stop after shutdown.
 func (m *QueryCursorManager) Close() {
 	m.closeOnce.Do(func() {
 		close(m.stop)
 	})
 	<-m.stopped
 
-	m.mu.Lock()
+	m.mu.RLock()
 	cursors := make([]*QueryCursorRecord, 0, len(m.cursors))
-	for id, qc := range m.cursors {
+	for _, qc := range m.cursors {
 		cursors = append(cursors, qc)
-		delete(m.cursors, id)
 	}
-	m.mu.Unlock()
+	m.mu.RUnlock()
 
 	inParallel(cursors, func(qc *QueryCursorRecord) { _, _ = qc.close((*Session).CloseCursor) })
 	m.reaps.Wait()

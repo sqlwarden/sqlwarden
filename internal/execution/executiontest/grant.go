@@ -97,8 +97,15 @@ func testForeignGrantCursor(t *testing.T, rt execution.Runtime, owner execution.
 	for _, intruder := range intruders {
 		_, err := rt.Fetch(ctx, intruder, execution.FetchRequest{CursorID: query.CursorID, PageSize: 1, Limits: page})
 		requireCode(t, err, execution.FailureCursorLost)
-		if err := rt.CloseCursor(ctx, intruder, id, query.CursorID); err != nil {
-			t.Fatal(err)
+		// A foreign cursor must look like a missing one, even to an agent action.
+		var want error
+		if intruder.GrantID != "" {
+			want = execution.ErrStopUnconfirmed
+		}
+		for _, cursorID := range []execution.CursorID{query.CursorID, "missing"} {
+			if err := rt.CloseCursor(ctx, intruder, id, cursorID); !errors.Is(err, want) {
+				t.Fatalf("CloseCursor(%q) = %v, want %v", cursorID, err, want)
+			}
 		}
 		if err := rt.Cancel(ctx, intruder, id); err != nil {
 			t.Fatal(err)
