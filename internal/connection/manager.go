@@ -834,6 +834,7 @@ type Manager struct {
 	openings     map[*Opening]struct{}
 	attempts     map[*attempt]struct{}
 	attemptByKey map[string]*attempt
+	agents       map[string]*agentSessions // key: connection ID
 	// closing holds the sessions that are unlinked, or were never linked, but not
 	// closed yet.
 	closing           map[*closing]struct{}
@@ -865,6 +866,7 @@ func New(idleTimeout time.Duration) *Manager {
 	m := &Manager{
 		byKey:        make(map[string]*Session),
 		byID:         make(map[string]*Session),
+		agents:       make(map[string]*agentSessions),
 		openings:     make(map[*Opening]struct{}),
 		attempts:     make(map[*attempt]struct{}),
 		attemptByKey: make(map[string]*attempt),

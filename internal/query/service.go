@@ -55,6 +55,7 @@ type Store interface {
 
 // Policy is the effective runtime configuration for a workspace.
 type Policy struct {
+	AgentLimits      execution.AgentSessionLimits
 	HistoryMode      string
 	HistoryRetention int
 	FavoritesMode    string

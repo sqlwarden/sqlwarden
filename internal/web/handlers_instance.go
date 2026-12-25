@@ -226,6 +226,9 @@ type updateInstanceSettingsRequest struct {
 	BaseURL                       *string                `json:"base_url"`
 	JWTAccessTokenTTLSeconds      *int64                 `json:"jwt_access_token_ttl_seconds"`
 	SessionsRevocationEnabled     *bool                  `json:"sessions_revocation_enabled"`
+	AgentMaxSessionsPerGrant      *int                   `json:"agent_max_sessions_per_grant"`
+	AgentMaxSessionsPerAccount    *int                   `json:"agent_max_sessions_per_account"`
+	AgentMaxSessionsPerConnection *int                   `json:"agent_max_sessions_per_connection"`
 	QueryMaxResultRows            *int                   `json:"query_max_result_rows"`
 	QueryCursorPageSize           *int                   `json:"query_cursor_page_size"`
 	QueryMaxResultBytes           *int64                 `json:"query_max_result_bytes"`
@@ -288,6 +291,9 @@ func instanceSettingsResponse(in settings.Instance) map[string]any {
 		"base_url":                          in.BaseURL,
 		"jwt_access_token_ttl_seconds":      in.JWTAccessTokenTTLSeconds,
 		"sessions_revocation_enabled":       in.SessionsRevocationEnabled,
+		"agent_max_sessions_per_grant":      in.AgentMaxSessionsPerGrant,
+		"agent_max_sessions_per_account":    in.AgentMaxSessionsPerAccount,
+		"agent_max_sessions_per_connection": in.AgentMaxSessionsPerConnection,
 		"query_max_result_rows":             in.QueryMaxResultRows,
 		"query_cursor_page_size":            in.QueryCursorPageSize,
 		"query_max_result_bytes":            in.QueryMaxResultBytes,

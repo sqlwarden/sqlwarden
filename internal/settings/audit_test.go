@@ -40,12 +40,14 @@ func TestSettingsMutationsEmitAuditWithoutValues(t *testing.T) {
 	svc := newAuditedService(store, recorder)
 
 	if _, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{
-		InstanceName: ptr("Renamed Instance"),
+		InstanceName:             ptr("Renamed Instance"),
+		AgentMaxSessionsPerGrant: ptr(3), AgentMaxSessionsPerAccount: ptr(5), AgentMaxSessionsPerConnection: ptr(21),
 		SMTPPassword: set("smtp-secret-value"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateOrg(ctx, account(writerID), updateOrgInputFor(testOrg, settings.UpdateOrgInput{
+		AgentMaxSessionsPerGrant: set(1), AgentMaxSessionsPerAccount: set(2), AgentMaxSessionsPerConnection: set(10),
 		QueryHistoryMode: set(settings.HistoryModeLocal),
 	})); err != nil {
 		t.Fatal(err)
@@ -62,8 +64,8 @@ func TestSettingsMutationsEmitAuditWithoutValues(t *testing.T) {
 		action, resourceID, changed string
 		orgScoped                   bool
 	}{
-		{settings.ActionInstanceSettingsUpdated, settings.InstanceKey, "instance_name,smtp_password", false},
-		{settings.ActionOrgSettingsUpdated, orgID, "query_history_mode", true},
+		{settings.ActionInstanceSettingsUpdated, settings.InstanceKey, "instance_name,agent_max_sessions_per_grant,agent_max_sessions_per_account,agent_max_sessions_per_connection,smtp_password", false},
+		{settings.ActionOrgSettingsUpdated, orgID, "agent_max_sessions_per_grant,agent_max_sessions_per_account,agent_max_sessions_per_connection,query_history_mode", true},
 		{settings.ActionOrgHistoryPurged, orgID, "", true},
 		{settings.ActionOrgFavoritesPurged, orgID, "", true},
 	}

@@ -241,7 +241,7 @@ func TestReconnectIsRefusedWhileTooManySessionsClose(t *testing.T) {
 	}
 	granted := baseScope
 	granted.GrantID = "g"
-	for kind, req := range map[string]OpenRequest{"an export": {Scope: baseScope, Ephemeral: true}, "a grant": {Scope: granted}} {
+	for kind, req := range map[string]OpenRequest{"an export": {Scope: baseScope, Ephemeral: true}, "a grant": {Scope: granted, AgentLimits: AgentSessionLimits{PerGrant: 2, PerAccount: 4, PerConnection: 20}}} {
 		if _, err := s.r.Open(ctx, req); err != nil {
 			t.Errorf("Open() for %s = %v while editor sessions close", kind, err)
 		}

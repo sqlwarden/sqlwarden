@@ -24,6 +24,7 @@ import (
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/revocation"
+	"github.com/sqlwarden/internal/settings"
 	"github.com/testcontainers/testcontainers-go"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -98,6 +99,7 @@ func newActionFixture(t *testing.T, deps Deps, target targetCredentials, driver 
 		access.WithDenialRecorder(audit.NewDenialRecorder(d.Audit, d.Logger)))
 	f.svc.Query, f.svc.Catalog = g.newQuery(), g.newCatalog()
 	f.revoker = g.revoker
+	f.svc.Settings = g.settings
 	admin, err := sql.Open(driver, target.dsn)
 	must(err)
 	t.Cleanup(func() { _ = admin.Close() })
@@ -212,6 +214,74 @@ func TestReadOnlyEngines(t *testing.T) {
 	}
 }
 
+func TestAgentSessionLimitsPostgres(t *testing.T) {
+	f := newTargetFixture(t, newTestDeps(t), startTarget(t))
+	p := f.delegate(t, access.CredentialAPIKey)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	results := make(chan error, 50)
+	for i := range 50 {
+		go func() {
+			results <- f.run(ctx, p, fmt.Sprintf("agent-%d", i), "SELECT pg_sleep(600) AS held_action").err
+		}()
+	}
+	const others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+	deadline := time.After(20 * time.Second)
+	sample := time.NewTicker(10 * time.Millisecond)
+	defer sample.Stop()
+	for refused := 0; refused < 48; {
+		if n := f.count(t, others); n > 2 {
+			t.Fatalf("target has %d agent sessions, want at most 2", n)
+		}
+		select {
+		case err := <-results:
+			requireAgentSessionLimit(t, err)
+			refused++
+		case <-deadline:
+			t.Fatal("waiting for 48 refusals")
+		case <-sample.C:
+		}
+	}
+	if n := f.running(t, "held_action"); n != 2 {
+		t.Fatalf("running %d actions, want 2", n)
+	}
+	t.Log("pg_stat_activity: two of 50 actions running; 48 refused")
+	admin := accountPrincipal(f.alice)
+	admin.InstanceAdmin = true
+	setLimit := func(limit int) {
+		_, err := f.svc.Settings.UpdateInstance(ctx, admin, settings.UpdateInstanceInput{AgentMaxSessionsPerGrant: &limit})
+		mustFor(t)(err)
+	}
+	setLimit(1)
+	store := audit.NewSQLStore(f.deps.DB.DB)
+	before, err := store.Events(ctx, 0)
+	mustFor(t)(err)
+	requireAgentSessionLimit(t, f.run(ctx, p, "lower", "SELECT 1").err)
+	after, err := store.Events(ctx, 0)
+	mustFor(t)(err)
+	if len(after) != len(before) {
+		t.Fatal("agent session refusal wrote an audit event")
+	}
+	if n := f.running(t, "held_action"); n != 2 {
+		t.Fatalf("after decrease running %d actions, want 2", n)
+	}
+	setLimit(3)
+	mustFor(t)(f.run(ctx, p, "higher", "SELECT 1").err)
+	cancel()
+	for range 2 {
+		requireConfirmedStop(t, <-results, context.Canceled)
+	}
+	f.awaitSessions(t, 0)
+}
+
+func requireAgentSessionLimit(t *testing.T, err error) {
+	t.Helper()
+	var failure *execution.Failure
+	if !errors.Is(err, execution.ErrAgentSessionLimit) || !errors.As(err, &failure) || !failure.Retryable || failure.Code != execution.FailureLimitExceeded {
+		t.Fatalf("agent action error = %v, want retryable agent session limit", err)
+	}
+}
+
 func TestDelegatedReadOnlyPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	f := newTargetFixture(t, newTestDeps(t), dsn)
@@ -303,7 +373,7 @@ func (f *targetFixture) checkRuntimeReadOnly(t *testing.T, disable string, uncha
 	ctx, must := t.Context(), mustFor(t)
 	sc := execution.Scope{AccountID: "1", OrgID: "1", WorkspaceID: "1", ConnectionID: "1", GrantID: "g"}
 	for _, stream := range []bool{false, true} {
-		session, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true})
+		session, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, AgentLimits: execution.AgentSessionLimits{PerGrant: 2, PerAccount: 4, PerConnection: 20}})
 		must(err)
 		_, err = f.runtime.Query(ctx, sc, execution.QueryRequest{SessionID: session.ID, SQL: disable, UseCursor: stream})
 		must(err)

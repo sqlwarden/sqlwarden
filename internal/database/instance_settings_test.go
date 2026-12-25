@@ -7,6 +7,41 @@ import (
 	"time"
 )
 
+func TestMigration49AgentSessionLimits(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			db := newTestDBAtVersion(t, driver, 48)
+			ctx := t.Context()
+			_, err := db.ExecContext(ctx, `INSERT INTO organizations (id,slug,name) VALUES (1,'org','Org');
+				INSERT INTO organization_runtime_settings (org_id,query_max_result_rows) VALUES (1,10);`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range 2 {
+				if i == 1 {
+					migrateTestDBToVersion(t, db, 48)
+				}
+				migrateTestDBToVersion(t, db, 49)
+				in, ok, err := db.GetInstanceSettings(ctx)
+				if err != nil || !ok || in.AgentMaxSessionsPerGrant != 2 || in.AgentMaxSessionsPerAccount != 4 || in.AgentMaxSessionsPerConnection != 20 {
+					t.Fatalf("instance defaults missing: %v", err)
+				}
+				org, ok, err := db.GetOrganizationRuntimeSettings(ctx, 1)
+				if err != nil || !ok || org.AgentMaxSessionsPerGrant != nil || org.AgentMaxSessionsPerAccount != nil || org.AgentMaxSessionsPerConnection != nil || org.QueryMaxResultRows == nil || *org.QueryMaxResultRows != 10 {
+					t.Fatalf("organization overrides not preserved: %v", err)
+				}
+				for _, table := range []string{"instance_settings", "organization_runtime_settings"} {
+					for _, key := range []string{"grant", "account", "connection"} {
+						if _, err := db.ExecContext(ctx, "UPDATE "+table+" SET agent_max_sessions_per_"+key+" = 0"); err == nil {
+							t.Errorf("%s accepted zero for %s", table, key)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestInstanceSettingsMigrationCreatesCanonicalDefaults(t *testing.T) {
 	for _, driver := range testDrivers() {
 		driver := driver

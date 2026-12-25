@@ -112,6 +112,7 @@ Use these words in comments, test names, and developer documentation. Do not use
 | **Principal** | Who makes one request, with the limits of that request: the subject, the credential, and an optional ceiling. | Ana's request, made with her sign-in session. |
 | **Delegated principal** | A principal that acts under a grant, with a personal access token or an OAuth access token. | A request from Ana's reporting tool. |
 | **Agent action** (not available yet) | One task an agent asks SQLWarden to perform under a grant. | An agent asks for the ten most recent orders. |
+| **Agent session** (not available yet) | A database session opened under a grant for one agent action. | The reporting tool's query runs in its own agent session, separate from Ana's editor. |
 | **Delegated operation** | One kind of work a grant allows, such as `queries:read`. It is not a permission: the account must also hold one that allows the work. | Ana's grant allows `queries:read`, but after she loses "Run read queries" the reporting tool cannot read. |
 | **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |
 | **Matching subjects** | The subjects through which one account can receive role bindings in an organization: the account itself, its teams, and its organization and workspace memberships. The Go type is `access.Principals`. | Ana's matching subjects are her account, the Data team, and all members of Acme. |

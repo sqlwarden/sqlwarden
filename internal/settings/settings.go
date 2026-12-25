@@ -27,9 +27,14 @@ type OrgOverrides database.OrganizationRuntimeSettings
 // Effective are the runtime settings in force for one scope: the instance
 // values narrowed by the organization's overrides where it has any.
 type Effective struct {
-	BaseURL                    string
-	JWTAccessTokenTTL          time.Duration
-	SessionsRevocationEnabled  bool
+	BaseURL                   string
+	JWTAccessTokenTTL         time.Duration
+	SessionsRevocationEnabled bool
+
+	AgentMaxSessionsPerGrant      int
+	AgentMaxSessionsPerAccount    int
+	AgentMaxSessionsPerConnection int
+
 	QueryMaxResultRows         int
 	QueryCursorPageSize        int
 	QueryMaxResultBytes        int64
@@ -203,9 +208,14 @@ func (s *Service) EffectiveForWorkspace(ctx context.Context, ws access.Workspace
 // organization overrides.
 func EffectiveFromInstance(in Instance) Effective {
 	return Effective{
-		BaseURL:                    in.BaseURL,
-		JWTAccessTokenTTL:          time.Duration(in.JWTAccessTokenTTLSeconds) * time.Second,
-		SessionsRevocationEnabled:  in.SessionsRevocationEnabled,
+		BaseURL:                   in.BaseURL,
+		JWTAccessTokenTTL:         time.Duration(in.JWTAccessTokenTTLSeconds) * time.Second,
+		SessionsRevocationEnabled: in.SessionsRevocationEnabled,
+
+		AgentMaxSessionsPerGrant:      in.AgentMaxSessionsPerGrant,
+		AgentMaxSessionsPerAccount:    in.AgentMaxSessionsPerAccount,
+		AgentMaxSessionsPerConnection: in.AgentMaxSessionsPerConnection,
+
 		QueryMaxResultRows:         in.QueryMaxResultRows,
 		QueryCursorPageSize:        in.QueryCursorPageSize,
 		QueryMaxResultBytes:        in.QueryMaxResultBytes,
@@ -225,6 +235,15 @@ func EffectiveFromInstance(in Instance) Effective {
 // off. Stored overrides that would widen a limit are ignored, because the
 // instance limit may have shrunk after the override was saved.
 func applyOrgOverrides(effective Effective, overrides OrgOverrides) Effective {
+	if v := overrides.AgentMaxSessionsPerGrant; v != nil && *v > 0 && *v < effective.AgentMaxSessionsPerGrant {
+		effective.AgentMaxSessionsPerGrant = *v
+	}
+	if v := overrides.AgentMaxSessionsPerAccount; v != nil && *v > 0 && *v < effective.AgentMaxSessionsPerAccount {
+		effective.AgentMaxSessionsPerAccount = *v
+	}
+	if v := overrides.AgentMaxSessionsPerConnection; v != nil && *v > 0 && *v < effective.AgentMaxSessionsPerConnection {
+		effective.AgentMaxSessionsPerConnection = *v
+	}
 	if v := overrides.QueryMaxResultRows; v != nil && *v > 0 && *v < effective.QueryMaxResultRows {
 		effective.QueryMaxResultRows = *v
 	}

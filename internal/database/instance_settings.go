@@ -13,6 +13,9 @@ import (
 // A background export limit of zero means no limit.
 const (
 	DefaultJWTAccessTokenTTLSeconds      int64 = 86400
+	DefaultAgentMaxSessionsPerGrant            = 2
+	DefaultAgentMaxSessionsPerAccount          = 4
+	DefaultAgentMaxSessionsPerConnection       = 20
 	DefaultQueryMaxResultRows                  = 10000
 	DefaultQueryCursorPageSize                 = 200
 	DefaultQueryMaxResultBytes           int64 = 26214400
@@ -38,6 +41,9 @@ type InstanceSettings struct {
 	BaseURL                       string    `json:"base_url"`
 	JWTAccessTokenTTLSeconds      int64     `bun:",notnull" json:"jwt_access_token_ttl_seconds"`
 	SessionsRevocationEnabled     bool      `bun:",notnull" json:"sessions_revocation_enabled"`
+	AgentMaxSessionsPerGrant      int       `bun:",notnull" json:"agent_max_sessions_per_grant"`
+	AgentMaxSessionsPerAccount    int       `bun:",notnull" json:"agent_max_sessions_per_account"`
+	AgentMaxSessionsPerConnection int       `bun:",notnull" json:"agent_max_sessions_per_connection"`
 	QueryMaxResultRows            int       `bun:",notnull" json:"query_max_result_rows"`
 	QueryCursorPageSize           int       `bun:",notnull" json:"query_cursor_page_size"`
 	QueryMaxResultBytes           int64     `bun:",notnull" json:"query_max_result_bytes"`
@@ -74,7 +80,12 @@ type InstanceSettings struct {
 type OrganizationRuntimeSettings struct {
 	bun.BaseModel `bun:"table:organization_runtime_settings"`
 
-	OrgID                      int64     `bun:",pk" json:"-"`
+	OrgID int64 `bun:",pk" json:"-"`
+
+	AgentMaxSessionsPerGrant      *int `json:"agent_max_sessions_per_grant"`
+	AgentMaxSessionsPerAccount    *int `json:"agent_max_sessions_per_account"`
+	AgentMaxSessionsPerConnection *int `json:"agent_max_sessions_per_connection"`
+
 	QueryMaxResultRows         *int      `json:"query_max_result_rows"`
 	QueryMaxResultBytes        *int64    `json:"query_max_result_bytes"`
 	ExportsSyncMaxBytes        *int64    `json:"exports_sync_max_bytes"`
@@ -96,6 +107,9 @@ func DefaultInstanceSettings() InstanceSettings {
 		InstanceName:                  "SQLWarden",
 		JWTAccessTokenTTLSeconds:      DefaultJWTAccessTokenTTLSeconds,
 		SessionsRevocationEnabled:     true,
+		AgentMaxSessionsPerGrant:      DefaultAgentMaxSessionsPerGrant,
+		AgentMaxSessionsPerAccount:    DefaultAgentMaxSessionsPerAccount,
+		AgentMaxSessionsPerConnection: DefaultAgentMaxSessionsPerConnection,
 		QueryMaxResultRows:            DefaultQueryMaxResultRows,
 		QueryCursorPageSize:           DefaultQueryCursorPageSize,
 		QueryMaxResultBytes:           DefaultQueryMaxResultBytes,
@@ -197,6 +211,9 @@ func upsertInstanceSettings(ctx context.Context, idb bun.IDB, settings InstanceS
 		Set("base_url = EXCLUDED.base_url").
 		Set("jwt_access_token_ttl_seconds = EXCLUDED.jwt_access_token_ttl_seconds").
 		Set("sessions_revocation_enabled = EXCLUDED.sessions_revocation_enabled").
+		Set("agent_max_sessions_per_grant = EXCLUDED.agent_max_sessions_per_grant").
+		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
+		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("query_max_result_rows = EXCLUDED.query_max_result_rows").
 		Set("query_cursor_page_size = EXCLUDED.query_cursor_page_size").
 		Set("query_max_result_bytes = EXCLUDED.query_max_result_bytes").
@@ -336,6 +353,9 @@ func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, setting
 	settings.UpdatedAt = now
 	_, err := idb.NewInsert().Model(&settings).
 		On("CONFLICT (org_id) DO UPDATE").
+		Set("agent_max_sessions_per_grant = EXCLUDED.agent_max_sessions_per_grant").
+		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
+		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("query_max_result_rows = EXCLUDED.query_max_result_rows").
 		Set("query_max_result_bytes = EXCLUDED.query_max_result_bytes").
 		Set("exports_sync_max_bytes = EXCLUDED.exports_sync_max_bytes").

@@ -172,7 +172,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 
 func open(t *testing.T, rt execution.Runtime, scope execution.Scope) execution.SessionInfo {
 	t.Helper()
-	info, err := rt.Open(context.Background(), execution.OpenRequest{Scope: scope})
+	info, err := rt.Open(context.Background(), execution.OpenRequest{Scope: scope, AgentLimits: execution.AgentSessionLimits{PerGrant: 2, PerAccount: 4, PerConnection: 20}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

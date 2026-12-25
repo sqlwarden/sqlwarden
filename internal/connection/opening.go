@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"time"
 
 	"github.com/sqlwarden/internal/engine"
 )
@@ -33,7 +34,8 @@ type Owner struct {
 	GrantID      string
 	Private      bool
 	// ReadOnly requires a private session with target-enforced queries.
-	ReadOnly bool
+	ReadOnly    bool
+	AgentLimits AgentSessionLimits
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
@@ -56,14 +58,15 @@ type Target struct {
 // covers its owner stops it, so no session that rests on earlier access or
 // settings appears after such a method has returned.
 type Opening struct {
-	m     *Manager
-	owner Owner
-	err   error // why the opening was stopped; guarded by m.mu
+	m       *Manager
+	owner   Owner
+	stopped chan struct{}
+	err     error // why the opening was stopped; guarded by m.mu
 }
 
 // Begin registers a request for a session. The caller must call End.
 func (m *Manager) Begin(owner Owner) *Opening {
-	owner.Private = owner.Private || owner.ReadOnly
+	owner.Private = owner.Private || owner.ReadOnly || owner.GrantID != ""
 	o := &Opening{m: m, owner: owner}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -138,7 +141,11 @@ func (o *Opening) join(ctx context.Context, driver string, open func(ctx context
 			return nil, a, nil
 		}
 	}
-	if m.closingOf(o.owner) >= MaxClosingSessions {
+	if o.owner.GrantID != "" {
+		if err := o.admitAgent(ctx); err != nil {
+			return nil, nil, err
+		}
+	} else if m.closingOf(o.owner) >= MaxClosingSessions {
 		return nil, nil, ErrTooManyClosing
 	}
 	attemptCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -150,6 +157,95 @@ func (o *Opening) join(ctx context.Context, driver string, open func(ctx context
 	m.opens.Add(1)
 	go m.connect(attemptCtx, a, open)
 	return nil, a, nil
+}
+
+// AgentSessionLimits bounds concurrent agent sessions on one connection.
+// Every limit must be positive.
+type AgentSessionLimits struct {
+	PerGrant, PerAccount, PerConnection int
+}
+
+// ErrAgentSessionLimit means no slot was available for the agent action.
+var ErrAgentSessionLimit = errors.New("connection: agent session limit reached")
+
+type agentSessions struct {
+	grants, accounts map[string]int
+	total            int
+	changed          chan struct{}
+}
+
+// admitAgent enters and returns with m.mu held. A release wakes all waiters
+// on the connection; they compete with each other and new arrivals.
+func (o *Opening) admitAgent(ctx context.Context) error {
+	m, owner := o.m, o.owner
+	limits := owner.AgentLimits
+	if min(limits.PerGrant, limits.PerAccount, limits.PerConnection) <= 0 {
+		return ErrAgentSessionLimit
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if o.err != nil {
+			return o.err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return ErrAgentSessionLimit
+		}
+		s := m.agents[owner.ConnectionID]
+		if s == nil {
+			s = &agentSessions{grants: make(map[string]int), accounts: make(map[string]int)}
+			m.agents[owner.ConnectionID] = s
+		}
+		if s.total < limits.PerConnection && s.grants[owner.GrantID] < limits.PerGrant && s.accounts[owner.AccountID] < limits.PerAccount {
+			s.grants[owner.GrantID]++
+			s.accounts[owner.AccountID]++
+			s.total++
+			return nil
+		}
+		if s.changed == nil {
+			s.changed = make(chan struct{})
+		}
+		changed := s.changed
+		if o.stopped == nil {
+			o.stopped = make(chan struct{})
+		}
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-o.stopped:
+		case <-changed:
+		case <-time.After(left):
+		}
+		m.mu.Lock()
+	}
+}
+
+// releaseAgent runs under m.mu after a failed connect or the actual close,
+// never on settlement: an abandoned connect can still reach the target.
+func (m *Manager) releaseAgent(owner Owner) {
+	if owner.GrantID == "" {
+		return
+	}
+	s := m.agents[owner.ConnectionID]
+	s.total--
+	s.grants[owner.GrantID]--
+	s.accounts[owner.AccountID]--
+	if s.grants[owner.GrantID] == 0 {
+		delete(s.grants, owner.GrantID)
+	}
+	if s.accounts[owner.AccountID] == 0 {
+		delete(s.accounts, owner.AccountID)
+	}
+	if s.total == 0 {
+		delete(m.agents, owner.ConnectionID)
+	}
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
 }
 
 // backfill sets identity fields that are still empty. They are never
@@ -199,6 +295,9 @@ func (m *Manager) connect(ctx context.Context, a *attempt, open func(ctx context
 	defer m.opens.Done()
 	defer func() {
 		m.mu.Lock()
+		if sess == nil {
+			m.releaseAgent(a.owner)
+		}
 		var late *closing
 		if !m.settleLocked(a, sess, err) && sess != nil {
 			late = &closing{sess: sess, done: make(chan struct{}), late: true}
@@ -261,6 +360,9 @@ func (m *Manager) stopOpeningsLocked(match func(Owner) bool, err error) {
 	for o := range m.openings {
 		if o.err == nil && match(o.owner) {
 			o.err = err
+			if o.stopped != nil {
+				close(o.stopped)
+			}
 		}
 	}
 	for a := range m.attempts {
