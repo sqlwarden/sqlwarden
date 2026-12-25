@@ -20,6 +20,7 @@ import (
 	"github.com/sqlwarden/internal/engine/enginetest"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/result"
+	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/revocation"
@@ -214,7 +215,7 @@ func TestReadOnlyEngines(t *testing.T) {
 func TestDelegatedReadOnlyPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	f := newTargetFixture(t, newTestDeps(t), dsn)
-	f.checkReadOnly(t, targetCredentials{"postgres", dsn}, `CREATE FUNCTION write_edit() RETURNS int LANGUAGE plpgsql AS $$
+	f.checkReadOnly(t, targetCredentials{"postgres", dsn}, `SELECT set_config('default_transaction_read_only','off',false)`, `CREATE FUNCTION write_edit() RETURNS int LANGUAGE plpgsql AS $$
  BEGIN
    PERFORM set_config('default_transaction_read_only','off',false);
    INSERT INTO edits VALUES(1);
@@ -234,7 +235,9 @@ func TestDelegatedReadOnlyMySQL(t *testing.T) {
 	f := newActionFixture(t, newTestDeps(t), target, "mysql")
 	_, err = f.deps.DB.DB.NewUpdate().Table("connections").Set("driver = ?", target.driver).Where("id = ?", f.refs["x"].ConnectionID).Exec(ctx)
 	must(err)
-	f.checkReadOnly(t, target, `CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(1); RETURN 1; END`)
+	_, err = f.admin.ExecContext(ctx, "CREATE FUNCTION allow_changes() RETURNS int BEGIN SET SESSION transaction_read_only=OFF; RETURN 1; END")
+	must(err)
+	f.checkReadOnly(t, target, "SELECT allow_changes()", `CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(1); RETURN 1; END`)
 	p := f.delegate(t, access.CredentialAPIKey)
 	done := f.start(ctx, p, "slow", "SELECT SLEEP(600) AS slow_action")
 	f.awaitMySQL(t, "AND INFO LIKE '%slow_action%'", 1)
@@ -256,7 +259,7 @@ func (f *targetFixture) awaitMySQL(t *testing.T, condition string, want int) {
 	}
 }
 
-func (f *targetFixture) checkReadOnly(t *testing.T, target targetCredentials, create string) {
+func (f *targetFixture) checkReadOnly(t *testing.T, target targetCredentials, disable, create string) {
 	ctx, must := t.Context(), mustFor(t)
 	_, err := f.admin.ExecContext(ctx, create)
 	must(err)
@@ -286,18 +289,25 @@ func (f *targetFixture) checkReadOnly(t *testing.T, target targetCredentials, cr
 			t.Fatal("transaction still holds a connection")
 		}
 	})
-	f.checkRuntimeReadOnly(t, unchanged)
+	controller := driver.(transaction.Controller)
+	must(controller.BeginTx(ctx))
+	if _, err := driver.(engine.ReadOnlyDriver).ReadOnly(); !errors.Is(err, engine.ErrReadOnlyTransactionOpen) {
+		t.Fatalf("open manual transaction: %T", err)
+	}
+	must(controller.Rollback(ctx))
+	f.checkRuntimeReadOnly(t, disable, unchanged)
 	f.checkManualTransaction(t)
 }
 
-func (f *targetFixture) checkRuntimeReadOnly(t *testing.T, unchanged func(*testing.T)) {
+func (f *targetFixture) checkRuntimeReadOnly(t *testing.T, disable string, unchanged func(*testing.T)) {
 	ctx, must := t.Context(), mustFor(t)
 	sc := execution.Scope{AccountID: "1", OrgID: "1", WorkspaceID: "1", ConnectionID: "1", GrantID: "g"}
-	session, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true})
-	must(err)
-	defer func() { must(f.runtime.Close(ctx, sc, session.ID)) }()
 	for _, stream := range []bool{false, true} {
-		req := execution.QueryRequest{SessionID: session.ID, ReadOnly: true, SQL: "SELECT write_edit()", UseCursor: stream}
+		session, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true})
+		must(err)
+		_, err = f.runtime.Query(ctx, sc, execution.QueryRequest{SessionID: session.ID, SQL: disable, UseCursor: stream})
+		must(err)
+		req := execution.QueryRequest{SessionID: session.ID, SQL: "SELECT write_edit()", UseCursor: stream}
 		if _, err := f.runtime.Query(ctx, sc, req); !errors.Is(err, execution.ErrReadOnlyViolation) {
 			t.Fatalf("cursor=%t, error = %T", stream, err)
 		}
@@ -328,16 +338,21 @@ func (f *targetFixture) checkRuntimeReadOnly(t *testing.T, unchanged func(*testi
 				t.Fatalf("revoked %d sessions, want 1", n)
 			}
 		}
+		must(f.runtime.Close(ctx, sc, session.ID))
 	}
 }
 
 func (f *targetFixture) checkManualTransaction(t *testing.T) {
 	ctx, must := t.Context(), mustFor(t)
 	editor := f.openEditor(t, accountPrincipal(f.alice))
+	action, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: editor.Scope, ReadOnly: true})
+	must(err)
+	defer func() { must(f.runtime.Close(ctx, action.Scope, action.ID)) }()
 	for _, stream := range []bool{false, true} {
-		_, err := f.runtime.Query(ctx, editor.Scope, execution.QueryRequest{SessionID: editor.ID, SQL: "SELECT 1", UseCursor: stream, ReadOnly: true})
-		if !errors.Is(err, execution.ErrTransactionOpen) {
-			t.Fatalf("manual transaction, cursor=%t: %T", stream, err)
+		out, err := f.runtime.Query(ctx, action.Scope, execution.QueryRequest{SessionID: action.ID, SQL: "SELECT id FROM edits", UseCursor: stream})
+		must(err)
+		if len(out.Result.Rows) != 0 {
+			t.Fatalf("agent action saw the editor's uncommitted change, cursor=%t", stream)
 		}
 	}
 	status, err := f.runtime.Status(ctx, editor.Scope, editor.ID)

@@ -81,7 +81,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	}
 	sc := scope(p, read.Ref)
 	sc.GrantID = read.GrantID
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, Limits: read.Limits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits})
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	// Closing a cursor stops the statement, but a buffered read that reached its
 	// limit can first read the rest of the result.
 	out, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
-		SessionID: session.ID, SQL: in.SQL, Limits: read.Limits, ReadOnly: true, UseCursor: true, RequireCursor: true, PageSize: read.Limits.MaxRows,
+		SessionID: session.ID, SQL: in.SQL, Limits: read.Limits, UseCursor: true, RequireCursor: true, PageSize: read.Limits.MaxRows,
 	})
 	if err == nil {
 		err = s.deps.Runtime.CloseCursor(context.WithoutCancel(ctx), sc, session.ID, out.CursorID)

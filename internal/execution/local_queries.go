@@ -126,9 +126,6 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 	start := time.Now()
 
 	if req.Explain != nil {
-		if req.ReadOnly {
-			return QueryResult{}, ErrReadOnlyUnsupported
-		}
 		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
 			return sess.ExecuteExplainPlan(ctx, *req.Explain, scanOptions(req.Limits.MaxRows, req.Limits))
 		})
@@ -152,7 +149,7 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 	}
 
 	rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
-		return sess.QueryWithOptions(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits), req.ReadOnly, req.Args...)
+		return sess.QueryWithOptions(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits), req.Args...)
 	})
 	if err != nil {
 		return QueryResult{}, r.failed(ctx, sess, opQuery, err)
@@ -191,11 +188,7 @@ func (r *LocalRuntime) queryWithCursor(ctx context.Context, sess *connection.Ses
 		status TxStatus
 	}
 	open, err := connection.Detached(ctx, sess, func(ctx context.Context) (opened, error) {
-		openCursor := sess.StartQueryCursor
-		if req.ReadOnly {
-			openCursor = sess.StartReadOnlyCursor
-		}
-		handle, page, err := openCursor(ctx, req.SQL, scanOptions(pageSize, req.Limits), req.Args...)
+		handle, page, err := sess.StartQueryCursor(ctx, req.SQL, scanOptions(pageSize, req.Limits), req.Args...)
 		if err != nil {
 			return opened{}, err
 		}
@@ -373,9 +366,6 @@ func (r *LocalRuntime) CloseCursor(ctx context.Context, scope Scope, id SessionI
 // Execute implements [Queries]. It refuses structured DDL with
 // ErrDDLRequiresApply.
 func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequest) (ExecuteResult, error) {
-	if req.ReadOnly && (req.Explain != nil || !req.ReturnsRows) {
-		return ExecuteResult{}, ErrReadOnlyUnsupported
-	}
 	if req.DDL != nil {
 		return ExecuteResult{}, ErrDDLRequiresApply
 	}
@@ -391,7 +381,7 @@ func (r *LocalRuntime) Execute(ctx context.Context, scope Scope, req ExecuteRequ
 		case req.Explain != nil:
 			return sess.ExecuteExplainPlan(ctx, *req.Explain, opts)
 		case req.ReturnsRows:
-			return sess.QueryWithOptions(ctx, req.SQL, opts, req.ReadOnly, req.Args...)
+			return sess.QueryWithOptions(ctx, req.SQL, opts, req.Args...)
 		default:
 			return sess.ExecuteWithOptions(ctx, req.SQL, opts, req.Args...)
 		}
