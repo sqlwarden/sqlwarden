@@ -16,8 +16,8 @@ import (
 const maxParallelCloses = 32
 
 // MaxClosingSessions is the threshold that blocks a new session of the same kind
-// for an account on a connection. Editor, export, and grant sessions have separate
-// counts; all grants of the account share one count. A driver that cannot interrupt
+// for an account on a connection. Editor and export sessions have separate
+// counts. Agent session limits include closing sessions. A driver that cannot interrupt
 // a statement can keep using a connection to the target while its session closes.
 const MaxClosingSessions = 3
 
@@ -36,7 +36,7 @@ type closing struct {
 	done chan struct{}
 	err  error
 	// late marks a session of an attempt that was settled before it connected.
-	// Nobody ever had it, so it counts only towards MaxClosingSessions: removals
+	// Nobody ever had it, so it counts only towards session limits: removals
 	// do not wait for it, and it does not keep its connection in use.
 	late bool
 }
@@ -71,6 +71,7 @@ func (m *Manager) finishClosing(c *closing) {
 	connectionID := c.sess.ConnectionID
 	m.mu.Lock()
 	delete(m.closing, c)
+	m.releaseAgent(c.sess.owner())
 	hook := m.onConnectionEmpty
 	empty := !c.late && !m.connectionInUseLocked(connectionID)
 	m.mu.Unlock()
@@ -153,13 +154,12 @@ func (m *Manager) startRemoval(sessionID string) *closing {
 }
 
 // closingOf counts the closing sessions of the owner's account on its connection
-// that are of the owner's kind: shared, private without a grant, or under any
-// grant. Must be called with m.mu held.
+// that are of the owner's kind: editor or export. Must be called with m.mu held.
 func (m *Manager) closingOf(owner Owner) int {
 	n := 0
 	for c := range m.closing {
 		o := c.sess.owner()
-		if o.key() == owner.key() && o.Private == owner.Private && (o.GrantID == "") == (owner.GrantID == "") {
+		if o.key() == owner.key() && o.Private == owner.Private && o.GrantID == "" {
 			n++
 		}
 	}

@@ -81,7 +81,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	}
 	sc := scope(p, read.Ref)
 	sc.GrantID = read.GrantID
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits, AgentLimits: read.agentLimits})
 	if err != nil {
 		return nil, err
 	}

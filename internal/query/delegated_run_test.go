@@ -183,6 +183,7 @@ func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		h := &delegatedHarness{target: &blockingTarget{engine: "blocking"}, grants: memoryGrants{}, policy: &fakeSettings{policy: Policy{MaxRows: 200, MaxBytes: 1000}}, logs: &bytes.Buffer{}}
+		h.policy.policy.AgentLimits = execution.AgentSessionLimits{PerGrant: 2, PerAccount: 4, PerConnection: 20}
 		currentTarget = h.target
 		for _, id := range []string{"g", "h"} {
 			h.grants[id] = access.Grant{
@@ -430,6 +431,37 @@ func TestDelegatedReadChecksTheGrantAgainAfterItsTokenExpired(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAgentSessionWaitingAction(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.policy.policy.AgentLimits.PerGrant = 1
+		h.target.onQuery = untilDone
+		ctx := t.Context()
+		p := delegatedPrincipal("g", "private-credential")
+		first := h.start(ctx, p, delegatedRead("running"))
+		waiting := h.start(ctx, p, delegatedRead("waiting"))
+		requireRunning(t, "waiting", waiting)
+		h.svc.CancelDelegatedRead(ctx, p, "waiting")
+		requireEnded(t, "waiting", waiting, context.Canceled)
+		_, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("timeout"))
+		if !errors.Is(err, execution.ErrAgentSessionLimit) {
+			t.Fatalf("refusal: %v", err)
+		}
+		logs := h.logs.String()
+		if !strings.Contains(logs, "agent session limit reached") || strings.Contains(logs, "private-credential") || strings.Contains(logs, "SELECT 1") {
+			t.Fatal("missing or unsafe refusal log")
+		}
+		waiting = h.start(ctx, p, delegatedRead("revoked"))
+		if n, err := h.runtime.RevokeGrant(ctx, "g"); err != nil || n != 1 {
+			t.Fatalf("revoked %d: %v", n, err)
+		}
+		requireEnded(t, "revoked", waiting, execution.ErrOpenRevoked)
+		requireEnded(t, "running", first, context.Canceled)
+		if h.target.connects != 1 {
+			t.Fatal("waiting action reached the target")
+		}
+	})
 }
 
 func TestRevokedGrantStopsTheReadsOfAllItsTokens(t *testing.T) {

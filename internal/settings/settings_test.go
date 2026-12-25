@@ -318,13 +318,17 @@ func TestEffectiveForOrgOnlyNarrows(t *testing.T) {
 	}
 
 	store.orgs[testOrg] = database.OrganizationRuntimeSettings{
-		OrgID:                      testOrg,
-		QueryMaxResultRows:         ptr(25),
+		OrgID:                    testOrg,
+		QueryMaxResultRows:       ptr(25),
+		AgentMaxSessionsPerGrant: ptr(1), AgentMaxSessionsPerAccount: ptr(2), AgentMaxSessionsPerConnection: ptr(3),
 		QueryHistoryRetentionCount: ptr(10),
 	}
 	got, err = newService(store).EffectiveForOrg(ctx, &orgID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.AgentMaxSessionsPerGrant != 1 || got.AgentMaxSessionsPerAccount != 2 || got.AgentMaxSessionsPerConnection != 3 {
+		t.Fatal("agent session limits not narrowed")
 	}
 	if got.QueryMaxResultRows != 25 || got.QueryHistoryRetentionCount != 10 {
 		t.Fatalf("narrowing overrides not applied: %+v", got)
@@ -382,6 +386,9 @@ func TestValidate(t *testing.T) {
 		"empty name":               func(in *settings.Instance) { in.InstanceName = " " },
 		"bad base url":             func(in *settings.Instance) { in.BaseURL = "not a url" },
 		"bad support email":        func(in *settings.Instance) { in.SupportEmail = "nope" },
+		"zero grant cap":           func(in *settings.Instance) { in.AgentMaxSessionsPerGrant = 0 },
+		"negative account cap":     func(in *settings.Instance) { in.AgentMaxSessionsPerAccount = -1 },
+		"zero connection cap":      func(in *settings.Instance) { in.AgentMaxSessionsPerConnection = 0 },
 		"zero rows":                func(in *settings.Instance) { in.QueryMaxResultRows = 0 },
 		"negative background":      func(in *settings.Instance) { in.ExportsBackgroundMaxBytes = -1 },
 		"unknown log level":        func(in *settings.Instance) { in.LogLevel = "loud" },

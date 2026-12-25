@@ -23,6 +23,7 @@ type AuthorizeDelegatedReadInput struct {
 // when the grant expires, and may take MaxDuration when that is not zero.
 type DelegatedRead struct {
 	driver       string
+	agentLimits  execution.AgentSessionLimits
 	Ref          access.ConnRef
 	AccountID    int64
 	CredentialID string
@@ -79,6 +80,7 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	}
 	return DelegatedRead{
 		driver:       conn.Driver,
+		agentLimits:  policy.AgentLimits,
 		Ref:          in.Ref,
 		AccountID:    p.Subject.ID,
 		CredentialID: p.Credential.ID,

@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -40,6 +41,9 @@ type Limits struct {
 	MaxBytes int64
 }
 
+// AgentSessionLimits bounds concurrent agent sessions on one connection.
+type AgentSessionLimits = connection.AgentSessionLimits
+
 // OpenRequest asks for a database session on the connection in Scope. An
 // Ephemeral session is private to the caller, who must close it.
 type OpenRequest struct {
@@ -51,6 +55,8 @@ type OpenRequest struct {
 	// Limits cap result size for statements run on the session; zero values
 	// leave the driver defaults.
 	Limits Limits
+	// AgentLimits must be positive when Scope names a grant.
+	AgentLimits AgentSessionLimits
 }
 
 // SessionInfo describes a database session. A nil TunnelHealthy means that the

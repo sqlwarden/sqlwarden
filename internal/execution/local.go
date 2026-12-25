@@ -168,6 +168,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		OrgID:        scope.OrgID,
 		WorkspaceID:  scope.WorkspaceID,
 		GrantID:      scope.GrantID,
+		AgentLimits:  req.AgentLimits,
 		ReadOnly:     req.ReadOnly,
 		Private:      req.Ephemeral || scope.GrantID != "",
 	})
@@ -198,6 +199,11 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		r.logger.InfoContext(ctx, "database session ended while it was being opened",
 			slog.String("connection_id", scope.ConnectionID), slog.Bool("ephemeral", req.Ephemeral))
 		return SessionInfo{}, &Failure{Code: FailureSessionNotFound, Retryable: true, Err: fmt.Errorf("%w: %w", ErrOpenRevoked, err)}
+	}
+	if errors.Is(err, connection.ErrAgentSessionLimit) {
+		r.logger.InfoContext(ctx, "agent session limit reached", slog.String("connection_id", scope.ConnectionID),
+			slog.String("account_id", scope.AccountID), slog.String("grant_id", scope.GrantID))
+		return SessionInfo{}, &Failure{Code: FailureLimitExceeded, Retryable: true, Err: ErrAgentSessionLimit}
 	}
 	if errors.Is(err, connection.ErrTooManyClosing) {
 		r.logger.InfoContext(ctx, "database session refused while earlier ones are closing",

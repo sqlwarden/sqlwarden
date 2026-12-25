@@ -221,6 +221,16 @@ The same limits apply to HTTP query cursors. Direct `/query` responses are cappe
 
 For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
+## Agent Sessions
+
+Each API process counts agent sessions separately on each connection. The instance administrator sets these positive limits through the runtime settings API:
+
+- `agent_max_sessions_per_grant`: 2 by default.
+- `agent_max_sessions_per_account`: 4 across the account's grants by default.
+- `agent_max_sessions_per_connection`: 20 across all accounts by default.
+
+An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not.
+
 ## Schema Snapshots
 
 Persistent schema snapshots are enabled by default per organization and can be

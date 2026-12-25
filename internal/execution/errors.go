@@ -6,6 +6,9 @@ import (
 	"github.com/sqlwarden/internal/engine"
 )
 
+// ErrAgentSessionLimit means the agent action may retry when a session ends.
+var ErrAgentSessionLimit = errors.New("agent session limit reached")
+
 // ErrReadOnlyUnsupported means the requested action cannot run in read-only mode.
 var ErrReadOnlyUnsupported = engine.ErrReadOnlyUnsupported
 

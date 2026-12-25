@@ -102,7 +102,6 @@ var sessionEndings = map[string]func(m *Manager, sess *Session){
 	},
 	"RemoveForOrgAccount": func(m *Manager, s *Session) { _, _ = m.RemoveForOrgAccount(context.Background(), s.OrgID, s.AccountID) },
 	"RemoveForGrant": func(m *Manager, s *Session) {
-		s.GrantID = "grant"
 		_, _ = m.RemoveForGrant(context.Background(), "grant")
 	},
 	"reapIdle": func(m *Manager, s *Session) { s.lastUsed.Store(0); m.reapIdle() },
@@ -138,11 +137,7 @@ func TestManagerLockIsFreeWhileASessionCloses(t *testing.T) {
 			defer m.Close()
 			m.SetOnConnectionEmpty(func(string) { probeManager(t, m, "the connection empty hook") })
 			driver := &probeDriver{onClose: func() { probeManager(t, m, "the driver's Close") }}
-			sess, _, err := m.GetOrCreateWithMetadata("alice", "conn", probeMetadata,
-				openerOf(driver, func() { probeManager(t, m, "the tunnel teardown") }))
-			if err != nil {
-				t.Fatal(err)
-			}
+			sess := probeSession(t, m, name, driver, func() { probeManager(t, m, "the tunnel teardown") })
 			end(m, sess)
 			if !driver.isClosed() {
 				t.Fatal("the session was not closed")
@@ -158,14 +153,11 @@ func TestManagerLockIsFreeWhileARemovalWaitsForTheSessionLock(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := New(time.Hour)
 			defer m.Close()
-			sess, _, err := m.GetOrCreateWithMetadata("alice", "conn", probeMetadata, openerOf(&mockDriver{}, nil))
-			if err != nil {
-				t.Fatal(err)
-			}
+			sess := probeSession(t, m, name, &mockDriver{}, nil)
 			sess.mu.Lock()
 			ended := inBackground(func() { end(m, sess) })
 			unlinked := inBackground(func() {
-				eventually(t, "the session is no longer listed", func() bool { return len(m.AllForAccount("alice")) == 0 })
+				eventually(t, "the session is unlinked", func() bool { _, found := m.Get(sess.ID); return !found && len(m.AllForAccount("alice")) == 0 })
 			})
 			select {
 			case <-unlinked:
@@ -221,7 +213,22 @@ type openResult struct {
 	err     error
 }
 
-var probeOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws", GrantID: "grant"}
+var probeOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws"}
+
+var agentOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", WorkspaceID: "ws", GrantID: "grant", AgentLimits: AgentSessionLimits{2, 4, 20}}
+
+func probeSession(t *testing.T, m *Manager, name string, driver engine.Driver, teardown func()) *Session {
+	t.Helper()
+	owner := probeOwner
+	if name == "RemoveForGrant" {
+		owner = agentOwner
+	}
+	r := resultOf(t, openInBackground(t.Context(), m, owner, func(context.Context) (Target, error) { return Target{Driver: driver, Teardown: teardown}, nil }))
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	return r.sess
+}
 
 func openInBackground(ctx context.Context, m *Manager, owner Owner, open func(context.Context) (Target, error)) <-chan openResult {
 	result := make(chan openResult, 1)
@@ -397,7 +404,7 @@ var openingEndings = map[string]struct {
 		return err
 	}, ErrOpeningRevoked},
 	"RemoveForGrant": {func(m *Manager) error {
-		_, err := m.RemoveForGrant(context.Background(), probeOwner.GrantID)
+		_, err := m.RemoveForGrant(context.Background(), agentOwner.GrantID)
 		return err
 	}, ErrOpeningRevoked},
 }
@@ -409,6 +416,9 @@ func TestRevocationEndsASessionThatIsBeingOpened(t *testing.T) {
 				m := New(time.Hour)
 				defer m.Close()
 				owner := probeOwner
+				if name == "RemoveForGrant" {
+					owner = agentOwner
+				}
 				owner.Private = private
 				gate := newGatedOpen()
 				result := openInBackground(context.Background(), m, owner, gate.open)
@@ -441,7 +451,7 @@ func TestRevocationStopsAnOpeningThatHasNotConnectedYet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := New(time.Hour)
 			defer m.Close()
-			opening := m.Begin(probeOwner)
+			opening := m.Begin(agentOwner)
 			defer opening.End()
 			before := m.Removals()
 			if err := tc.end(m); err != nil {
@@ -649,6 +659,7 @@ func TestOpenIsRefusedWhileTooManySessionsOfTheAccountClose(t *testing.T) {
 	agent := func(grant string) Owner {
 		o := export
 		o.GrantID = grant
+		o.AgentLimits = agentOwner.AgentLimits
 		return o
 	}
 
@@ -676,7 +687,7 @@ func TestOpenIsRefusedWhileTooManySessionsOfTheAccountClose(t *testing.T) {
 					releaseOne = closeSlowly(t, m, o)
 				}
 
-				if kind != name {
+				if kind != name || kind == "agent" {
 					if err := open(owner); err != nil || connects.Load() != 1 {
 						t.Fatalf("open = %v after %d connects, want a session", err, connects.Load())
 					}
@@ -772,6 +783,7 @@ func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
 	export.Private = true
 	agent := export
 	agent.GrantID = "grant"
+	agent.AgentLimits = AgentSessionLimits{4, 4, 20}
 	kinds := map[string]Owner{"editor": editor, "export": export, "agent": agent}
 
 	for lateKind, late := range kinds {
@@ -799,7 +811,7 @@ func TestOpenIsRefusedWhileALateSessionCloses(t *testing.T) {
 				if n := m.CountForConnection("conn"); linked != 0 || n != 0 {
 					t.Fatalf("linked = %d, CountForConnection = %d; want the late session hidden", linked, n)
 				}
-				if kind != lateKind {
+				if kind != lateKind || kind == "agent" {
 					if err := open(owner); err != nil || connects.Load() != 1 {
 						t.Fatalf("open = %v after %d connects, want a session", err, connects.Load())
 					}
@@ -873,7 +885,7 @@ func TestLateSessionDoesNotAffectRemovalsOrTheEmptyHook(t *testing.T) {
 	t.Cleanup(m.Close)
 	var emptied atomic.Int32
 	m.SetOnConnectionEmpty(func(string) { emptied.Add(1) })
-	_, release := closeLate(t, m, probeOwner)
+	_, release := closeLate(t, m, agentOwner)
 	for name, tc := range openingEndings {
 		var err error
 		waitFor(t, name, inBackground(func() { err = tc.end(m) }))
