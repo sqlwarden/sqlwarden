@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.10.1](https://github.com/sqlwarden/sqlwarden/compare/v0.10.0...v0.10.1) (2026-12-25)
+
+
+### Features
+
+* **access:** enforce scoped delegation grants (SQLW-320) ([c548254](https://github.com/sqlwarden/sqlwarden/commit/c5482541c711f34f943c69c8dd73c15ed6da9e30))
+* **identity:** authenticate scoped credentials separately (SQLW-319) ([735c29f](https://github.com/sqlwarden/sqlwarden/commit/735c29f4e66a07a5d7cc9dcd21fde57ccd75d4aa))
+* **query:** isolate and bound delegated database reads (SQLW-321) ([0d9487a](https://github.com/sqlwarden/sqlwarden/commit/0d9487ac062a65a04c362655bea4c629f9518cd4))
+
+
+### Bug Fixes
+
+* **catalog:** count private work when changing a connection target (SQLW-323) ([28a2c27](https://github.com/sqlwarden/sqlwarden/commit/28a2c27ba01c89213807ecfa0df4df7dc0517f20))
+* **connection:** bound private database session cleanup (SQLW-324) ([74dfc11](https://github.com/sqlwarden/sqlwarden/commit/74dfc11ac33e7937d93a362a0e818493a03b43da))
+* **connection:** isolate closing limits by session kind (SQLW-330) ([98f3686](https://github.com/sqlwarden/sqlwarden/commit/98f36867f758177072c89d3501164c92ce4dd1ae))
+* **connection:** track cleanup of late database sessions (SQLW-325) ([0fbf8bd](https://github.com/sqlwarden/sqlwarden/commit/0fbf8bde46bc3565f757b249e01fc29768c02167))
+* **query:** keep delegated reads running across token refresh (SQLW-329) ([161ad58](https://github.com/sqlwarden/sqlwarden/commit/161ad58b8e7e4b25adb46b1701db0610b3c9bf60))
+* **query:** preserve delegated read stop outcomes after revocation (SQLW-327) ([5ac8ed9](https://github.com/sqlwarden/sqlwarden/commit/5ac8ed9c6bcad99966c893ef1635b33852619cdd))
+* **sqlserver:** honor current limits for buffered queries (SQLW-326) ([ed411c0](https://github.com/sqlwarden/sqlwarden/commit/ed411c0575ed2be34556424932cdb8c5064bb683))
+
 ## [0.10.0](https://github.com/sqlwarden/sqlwarden/compare/v0.9.6...v0.10.0) (2026-12-24)
 
 
