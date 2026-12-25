@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 )
@@ -74,6 +75,10 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	ctx, cancel = context.WithDeadline(ctx, read.end(start))
 	defer cancel()
 
+	caps, ok := s.deps.Engines.Describe(read.driver)
+	if !ok || !caps.Capabilities[engine.CapabilityReadOnly] {
+		return nil, execution.ErrReadOnlyUnsupported
+	}
 	sc := scope(p, read.Ref)
 	sc.GrantID = read.GrantID
 	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, Limits: read.Limits})
@@ -103,7 +108,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	// Closing a cursor stops the statement, but a buffered read that reached its
 	// limit can first read the rest of the result.
 	out, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
-		SessionID: session.ID, SQL: in.SQL, Limits: read.Limits, UseCursor: true, RequireCursor: true, PageSize: read.Limits.MaxRows,
+		SessionID: session.ID, SQL: in.SQL, Limits: read.Limits, ReadOnly: true, UseCursor: true, RequireCursor: true, PageSize: read.Limits.MaxRows,
 	})
 	if err == nil {
 		err = s.deps.Runtime.CloseCursor(context.WithoutCancel(ctx), sc, session.ID, out.CursorID)

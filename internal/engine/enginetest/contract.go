@@ -16,6 +16,7 @@ var knownCapabilities = map[engine.Capability]bool{
 	engine.CapabilitySchemaNavigator: true,
 	engine.CapabilityDDL:             true,
 	engine.CapabilityQueryCursor:     true,
+	engine.CapabilityReadOnly:        true,
 	engine.CapabilitySQLParse:        true,
 	engine.CapabilitySQLClassify:     true,
 	engine.CapabilitySQLSafetyCheck:  true,

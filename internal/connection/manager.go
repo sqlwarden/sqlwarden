@@ -317,7 +317,20 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 	}
 }
 
-// runInTransaction lazily begins a transaction on the first statement after
+func (s *Session) readOnlyQueries() (engine.ReadOnlyQueries, error) {
+	driver, ok := s.Conn.(engine.ReadOnlyDriver)
+	if !ok {
+		return nil, engine.ErrReadOnlyUnsupported
+	}
+	return driver.ReadOnly()
+}
+
+func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
+	return s.runStatement(ctx, description, managed, false, statement)
+}
+
+// runStatement leaves read-only transactions to the driver. Otherwise it
+// lazily begins a transaction on the first statement after
 // a switch to manual commit mode (or after the last commit/rollback), wraps the
 // statement in a savepoint when the driver supports one, and records
 // description in pendingStatements. Must be called with s.mu held.
@@ -336,7 +349,7 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // with it or fail. What a stopped SELECT changed through a function is undone.
 // Callers must expect an open cursor to die when another statement runs in
 // manual commit mode, the same way cursors die on commit/rollback.
-func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
+func (s *Session) runStatement(ctx context.Context, description string, managed, readOnly bool, statement func(ctx context.Context) error) error {
 	// The session or the request may have ended while it waited for the session
 	// lock.
 	if s.ending.Load() {
@@ -355,7 +368,7 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	controller, ok := s.Conn.(transaction.Controller)
 	// A driver without transaction support behaves in manual commit mode like in
 	// auto-commit mode.
-	if s.txMode != TxModeManual || !ok {
+	if readOnly || s.txMode != TxModeManual || !ok {
 		if !start(ctx, false) {
 			return ErrNotStarted
 		}
@@ -563,15 +576,25 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 
 // QueryWithOptions runs a read query like Query and applies the row and cell
 // limits in opts when the driver supports them. Other drivers return the full
-// result.
-func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
+// result. A read-only query requires target enforcement outside any manual transaction.
+func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, readOnly bool, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
+	var protected engine.ReadOnlyQueries
+	if readOnly {
+		var err error
+		protected, err = s.readOnlyQueries()
+		if err != nil {
+			return nil, err
+		}
+	}
+	err := s.runStatement(ctx, sql, false, readOnly, func(ctx context.Context) error {
 		var innerErr error
-		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
+		if readOnly {
+			rs, innerErr = protected.QueryWithOptions(ctx, sql, opts, args...)
+		} else if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.QueryWithOptions(ctx, sql, opts, args...)
 		} else {
 			rs, innerErr = s.Conn.Query(ctx, sql, args...)

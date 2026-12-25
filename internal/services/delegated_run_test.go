@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -13,14 +14,17 @@ import (
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/credentials"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
+	"github.com/sqlwarden/internal/engine/enginetest"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/revocation"
 	"github.com/testcontainers/testcontainers-go"
+	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -44,17 +48,17 @@ func (g *sharedGrants) change(id string, change func(*access.Grant)) {
 	g.table.grants[id] = grant
 }
 
-type targetCredentials struct{ dsn string }
+type targetCredentials struct{ driver, dsn string }
 
 func (c targetCredentials) Resolve(context.Context, credentials.ConnectionRef) (credentials.Credentials, error) {
-	return credentials.Credentials{Driver: "postgres", DSN: c.dsn}, nil
+	return credentials.Credentials{Driver: c.driver, DSN: c.dsn}, nil
 }
 
 type anyTarget struct{}
 
 func (anyTarget) Check(context.Context, string, string) error { return nil }
 
-// targetFixture is a delegationFixture whose queries reach a real PostgreSQL
+// targetFixture is a delegationFixture whose queries reach a real target
 // database. admin watches that database from outside.
 type targetFixture struct {
 	*delegationFixture
@@ -75,11 +79,15 @@ func startTarget(t *testing.T) string {
 }
 
 func newTargetFixture(t *testing.T, deps Deps, dsn string) *targetFixture {
+	return newActionFixture(t, deps, targetCredentials{"postgres", dsn}, "pgx")
+}
+
+func newActionFixture(t *testing.T, deps Deps, target targetCredentials, driver string) *targetFixture {
 	t.Helper()
 	must := mustFor(t)
 	f := &targetFixture{delegationFixture: newDelegationFixture(t, deps)}
 	f.grants = &sharedGrants{table: f.table}
-	f.runtime = execution.NewLocal(execution.LocalConfig{Credentials: targetCredentials{dsn}, Policy: anyTarget{}, IdleTimeout: time.Hour})
+	f.runtime = execution.NewLocal(execution.LocalConfig{Credentials: target, Policy: anyTarget{}, IdleTimeout: time.Hour})
 	t.Cleanup(f.runtime.Shutdown)
 	d := f.deps
 	d.Runtime, d.Revoker = f.runtime, f.runtime
@@ -89,13 +97,15 @@ func newTargetFixture(t *testing.T, deps Deps, dsn string) *targetFixture {
 		access.WithDenialRecorder(audit.NewDenialRecorder(d.Audit, d.Logger)))
 	f.svc.Query, f.svc.Catalog = g.newQuery(), g.newCatalog()
 	f.revoker = g.revoker
-	admin, err := sql.Open("pgx", dsn)
+	admin, err := sql.Open(driver, target.dsn)
 	must(err)
 	t.Cleanup(func() { _ = admin.Close() })
 	// The connection of gate would otherwise stay open and count as a session.
 	admin.SetMaxIdleConns(1)
 	f.admin = admin
-	_, err = admin.ExecContext(t.Context(), "DROP TABLE IF EXISTS edits; CREATE TABLE edits (id int)")
+	_, err = admin.ExecContext(t.Context(), "DROP TABLE IF EXISTS edits")
+	must(err)
+	_, err = admin.ExecContext(t.Context(), "CREATE TABLE edits (id int)")
 	must(err)
 	return f
 }
@@ -187,6 +197,157 @@ func requireConfirmedStop(t *testing.T, err, want error) {
 	if !errors.Is(err, want) || errors.Is(err, execution.ErrStopUnconfirmed) {
 		t.Fatalf("stopped read = %v, want a confirmed %v", err, want)
 	}
+}
+
+func TestReadOnlyEngines(t *testing.T) {
+	var enabled []string
+	for _, set := range engine.Engines() {
+		if set.Capabilities[engine.CapabilityReadOnly] {
+			enabled = append(enabled, string(set.Engine.ID))
+		}
+	}
+	if !slices.Equal(enabled, []string{"mysql", "postgres"}) {
+		t.Fatalf("read-only engines = %v", enabled)
+	}
+}
+
+func TestDelegatedReadOnlyPostgres(t *testing.T) {
+	dsn := startTarget(t)
+	f := newTargetFixture(t, newTestDeps(t), dsn)
+	f.checkReadOnly(t, targetCredentials{"postgres", dsn}, `CREATE FUNCTION write_edit() RETURNS int LANGUAGE plpgsql AS $$
+ BEGIN
+   PERFORM set_config('default_transaction_read_only','off',false);
+   INSERT INTO edits VALUES(1);
+   RETURN 1;
+ END $$`)
+	f.awaitSessions(t, 0)
+}
+
+func TestDelegatedReadOnlyMySQL(t *testing.T) {
+	ctx, must := t.Context(), mustFor(t)
+	container, err := tcmysql.Run(ctx, "mysql:8.0.36", testcontainers.WithCmd("--log-bin-trust-function-creators=1"))
+	testcontainers.CleanupContainer(t, container)
+	must(err)
+	dsn, err := container.ConnectionString(ctx, "multiStatements=true")
+	must(err)
+	target := targetCredentials{"mysql", dsn}
+	f := newActionFixture(t, newTestDeps(t), target, "mysql")
+	_, err = f.deps.DB.DB.NewUpdate().Table("connections").Set("driver = ?", target.driver).Where("id = ?", f.refs["x"].ConnectionID).Exec(ctx)
+	must(err)
+	f.checkReadOnly(t, target, `CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(1); RETURN 1; END`)
+	p := f.delegate(t, access.CredentialAPIKey)
+	done := f.start(ctx, p, "slow", "SELECT SLEEP(600) AS slow_action")
+	f.awaitMySQL(t, "AND INFO LIKE '%slow_action%'", 1)
+	f.svc.Query.CancelDelegatedRead(ctx, p, "slow")
+	requireConfirmedStop(t, awaitRead(t, done).err, context.Canceled)
+	f.awaitMySQL(t, "", 0)
+	f.grants.change(string(access.CredentialAPIKey), func(g *access.Grant) { g.MaxDuration = time.Second })
+	requireConfirmedStop(t, f.run(ctx, p, "deadline", "SELECT SLEEP(600)").err, context.DeadlineExceeded)
+	f.awaitMySQL(t, "", 0)
+}
+
+func (f *targetFixture) awaitMySQL(t *testing.T, condition string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for f.count(t, "SELECT COUNT(*) FROM information_schema.processlist WHERE DB=DATABASE() AND ID<>CONNECTION_ID() "+condition) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected %d other MySQL sessions", want)
+		}
+	}
+}
+
+func (f *targetFixture) checkReadOnly(t *testing.T, target targetCredentials, create string) {
+	ctx, must := t.Context(), mustFor(t)
+	_, err := f.admin.ExecContext(ctx, create)
+	must(err)
+	const write = "SELECT write_edit()"
+	const script = "SELECT 1; COMMIT; INSERT INTO edits VALUES (2)"
+	unchanged := func(t *testing.T) {
+		if f.count(t, "SELECT COUNT(*) FROM edits") != 0 {
+			t.Fatal("target changed")
+		}
+	}
+	p := f.delegate(t, access.CredentialAPIKey)
+	if err := f.run(ctx, p, "write", write).err; !errors.Is(err, execution.ErrReadOnlyViolation) {
+		t.Fatalf("writing function error = %T", err)
+	}
+	if err := f.run(ctx, p, "script", script).err; !errors.Is(err, query.ErrForbidden) {
+		t.Fatalf("script error = %T", err)
+	}
+	unchanged(t)
+	driver, err := engine.New(target.driver)
+	must(err)
+	must(driver.Connect(ctx, engine.ConnectionConfig{DSN: target.dsn}))
+	defer func() { must(driver.Close()) }()
+	pool := driver.(interface{ DB() *sql.DB }).DB()
+	enginetest.RunReadOnlyContract(t, driver.(engine.ReadOnlyDriver), write, script, func(t *testing.T) {
+		unchanged(t)
+		if pool.Stats().InUse != 0 {
+			t.Fatal("transaction still holds a connection")
+		}
+	})
+	f.checkRuntimeReadOnly(t, unchanged)
+	f.checkManualTransaction(t)
+}
+
+func (f *targetFixture) checkRuntimeReadOnly(t *testing.T, unchanged func(*testing.T)) {
+	ctx, must := t.Context(), mustFor(t)
+	sc := execution.Scope{AccountID: "1", OrgID: "1", WorkspaceID: "1", ConnectionID: "1", GrantID: "g"}
+	session, err := f.runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true})
+	must(err)
+	defer func() { must(f.runtime.Close(ctx, sc, session.ID)) }()
+	for _, stream := range []bool{false, true} {
+		req := execution.QueryRequest{SessionID: session.ID, ReadOnly: true, SQL: "SELECT write_edit()", UseCursor: stream}
+		if _, err := f.runtime.Query(ctx, sc, req); !errors.Is(err, execution.ErrReadOnlyViolation) {
+			t.Fatalf("cursor=%t, error = %T", stream, err)
+		}
+		unchanged(t)
+		req.SQL = "SELECT 1 UNION ALL SELECT 2"
+		req.PageSize = 1
+		open, cancel := context.WithCancel(ctx)
+		out, err := f.runtime.Query(open, sc, req)
+		cancel()
+		must(err)
+		if stream {
+			if out.CursorID == "" {
+				t.Fatal("missing cursor")
+			}
+			last, err := f.runtime.Fetch(ctx, sc, execution.FetchRequest{SessionID: session.ID, CursorID: out.CursorID, PageSize: 2})
+			must(err)
+			if !last.Exhausted || len(last.Result.Rows) != 1 {
+				t.Fatal("cursor lost its second page")
+			}
+			out, err = f.runtime.Query(ctx, sc, req)
+			must(err)
+			must(f.runtime.CloseCursor(ctx, sc, session.ID, out.CursorID))
+			_, err = f.runtime.Query(ctx, sc, req)
+			must(err)
+			n, err := f.runtime.RevokeGrant(ctx, sc.GrantID)
+			must(err)
+			if n != 1 {
+				t.Fatalf("revoked %d sessions, want 1", n)
+			}
+		}
+	}
+}
+
+func (f *targetFixture) checkManualTransaction(t *testing.T) {
+	ctx, must := t.Context(), mustFor(t)
+	editor := f.openEditor(t, accountPrincipal(f.alice))
+	for _, stream := range []bool{false, true} {
+		_, err := f.runtime.Query(ctx, editor.Scope, execution.QueryRequest{SessionID: editor.ID, SQL: "SELECT 1", UseCursor: stream, ReadOnly: true})
+		if !errors.Is(err, execution.ErrTransactionOpen) {
+			t.Fatalf("manual transaction, cursor=%t: %T", stream, err)
+		}
+	}
+	status, err := f.runtime.Status(ctx, editor.Scope, editor.ID)
+	must(err)
+	if !status.Open || status.PendingStatements != 1 {
+		t.Fatal("agent action changed the manual transaction")
+	}
+	_, err = f.runtime.Rollback(ctx, editor.Scope, editor.ID)
+	must(err)
+	must(f.runtime.Close(ctx, editor.Scope, editor.ID))
 }
 
 func TestDelegatedReadsOnARealTarget(t *testing.T) {

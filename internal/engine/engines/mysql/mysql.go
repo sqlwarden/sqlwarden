@@ -32,6 +32,6 @@ func init() {
 		ID:          "mysql",
 		DisplayName: "MySQL",
 		Dialect:     engine.DialectMySQL,
-		New:         func() engine.Driver { return &Driver{} },
+		New:         func() engine.Driver { return &registeredDriver{} },
 	})
 }

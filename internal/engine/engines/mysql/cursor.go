@@ -2,10 +2,33 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
+	mysqlconfig "github.com/go-sql-driver/mysql"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 )
+
+// Only the registered engine opts in. Compatible engines embed Driver.
+type registeredDriver struct{ Driver }
+
+// ReadOnly implements [engine.ReadOnlyDriver].
+func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	if d.InTransaction() {
+		return nil, engine.ErrReadOnlyTransactionOpen
+	}
+	return engine.SQLReadOnly{Classifier: d, BeginTx: func(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+		if conn, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+			return conn.BeginTx(ctx, opts)
+		}
+		return d.db.BeginTx(ctx, opts)
+	}, IsViolation: func(err error) bool {
+		var target *mysqlconfig.MySQLError
+		return errors.As(err, &target) && (target.Number == 1792 || string(target.SQLState[:]) == "25006")
+	}}, nil
+}
 
 var _ cursor.QueryCursorDriver = (*Driver)(nil)
 

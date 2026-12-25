@@ -70,6 +70,12 @@ func (d *blockingDriver) StatementContext(ctx context.Context) (context.Context,
 	return ctx, func() bool { return !d.target.unconfirmed }
 }
 
+func (d *blockingDriver) ReadOnly() (engine.ReadOnlyQueries, error) { return d, nil }
+
+func (*blockingDriver) QueryWithOptions(context.Context, string, cursor.ScanOptions, ...any) (*result.ResultSet, error) {
+	panic("delegated action used buffered execution")
+}
+
 func (d *blockingDriver) StartQuery(context.Context, cursor.QueryRequest) (cursor.QueryCursor, error) {
 	return &blockingCursor{target: d.target}, nil
 }
@@ -107,6 +113,7 @@ func (c *blockingCursor) Close() error {
 type uncancelableDriver struct {
 	engine.Driver
 	cursor.QueryCursorDriver
+	engine.ReadOnlyDriver
 }
 
 // currentTarget is what the engines of these tests connect to. The tests that use it
@@ -115,6 +122,10 @@ var currentTarget *blockingTarget
 
 func init() {
 	engine.Register(engine.Registration{
+		ID: "unsupported", DisplayName: "Unsupported", Dialect: engine.DialectSQLite,
+		New: func() engine.Driver { return struct{ engine.Driver }{&blockingDriver{target: currentTarget}} },
+	})
+	engine.Register(engine.Registration{
 		ID: "blocking", DisplayName: "Blocking", Dialect: engine.DialectSQLite,
 		New: func() engine.Driver { return &blockingDriver{target: currentTarget} },
 	})
@@ -122,14 +133,25 @@ func init() {
 		ID: "uncancelable", DisplayName: "Uncancelable", Dialect: engine.DialectSQLite,
 		New: func() engine.Driver {
 			d := &blockingDriver{target: currentTarget}
-			return uncancelableDriver{d, d}
+			return uncancelableDriver{d, d, d}
 		},
 	})
+}
+
+type blockingDirectory struct{ fakeDirectory }
+
+func (blockingDirectory) GetConnection(ctx context.Context, id int64) (access.Connection, bool, error) {
+	conn, ok, err := (fakeDirectory{}).GetConnection(ctx, id)
+	conn.Driver = currentTarget.engine
+	return conn, ok, err
 }
 
 type blockingCredentials struct{}
 
 func (blockingCredentials) Resolve(context.Context, credentials.ConnectionRef) (credentials.Credentials, error) {
+	if currentTarget.engine == "unsupported" {
+		panic("resolved credentials for an unsupported action")
+	}
 	return credentials.Credentials{Driver: currentTarget.engine, DSN: "x"}, nil
 }
 
@@ -172,7 +194,7 @@ func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 		defer h.runtime.Shutdown()
 		h.svc = New(Deps{
 			Settings: h.policy, Runtime: h.runtime, Analyzers: &fakeAnalyzers{},
-			Requirer: access.NewRequirer(fakeDirectory{}, fakePolicy{}, access.WithGrants(h.grants)),
+			Requirer: access.NewRequirer(blockingDirectory{}, fakePolicy{}, access.WithGrants(h.grants)),
 		})
 		test(t, h)
 		synctest.Wait()
@@ -231,6 +253,16 @@ func requireEnded(t *testing.T, what string, done <-chan error, want error) {
 	default:
 		t.Fatalf("%s: the read is still running", what)
 	}
+}
+
+func TestUnsupportedActionDoesNotConnect(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.target.engine = "unsupported"
+		_, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("request"))
+		if !errors.Is(err, execution.ErrReadOnlyUnsupported) || h.target.connects != 0 {
+			t.Fatalf("error = %v, connects = %d", err, h.target.connects)
+		}
+	})
 }
 
 func TestDelegatedReadLimits(t *testing.T) {

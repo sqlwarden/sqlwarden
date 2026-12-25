@@ -116,6 +116,8 @@ type TxStatus struct {
 // returns one page and keeps the rest available to Fetch. Explain, when set,
 // runs instead of SQL.
 type QueryRequest struct {
+	// ReadOnly requires one statement in target-enforced read-only mode.
+	ReadOnly  bool
 	SessionID SessionID
 	SQL       string
 	Args      []any
@@ -152,6 +154,8 @@ type QueryResult struct {
 // With ReturnsRows the result holds the rows of the statement, within Limits,
 // instead of the number of affected rows.
 type ExecuteRequest struct {
+	// ReadOnly requires one statement in target-enforced read-only mode.
+	ReadOnly  bool
 	SessionID SessionID
 	SQL       string
 	Args      []any
