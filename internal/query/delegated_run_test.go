@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/netip"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/classifier"
@@ -98,7 +102,7 @@ func (c *blockingCursor) Fetch(ctx context.Context, opts cursor.ScanOptions) (*r
 			return nil, cursor.QueryCursorState{}, err
 		}
 	}
-	return &result.ResultSet{RowsReturned: 1}, cursor.QueryCursorState{Exhausted: !c.target.moreRows}, nil
+	return &result.ResultSet{RowsReturned: 1, Rows: []result.Row{{{Text: "row-marker"}}}}, cursor.QueryCursorState{Exhausted: !c.target.moreRows}, nil
 }
 
 func (c *blockingCursor) Close() error {
@@ -253,6 +257,119 @@ func requireEnded(t *testing.T, what string, done <-chan error, want error) {
 		}
 	default:
 		t.Fatalf("%s: the read is still running", what)
+	}
+}
+
+func TestAgentActionBeforeExecution(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		p := delegatedPrincipal("g", "cred")
+		h.svc.deps.Logger = slog.New(slog.NewTextHandler(h.logs, nil))
+		var events []audit.Event
+		writer := audit.WriterFunc(func(_ context.Context, e audit.Event) error { events = append(events, e); return nil })
+		h.svc.deps.Audit = writer
+		h.svc.deps.Requirer = access.NewRequirer(blockingDirectory{}, fakePolicy{}, access.WithGrants(h.grants), access.WithDenialRecorder(audit.NewDenialRecorder(writer, nil)))
+		h.target.onConnect = func(context.Context) error { return errors.New("connect-marker") }
+		if _, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("1")); err == nil || len(events) != 0 {
+			t.Fatalf("connect error = %v, events = %+v", err, events)
+		}
+		logs := h.logs.String()
+		if strings.Contains(logs, "connect-marker") || !strings.Contains(logs, "code=connect_failed") ||
+			!strings.Contains(logs, "credential_id=cred") || !strings.Contains(logs, "grant_id=g") || !strings.Contains(logs, "connection_id=30") {
+			t.Errorf("connect log = %s", logs)
+		}
+		h.target.onConnect = func(context.Context) error { delete(h.grants, "g"); return nil }
+		_, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("2"))
+		if !errors.Is(err, ErrForbidden) || len(events) != 1 || events[0].Action != audit.ActionAccessDenied || events[0].Metadata["grant_id"] != "g" {
+			t.Fatalf("second authorization = %v, events = %+v", err, events)
+		}
+	})
+}
+
+func TestAgentActionAudit(t *testing.T) {
+	for _, kind := range []access.CredentialKind{access.CredentialAPIKey, access.CredentialOAuthToken} {
+		for _, tc := range []struct {
+			name, reason      string
+			fail              error
+			more, unconfirmed bool
+		}{
+			{"complete", "", nil, false, false},
+			{"partial", "", nil, true, false},
+			{"error", "failed", errors.New("target-marker"), false, false},
+			{"write", "read_only_violation", execution.ErrReadOnlyViolation, false, false},
+			{"cancel", "cancelled", context.Canceled, false, false},
+			{"deadline", "timed_out", context.DeadlineExceeded, false, false},
+			{"unknown cancel", "stop_unconfirmed", context.Canceled, false, true},
+			{"unknown timeout", "stop_unconfirmed", context.DeadlineExceeded, false, true},
+		} {
+			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
+				delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+					p := delegatedPrincipal("g", "cred")
+					p.Request.ClientIP = netip.MustParseAddr("192.0.2.1")
+					if kind == access.CredentialOAuthToken {
+						p.Credential.Kind, p.Credential.ClientID = kind, "client"
+						g := h.grants["g"]
+						g.ClientID = "client"
+						h.grants["g"] = g
+					}
+					h.target.moreRows, h.target.unconfirmed = tc.more, tc.unconfirmed
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					in := delegatedRead("1")
+					in.SQL = "SELECT 'sql-marker'"
+					if tc.fail == context.DeadlineExceeded {
+						in.ServerDeadline = time.Now().Add(time.Second)
+					}
+					h.target.onQuery = func(ctx context.Context) error {
+						if tc.fail == context.Canceled {
+							cancel()
+						}
+						if tc.fail == context.DeadlineExceeded {
+							return untilDone(ctx)
+						}
+						return tc.fail
+					}
+					checkAgentAction(ctx, t, h, p, in, tc.reason, tc.fail)
+				})
+			})
+		}
+	}
+}
+
+func checkAgentAction(ctx context.Context, t *testing.T, h *delegatedHarness, p access.Principal, in RunDelegatedReadInput, reason string, fail error) {
+	h.svc.deps.Logger = slog.New(slog.NewTextHandler(h.logs, nil))
+	var events []audit.Event
+	h.svc.deps.Audit = audit.WriterFunc(func(ctx context.Context, e audit.Event) error {
+		if ctx.Err() != nil || h.target.closes != 1 {
+			t.Errorf("audit context = %v, closes = %d", ctx.Err(), h.target.closes)
+		}
+		events = append(events, e)
+		return errors.New("writer-marker")
+	})
+	start := time.Now()
+	rs, err := h.svc.RunDelegatedRead(ctx, p, in)
+	if !errors.Is(err, fail) || (fail == nil && (rs == nil || rs.RowsReturned != 1)) || (fail != nil && rs != nil) {
+		t.Fatalf("result = %v, error = %v", rs, err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want one agent action", len(events))
+	}
+	e := events[0]
+	outcome, rows := audit.OutcomeSuccess, "1"
+	if fail != nil {
+		outcome, rows = audit.OutcomeFailure, "0"
+	}
+	metadata := map[string]string{
+		"operation": access.OperationQueriesRead, "grant_id": "g", "workspace_id": "10", "driver": "blocking",
+		"duration_ms": fmt.Sprint(time.Since(start).Milliseconds()),
+		"rows":        rows, "truncated": fmt.Sprint(h.target.moreRows), "client_ip": "192.0.2.1",
+	}
+	if e.Action != "agent.action" || e.OrgID == nil || *e.OrgID != testOrg || e.Resource != "connection" || e.ResourceID != "30" ||
+		e.Outcome != outcome || e.DecisionReason != reason ||
+		!reflect.DeepEqual(e.Actor, audit.ActorFromPrincipal(p)) || !reflect.DeepEqual(e.Metadata, metadata) {
+		t.Errorf("agent action = %+v", e)
+	}
+	if strings.Contains(fmt.Sprint(events, h.logs.String()), "-marker") || !strings.Contains(h.logs.String(), "agent action audit event failed") {
+		t.Errorf("events = %+v, log = %s", events, h.logs)
 	}
 }
 
