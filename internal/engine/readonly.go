@@ -44,6 +44,9 @@ type SQLReadOnly struct {
 	Classifier classifier.Classifier
 	// BeginTx must use the connection chosen for statement cancellation.
 	BeginTx func(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	// PrepareReadOnly replaces BeginTx for drivers that need a cancellable
+	// rollback. On success the caller must finish after closing the rows.
+	PrepareReadOnly func(context.Context, string) (stmt *sql.Stmt, finish func() error, err error)
 	// IsViolation identifies a refusal from the target, including during Fetch.
 	IsViolation func(error) bool
 }
@@ -74,6 +77,23 @@ func (q SQLReadOnly) begin(ctx context.Context) (tx *sql.Tx, rollback func() err
 	}, nil
 }
 
+func (q SQLReadOnly) prepare(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
+	if q.PrepareReadOnly != nil {
+		stmt, finish, err := q.PrepareReadOnly(ctx, query)
+		return stmt, finish, q.mapError(err)
+	}
+	tx, rollback, err := q.begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	stmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		_ = rollback()
+		return nil, nil, q.mapError(err)
+	}
+	return stmt, rollback, nil
+}
+
 func (q SQLReadOnly) open(ctx context.Context, req cursor.QueryRequest) (*sql.Rows, func() error, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -85,15 +105,10 @@ func (q SQLReadOnly) open(ctx context.Context, req cursor.QueryRequest) (*sql.Ro
 	if classification.Kind != classifier.KindDQL {
 		return nil, nil, ErrReadOnlyUnsupported
 	}
-	tx, rollback, err := q.begin(ctx)
+	// Server preparation rejects scripts even when the text protocol allows them.
+	stmt, rollback, err := q.prepare(ctx, req.SQL)
 	if err != nil {
 		return nil, nil, err
-	}
-	// Server preparation rejects scripts even when the text protocol allows them.
-	stmt, err := tx.PrepareContext(ctx, req.SQL)
-	if err != nil {
-		_ = rollback()
-		return nil, nil, q.mapError(err)
 	}
 	rows, err := stmt.QueryContext(ctx, req.Args...)
 	if err != nil {
