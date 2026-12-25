@@ -157,7 +157,12 @@ func TestManagerLockIsFreeWhileARemovalWaitsForTheSessionLock(t *testing.T) {
 			sess.mu.Lock()
 			ended := inBackground(func() { end(m, sess) })
 			unlinked := inBackground(func() {
-				eventually(t, "the session is unlinked", func() bool { _, found := m.Get(sess.ID); return !found && len(m.AllForAccount("alice")) == 0 })
+				eventually(t, "the session is unlinked", func() bool {
+					// Get would mark the session as used and keep reapIdle from ending it.
+					m.mu.RLock()
+					defer m.mu.RUnlock()
+					return len(m.byID) == 0
+				})
 			})
 			select {
 			case <-unlinked:
