@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 
@@ -19,15 +20,49 @@ func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
 	if d.InTransaction() {
 		return nil, engine.ErrReadOnlyTransactionOpen
 	}
-	return engine.SQLReadOnly{Classifier: d, BeginTx: func(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
-		if conn, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
-			return conn.BeginTx(ctx, opts)
-		}
-		return d.db.BeginTx(ctx, opts)
-	}, IsViolation: func(err error) bool {
+	return engine.SQLReadOnly{Classifier: d, PrepareReadOnly: d.prepareReadOnly, IsViolation: func(err error) bool {
 		var target *mysqlconfig.MySQLError
 		return errors.As(err, &target) && (target.Number == 1792 || string(target.SQLState[:]) == "25006")
 	}}, nil
+}
+
+// mysqlTx.Rollback ignores the transaction context. Run both commands on
+// one connection so ROLLBACK itself has a deadline, even without a cancel.
+func (d *registeredDriver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
+	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
+	if !pinned {
+		var err error
+		conn, err = d.db.Conn(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "START TRANSACTION READ ONLY"); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		return nil, nil, err
+	}
+	stmt, err := conn.PrepareContext(ctx, query)
+	finish := func() error {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTimeout)
+		defer cancel()
+		_, err := conn.ExecContext(rollbackCtx, "ROLLBACK")
+		if err != nil {
+			// Never return a connection with an unknown transaction to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		if stmt != nil {
+			_ = stmt.Close()
+		}
+		if !pinned {
+			_ = conn.Close()
+		}
+		return err
+	}
+	if err != nil {
+		_ = finish()
+		return nil, nil, err
+	}
+	return stmt, finish, nil
 }
 
 var _ cursor.QueryCursorDriver = (*Driver)(nil)

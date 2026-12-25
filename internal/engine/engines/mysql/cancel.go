@@ -19,6 +19,7 @@ const (
 	// killInterval is the pause before KILL QUERY is repeated for a statement
 	// that has not stopped.
 	killInterval = 500 * time.Millisecond
+	idleGrace    = 5 * time.Second
 	// maxCachedConnIDs bounds connIDs, which also holds connections the pool
 	// has already dropped.
 	maxCachedConnIDs = 32
@@ -63,9 +64,9 @@ type pinnedConnKey struct{}
 // on the server. The statement therefore runs on a context detached from ctx,
 // and a done ctx instead issues KILL QUERY for the statement's connection from
 // another pooled connection. The server then fails the statement with error
-// 1317 and keeps the connection. If the KILL cannot be sent, the statement
-// context is cancelled, the driver's default behavior applies, and the stop is
-// not confirmed. After a cancel.Gently cause the KILL is repeated instead.
+// 1317 and keeps the connection. If the KILL cannot be sent or the server
+// stays idle without an answer, the driver closes the connection and the
+// stop is not confirmed. A cancel.Gently cause postpones that fallback.
 //
 // Outside a transaction the statement is pinned to one pooled connection,
 // carried by the returned context, so that its server connection id is known.
@@ -97,19 +98,39 @@ func (d *Driver) StatementContext(ctx context.Context) (context.Context, func() 
 	stmtCtx, release := d.killOnDone(context.WithValue(ctx, pinnedConnKey{}, conn), connID)
 	return stmtCtx, func() bool {
 		stopped := release()
-		_ = conn.Close()
-		return stopped
+		// A failed read-only rollback discards the pinned connection.
+		return conn.Close() == nil && stopped
 	}
 }
 
 func (d *Driver) killOnDone(ctx context.Context, connID int64) (context.Context, func() bool) {
 	stmtCtx, cancelStmt := context.WithCancel(context.WithoutCancel(ctx))
 	db := d.db
+	var idleSince time.Time
+	var killed bool
 	release := cancel.Watch(ctx, killInterval, func() error {
 		killCtx, cancelKill := context.WithTimeout(context.Background(), killTimeout)
 		defer cancelKill()
 		_, err := db.ExecContext(killCtx, fmt.Sprintf("KILL QUERY %d", connID))
-		if err == nil || mustKeepConnection(ctx) {
+		if mustKeepConnection(ctx) {
+			return nil
+		}
+		if err == nil && killed {
+			// KILL can beat the statement to the server. Count only observed
+			// idle time, and check the server clock too in case a statement
+			// started and ended between polls. TiDB can omit another node's id.
+			var seconds int64
+			query := fmt.Sprintf("SELECT TIME FROM information_schema.PROCESSLIST WHERE ID = %d AND COMMAND = 'Sleep'", connID)
+			if db.QueryRowContext(killCtx, query).Scan(&seconds) != nil {
+				idleSince = time.Time{}
+			} else if idleSince.IsZero() {
+				idleSince = time.Now()
+			} else if time.Since(idleSince) >= idleGrace && seconds >= int64(idleGrace/time.Second) {
+				err = context.DeadlineExceeded
+			}
+		}
+		if err == nil {
+			killed = true
 			return nil
 		}
 		cancelStmt()
