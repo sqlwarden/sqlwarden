@@ -57,8 +57,9 @@ type Queries interface {
 	Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error)
 	// CloseCursor releases a cursor early and stops its statement on the target
 	// when the engine can do that without losing data or the session. What a
-	// stopped read changed through a function is undone. Closing an unknown
-	// cursor is not an error. A cursor under a grant returns cleanup errors,
+	// stopped read changed through a function is undone. An empty cursor id is a
+	// no-op. An unknown cursor is a no-op except for an agent action, which
+	// returns ErrStopUnconfirmed. Agent actions also return cleanup errors,
 	// including ErrStopUnconfirmed when the statement may still be running.
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
 	// Execute runs a statement that may change data. When ctx ends before the

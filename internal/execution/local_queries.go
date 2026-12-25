@@ -332,13 +332,17 @@ func (r *LocalRuntime) Fetch(ctx context.Context, scope Scope, req FetchRequest)
 }
 
 // CloseCursor stops the cursor's statement when its result was not read to the
-// end (see connection.Session.CloseCursor). It is idempotent. A cursor that is unknown or owned by another
-// scope is a no-op so the two cases are indistinguishable. A cursor under a grant
+// end (see connection.Session.CloseCursor). An unknown or foreign cursor is a
+// no-op for a browser and an unconfirmed stop for an agent action with a
+// nonempty cursor id. A cursor under a grant
 // returns a cleanup error if the target did not stop normally, also when the end
 // of its session closed the cursor first.
 func (r *LocalRuntime) CloseCursor(ctx context.Context, scope Scope, id SessionID, cursorID CursorID) error {
 	record, owned := r.ownedCursor(scope, id, cursorID)
 	if !owned {
+		if scope.GrantID != "" && cursorID != "" {
+			return ErrStopUnconfirmed
+		}
 		return nil
 	}
 	removed, err := r.releaseCursor(record)

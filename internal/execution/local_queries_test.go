@@ -310,6 +310,31 @@ func TestCursorLostWhenSessionClosed(t *testing.T) {
 	requireFailure(t, err, FailureCursorLost)
 }
 
+func TestCursorLostAfterShutdown(t *testing.T) {
+	ctx := t.Context()
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+	first, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, SQL: "select id from t", UseCursor: true, PageSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Shutdown()
+	_, err = r.Fetch(ctx, baseScope, FetchRequest{SessionID: info.ID, CursorID: first.CursorID})
+	requireFailure(t, err, FailureCursorLost)
+}
+
+func TestAgentActionMissingCursor(t *testing.T) {
+	r, _ := newTestRuntime(t, allowAll())
+	scope := baseScope
+	scope.GrantID = "g"
+	if err := r.CloseCursor(t.Context(), scope, "session", "missing"); !errors.Is(err, ErrStopUnconfirmed) {
+		t.Fatalf("missing cursor: got %v, want an unconfirmed stop", err)
+	}
+	if err := r.CloseCursor(t.Context(), scope, "session", ""); err != nil {
+		t.Fatalf("fully read result: %v", err)
+	}
+}
+
 func TestCursorForeignScope(t *testing.T) {
 	ctx := context.Background()
 	r, _ := newTestRuntime(t, allowAll())

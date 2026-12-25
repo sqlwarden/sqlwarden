@@ -36,6 +36,7 @@ type blockingTarget struct {
 	limits                    cursor.ScanOptions
 	onConnect, onQuery        func(ctx context.Context) error
 	onClassify, onCursorClose func()
+	onDriverClose             func()
 }
 
 func untilDone(ctx context.Context) error {
@@ -67,6 +68,9 @@ func (d *blockingDriver) Connect(ctx context.Context, cfg engine.ConnectionConfi
 
 func (d *blockingDriver) Close() error {
 	d.target.count(&d.target.closes, func() {})
+	if d.target.onDriverClose != nil {
+		d.target.onDriverClose()
+	}
 	return nil
 }
 
@@ -825,6 +829,64 @@ func (r pausedCloses) CloseCursor(ctx context.Context, scope execution.Scope, id
 		r.pause()
 	}
 	return r.LocalRuntime.CloseCursor(ctx, scope, id, cursorID)
+}
+
+func TestAgentActionStopAtShutdown(t *testing.T) {
+	for name, tc := range map[string]struct{ confirmed, midway bool }{
+		"unconfirmed after shutdown":  {},
+		"confirmed after shutdown":    {confirmed: true},
+		"unconfirmed during shutdown": {midway: true},
+		"confirmed during shutdown":   {confirmed: true, midway: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.target.moreRows, h.target.unconfirmed = true, !tc.confirmed
+				var events []audit.Event
+				h.svc.deps.Audit = audit.WriterFunc(func(_ context.Context, e audit.Event) error {
+					events = append(events, e)
+					return nil
+				})
+				shutdown := make(chan error, 1)
+				gate := make(chan struct{})
+				release := sync.OnceFunc(func() { close(gate) })
+				defer release()
+				if tc.midway {
+					h.target.onDriverClose = func() { <-gate }
+				}
+				h.svc.deps.Runtime = pausedCloses{h.runtime, func() {
+					go func() {
+						h.runtime.Shutdown()
+						shutdown <- nil
+					}()
+					if tc.midway {
+						requireRunning(t, "shutdown", shutdown)
+					} else {
+						requireEnded(t, "shutdown", shutdown, nil)
+					}
+					if h.target.cursorCloses != 1 {
+						t.Fatalf("cursor closes = %d, want one before the agent action checks the stop", h.target.cursorCloses)
+					}
+				}}
+				rs, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+				release()
+				if tc.midway {
+					requireEnded(t, "shutdown", shutdown, nil)
+				}
+				if tc.confirmed {
+					if err != nil || rs == nil || len(rs.Rows) != 1 {
+						t.Errorf("agent action = %+v, %v, want one row", rs, err)
+					}
+					return
+				}
+				if rs != nil || !errors.Is(err, execution.ErrStopUnconfirmed) {
+					t.Errorf("agent action = %+v, %v, want an unconfirmed stop and no rows", rs, err)
+				}
+				if len(events) != 1 || events[0].Action != "agent.action" || events[0].DecisionReason != "stop_unconfirmed" {
+					t.Errorf("events = %+v, want one agent action with reason stop_unconfirmed", events)
+				}
+			})
+		})
+	}
 }
 
 type revokedReadCase struct {

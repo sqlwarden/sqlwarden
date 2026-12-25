@@ -494,6 +494,18 @@ func TestCloseCursorWithoutStatementCancelKeepsTheTransaction(t *testing.T) {
 	}
 }
 
+func TestCursorCreatedAfterManagerClose(t *testing.T) {
+	s, _ := newCursorSession(t, TxModeManual)
+	handle := openCursor(t.Context(), t, s)
+	records := NewQueryCursorManager(time.Hour)
+	records.Close()
+	record := records.Create(QueryCursorCreateParams{ParentSession: s, Cursor: handle})
+	if !handle.Ended() || record.Touch() {
+		t.Fatal("cursor registered after shutdown is still live")
+	}
+	records.Close()
+}
+
 func TestCursorSaysWhatStoppedIt(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
