@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
@@ -64,25 +65,18 @@ type CursorPage struct {
 // the whole statement. Like Query it runs under the session mutex and through
 // runStatement. The handle is nil when the first page is the whole result.
 func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*QueryCursorHandle, CursorPage, error) {
-	return s.startQueryCursor(ctx, sql, opts, false, args...)
-}
-
-// StartReadOnlyCursor is StartQueryCursor with mandatory target read-only mode.
-func (s *Session) StartReadOnlyCursor(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*QueryCursorHandle, CursorPage, error) {
-	return s.startQueryCursor(ctx, sql, opts, true, args...)
-}
-
-func (s *Session) startQueryCursor(ctx context.Context, sql string, opts cursor.ScanOptions, readOnly bool, args ...any) (*QueryCursorHandle, CursorPage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	cursorDriver, ok := s.Conn.(cursor.QueryCursorDriver)
-	if readOnly {
+	var protected engine.ReadOnlyQueries
+	if s.readOnly {
 		var err error
-		cursorDriver, err = s.readOnlyQueries()
+		protected, err = s.readOnlyQueries()
 		if err != nil {
 			return nil, CursorPage{}, err
 		}
+		cursorDriver = protected
 	} else if !ok {
 		return nil, CursorPage{}, ErrQueryCursorsUnsupported
 	}
@@ -90,7 +84,7 @@ func (s *Session) startQueryCursor(ctx context.Context, sql string, opts cursor.
 
 	var handle *QueryCursorHandle
 	var page CursorPage
-	err := s.runStatement(ctx, sql, true, readOnly, func(ctx context.Context) error {
+	err := s.runStatement(ctx, sql, true, protected, func(ctx context.Context) error {
 		handle = &QueryCursorHandle{ID: newULID(), session: s, statement: s.newStatement(context.WithoutCancel(ctx)), sql: sql}
 		handle.abandoned, handle.abandon = context.WithCancel(context.Background())
 		var err error

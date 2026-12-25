@@ -153,9 +153,8 @@ func infoOf(sess *connection.Session, reused bool) SessionInfo {
 	}
 }
 
-// Open implements [Sessions]. The connect runs on its own goroutine and is shared
-// with other opens of the same account and connection, so it ends early only when
-// none of them waits any longer.
+// Open implements [Sessions]. Non-private opens of the same account and
+// connection share a connect goroutine. It ends early only when no caller waits.
 func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, error) {
 	scope := req.Scope
 	if !scope.Valid() {
@@ -169,6 +168,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		OrgID:        scope.OrgID,
 		WorkspaceID:  scope.WorkspaceID,
 		GrantID:      scope.GrantID,
+		ReadOnly:     req.ReadOnly,
 		Private:      req.Ephemeral || scope.GrantID != "",
 	})
 	defer opening.End()

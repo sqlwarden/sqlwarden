@@ -27,9 +27,9 @@ type Prober interface {
 
 // Sessions manages the lifetime of target database sessions.
 type Sessions interface {
-	// Open returns a database session for the scope, reusing the account's live
-	// one unless the request is ephemeral. It resolves credentials and checks the
-	// target policy every time. A revocation during the open that covers the
+	// Open reuses the account's database session unless the request is
+	// ephemeral, read-only, or scoped to a grant. It resolves credentials and
+	// checks the target policy every time. A revocation that covers the
 	// scope ends the session, and Open then returns ErrOpenRevoked.
 	Open(ctx context.Context, req OpenRequest) (SessionInfo, error)
 	// RevocationCount returns a number that changes with every revocation. A
@@ -80,6 +80,7 @@ type Transactions interface {
 	Status(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
 	// SetMode switches between auto-commit and manual commit mode. It returns
 	// ErrTransactionOpen when auto is requested while a transaction is open.
+	// Read-only sessions refuse manual commit mode with ErrReadOnlyUnsupported.
 	SetMode(ctx context.Context, scope Scope, id SessionID, mode TxMode) (TxStatus, error)
 	// Commit commits the open transaction, or returns ErrNoOpenTransaction. It
 	// returns ErrTransactionLost when the session is gone and ErrOutcomeUnknown

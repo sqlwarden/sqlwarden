@@ -32,12 +32,14 @@ type Owner struct {
 	WorkspaceID  string
 	GrantID      string
 	Private      bool
+	// ReadOnly requires a private session with target-enforced queries.
+	ReadOnly bool
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
 
 func (s *Session) owner() Owner {
-	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private}
+	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly}
 }
 
 // Target is an open link to a target database. Teardown runs after the driver
@@ -61,6 +63,7 @@ type Opening struct {
 
 // Begin registers a request for a session. The caller must call End.
 func (m *Manager) Begin(owner Owner) *Opening {
+	owner.Private = owner.Private || owner.ReadOnly
 	o := &Opening{m: m, owner: owner}
 	m.mu.Lock()
 	defer m.mu.Unlock()

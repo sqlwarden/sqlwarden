@@ -144,6 +144,9 @@ func (r *LocalRuntime) ApplyDDL(ctx context.Context, scope Scope, id SessionID, 
 	if err != nil {
 		return TxStatus{}, err
 	}
+	if sess.ReadOnly() {
+		return TxStatus{}, ErrReadOnlyUnsupported
+	}
 	executor, ok := sess.Conn.(ddl.Executor)
 	if !ok {
 		return TxStatus{}, mapError(fmt.Errorf("apply ddl: %w", ddl.ErrUnsupported), opDDL)
