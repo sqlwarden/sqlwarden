@@ -55,73 +55,123 @@ func readKeyOf(p access.Principal, requestID string) readKey {
 // the statement, including when stopping a partial result.
 func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in RunDelegatedReadInput) (*result.ResultSet, error) {
 	start := time.Now()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if p.Credential.Kind.Delegated() {
-		if err := s.takeAgentAction(ctx, p, in.ConnectionID); err != nil {
-			return nil, err
+	action := agentAction{
+		operation: "queries:read", ref: access.ConnRef{ConnectionID: in.ConnectionID},
+		readOnly: true, countRate: true, requestID: &in.RequestID,
+		authorize: func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+			return s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: ref, SQL: in.SQL})
+		},
+	}
+	var rs *result.ResultSet
+	err := s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
+		var err error
+		rs, err = s.runAgentRead(ctx, session, in.SQL, start)
+		if err != nil {
+			return 0, false, err
+		}
+		return rs.RowsReturned, rs.Truncated, nil
+	})
+	return rs, err
+}
+
+type agentAction struct {
+	operation                         string
+	ref                               access.ConnRef
+	readOnly, metadataOnly, countRate bool
+	requestID                         *string // Only reads can be cancelled by id, including the empty id.
+	authorize                         func(context.Context, access.Principal, access.ConnRef) (agentAuthorization, error)
+}
+
+type agentSession struct {
+	scope    execution.Scope
+	info     execution.SessionInfo
+	limits   execution.Limits
+	logAttrs []any
+}
+
+func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action agentAction, start time.Time, work func(context.Context, agentSession) (int, bool, error)) (err error) {
+	if action.countRate && p.Credential.Kind.Delegated() {
+		if err := s.takeAgentAction(ctx, p, action.ref.ConnectionID); err != nil {
+			return err
 		}
 	}
-	key := readKeyOf(p, in.RequestID)
-	if _, active := s.reads.LoadOrStore(key, cancel); active {
-		return nil, ErrDelegatedReadActive
+	if action.requestID != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		key := readKeyOf(p, *action.requestID)
+		if _, active := s.reads.LoadOrStore(key, cancel); active {
+			return ErrDelegatedReadActive
+		}
+		defer s.reads.Delete(key)
 	}
-	defer s.reads.Delete(key)
-	read, err := s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: access.ConnRef{ConnectionID: in.ConnectionID}, SQL: in.SQL})
+	auth, err := action.authorize(ctx, p, action.ref)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	ctx, cancel = context.WithDeadline(ctx, read.end(start))
+	ctx, cancel := context.WithDeadline(ctx, auth.end(start))
 	defer cancel()
+	session, err := s.openAgentSession(ctx, p, action, auth)
+	if err != nil {
+		return err
+	}
+	var rows int
+	var truncated, ran bool
+	defer func() {
+		cleanup := context.WithoutCancel(ctx)
+		if closeErr := s.deps.Runtime.Close(cleanup, session.scope, session.info.ID); closeErr != nil {
+			s.deps.Logger.WarnContext(cleanup, "agent session close failed", session.logAttrs...)
+		}
+		if ran {
+			s.emitAgentAction(cleanup, p, auth, action.operation, rows, truncated, err, time.Since(start))
+		}
+	}()
+	// A revocation before Open found no session to end. Only this in-flight
+	// recheck uses the action deadline instead of token expiry.
+	admitted := p
+	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
+	auth, err = action.authorize(ctx, admitted, auth.Ref)
+	if err != nil {
+		return err
+	}
+	ctx, cancel = context.WithDeadline(ctx, auth.end(start))
+	defer cancel()
+	session.limits = auth.Limits
+	ran = true
+	rows, truncated, err = work(ctx, session)
+	return err
+}
 
-	caps, ok := s.deps.Engines.Describe(read.driver)
-	if !ok || !caps.Capabilities[engine.CapabilityReadOnly] {
-		return nil, execution.ErrReadOnlyUnsupported
+func (s *Service) openAgentSession(ctx context.Context, p access.Principal, action agentAction, auth agentAuthorization) (agentSession, error) {
+	// Metadata loading does not use the target's read-only mode.
+	if action.readOnly && !action.metadataOnly {
+		caps, ok := s.deps.Engines.Describe(auth.driver)
+		if !ok || !caps.Capabilities[engine.CapabilityReadOnly] {
+			return agentSession{}, execution.ErrReadOnlyUnsupported
+		}
+		if err := ctx.Err(); err != nil {
+			return agentSession{}, err
+		}
 	}
-	sc := scope(p, read.Ref)
-	sc.GrantID = read.GrantID
+	sc := scope(p, auth.Ref)
+	sc.GrantID = auth.GrantID
 	logAttrs := []any{
-		slog.Int64("connection_id", in.ConnectionID), slog.String("grant_id", read.GrantID), slog.String("credential_id", read.CredentialID),
+		slog.String("operation", action.operation),
+		slog.Int64("connection_id", auth.Ref.ConnectionID), slog.String("grant_id", auth.GrantID), slog.String("credential_id", auth.CredentialID),
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits, AgentLimits: read.agentLimits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: action.readOnly, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)
 		}
-		return nil, err
+		return agentSession{}, err
 	}
 	logAttrs = append(logAttrs, slog.String("session_id", string(session.ID)))
-	var rs *result.ResultSet
-	var ran bool
-	defer func() {
-		cleanup := context.WithoutCancel(ctx)
-		if closeErr := s.deps.Runtime.Close(cleanup, sc, session.ID); closeErr != nil {
-			s.deps.Logger.WarnContext(cleanup, "delegated session close failed", logAttrs...)
-		}
-		if ran {
-			s.emitAgentAction(cleanup, p, read, "queries:read", rs, err, time.Since(start))
-		}
-	}()
-	// A revocation between the check above and Open found no session to end. From
-	// here on it finds this one. The token was valid at admission; only this
-	// in-flight recheck uses the read's deadline instead of token expiry.
-	admitted := p
-	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
-	read, err = s.AuthorizeDelegatedRead(ctx, admitted, AuthorizeDelegatedReadInput{Ref: read.Ref, SQL: in.SQL})
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel = context.WithDeadline(ctx, read.end(start))
-	defer cancel()
-	rs, err = s.runAgentAction(ctx, sc, session, in.SQL, read.Limits, start, logAttrs)
-	ran = true
-	return rs, err
+	return agentSession{scope: sc, info: session, logAttrs: logAttrs}, nil
 }
 
-func (s *Service) runAgentAction(ctx context.Context, sc execution.Scope, session execution.SessionInfo, sql string, limits execution.Limits, start time.Time, logAttrs []any) (*result.ResultSet, error) {
+func (s *Service) runAgentRead(ctx context.Context, agent agentSession, sql string, start time.Time) (*result.ResultSet, error) {
+	sc, session, limits, logAttrs := agent.scope, agent.info, agent.limits, agent.logAttrs
 	// Closing a cursor stops the statement, but a buffered read that reached its
 	// limit can first read the rest of the result.
 	scan := limits
@@ -156,36 +206,33 @@ func (s *Service) runAgentAction(ctx context.Context, sc execution.Scope, sessio
 	return out.Result, nil
 }
 
-func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, read DelegatedRead, operation string, rs *result.ResultSet, actionErr error, duration time.Duration) {
+func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth agentAuthorization, operation string, rows int, truncated bool, actionErr error, duration time.Duration) {
 	outcome, reason := audit.OutcomeSuccess, ""
-	rows, truncated := 0, false
 	if actionErr != nil {
 		outcome = audit.OutcomeFailure
 		reason = agentActionReason(actionErr)
-	} else {
-		rows = rs.RowsReturned
-		truncated = rs.Truncated
+		rows, truncated = 0, false
 	}
 	err := audit.Emit(ctx, s.deps.Audit, audit.Event{
-		OrgID:          &read.Ref.OrgID,
+		OrgID:          &auth.Ref.OrgID,
 		Actor:          audit.ActorFromPrincipal(p),
 		Action:         "agent.action",
 		Resource:       "connection",
-		ResourceID:     strconv.FormatInt(read.Ref.ConnectionID, 10),
+		ResourceID:     strconv.FormatInt(auth.Ref.ConnectionID, 10),
 		Outcome:        outcome,
 		DecisionReason: reason,
 		Metadata: audit.WithRequestMetadata(p, map[string]string{
 			"operation":    operation,
-			"grant_id":     read.GrantID,
-			"workspace_id": strconv.FormatInt(read.Ref.WorkspaceID, 10),
-			"driver":       read.driver,
+			"grant_id":     auth.GrantID,
+			"workspace_id": strconv.FormatInt(auth.Ref.WorkspaceID, 10),
+			"driver":       auth.driver,
 			"duration_ms":  strconv.FormatInt(duration.Milliseconds(), 10),
 			"rows":         strconv.Itoa(rows),
 			"truncated":    strconv.FormatBool(truncated),
 		}),
 	})
 	if err != nil {
-		s.deps.Logger.WarnContext(ctx, "agent action audit event failed", slog.Int64("connection_id", read.Ref.ConnectionID), slog.String("grant_id", read.GrantID))
+		s.deps.Logger.WarnContext(ctx, "agent action audit event failed", slog.Int64("connection_id", auth.Ref.ConnectionID), slog.String("grant_id", auth.GrantID))
 	}
 }
 
@@ -206,8 +253,7 @@ func agentActionReason(err error) string {
 	}
 }
 
-// end returns when a read that started at start must have ended.
-func (r DelegatedRead) end(start time.Time) time.Time {
+func (r agentAuthorization) end(start time.Time) time.Time {
 	if limit := start.Add(r.MaxDuration); r.MaxDuration > 0 && limit.Before(r.Deadline) {
 		return limit
 	}

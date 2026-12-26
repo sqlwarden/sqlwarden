@@ -342,6 +342,37 @@ func requireEnded(t *testing.T, what string, done <-chan error, want error) {
 	}
 }
 
+func TestAgentActionCountsWithoutAReadID(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		p := delegatedPrincipal("g", "cred")
+		var events []audit.Event
+		h.svc.deps.Audit = audit.WriterFunc(func(_ context.Context, e audit.Event) error {
+			events = append(events, e)
+			return nil
+		})
+		var refs []access.ConnRef
+		action := agentAction{operation: "test:count", ref: access.ConnRef{ConnectionID: testConn}}
+		action.authorize = func(_ context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+			refs = append(refs, ref)
+			return agentAuthorization{
+				Ref: connRef(), driver: h.target.engine, agentLimits: h.policy.policy.AgentLimits,
+				AccountID: p.Subject.ID, CredentialID: p.Credential.ID, GrantID: p.Credential.GrantID,
+				Deadline: h.grants[p.Credential.GrantID].ExpiresAt,
+			}, nil
+		}
+		err := h.svc.runAgentAction(t.Context(), p, action, time.Now(), func(ctx context.Context, _ agentSession) (int, bool, error) {
+			h.svc.CancelDelegatedRead(ctx, p, "")
+			return 7, false, ctx.Err()
+		})
+		if err != nil || len(events) != 1 || events[0].Metadata["rows"] != "7" || events[0].Metadata["truncated"] != "false" {
+			t.Fatalf("count-only action = %v, events = %+v", err, events)
+		}
+		if !reflect.DeepEqual(refs, []access.ConnRef{action.ref, connRef()}) {
+			t.Errorf("authorization refs = %+v, want connection id then resolved connection", refs)
+		}
+	})
+}
+
 func TestAgentActionBeforeExecution(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		p := delegatedPrincipal("g", "cred")

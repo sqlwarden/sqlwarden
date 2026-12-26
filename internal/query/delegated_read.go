@@ -33,6 +33,8 @@ type DelegatedRead struct {
 	Deadline     time.Time
 }
 
+type agentAuthorization = DelegatedRead
+
 // AuthorizeDelegatedRead decides whether a delegated principal may run the
 // statement now. It needs conn:dql, and it refuses every
 // statement that is not a read with ErrForbidden, whatever the account holds. It
@@ -72,40 +74,39 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		}
 		return DelegatedRead{}, ErrForbidden
 	}
+	return s.agentBounds(ctx, p, in.Ref, conn, ws, grant, false)
+}
+
+func (s *Service) agentBounds(ctx context.Context, p access.Principal, ref access.ConnRef, conn access.Connection, ws access.Workspace, grant access.Grant, metadataOnly bool) (agentAuthorization, error) {
 	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
 	if err != nil {
-		return DelegatedRead{}, err
+		return agentAuthorization{}, err
 	}
-	lim := limits(policy)
-	lim.MaxRows = min(lim.MaxRows, policy.AgentMaxRows)
-	lim.MaxBytes = min(lim.MaxBytes, policy.AgentMaxBytes)
-	if lim.MaxRows <= 0 || lim.MaxBytes <= 0 || policy.AgentMaxDuration <= 0 || policy.AgentMaxActionsPerMinute <= 0 {
-		return DelegatedRead{}, ErrForbidden
+	var lim execution.Limits
+	if !metadataOnly {
+		lim = limits(policy)
+		lim.MaxRows = min(lim.MaxRows, policy.AgentMaxRows)
+		lim.MaxBytes = min(lim.MaxBytes, policy.AgentMaxBytes)
+		if lim.MaxRows <= 0 || lim.MaxBytes <= 0 || policy.AgentMaxActionsPerMinute <= 0 {
+			return agentAuthorization{}, ErrForbidden
+		}
+		if grant.MaxRows > 0 {
+			lim.MaxRows = min(lim.MaxRows, grant.MaxRows)
+		}
+		if grant.MaxBytes > 0 {
+			lim.MaxBytes = min(lim.MaxBytes, grant.MaxBytes)
+		}
 	}
 	duration := policy.AgentMaxDuration
+	if duration <= 0 {
+		return agentAuthorization{}, ErrForbidden
+	}
 	if grant.MaxDuration > 0 {
 		duration = min(duration, grant.MaxDuration)
 	}
-	return DelegatedRead{
-		driver:       conn.Driver,
-		agentLimits:  policy.AgentLimits,
-		Ref:          in.Ref,
-		AccountID:    p.Subject.ID,
-		CredentialID: p.Credential.ID,
-		GrantID:      grant.ID,
-		Limits:       grantLimits(lim, grant),
-		MaxDuration:  duration,
-		Deadline:     grant.ExpiresAt,
+	return agentAuthorization{
+		Ref: ref, driver: conn.Driver, agentLimits: policy.AgentLimits,
+		AccountID: p.Subject.ID, CredentialID: p.Credential.ID, GrantID: grant.ID,
+		Limits: lim, MaxDuration: duration, Deadline: grant.ExpiresAt,
 	}, nil
-}
-
-// grantLimits lowers lim to the limits the grant sets.
-func grantLimits(lim execution.Limits, grant access.Grant) execution.Limits {
-	if grant.MaxRows > 0 {
-		lim.MaxRows = min(lim.MaxRows, grant.MaxRows)
-	}
-	if grant.MaxBytes > 0 {
-		lim.MaxBytes = min(lim.MaxBytes, grant.MaxBytes)
-	}
-	return lim
 }
