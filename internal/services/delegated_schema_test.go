@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,12 +11,12 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
-	_ "github.com/sqlwarden/internal/engine/engines/sqlite"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/revocation"
 	"github.com/testcontainers/testcontainers-go"
+	tccockroachdb "github.com/testcontainers/testcontainers-go/modules/cockroachdb"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 
@@ -279,14 +278,26 @@ func TestSchemaLookupMySQL(t *testing.T) {
 	})
 }
 
-// SQLite has no read-only support, which a schema lookup does not need.
 func TestSchemaLookupWithoutReadOnlySupport(t *testing.T) {
-	f := newActionFixture(t, newTestDeps(t), targetCredentials{"sqlite", filepath.Join(t.TempDir(), "target.db")}, "sqlite")
-	f.useDriver(t, "sqlite")
+	ctx, must := t.Context(), mustFor(t)
+	container, err := tccockroachdb.Run(ctx, "cockroachdb/cockroach:v23.2.20", tccockroachdb.WithInsecure())
+	testcontainers.CleanupContainer(t, container)
+	must(err)
+	dsn, err := container.ConnectionString(ctx)
+	must(err)
+	f := newActionFixture(t, newTestDeps(t), targetCredentials{"cockroachdb", dsn}, "pgx")
+	f.useDriver(t, "cockroachdb")
+	// A table without a primary key has an extra rowid column on CockroachDB.
+	_, err = f.admin.ExecContext(ctx, "DROP TABLE edits")
+	must(err)
+	_, err = f.admin.ExecContext(ctx, "CREATE TABLE edits (id int PRIMARY KEY)")
+	must(err)
 	p := f.delegate(t, access.CredentialAPIKey)
 	if err := f.run(t.Context(), p, "1", "SELECT 1").err; !errors.Is(err, execution.ErrReadOnlyUnsupported) {
 		t.Errorf("read = %v, want ErrReadOnlyUnsupported", err)
 	}
-	database := path("database", "main")
-	f.requireLookups(t, database, lookupFolder{"", "databases", "main"}, lookupFolder{database, "tables", "edits"})
+	var name string
+	must(f.admin.QueryRowContext(ctx, "SELECT current_database()").Scan(&name))
+	database, public := path("database", name), path("database", name, "schema", "public")
+	f.requireLookups(t, public, lookupFolder{database, "schemas", "public"}, lookupFolder{public, "tables", "edits"})
 }

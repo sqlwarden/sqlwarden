@@ -20,6 +20,11 @@ var (
 // Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectMariaDB }
 
+// ReadOnly implements [engine.ReadOnlyDriver].
+func (d *driver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	return mysql.ReadOnlyQueries(&d.Driver)
+}
+
 func init() {
 	engine.Register(engine.Registration{
 		ID:          "mariadb",
