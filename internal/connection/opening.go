@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"time"
 
 	"github.com/sqlwarden/internal/engine"
 )
@@ -58,10 +57,9 @@ type Target struct {
 // covers its owner stops it, so no session that rests on earlier access or
 // settings appears after such a method has returned.
 type Opening struct {
-	m       *Manager
-	owner   Owner
-	stopped chan struct{}
-	err     error // why the opening was stopped; guarded by m.mu
+	m     *Manager
+	owner Owner
+	err   error // why the opening was stopped; guarded by m.mu
 }
 
 // Begin registers a request for a session. The caller must call End.
@@ -142,7 +140,7 @@ func (o *Opening) join(ctx context.Context, driver string, open func(ctx context
 		}
 	}
 	if o.owner.GrantID != "" {
-		if err := o.admitAgent(ctx); err != nil {
+		if err := m.admitAgent(o.owner); err != nil {
 			return nil, nil, err
 		}
 	} else if m.closingOf(o.owner) >= MaxClosingSessions {
@@ -171,56 +169,26 @@ var ErrAgentSessionLimit = errors.New("connection: agent session limit reached")
 type agentSessions struct {
 	grants, accounts map[string]int
 	total            int
-	changed          chan struct{}
 }
 
-// admitAgent enters and returns with m.mu held. A release wakes all waiters
-// on the connection; they compete with each other and new arrivals.
-func (o *Opening) admitAgent(ctx context.Context) error {
-	m, owner := o.m, o.owner
+// admitAgent takes a slot or refuses at once. Must be called with m.mu held.
+func (m *Manager) admitAgent(owner Owner) error {
 	limits := owner.AgentLimits
 	if min(limits.PerGrant, limits.PerAccount, limits.PerConnection) <= 0 {
 		return ErrAgentSessionLimit
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		if o.err != nil {
-			return o.err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return ErrAgentSessionLimit
-		}
-		s := m.agents[owner.ConnectionID]
-		if s == nil {
-			s = &agentSessions{grants: make(map[string]int), accounts: make(map[string]int)}
-			m.agents[owner.ConnectionID] = s
-		}
-		if s.total < limits.PerConnection && s.grants[owner.GrantID] < limits.PerGrant && s.accounts[owner.AccountID] < limits.PerAccount {
-			s.grants[owner.GrantID]++
-			s.accounts[owner.AccountID]++
-			s.total++
-			return nil
-		}
-		if s.changed == nil {
-			s.changed = make(chan struct{})
-		}
-		changed := s.changed
-		if o.stopped == nil {
-			o.stopped = make(chan struct{})
-		}
-		m.mu.Unlock()
-		select {
-		case <-ctx.Done():
-		case <-o.stopped:
-		case <-changed:
-		case <-time.After(left):
-		}
-		m.mu.Lock()
+	s := m.agents[owner.ConnectionID]
+	if s == nil {
+		s = &agentSessions{grants: make(map[string]int), accounts: make(map[string]int)}
+		m.agents[owner.ConnectionID] = s
 	}
+	if s.total >= limits.PerConnection || s.grants[owner.GrantID] >= limits.PerGrant || s.accounts[owner.AccountID] >= limits.PerAccount {
+		return ErrAgentSessionLimit
+	}
+	s.grants[owner.GrantID]++
+	s.accounts[owner.AccountID]++
+	s.total++
+	return nil
 }
 
 // releaseAgent runs under m.mu after a failed connect or the actual close,
@@ -241,10 +209,6 @@ func (m *Manager) releaseAgent(owner Owner) {
 	}
 	if s.total == 0 {
 		delete(m.agents, owner.ConnectionID)
-	}
-	if s.changed != nil {
-		close(s.changed)
-		s.changed = nil
 	}
 }
 
@@ -360,9 +324,6 @@ func (m *Manager) stopOpeningsLocked(match func(Owner) bool, err error) {
 	for o := range m.openings {
 		if o.err == nil && match(o.owner) {
 			o.err = err
-			if o.stopped != nil {
-				close(o.stopped)
-			}
 		}
 	}
 	for a := range m.attempts {
