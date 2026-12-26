@@ -262,6 +262,15 @@ func NormalizeValue(v any) result.Value {
 	}
 }
 
+// RowSize returns the number of bytes charged to the scan limit for row.
+func RowSize(row result.Row) int64 {
+	var size int64
+	for _, v := range row {
+		size += valueSize(v)
+	}
+	return size
+}
+
 func valueSize(v result.Value) int64 {
 	switch v.Type {
 	case result.ValueTypeNull:

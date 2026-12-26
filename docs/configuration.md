@@ -221,6 +221,21 @@ The same limits apply to HTTP query cursors. Direct `/query` responses are cappe
 
 For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
+## Agent Actions
+
+The instance administrator sets these positive limits with `PATCH /api/v1/instance/settings`:
+
+- `agent_max_action_seconds`: 15 seconds, including authorization, waiting for a session and connecting.
+- `agent_max_result_rows`: 500 rows.
+- `agent_max_result_bytes`: 10485760 bytes (10 MiB) for the whole JSON result, including column names.
+- `agent_max_actions_per_minute`: 30 actions per grant across all its connections.
+
+An organization can lower a limit with `PATCH /api/v1/orgs/{slug}/runtime-settings` or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next action. The grant can lower the time, row and byte limits. The workspace's editor row and byte limits also apply if lower.
+
+The driver loads a row into memory before it can measure it. The result includes only whole rows. If the columns or the first row cannot fit, select fewer columns.
+
+Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Actions count after authorization and the engine check, even if no session is available or the action fails. Schema lookups do not count.
+
 ## Agent Sessions
 
 Each API process counts agent sessions separately on each connection. The instance administrator sets these positive limits through the runtime settings API:

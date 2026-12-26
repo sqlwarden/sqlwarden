@@ -16,6 +16,10 @@ const (
 	DefaultAgentMaxSessionsPerGrant            = 2
 	DefaultAgentMaxSessionsPerAccount          = 4
 	DefaultAgentMaxSessionsPerConnection       = 20
+	DefaultAgentMaxActionSeconds               = 15
+	DefaultAgentMaxResultRows                  = 500
+	DefaultAgentMaxResultBytes                 = 10485760
+	DefaultAgentMaxActionsPerMinute            = 30
 	DefaultQueryMaxResultRows                  = 10000
 	DefaultQueryCursorPageSize                 = 200
 	DefaultQueryMaxResultBytes           int64 = 26214400
@@ -44,6 +48,10 @@ type InstanceSettings struct {
 	AgentMaxSessionsPerGrant      int       `bun:",notnull" json:"agent_max_sessions_per_grant"`
 	AgentMaxSessionsPerAccount    int       `bun:",notnull" json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection int       `bun:",notnull" json:"agent_max_sessions_per_connection"`
+	AgentMaxActionSeconds         int64     `bun:",notnull" json:"agent_max_action_seconds"`
+	AgentMaxResultRows            int       `bun:",notnull" json:"agent_max_result_rows"`
+	AgentMaxResultBytes           int64     `bun:",notnull" json:"agent_max_result_bytes"`
+	AgentMaxActionsPerMinute      int       `bun:",notnull" json:"agent_max_actions_per_minute"`
 	QueryMaxResultRows            int       `bun:",notnull" json:"query_max_result_rows"`
 	QueryCursorPageSize           int       `bun:",notnull" json:"query_cursor_page_size"`
 	QueryMaxResultBytes           int64     `bun:",notnull" json:"query_max_result_bytes"`
@@ -82,9 +90,13 @@ type OrganizationRuntimeSettings struct {
 
 	OrgID int64 `bun:",pk" json:"-"`
 
-	AgentMaxSessionsPerGrant      *int `json:"agent_max_sessions_per_grant"`
-	AgentMaxSessionsPerAccount    *int `json:"agent_max_sessions_per_account"`
-	AgentMaxSessionsPerConnection *int `json:"agent_max_sessions_per_connection"`
+	AgentMaxSessionsPerGrant      *int   `json:"agent_max_sessions_per_grant"`
+	AgentMaxSessionsPerAccount    *int   `json:"agent_max_sessions_per_account"`
+	AgentMaxSessionsPerConnection *int   `json:"agent_max_sessions_per_connection"`
+	AgentMaxActionSeconds         *int64 `json:"agent_max_action_seconds"`
+	AgentMaxResultRows            *int   `json:"agent_max_result_rows"`
+	AgentMaxResultBytes           *int64 `json:"agent_max_result_bytes"`
+	AgentMaxActionsPerMinute      *int   `json:"agent_max_actions_per_minute"`
 
 	QueryMaxResultRows         *int      `json:"query_max_result_rows"`
 	QueryMaxResultBytes        *int64    `json:"query_max_result_bytes"`
@@ -110,6 +122,10 @@ func DefaultInstanceSettings() InstanceSettings {
 		AgentMaxSessionsPerGrant:      DefaultAgentMaxSessionsPerGrant,
 		AgentMaxSessionsPerAccount:    DefaultAgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: DefaultAgentMaxSessionsPerConnection,
+		AgentMaxActionSeconds:         DefaultAgentMaxActionSeconds,
+		AgentMaxResultRows:            DefaultAgentMaxResultRows,
+		AgentMaxResultBytes:           DefaultAgentMaxResultBytes,
+		AgentMaxActionsPerMinute:      DefaultAgentMaxActionsPerMinute,
 		QueryMaxResultRows:            DefaultQueryMaxResultRows,
 		QueryCursorPageSize:           DefaultQueryCursorPageSize,
 		QueryMaxResultBytes:           DefaultQueryMaxResultBytes,
@@ -214,6 +230,10 @@ func upsertInstanceSettings(ctx context.Context, idb bun.IDB, settings InstanceS
 		Set("agent_max_sessions_per_grant = EXCLUDED.agent_max_sessions_per_grant").
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
+		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
+		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
+		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").
 		Set("query_max_result_rows = EXCLUDED.query_max_result_rows").
 		Set("query_cursor_page_size = EXCLUDED.query_cursor_page_size").
 		Set("query_max_result_bytes = EXCLUDED.query_max_result_bytes").
@@ -356,6 +376,10 @@ func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, setting
 		Set("agent_max_sessions_per_grant = EXCLUDED.agent_max_sessions_per_grant").
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
+		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
+		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
+		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").
 		Set("query_max_result_rows = EXCLUDED.query_max_result_rows").
 		Set("query_max_result_bytes = EXCLUDED.query_max_result_bytes").
 		Set("exports_sync_max_bytes = EXCLUDED.exports_sync_max_bytes").

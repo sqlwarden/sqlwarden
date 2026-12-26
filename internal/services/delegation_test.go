@@ -325,7 +325,7 @@ func testDelegatedAllowed(t *testing.T, f *delegationFixture) {
 				t.Fatalf("%s read %s: %v", kind, name, err)
 			}
 			if got.Ref != f.refs[name] || got.AccountID != f.alice || got.CredentialID != "credential" || got.GrantID != string(kind) ||
-				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != time.Minute || !got.Deadline.Equal(f.table.grants[string(kind)].ExpiresAt) {
+				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != 15*time.Second || !got.Deadline.Equal(f.table.grants[string(kind)].ExpiresAt) {
 				t.Errorf("%s authorized read = %+v", kind, got)
 			}
 		}

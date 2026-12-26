@@ -1,0 +1,9 @@
+ALTER TABLE instance_settings DROP COLUMN agent_max_action_seconds;
+ALTER TABLE instance_settings DROP COLUMN agent_max_result_rows;
+ALTER TABLE instance_settings DROP COLUMN agent_max_result_bytes;
+ALTER TABLE instance_settings DROP COLUMN agent_max_actions_per_minute;
+
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_action_seconds;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_result_rows;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_result_bytes;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_actions_per_minute;

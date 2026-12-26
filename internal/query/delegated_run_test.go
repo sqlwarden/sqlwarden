@@ -190,7 +190,11 @@ type delegatedHarness struct {
 func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		h := &delegatedHarness{target: &blockingTarget{engine: "blocking"}, grants: memoryGrants{}, policy: &fakeSettings{policy: Policy{MaxRows: 200, MaxBytes: 1000}}, logs: &bytes.Buffer{}}
+		h := &delegatedHarness{target: &blockingTarget{engine: "blocking"}, grants: memoryGrants{}, logs: &bytes.Buffer{}}
+		h.policy = &fakeSettings{policy: Policy{
+			MaxRows: 200, MaxBytes: 1000, AgentMaxRows: 500, AgentMaxBytes: 10485760,
+			AgentMaxDuration: time.Minute, AgentMaxActionsPerMinute: 30,
+		}}
 		h.policy.policy.AgentLimits = execution.AgentSessionLimits{PerGrant: 2, PerAccount: 4, PerConnection: 20}
 		currentTarget = h.target
 		for _, id := range []string{"g", "h"} {
@@ -227,7 +231,7 @@ func delegatedPrincipal(grant, credential string) access.Principal {
 }
 
 func delegatedRead(requestID string) RunDelegatedReadInput {
-	return RunDelegatedReadInput{RequestID: requestID, ConnectionID: testConn, SQL: "SELECT 1", ServerDeadline: time.Now().Add(24 * time.Hour)}
+	return RunDelegatedReadInput{RequestID: requestID, ConnectionID: testConn, SQL: "SELECT 1"}
 }
 
 // start runs a read in the background and returns once it blocks or has ended.
@@ -321,7 +325,7 @@ func TestAgentActionAudit(t *testing.T) {
 					in := delegatedRead("1")
 					in.SQL = "SELECT 'sql-marker'"
 					if tc.fail == context.DeadlineExceeded {
-						in.ServerDeadline = time.Now().Add(time.Second)
+						h.policy.policy.AgentMaxDuration = time.Second
 					}
 					h.target.onQuery = func(ctx context.Context) error {
 						if tc.fail == context.Canceled {
@@ -397,10 +401,10 @@ func TestDelegatedReadLimits(t *testing.T) {
 		want         error
 	}{
 		"grant above the workspace": {500, 5000, 200, 1000, 1, nil},
-		"grant below the workspace": {50, 10, 50, 10, 1, nil},
+		"grant below the workspace": {50, 10, 50, 10, 1, ErrRowTooLarge},
 		"grant at the workspace":    {200, 1000, 200, 1000, 1, nil},
 		"stricter rows only":        {1, 5000, 1, 1000, 1, nil},
-		"stricter bytes only":       {500, 1, 200, 1, 1, nil},
+		"stricter bytes only":       {500, 1, 200, 1, 1, ErrRowTooLarge},
 		"inherited":                 {0, 0, 200, 1000, 1, nil},
 		"negative rows":             {-1, 0, 0, 0, 0, ErrForbidden},
 		"negative bytes":            {0, -1, 0, 0, 0, ErrForbidden},
@@ -414,8 +418,12 @@ func TestDelegatedReadLimits(t *testing.T) {
 				if !errors.Is(err, tc.want) || (rs == nil) != (tc.want != nil) || h.target.connects != tc.wantConnects {
 					t.Fatalf("read = %+v, %v after %d connects", rs, err, h.target.connects)
 				}
-				if got := h.target.limits; got.MaxRows != tc.wantRows || got.MaxBytes != tc.wantBytes {
-					t.Errorf("statement limits = %+v, want %d rows and %d bytes", got, tc.wantRows, tc.wantBytes)
+				scanRows := tc.wantRows
+				if scanRows > 0 {
+					scanRows++
+				}
+				if got := h.target.limits; got.MaxRows != scanRows || got.MaxBytes != tc.wantBytes {
+					t.Errorf("statement limits = %+v, want %d rows and %d bytes", got, scanRows, tc.wantBytes)
 				}
 				if got := h.target.config; got.MaxResultRows != tc.wantRows || got.MaxResultBytes != tc.wantBytes {
 					t.Errorf("connect limits = %d rows and %d bytes, want %d and %d", got.MaxResultRows, got.MaxResultBytes, tc.wantRows, tc.wantBytes)
@@ -456,7 +464,7 @@ func TestDelegatedReadEndsAtTheEarliestBound(t *testing.T) {
 				p.Credential.ExpiresAt = time.Now().Add(tc.credential)
 				start := time.Now()
 				in := delegatedRead("1")
-				in.ServerDeadline = start.Add(tc.server)
+				h.policy.policy.AgentMaxDuration = tc.server
 				_, err := h.svc.RunDelegatedRead(t.Context(), p, in)
 				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != tc.want {
 					t.Fatalf("read ended with %v after %v, want the deadline after %v", err, time.Since(start), tc.want)
@@ -471,7 +479,7 @@ func TestDelegatedReadDropsAResultAfterItsDeadline(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		h.target.onQuery = func(ctx context.Context) error { <-ctx.Done(); return nil }
 		in := delegatedRead("1")
-		in.ServerDeadline = time.Now().Add(time.Second)
+		h.policy.policy.AgentMaxDuration = time.Second
 		if rs, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), in); rs != nil || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("read = %+v, %v, want no result", rs, err)
 		}
@@ -556,6 +564,7 @@ func TestDelegatedReadChecksTheGrantAgainAfterItsTokenExpired(t *testing.T) {
 
 func TestAgentSessionWaitingAction(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.policy.policy.AgentMaxActionsPerMinute = 4
 		h.policy.policy.AgentLimits.PerGrant = 1
 		h.target.onQuery = untilDone
 		ctx := t.Context()
@@ -579,6 +588,10 @@ func TestAgentSessionWaitingAction(t *testing.T) {
 		}
 		requireEnded(t, "revoked", waiting, execution.ErrOpenRevoked)
 		requireEnded(t, "running", first, context.Canceled)
+		var rate *AgentActionRateError
+		if _, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("busy")); !errors.As(err, &rate) {
+			t.Fatalf("busy actions did not count: %v", err)
+		}
 		if h.target.connects != 1 {
 			t.Fatal("waiting action reached the target")
 		}
@@ -758,28 +771,34 @@ func TestDelegatedReadEndsWithItsSession(t *testing.T) {
 
 // A deadline on the context can come from a hint of the client, which may only
 // shorten the read.
-func TestDelegatedReadNeedsAServerDeadline(t *testing.T) {
-	for name, tc := range map[string]struct {
-		server time.Duration
-		want   error
-	}{"missing": {0, ErrServerDeadlineRequired}, "now": {time.Nanosecond, context.DeadlineExceeded}, "expired": {-time.Second, context.DeadlineExceeded}} {
+func TestAgentActionRequiresLimits(t *testing.T) {
+	for name, unset := range map[string]func(*Policy){
+		"duration":     func(p *Policy) { p.AgentMaxDuration = 0 },
+		"rate":         func(p *Policy) { p.AgentMaxActionsPerMinute = 0 },
+		"rows":         func(p *Policy) { p.AgentMaxRows = 0 },
+		"bytes":        func(p *Policy) { p.AgentMaxBytes = 0 },
+		"editor rows":  func(p *Policy) { p.MaxRows = 0 },
+		"editor bytes": func(p *Policy) { p.MaxBytes = 0 },
+	} {
 		t.Run(name, func(t *testing.T) {
 			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 				grant := h.grants["g"]
 				grant.MaxDuration = time.Second
 				h.grants["g"] = grant
-				ctx, cancelRequest := context.WithTimeout(t.Context(), time.Second)
-				defer cancelRequest()
-				in := delegatedRead("1")
-				in.ServerDeadline = time.Time{}
-				if tc.server != 0 {
-					in.ServerDeadline = time.Now().Add(tc.server)
-				}
-				time.Sleep(time.Nanosecond)
-				if _, err := h.svc.RunDelegatedRead(ctx, delegatedPrincipal("g", "c"), in); !errors.Is(err, tc.want) || h.target.connects != 0 {
-					t.Fatalf("error = %v after %d connects, want %v and none", err, h.target.connects, tc.want)
+				unset(&h.policy.policy)
+				if _, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1")); err == nil || h.target.connects != 0 {
+					t.Fatalf("error = %v after %d connects", err, h.target.connects)
 				}
 			})
+		})
+	}
+	for _, d := range []time.Duration{0, -time.Second} {
+		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+			ctx, cancel := context.WithTimeout(t.Context(), d)
+			defer cancel()
+			if _, err := h.svc.RunDelegatedRead(ctx, delegatedPrincipal("g", "c"), delegatedRead("1")); !errors.Is(err, context.DeadlineExceeded) || h.target.connects != 0 {
+				t.Fatalf("error = %v after %d connects", err, h.target.connects)
+			}
 		})
 	}
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
@@ -1099,6 +1118,90 @@ func TestRefusedDelegatedReadDoesNotOpenTheTarget(t *testing.T) {
 					t.Fatalf("error = %v after %d connects, want %v and none", err, h.target.connects, tc.want)
 				}
 			})
+		})
+	}
+}
+
+func TestAgentActionRate(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.policy.policy.AgentMaxActionsPerMinute = 2
+		h.svc.deps.Logger = slog.New(slog.NewTextHandler(h.logs, nil))
+		events := 0
+		h.svc.deps.Audit = audit.WriterFunc(func(context.Context, audit.Event) error { events++; return nil })
+		run := func(g, c string) error {
+			_, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal(g, c), delegatedRead("1"))
+			return err
+		}
+		if err := run("unknown", "a"); err == nil {
+			t.Fatal("unknown grant admitted")
+		}
+		for _, g := range []string{"g", "g", "h"} {
+			if err := run(g, "a"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var rate *AgentActionRateError
+		if err := run("g", "refreshed"); !errors.As(err, &rate) || rate.RetryAfter != time.Minute || h.target.connects != 3 || events != 3 {
+			t.Fatalf("rate refusal = %v, connects %d, events %d", err, h.target.connects, events)
+		}
+		if log := h.logs.String(); !strings.Contains(log, "agent action rate limit reached") || strings.Contains(log, "SELECT 1") {
+			t.Fatal("missing or unsafe rate refusal log")
+		}
+		h.policy.policy.AgentMaxActionsPerMinute = 3
+		if err := run("g", "b"); err != nil {
+			t.Fatal(err)
+		}
+		h.policy.policy.AgentMaxActionsPerMinute = 1
+		<-time.After(time.Minute - time.Nanosecond)
+		if err := run("g", "c"); !errors.As(err, &rate) || rate.RetryAfter != time.Nanosecond {
+			t.Fatalf("rate refusal = %v", err)
+		}
+		<-time.After(time.Nanosecond)
+		if err := run("g", "c"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+type delayedActionPolicy struct{ Policy }
+
+func (p delayedActionPolicy) ForWorkspace(context.Context, access.Workspace) (Policy, error) {
+	<-time.After(time.Second)
+	return p.Policy, nil
+}
+
+func TestAgentActionAuthorizationUsesTimeBudget(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.policy.policy.AgentMaxDuration = time.Second
+		h.svc.deps.Settings = delayedActionPolicy{h.policy.policy}
+		_, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+		if !errors.Is(err, context.DeadlineExceeded) || h.target.connects != 0 {
+			t.Fatalf("authorization took the whole budget: %v after %d connects", err, h.target.connects)
+		}
+	})
+}
+
+func TestAgentActionTimeBoundary(t *testing.T) {
+	for _, delta := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond} {
+		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+			h.policy.policy.AgentMaxDuration = time.Second
+			h.target.onQuery = func(ctx context.Context) error {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(time.Second + delta):
+					return nil
+				}
+			}
+			start := time.Now()
+			rs, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), delegatedRead("1"))
+			if delta < 0 {
+				if err != nil || rs == nil {
+					t.Fatalf("before deadline: %v", err)
+				}
+			} else if !errors.Is(err, context.DeadlineExceeded) || rs != nil || time.Since(start) != time.Second {
+				t.Fatalf("at %v: %v after %v", delta, err, time.Since(start))
+			}
 		})
 	}
 }
