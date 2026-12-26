@@ -746,18 +746,31 @@ func (s *Session) runExplainPlan(ctx context.Context, pinned engine.Driver, plan
 			}
 		}
 	}()
+	st := s.newStatement(ctx)
+	untrack := s.track(st)
+	defer func() {
+		untrack()
+		err = st.end(err)
+	}()
+	// The driver may detach stmtCtx from cancellation. Check the tracked
+	// context before sending each step, even when the last one succeeded.
 	for _, stmt := range plan.Setup {
-		if _, err := pinned.Execute(ctx, stmt); err != nil {
+		if cause := context.Cause(st.ctx); cause != nil {
+			return cause
+		}
+		if _, err := pinned.Execute(st.stmtCtx, stmt); err != nil {
 			return err
 		}
 	}
-	stmtCtx, finish := s.beginStatement(ctx)
-	if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
-		*rs, err = driver.QueryWithOptions(stmtCtx, plan.Statement, opts)
-	} else {
-		*rs, err = pinned.Query(stmtCtx, plan.Statement)
+	if cause := context.Cause(st.ctx); cause != nil {
+		return cause
 	}
-	return finish(err)
+	if driver, ok := pinned.(cursor.ResultLimitDriver); ok {
+		*rs, err = driver.QueryWithOptions(st.stmtCtx, plan.Statement, opts)
+	} else {
+		*rs, err = pinned.Query(st.stmtCtx, plan.Statement)
+	}
+	return err
 }
 
 // openExplainSavepoint protects a user's open transaction from a failed or

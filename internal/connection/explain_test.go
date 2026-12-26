@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/sqlwarden/internal/engine/cursor"
@@ -47,6 +48,60 @@ func (d *explainMockDriver) Query(ctx context.Context, sql string, args ...any) 
 		return nil, errors.New("statement failed")
 	}
 	return &result.ResultSet{}, nil
+}
+
+type cancelExplainDriver struct {
+	explainMockDriver
+	cancelStatement              func() bool
+	between, confirmed, released bool
+}
+
+func (d *cancelExplainDriver) StatementContext(ctx context.Context) (context.Context, func() bool) {
+	if d.between {
+		ctx = context.WithoutCancel(ctx)
+	}
+	return ctx, func() bool {
+		d.released = true
+		return d.confirmed
+	}
+}
+
+func (d *cancelExplainDriver) Execute(ctx context.Context, sql string, _ ...any) (*result.ResultSet, error) {
+	d.calls = append(d.calls, sql)
+	if sql == "setup" {
+		d.cancelStatement()
+	}
+	if sql == "reset" && (!d.released || ctx.Err() != nil) {
+		d.calls = append(d.calls, "unsafe reset")
+	}
+	return nil, ctx.Err()
+}
+
+func TestExecuteExplainPlan_CancelSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		between, confirmed bool
+		setup              []string
+	}{
+		{"during setup", false, true, []string{"setup", "more"}},
+		{"between setup steps", true, true, []string{"setup", "more"}},
+		{"before statement", true, true, []string{"setup"}},
+		{"unconfirmed", false, false, []string{"setup"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &cancelExplainDriver{between: tc.between, confirmed: tc.confirmed}
+			s := &Session{Conn: d}
+			d.cancelStatement = s.CancelStatement
+			plan := explain.Plan{Setup: tc.setup, Statement: "plan", Teardown: []string{"reset"}}
+			_, err := s.ExecuteExplainPlan(t.Context(), plan, cursor.ScanOptions{})
+			if !errors.Is(err, ErrStatementCanceled) || errors.Is(err, ErrStopUnconfirmed) == tc.confirmed {
+				t.Errorf("error = %v, want cancellation with confirmed = %v", err, tc.confirmed)
+			}
+			if !slices.Equal(d.calls, []string{"setup", "reset"}) || d.rollbacks != 1 {
+				t.Errorf("calls = %v, rollbacks = %d, want only setup, reset and one rollback", d.calls, d.rollbacks)
+			}
+		})
+	}
 }
 
 func newExplainSession() (*Session, *explainMockDriver) {
