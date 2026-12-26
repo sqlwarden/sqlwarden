@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/sqlwarden/internal/engine/cancel"
@@ -20,6 +21,7 @@ const interruptInterval = 50 * time.Millisecond
 var errNoHandle = errors.New("sqlite: connection handle unavailable")
 
 type pinnedConnKey struct{}
+type stopInterruptKey struct{}
 
 // StatementContext interrupts the statement with sqlite3_interrupt when ctx is
 // done. modernc.org/sqlite does the same on its own, but only until the first
@@ -45,7 +47,9 @@ func (d *sqliteDriver) StatementContext(ctx context.Context) (context.Context, f
 		}
 		return ctx, func() bool { return false }
 	}
-	release := interruptOnDone(ctx, connHandle(conn))
+	// Read-only cleanup must stop interrupts before it can discard the handle.
+	release := sync.OnceValue(interruptOnDone(ctx, connHandle(conn)))
+	ctx = context.WithValue(ctx, stopInterruptKey{}, release)
 	return context.WithValue(ctx, pinnedConnKey{}, conn), func() bool {
 		stopped := release()
 		if ctx.Err() != nil {

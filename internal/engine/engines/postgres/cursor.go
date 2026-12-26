@@ -13,6 +13,11 @@ type registeredDriver struct{ Driver }
 
 // ReadOnly implements [engine.ReadOnlyDriver].
 func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	return ReadOnlyQueries(&d.Driver)
+}
+
+// ReadOnlyQueries runs agent actions in read-only transactions and refuses an open transaction.
+func ReadOnlyQueries(d *Driver) (engine.ReadOnlyQueries, error) {
 	if d.InTransaction() {
 		return nil, engine.ErrReadOnlyTransactionOpen
 	}

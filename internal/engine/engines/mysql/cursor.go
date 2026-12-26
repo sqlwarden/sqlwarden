@@ -17,6 +17,11 @@ type registeredDriver struct{ Driver }
 
 // ReadOnly implements [engine.ReadOnlyDriver].
 func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	return ReadOnlyQueries(&d.Driver)
+}
+
+// ReadOnlyQueries runs agent actions in read-only transactions and refuses an open transaction.
+func ReadOnlyQueries(d *Driver) (engine.ReadOnlyQueries, error) {
 	if d.InTransaction() {
 		return nil, engine.ErrReadOnlyTransactionOpen
 	}
@@ -28,7 +33,7 @@ func (d *registeredDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
 
 // mysqlTx.Rollback ignores the transaction context. Run both commands on
 // one connection so ROLLBACK itself has a deadline, even without a cancel.
-func (d *registeredDriver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
+func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
 	if !pinned {
 		var err error

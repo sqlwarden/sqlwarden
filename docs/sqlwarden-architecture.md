@@ -715,9 +715,25 @@ One slot can hold more than one connection to the target. PostgreSQL needs one f
 
 After classification, `RunDelegatedRead` checks `query.read_only` before resolving credentials. It sets `OpenRequest.ReadOnly` to open a private database session that never shares an editor connection attempt or database session. The mode lasts until the session closes. The runtime refuses unsupported engines, statements without rows, structured DDL, exports, explain plans and manual commit mode with `execution.ErrReadOnlyUnsupported`. Schema inspection remains available outside this protection because SQLWarden writes the catalog queries.
 
-PostgreSQL and MySQL run each prepared statement in its own read-only transaction. They roll back when the buffered result or cursor ends, including on error or cancellation. A function that tries to change a regular table fails with `execution.ErrReadOnlyViolation`. The editor and exports do not request this mode.
+PostgreSQL, YugabyteDB, MySQL and MariaDB run each prepared statement in its own read-only transaction. They roll back when the buffered result or cursor ends, including on error or cancellation. SQLite sets `query_only` on the connection for that statement and resets it before reuse. It discards the connection if the reset fails. The SQLite driver can prepare a whole script, so an agent action rejects all but a final semicolon. This also rules out semicolons inside strings. A change refused by the target fails with `execution.ErrReadOnlyViolation`. The editor and exports do not request this mode.
 
-Read-only mode does not prevent every side effect. With sufficient privileges, PostgreSQL 16 can take advisory locks, terminate another backend, or write through a separate `dblink` connection. MySQL 8.0 can take a named lock with `GET_LOCK` or change an existing temporary table. Some MySQL statements, such as `CREATE TABLE`, implicitly commit, so the driver also checks that the statement is a read. Limit the target account's privileges for agent actions.
+Read-only mode does not prevent every side effect. Limit the target account's privileges for agent actions. Some MySQL statements, such as `CREATE TABLE`, implicitly commit, so the driver also checks that the statement is a read.
+
+The table covers SQL in an agent action, not schema lookups. A confirmed stop means that the test checked cancellation, a deadline and closing against the target. A dash means no protected execution was tested.
+
+| Engine | Version tested | Agent actions | Protection tested | Stop confirmed | What can still happen |
+| --- | --- | --- | --- | --- | --- |
+| PostgreSQL | 16 | Enabled | `BEGIN READ ONLY` | Yes | With permission, a function can take advisory locks, terminate another backend or write through `dblink`. |
+| MySQL | 8.0.36 | Enabled | `START TRANSACTION READ ONLY` | Yes | A function can take a named lock or change an existing temporary table. |
+| MariaDB | 11.4.14 | Enabled | `START TRANSACTION READ ONLY` | Yes | `GET_LOCK` takes a named lock. The server refuses sequence changes. |
+| YugabyteDB | 2024.2.11.0 | Enabled | `BEGIN READ ONLY` | Yes | A function can change session defaults until rollback. The server refuses sequence changes. |
+| SQLite | 3.51.3 | Enabled | `PRAGMA query_only` on one connection | Yes | `ATTACH` is possible outside the classifier. `query_only` alone does not block a second pragma that turns it off. |
+| CockroachDB | 23.2.20 | Not supported | `BEGIN READ ONLY` | — | `set_config` can make the transaction writable. A subsequent insert succeeded in that transaction. |
+| TiDB | 7.5.1 | Not supported | Historical transaction, `tidb_snapshot`, global `tidb_restricted_read_only` | — | `NEXTVAL` advances a sequence in all three modes. Plain read-only transactions are rejected or ignored. |
+| SQL Server | 2022 (16.0.4335.5) | Not supported | Rollback, read-only database | — | Sequence changes survive rollback. A read-only database does not protect other databases or temporary tables from `SELECT INTO`. |
+| Neon | — | Untested | — | — | No test account (SQLW-348). |
+| Supabase | — | Untested | — | — | No test account (SQLW-348). |
+| Oracle | — | Untested | — | — | — |
 
 The existing execution, cursor, export, and job methods refuse delegated principals. The static engine catalog and completion vocabulary do not return account or connection data. Only tests supply a grant store, and no production verifier or route accepts delegated credentials. Before enabling an engine for delegated reads, verify read-only execution, cancellation and cleanup. Classification and a returned cancellation error do not prove that a target stopped. The revocation worker and database sessions must be in the same process for queued cleanup to reach them.
 
