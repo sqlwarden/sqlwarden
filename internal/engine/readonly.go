@@ -15,22 +15,24 @@ import (
 // end of a read-only transaction. A driver that ignores its context can take longer.
 const rollbackTimeout = 5 * time.Second
 
-// ErrReadOnlyUnsupported means the target cannot enforce read-only mode for this action.
+// ErrReadOnlyUnsupported means the engine does not support read-only mode for this action.
 var ErrReadOnlyUnsupported = errors.New("read-only execution is not supported for this action")
 
 // ErrReadOnlyTransactionOpen refuses to share a manual transaction with a read-only action.
 var ErrReadOnlyTransactionOpen = errors.New("cannot start a read-only action inside an open transaction")
 
-// ErrReadOnlyViolation means the target refused a change in read-only mode.
-var ErrReadOnlyViolation = errors.New("the database refused a change in read-only mode")
+// ErrReadOnlyViolation means the engine or database refused a change in read-only mode.
+var ErrReadOnlyViolation = errors.New("a change was refused in read-only mode")
 
 // ReadOnlyDriver supplies a runner for one statement outside a manual transaction.
+// An engine whose database has no read-only mode only checks the statement and
+// rolls back an ordinary transaction, which does not stop every change.
 type ReadOnlyDriver interface {
 	// ReadOnly refuses an open transaction without changing it.
 	ReadOnly() (ReadOnlyQueries, error)
 }
 
-// ReadOnlyQueries runs one statement under target-enforced read-only mode.
+// ReadOnlyQueries runs one statement under the engine's read-only protections.
 // A cursor owns the transaction until it ends. Neither path commits.
 type ReadOnlyQueries interface {
 	cursor.QueryCursorDriver
@@ -38,7 +40,7 @@ type ReadOnlyQueries interface {
 	QueryWithOptions(context.Context, string, cursor.ScanOptions, ...any) (*result.ResultSet, error)
 }
 
-// SQLReadOnly runs a prepared statement in a database/sql read-only transaction.
+// SQLReadOnly runs a prepared statement with the engine's read-only protections.
 type SQLReadOnly struct {
 	// Classifier excludes transaction control and statements with implicit commits.
 	Classifier classifier.Classifier
@@ -47,12 +49,12 @@ type SQLReadOnly struct {
 	// PrepareReadOnly replaces BeginTx for drivers that need a cancellable
 	// rollback. On success the caller must finish after closing the rows.
 	PrepareReadOnly func(context.Context, string) (stmt *sql.Stmt, finish func() error, err error)
-	// IsViolation identifies a refusal from the target, including during Fetch.
+	// IsViolation, when set, identifies a refusal from the target, including during Fetch.
 	IsViolation func(error) bool
 }
 
 func (q SQLReadOnly) mapError(err error) error {
-	if err != nil && q.IsViolation(err) {
+	if err != nil && q.IsViolation != nil && q.IsViolation(err) {
 		return ErrReadOnlyViolation
 	}
 	return err
@@ -105,7 +107,7 @@ func (q SQLReadOnly) open(ctx context.Context, req cursor.QueryRequest) (*sql.Ro
 	if classification.Kind != classifier.KindDQL {
 		return nil, nil, ErrReadOnlyUnsupported
 	}
-	// Server preparation rejects scripts even when the text protocol allows them.
+	// Drivers without server-side preparation must reject scripts themselves.
 	stmt, rollback, err := q.prepare(ctx, req.SQL)
 	if err != nil {
 		return nil, nil, err

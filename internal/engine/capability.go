@@ -31,7 +31,8 @@ const (
 	CapabilityDDL Capability = "schema.edit"
 	// CapabilityQueryCursor streams query results in bounded forward-only pages.
 	CapabilityQueryCursor Capability = "query.cursor"
-	// CapabilityReadOnly runs a single query in the target's read-only mode.
+	// CapabilityReadOnly runs one query with the engine's read-only protections.
+	// Some engines only check the statement and roll back its transaction.
 	CapabilityReadOnly Capability = "query.read_only"
 	// CapabilitySQLParse strictly parses complete SQL and reports statement
 	// boundaries plus an engine-private syntax tree.

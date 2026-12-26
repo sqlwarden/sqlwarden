@@ -32,7 +32,7 @@ type Owner struct {
 	WorkspaceID  string
 	GrantID      string
 	Private      bool
-	// ReadOnly requires a private session with target-enforced queries.
+	// ReadOnly requires a private session with the engine's read-only protections.
 	ReadOnly    bool
 	AgentLimits AgentSessionLimits
 }

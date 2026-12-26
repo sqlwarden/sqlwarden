@@ -31,9 +31,17 @@ func ReadOnlyQueries(d *Driver) (engine.ReadOnlyQueries, error) {
 	}}, nil
 }
 
+func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
+	return d.PrepareAgentAction(ctx, query, true)
+}
+
+// PrepareAgentAction starts a transaction on the connection chosen for cancellation.
+// On success the caller must close the rows and call finish to roll back.
+// Without readOnly, only the caller's statement checks restrict changes.
+//
 // mysqlTx.Rollback ignores the transaction context. Run both commands on
 // one connection so ROLLBACK itself has a deadline, even without a cancel.
-func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
+func (d *Driver) PrepareAgentAction(ctx context.Context, query string, readOnly bool) (*sql.Stmt, func() error, error) {
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
 	if !pinned {
 		var err error
@@ -42,7 +50,11 @@ func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, 
 			return nil, nil, err
 		}
 	}
-	if _, err := conn.ExecContext(ctx, "START TRANSACTION READ ONLY"); err != nil {
+	start := "START TRANSACTION"
+	if readOnly {
+		start += " READ ONLY"
+	}
+	if _, err := conn.ExecContext(ctx, start); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return nil, nil, err
 	}

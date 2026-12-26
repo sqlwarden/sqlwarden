@@ -587,7 +587,7 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 
 // QueryWithOptions runs a read query like Query and applies the row and cell
 // limits in opts when the driver supports them. Other drivers return the full
-// result. A read-only query requires target enforcement outside any manual transaction.
+// result. A read-only query requires engine protection outside any manual transaction.
 func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -817,7 +817,7 @@ func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts curso
 	return rs, err
 }
 
-// ReadOnly reports whether the database session requires target enforcement.
+// ReadOnly reports whether the database session requires the engine's read-only protections.
 func (s *Session) ReadOnly() bool { return s.readOnly }
 
 // ApplyDDL applies a structured DDL operation while holding the same
