@@ -18,7 +18,7 @@ func (d *oracleDriver) StartQuery(ctx context.Context, req cursor.QueryRequest) 
 	sql := trimTrailingSemicolon(req.SQL)
 	// SQL is user-authored editor input, permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	rows, err := d.conn().QueryContext(ctx, sql, req.Args...)
+	rows, err := d.conn(ctx).QueryContext(ctx, sql, req.Args...)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: start query: %w", err)
 	}

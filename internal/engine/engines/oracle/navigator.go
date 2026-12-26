@@ -39,13 +39,21 @@ func (d *oracleDriver) CurrentScope(ctx context.Context) (metadata.ScopePath, er
 	return metadata.NewScopePath(metadata.ScopeSegment{Kind: "schema", Name: schema.String}), nil
 }
 
-// Querier returns the session pool for every schema: catalog queries filter
-// the ALL_* views by owner, so one pool serves all schemas.
-func (d *oracleDriver) Querier(context.Context, string) (metadata.Querier, error) {
+// Querier returns the same querier for every schema, because catalog queries
+// filter the ALL_* views by owner: the connection StatementContext pinned in ctx,
+// so that a break reaches the query, or else the session pool.
+func (d *oracleDriver) Querier(ctx context.Context, _ string) (metadata.Querier, error) {
 	if d.db == nil {
 		return nil, errors.New("oracle: not connected")
 	}
-	return d.db, nil
+	return d.catalog(ctx), nil
+}
+
+func (d *oracleDriver) catalog(ctx context.Context) metadata.Querier {
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		return pinned
+	}
+	return d.db
 }
 
 func folder(kind, label, child string, order int, list metadata.Loader) metadata.Folder {

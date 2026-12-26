@@ -34,6 +34,7 @@ var _ configurations.DialerContext = sshDialerAdapter{}
 type oracleDriver struct {
 	db           *sql.DB
 	currentTx    *sql.Tx
+	txConn       *sql.Conn
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -45,9 +46,14 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (d *oracleDriver) conn() execer {
+// conn returns what a statement started with ctx must run on: the open
+// transaction, the connection StatementContext pinned, or the pool.
+func (d *oracleDriver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		return pinned
 	}
 	return d.db
 }
@@ -66,10 +72,12 @@ type schemaConnector struct {
 // Connect implements [driver.Connector]. A connection whose schema cannot be
 // set is closed and reported as an error.
 func (c schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.inner.Connect(ctx)
+	var d dialed
+	opened, err := c.inner.Connect(context.WithValue(ctx, dialedKey{}, &d))
 	if err != nil {
 		return nil, err
 	}
+	conn := newConn(opened, d.wire)
 	if c.quotedSchema == "" {
 		return conn, nil
 	}
@@ -110,7 +118,7 @@ func ensureOracleSSL(dsn string) string {
 }
 
 // buildOracleConnector assembles the go-ora connector, folding in the default
-// schema, the structured TLS material, and an optional SSH tunnel dialer. When
+// schema, the structured TLS material, and the direct or SSH tunnel dialer. When
 // TLS is configured the connect string is switched to tcps and the *tls.Config
 // is handed to go-ora, which uses it verbatim for the handshake. A plain SSH
 // tunnel does NOT force tcps/SSL: only TLS material does.
@@ -124,18 +132,18 @@ func buildOracleConnector(cfg engine.ConnectionConfig) (driver.Connector, error)
 		dsn = ensureOracleSSL(dsn)
 	}
 	inner := go_ora.NewConnector(dsn)
-	if tlsCfg != nil || cfg.SSHDialer != nil {
-		oc, ok := inner.(*go_ora.OracleConnector)
-		if !ok {
-			return nil, fmt.Errorf("oracle: connector type %T does not accept TLS/dialer config", inner)
-		}
-		if tlsCfg != nil {
-			oc.WithTLSConfig(tlsCfg)
-		}
-		if cfg.SSHDialer != nil {
-			oc.Dialer(sshDialerAdapter{dial: cfg.SSHDialer})
-		}
+	oc, ok := inner.(*go_ora.OracleConnector)
+	if !ok {
+		return nil, fmt.Errorf("oracle: connector type %T does not accept TLS/dialer config", inner)
 	}
+	if tlsCfg != nil {
+		oc.WithTLSConfig(tlsCfg)
+	}
+	var dialer configurations.DialerContext = &net.Dialer{Timeout: dialTimeout}
+	if cfg.SSHDialer != nil {
+		dialer = sshDialerAdapter{dial: cfg.SSHDialer}
+	}
+	oc.Dialer(wireDialer{dialer})
 	connector := schemaConnector{inner: inner}
 	if schema := cfg.DefaultScope.Name("schema"); schema != "" {
 		connector.quotedSchema = oracleQuoteIdent(schema)
@@ -187,14 +195,19 @@ func (d *oracleDriver) QueryWithOptions(ctx context.Context, query string, opts 
 	// rather than relying on every caller to have already done so.
 	query = trimTrailingSemicolon(query)
 	if d.currentTx != nil || !d.locksRows(query) {
-		return queryRows(ctx, d.conn(), query, opts, args...)
+		return queryRows(ctx, d.conn(ctx), query, opts, args...)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	begin := d.db.BeginTx
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		begin = pinned.BeginTx
+	}
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	rs, err := queryRows(ctx, tx, query, opts, args...)
+	stopBreaks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -224,9 +237,13 @@ func (d *oracleDriver) Execute(ctx context.Context, query string, args ...any) (
 // statement that returns rows.
 func (d *oracleDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	query = trimTrailingSemicolon(query)
+	// The setup of an explain passes the context of the request. A statement of
+	// the session is already detached from it.
+	ctx, release := d.StatementContext(ctx)
+	defer release()
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
-	execResult, err := d.conn().ExecContext(ctx, query, args...)
+	execResult, err := d.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: execute: %w", err)
 	}

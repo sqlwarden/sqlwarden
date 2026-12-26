@@ -93,7 +93,9 @@ func TestOracleLockingReadReturnsRowsAndKeepsTheLock(t *testing.T) {
 	}
 }
 
-func TestOracleCancelledLockingReadDiscardsTheSession(t *testing.T) {
+// The server ends the wait for a lock only when the lock is free. The cancelled
+// session gives the connection up before that.
+func TestOracleCancelledLockingReadLosesTheConnection(t *testing.T) {
 	ctx := context.Background()
 	s := newLockingReadSession(t)
 	s.insert(t)
@@ -115,19 +117,19 @@ func TestOracleCancelledLockingReadDiscardsTheSession(t *testing.T) {
 	if err := s.rt.Cancel(ctx, cancelTestScope, s.id); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled Execute() = %v, want context.Canceled", err)
+	interrupted := new(execution.InterruptedError)
+	if err := <-done; !errors.Is(err, execution.ErrStopUnconfirmed) || !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack {
+		t.Fatalf("cancelled Execute() = %v, want an unconfirmed stop that ended the transaction", err)
 	}
-	// The server ends the wait for the lock only when the lock is free, so the
-	// session closes in the background until then.
+	s.requireOpen(t, false)
 	if err := holder.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.rt.RevokeConnection(ctx, cancelTestScope.ConnectionID); err != nil {
-		t.Fatal(err)
+	// The server now notices the break and the closed connection.
+	for deadline := time.Now().Add(10 * time.Second); s.rowLocked(t, 1); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the abandoned statement still holds a lock")
+		}
 	}
 	s.requireCommitted(t, 1)
-	if s.rowLocked(t, 1) {
-		t.Error("the discarded session still holds a lock")
-	}
 }

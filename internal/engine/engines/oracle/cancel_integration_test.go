@@ -6,13 +6,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"net"
+	"net/url"
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine"
-	"github.com/sqlwarden/internal/engine/cancel"
-	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/enginetest"
+	"github.com/sqlwarden/internal/engine/explain"
+	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/execution"
 )
 
@@ -40,35 +45,8 @@ func createSleepFunction(t *testing.T) *oracleDriver {
 }
 
 // slowFetchQuery returns more rows than go-ora reads while it opens a query, and
-// then takes some seconds for the last one.
+// then waits some seconds for the last one. A break does not end that wait.
 const slowFetchQuery = "SELECT LEVEL AS n FROM DUAL CONNECT BY LEVEL <= 60 UNION ALL SELECT warden_sleep(4) FROM DUAL"
-
-// The engine has no cancel.StatementCanceler because go-ora does not pass a
-// context to a fetch: a slow query whose first rows were read cannot be
-// stopped without closing its connection. When this test fails after an upgrade
-// of go-ora, the capability can be reconsidered.
-func TestOracleFetchIgnoresACancel(t *testing.T) {
-	if _, ok := engine.Driver(&oracleDriver{}).(cancel.StatementCanceler); ok {
-		t.Fatal("the Oracle engine cancels statements, so this test is obsolete")
-	}
-	d := createSleepFunction(t)
-	ctx, cancelStatement := context.WithCancel(context.Background())
-	defer cancelStatement()
-	c, err := d.StartQuery(ctx, cursor.QueryRequest{SQL: slowFetchQuery})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close() }()
-	if _, _, err := c.Fetch(ctx, cursor.ScanOptions{MaxRows: 1}); err != nil {
-		t.Fatal(err)
-	}
-	time.AfterFunc(300*time.Millisecond, cancelStatement)
-	start := time.Now()
-	_, _, _ = c.Fetch(ctx, cursor.ScanOptions{MaxRows: 100})
-	if elapsed := time.Since(start); elapsed < 2*time.Second {
-		t.Fatalf("the cancelled fetch ended after %s, want go-ora to wait for the server", elapsed)
-	}
-}
 
 var cancelTestScope = execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "c1"}
 
@@ -135,94 +113,85 @@ func (s cancelSession) requireCommitted(t *testing.T, want int) {
 	}
 }
 
-// Without the capability a cancel gives up the session.
-func TestOracleCancelDiscardsTheSession(t *testing.T) {
-	ctx := context.Background()
-	s := newCancelSession(t)
-	sys, err := sql.Open("oracle", testSysDSN)
-	if err != nil {
-		t.Fatal(err)
+func (s cancelSession) requireOpen(t *testing.T, want bool) {
+	t.Helper()
+	if status, err := s.rt.Status(context.Background(), cancelTestScope, s.id); err != nil || status.Open != want {
+		t.Fatalf("Status() = %+v, %v, want an open transaction = %v", status, err, want)
 	}
-	t.Cleanup(func() { _ = sys.Close() })
-	running := func() (n int) {
-		t.Helper()
-		if err := sys.QueryRow(`SELECT COUNT(*) FROM v$session WHERE username = :1 AND status = 'ACTIVE'`, oracleITSchema).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-
-	if status, err := s.rt.Status(ctx, cancelTestScope, s.id); err != nil || !status.CancelDiscardsChanges {
-		t.Fatalf("Status() = %+v, %v, want it to say that a cancel discards the insert", status, err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.rt.Query(ctx, cancelTestScope, execution.QueryRequest{SessionID: s.id, SQL: "SELECT COUNT(*) FROM all_objects a, all_objects b, all_objects c, all_objects d"})
-		done <- err
-	}()
-	for deadline := time.Now().Add(10 * time.Second); running() == 0; {
-		if time.Now().After(deadline) {
-			t.Fatal("the statement did not start")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if err := s.rt.Cancel(ctx, cancelTestScope, s.id); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; !errors.Is(err, context.Canceled) || !errors.Is(err, execution.ErrStopUnconfirmed) {
-		t.Fatalf("cancelled Query() = %v, want an unconfirmed stop", err)
-	} else if interrupted := new(execution.InterruptedError); !errors.As(err, &interrupted) || !interrupted.SessionClosed || !interrupted.TransactionRolledBack {
-		t.Fatalf("cancelled Query() = %#v, want it to say that the session and the transaction ended", err)
-	}
-	if _, err := s.rt.Get(ctx, cancelTestScope, s.id); err == nil {
-		t.Fatal("the session was kept")
-	}
-	// The session closes in the background.
-	if _, err := s.rt.RevokeConnection(ctx, cancelTestScope.ConnectionID); err != nil {
-		t.Fatal(err)
-	}
-	if n := running(); n != 0 {
-		t.Fatalf("statements that still run on the server = %d", n)
-	}
-	s.requireCommitted(t, 0)
 }
 
-// go-ora waits for the rows of a running fetch. The user must not.
-func TestOracleCancelDuringAFetchReturnsAtOnce(t *testing.T) {
+// Oracle does not notice a break while a statement waits. The user gets the
+// session back after answerTimeout, but not the transaction.
+func TestOracleCancelledWaitLosesTheConnection(t *testing.T) {
 	ctx := context.Background()
 	s := newCancelSession(t)
-	cursorID := s.openCursor(t)
-	fetched := make(chan error, 1)
+	done := make(chan error, 1)
 	go func() {
-		_, err := s.rt.Fetch(ctx, cancelTestScope, execution.FetchRequest{SessionID: s.id, CursorID: cursorID, PageSize: 100})
-		fetched <- err
+		_, err := s.rt.Query(ctx, cancelTestScope, execution.QueryRequest{SessionID: s.id, SQL: "SELECT warden_sleep(8) FROM DUAL"})
+		done <- err
 	}()
 	time.Sleep(500 * time.Millisecond)
 	start := time.Now()
 	if err := s.rt.Cancel(ctx, cancelTestScope, s.id); err != nil {
 		t.Fatal(err)
 	}
-	err := <-fetched
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("the cancel took %s", elapsed)
+	err := <-done
+	if elapsed := time.Since(start); elapsed < answerTimeout || elapsed > answerTimeout+time.Second {
+		t.Errorf("the cancel took %s, want about %s", elapsed, answerTimeout)
 	}
 	interrupted := new(execution.InterruptedError)
-	if !errors.Is(err, execution.ErrStopUnconfirmed) || !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack {
-		t.Fatalf("Fetch() = %v, want an unconfirmed stop that ended the transaction", err)
+	if !errors.Is(err, execution.ErrStopUnconfirmed) || !errors.As(err, &interrupted) || !interrupted.TransactionRolledBack || interrupted.SessionClosed {
+		t.Fatalf("Query() = %#v, want an unconfirmed stop that ended only the transaction", err)
 	}
+	s.requireOpen(t, false)
+	s.insert(t)
+	s.commit(t)
+	s.requireCommitted(t, 1)
 
-	// The account can go on in a new session, and a revocation still waits for
-	// the old one.
-	if _, err := s.rt.Open(ctx, execution.OpenRequest{Scope: cancelTestScope}); err != nil {
+	// The abandoned statement keeps the locks of its transaction until its wait
+	// ends.
+	sys, err := sql.Open("oracle", testSysDSN)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.rt.RevokeConnection(ctx, cancelTestScope.ConnectionID); err != nil {
+	t.Cleanup(func() { _ = sys.Close() })
+	for deadline := time.Now().Add(10 * time.Second); runningStatements(t, sys, oracleITSchema) > 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the abandoned statement still runs on the server")
+		}
+	}
+}
+
+// A stop that SQLWarden decides itself must not cost the transaction.
+func TestOracleStoppedCursorKeepsTheTransactionWhileItWaits(t *testing.T) {
+	ctx := context.Background()
+	s := newCancelSession(t)
+	query, err := s.rt.Query(ctx, cancelTestScope, execution.QueryRequest{
+		SessionID: s.id, UseCursor: true, PageSize: 1,
+		SQL: "SELECT LEVEL AS n FROM DUAL CONNECT BY LEVEL <= 60 UNION ALL SELECT warden_sleep(8) FROM DUAL",
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed < 2*time.Second {
-		t.Fatalf("the revocation returned after %s, want it to wait for the fetch", elapsed)
+	fetched := make(chan error, 1)
+	go func() {
+		_, err := s.rt.Fetch(ctx, cancelTestScope, execution.FetchRequest{SessionID: s.id, CursorID: query.CursorID, PageSize: 100})
+		fetched <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	start := time.Now()
+	if err := s.rt.CloseCursor(ctx, cancelTestScope, s.id, query.CursorID); err != nil {
+		t.Fatalf("CloseCursor() = %v, want a confirmed stop", err)
 	}
-	s.requireCommitted(t, 0)
+	if elapsed := time.Since(start); elapsed < answerTimeout {
+		t.Fatalf("the close took %s, so the server did not wait", elapsed)
+	}
+	if err := <-fetched; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Fetch() = %v, want context.Canceled", err)
+	}
+	s.requireOpen(t, true)
+	s.commit(t)
+	s.requireCommitted(t, 1)
 }
 
 // Oracle produces rows only while a fetch runs, so a half-read result needs no
@@ -237,27 +206,6 @@ func TestOracleStatementEndsAHalfReadResult(t *testing.T) {
 	}
 	s.commit(t)
 	s.requireCommitted(t, 2)
-}
-
-// The question before a cancel depends on this: DDL commits the changes before
-// it, and a failed statement leaves none.
-func TestOracleStatusSaysWhetherACancelDiscardsChanges(t *testing.T) {
-	ctx := context.Background()
-	s := newCancelSession(t)
-	run := func(sql string, want bool) {
-		t.Helper()
-		_, err := s.rt.Execute(ctx, cancelTestScope, execution.ExecuteRequest{SessionID: s.id, SQL: sql})
-		status, statusErr := s.rt.Status(ctx, cancelTestScope, s.id)
-		if statusErr != nil || status.CancelDiscardsChanges != want {
-			t.Fatalf("after %q (%v): Status() = %+v, %v, want CancelDiscardsChanges = %v", sql, err, status, statusErr, want)
-		}
-	}
-	run("ALTER TABLE cancel_widgets ADD (name VARCHAR2(10))", false)
-	s.requireCommitted(t, 1)
-	run("SELECT COUNT(*) FROM cancel_widgets", false)
-	run("INSERT INTO cancel_widgets VALUES ('not a number', 'x')", false)
-	run("UPDATE cancel_widgets SET name = 'x'", true)
-	run("SELECT COUNT(*) FROM cancel_widgets", true)
 }
 
 func TestOracleCancelledWaitForAFetchKeepsTheTransaction(t *testing.T) {
@@ -285,9 +233,241 @@ func TestOracleCancelledWaitForAFetchKeepsTheTransaction(t *testing.T) {
 	if status, err := s.rt.Status(ctx, cancelTestScope, s.id); err != nil || !status.Open {
 		t.Fatalf("Status() = %+v, %v, want the transaction open", status, err)
 	}
-	if err := <-fetched; err != nil {
-		t.Fatalf("Fetch() = %v, want it to end by itself", err)
+	stopped := new(execution.CursorStoppedError)
+	if err := <-fetched; !errors.As(err, &stopped) || stopped.Reason != execution.StoppedByCommit {
+		t.Fatalf("Fetch() = %v, want it stopped by the commit", err)
 	}
 	s.commit(t)
 	s.requireCommitted(t, 1)
+}
+
+// openedDriver returns a driver that is connected over a transport of the
+// runtime contract.
+func openedDriver(t *testing.T, transport string) *oracleDriver {
+	t.Helper()
+	dsn, err := url.Parse(testDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := engine.ConnectionConfig{Driver: "oracle"}
+	switch transport {
+	case "SSH":
+		tunnel, err := connection.OpenTunnel(context.Background(), *startSSHServer(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tunnel.Close() })
+		config.SSHDialer = tunnel.DialContext
+	case "TLS":
+		dsn.Host = net.JoinHostPort(dsn.Hostname(), testTLSPort)
+		config.TLS = &engine.TLSConfig{Mode: engine.TLSModeRequire}
+	}
+	config.DSN = dsn.String()
+	d := &oracleDriver{}
+	if err := d.Connect(context.Background(), config); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	return d
+}
+
+// wireUnder returns the network connection of the statement that runs under
+// stmtCtx.
+func wireUnder(stmtCtx context.Context, t *testing.T, d *oracleDriver) *wire {
+	t.Helper()
+	c := d.txConn
+	if c == nil {
+		c = stmtCtx.Value(pinnedConnKey{}).(*sql.Conn)
+	}
+	w, err := wireOf(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// A break that is sent when its statement has just finished must not reach the
+// next one.
+func TestOracleLateBreakHitsNoOtherStatement(t *testing.T) {
+	for _, transport := range []string{"TCP", "SSH", "TLS"} {
+		for _, manual := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/manual=%t", transport, manual), func(t *testing.T) {
+				d := openedDriver(t, transport)
+				d.db.SetMaxOpenConns(1)
+				if manual {
+					if err := d.BeginTx(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				testLateBreaks(t, d)
+			})
+		}
+	}
+}
+
+func testLateBreaks(t *testing.T, d *oracleDriver) {
+	const rounds = 300
+	bg := context.Background()
+	duration := time.Hour
+	for range 20 {
+		start := time.Now()
+		if _, err := d.Query(bg, "SELECT 7 FROM DUAL"); err != nil {
+			t.Fatal(err)
+		}
+		duration = min(duration, time.Since(start))
+	}
+	sent, stopped := 0, 0
+	for round := range rounds {
+		ctx, cancelStatement := context.WithCancel(bg)
+		stmtCtx, release := d.StatementContext(ctx)
+		w := wireUnder(stmtCtx, t, d)
+		timer := time.AfterFunc(2*duration*time.Duration(round)/rounds, cancelStatement)
+		_, err := d.Query(stmtCtx, "SELECT 7 FROM DUAL")
+		if err != nil {
+			stopped++
+		}
+		w.mu.Lock()
+		if w.unsettled {
+			sent++
+		}
+		w.mu.Unlock()
+		if !release() {
+			t.Fatalf("round %d: the stop is not confirmed", round)
+		}
+		timer.Stop()
+		cancelStatement()
+		var got int
+		if err := scanOne(d, "SELECT 8 FROM DUAL", &got); err != nil || got != 8 {
+			t.Fatalf("round %d: the next statement = %d, %v", round, got, err)
+		}
+	}
+	t.Logf("%d breaks sent, %d of %d statements stopped", sent, stopped, rounds)
+	if sent == 0 {
+		t.Fatal("no break was sent, so the test shows nothing")
+	}
+}
+
+// scanOne runs query like a statement of the editor.
+func scanOne(d *oracleDriver, query string, dest any) error {
+	rows, err := d.conn(context.Background()).QueryContext(context.Background(), query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := rows.Scan(dest); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// The next upgrade of go-ora can hide its session from sessionOf. A cancel must
+// then give up the connection at once instead of claiming a stop.
+func TestOracleCancelWithoutBreaksClosesTheConnection(t *testing.T) {
+	d := newConnectedDriver(t)
+	d.db.SetMaxOpenConns(1)
+	ctx, cancelStatement := context.WithCancel(context.Background())
+	stmtCtx, release := d.StatementContext(ctx)
+	wireUnder(stmtCtx, t, d).session = nil
+	release()
+	stmtCtx, release = d.StatementContext(ctx)
+	time.AfterFunc(300*time.Millisecond, cancelStatement)
+	start := time.Now()
+	if _, err := d.Query(stmtCtx, busyQuery); err == nil {
+		t.Fatal("the cancelled query returned no error")
+	}
+	if release() {
+		t.Fatal("the stop must not be confirmed")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("the cancel took %s", elapsed)
+	}
+	mustExec(t, d, "SELECT 1 FROM DUAL") // on a new connection
+}
+
+func TestOracleMetadataLoadsOnThePinnedConnection(t *testing.T) {
+	d := newConnectedDriver(t)
+	mustExec(t, d, "CREATE TABLE pinned_t (id NUMBER PRIMARY KEY, label NUMBER)")
+	mustExec(t, d, "CREATE INDEX pinned_ix ON pinned_t (label)")
+	mustExec(t, d, "CREATE VIEW pinned_v AS SELECT id FROM pinned_t")
+	mustExec(t, d, "CREATE MATERIALIZED VIEW pinned_mv AS SELECT id FROM pinned_t")
+	mustExec(t, d, "CREATE SEQUENCE pinned_s")
+	if _, err := d.db.Exec("CREATE FUNCTION pinned_f RETURN NUMBER IS BEGIN RETURN 1; END;"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		dropQuietly(d, "DROP MATERIALIZED VIEW pinned_mv", "DROP VIEW pinned_v", "DROP TABLE pinned_t PURGE", "DROP SEQUENCE pinned_s", "DROP FUNCTION pinned_f")
+	})
+	var refs []metadata.ObjectRef
+	for kind, name := range map[string]string{
+		"table": "PINNED_T", "index": "PINNED_IX", "view": "PINNED_V", "materialized_view": "PINNED_MV", "sequence": "PINNED_S", "function": "PINNED_F",
+	} {
+		refs = append(refs, metadata.ObjectRef{Scope: itScope(), Kind: kind, Name: name})
+	}
+	parents := []metadata.ScopePath{"", itScope(), navRelation("table", "PINNED_T"), navRelation("view", "PINNED_V"), navRelation("materialized_view", "PINNED_MV")}
+	enginetest.RunPinnedMetadataContract(t, pinningDriver{d}, parents, refs)
+
+	ctx, cancelLoad := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelLoad()
+	stmtCtx, release := d.StatementContext(ctx)
+	q, err := d.Querier(stmtCtx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := q.QueryRowContext(stmtCtx, busyQuery).Scan(&n); !hasOracleCode(err, oraUserCanceled) || !release() {
+		t.Fatalf("cancelled catalog query = %v, want a confirmed stop", err)
+	}
+}
+
+type pinningDriver struct{ *oracleDriver }
+
+func (d pinningDriver) DB() *sql.DB { return d.db }
+
+// The setup of EXPLAIN ANALYZE runs the user's statement with the context of the
+// request, and the savepoint before it too. A cancel must keep the transaction and
+// hit nothing that follows.
+func TestOracleCancelledExplainAnalyzeKeepsTheTransaction(t *testing.T) {
+	s := newCancelSession(t)
+	plan, err := (&oracleDriver{}).Explain("INSERT INTO cancel_widgets "+busyQuery, explain.ModeAnalyze)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := range 30 {
+		ctx, cancelRequest := context.WithTimeout(context.Background(), time.Duration(round)*300*time.Microsecond)
+		_, err := s.rt.Execute(ctx, cancelTestScope, execution.ExecuteRequest{SessionID: s.id, Explain: &plan})
+		cancelRequest()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("round %d: Execute() = %v, want context.DeadlineExceeded", round, err)
+		}
+		s.requireOpen(t, true)
+		s.insert(t)
+	}
+	s.commit(t)
+	s.requireCommitted(t, 31)
+}
+
+// The editor loads the schema tree beside its statements, on the same pool.
+func TestOracleCancelledCatalogQueryHitsNoOtherStatement(t *testing.T) {
+	d := newConnectedDriver(t)
+	d.db.SetMaxOpenConns(1)
+	for round := range 60 {
+		ctx, cancelRequest := context.WithTimeout(context.Background(), time.Duration(round)*20*time.Microsecond)
+		_, _ = d.CurrentScope(ctx)
+		cancelRequest()
+		var got int
+		if err := scanOne(d, "SELECT 8 FROM DUAL", &got); err != nil || got != 8 {
+			t.Fatalf("round %d: the next statement = %d, %v", round, got, err)
+		}
+	}
+	ctx, cancelRequest := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancelRequest()
+	start := time.Now()
+	if err := d.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.db.QueryRowContext(ctx, busyQuery).Scan(new(int)); err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("cancelled query = %v after %s", err, time.Since(start))
+	}
 }
