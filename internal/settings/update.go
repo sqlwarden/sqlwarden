@@ -71,6 +71,10 @@ type UpdateInstanceInput struct {
 	AgentMaxSessionsPerGrant      *int
 	AgentMaxSessionsPerAccount    *int
 	AgentMaxSessionsPerConnection *int
+	AgentMaxActionSeconds         *int64
+	AgentMaxResultRows            *int
+	AgentMaxResultBytes           *int64
+	AgentMaxActionsPerMinute      *int
 	QueryMaxResultRows            *int
 	QueryCursorPageSize           *int
 	QueryMaxResultBytes           *int64
@@ -106,6 +110,10 @@ func (in UpdateInstanceInput) hasPatch() bool {
 		in.AgentMaxSessionsPerGrant != nil ||
 		in.AgentMaxSessionsPerAccount != nil ||
 		in.AgentMaxSessionsPerConnection != nil ||
+		in.AgentMaxActionSeconds != nil ||
+		in.AgentMaxResultRows != nil ||
+		in.AgentMaxResultBytes != nil ||
+		in.AgentMaxActionsPerMinute != nil ||
 		in.QueryMaxResultRows != nil || in.QueryCursorPageSize != nil || in.QueryMaxResultBytes != nil ||
 		in.ExportsSyncMaxBytes != nil || in.ExportsBackgroundMaxBytes != nil ||
 		in.FileRevisionsEnabled != nil || in.FileRevisionsKeepLatest != nil ||
@@ -128,6 +136,10 @@ type UpdateOrgInput struct {
 	AgentMaxSessionsPerGrant      Patch[int]
 	AgentMaxSessionsPerAccount    Patch[int]
 	AgentMaxSessionsPerConnection Patch[int]
+	AgentMaxActionSeconds         Patch[int64]
+	AgentMaxResultRows            Patch[int]
+	AgentMaxResultBytes           Patch[int64]
+	AgentMaxActionsPerMinute      Patch[int]
 
 	QueryMaxResultRows         Patch[int]
 	QueryMaxResultBytes        Patch[int64]
@@ -144,6 +156,10 @@ func (in UpdateOrgInput) hasPatch() bool {
 	return in.AgentMaxSessionsPerGrant.Set ||
 		in.AgentMaxSessionsPerAccount.Set ||
 		in.AgentMaxSessionsPerConnection.Set ||
+		in.AgentMaxActionSeconds.Set ||
+		in.AgentMaxResultRows.Set ||
+		in.AgentMaxResultBytes.Set ||
+		in.AgentMaxActionsPerMinute.Set ||
 		in.QueryMaxResultRows.Set || in.QueryMaxResultBytes.Set ||
 		in.ExportsSyncMaxBytes.Set || in.ExportsBackgroundMaxBytes.Set ||
 		in.FileRevisionsEnabled.Set || in.FileRevisionsKeepLatest.Set ||
@@ -270,6 +286,10 @@ func (in UpdateInstanceInput) changedKeys() []string {
 		{"agent_max_sessions_per_grant", in.AgentMaxSessionsPerGrant != nil},
 		{"agent_max_sessions_per_account", in.AgentMaxSessionsPerAccount != nil},
 		{"agent_max_sessions_per_connection", in.AgentMaxSessionsPerConnection != nil},
+		{"agent_max_action_seconds", in.AgentMaxActionSeconds != nil},
+		{"agent_max_result_rows", in.AgentMaxResultRows != nil},
+		{"agent_max_result_bytes", in.AgentMaxResultBytes != nil},
+		{"agent_max_actions_per_minute", in.AgentMaxActionsPerMinute != nil},
 		{"query_max_result_rows", in.QueryMaxResultRows != nil},
 		{"query_cursor_page_size", in.QueryCursorPageSize != nil},
 		{"query_max_result_bytes", in.QueryMaxResultBytes != nil},
@@ -315,6 +335,10 @@ func (in UpdateOrgInput) changedKeys() []string {
 		{"agent_max_sessions_per_grant", in.AgentMaxSessionsPerGrant.Set},
 		{"agent_max_sessions_per_account", in.AgentMaxSessionsPerAccount.Set},
 		{"agent_max_sessions_per_connection", in.AgentMaxSessionsPerConnection.Set},
+		{"agent_max_action_seconds", in.AgentMaxActionSeconds.Set},
+		{"agent_max_result_rows", in.AgentMaxResultRows.Set},
+		{"agent_max_result_bytes", in.AgentMaxResultBytes.Set},
+		{"agent_max_actions_per_minute", in.AgentMaxActionsPerMinute.Set},
 		{"query_max_result_rows", in.QueryMaxResultRows.Set},
 		{"query_max_result_bytes", in.QueryMaxResultBytes.Set},
 		{"exports_sync_max_bytes", in.ExportsSyncMaxBytes.Set},
@@ -384,6 +408,18 @@ func checkQueryAndExportInput(v *validator.Validator, in UpdateInstanceInput) {
 	}
 	if in.AgentMaxSessionsPerConnection != nil {
 		v.CheckField(*in.AgentMaxSessionsPerConnection > 0, "agent_max_sessions_per_connection", "Agent session limit per connection must be greater than 0.")
+	}
+	if in.AgentMaxActionSeconds != nil {
+		v.CheckField(*in.AgentMaxActionSeconds > 0 && *in.AgentMaxActionSeconds <= MaxDurationSeconds, "agent_max_action_seconds", "Time limit for an agent action is outside the supported range.")
+	}
+	if in.AgentMaxResultRows != nil {
+		v.CheckField(*in.AgentMaxResultRows > 0, "agent_max_result_rows", "Row limit for an agent action must be greater than 0.")
+	}
+	if in.AgentMaxResultBytes != nil {
+		v.CheckField(*in.AgentMaxResultBytes > 0, "agent_max_result_bytes", "Byte limit for an agent action must be greater than 0.")
+	}
+	if in.AgentMaxActionsPerMinute != nil {
+		v.CheckField(*in.AgentMaxActionsPerMinute > 0, "agent_max_actions_per_minute", "Agent actions per minute must be greater than 0.")
 	}
 	if in.QueryMaxResultRows != nil {
 		v.CheckField(*in.QueryMaxResultRows > 0, "query_max_result_rows", "Query row limit must be greater than 0.")
@@ -466,6 +502,10 @@ func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (
 	setIf(&next.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
 	setIf(&next.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
 	setIf(&next.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
+	setIf(&next.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
+	setIf(&next.AgentMaxResultRows, in.AgentMaxResultRows)
+	setIf(&next.AgentMaxResultBytes, in.AgentMaxResultBytes)
+	setIf(&next.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
 	setIf(&next.QueryMaxResultRows, in.QueryMaxResultRows)
 	setIf(&next.QueryCursorPageSize, in.QueryCursorPageSize)
 	setIf(&next.QueryMaxResultBytes, in.QueryMaxResultBytes)
@@ -558,6 +598,10 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOr
 		applyPatch(&overrides.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
 		applyPatch(&overrides.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
 		applyPatch(&overrides.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
+		applyPatch(&overrides.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
+		applyPatch(&overrides.AgentMaxResultRows, in.AgentMaxResultRows)
+		applyPatch(&overrides.AgentMaxResultBytes, in.AgentMaxResultBytes)
+		applyPatch(&overrides.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
 		applyPatch(&overrides.QueryMaxResultRows, in.QueryMaxResultRows)
 		applyPatch(&overrides.QueryMaxResultBytes, in.QueryMaxResultBytes)
 		applyPatch(&overrides.ExportsSyncMaxBytes, in.ExportsSyncMaxBytes)

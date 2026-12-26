@@ -321,6 +321,7 @@ func TestEffectiveForOrgOnlyNarrows(t *testing.T) {
 		OrgID:                    testOrg,
 		QueryMaxResultRows:       ptr(25),
 		AgentMaxSessionsPerGrant: ptr(1), AgentMaxSessionsPerAccount: ptr(2), AgentMaxSessionsPerConnection: ptr(3),
+		AgentMaxActionSeconds: ptr(int64(5)), AgentMaxResultRows: ptr(10), AgentMaxResultBytes: ptr(int64(512)), AgentMaxActionsPerMinute: ptr(4),
 		QueryHistoryRetentionCount: ptr(10),
 	}
 	got, err = newService(store).EffectiveForOrg(ctx, &orgID)
@@ -329,6 +330,9 @@ func TestEffectiveForOrgOnlyNarrows(t *testing.T) {
 	}
 	if got.AgentMaxSessionsPerGrant != 1 || got.AgentMaxSessionsPerAccount != 2 || got.AgentMaxSessionsPerConnection != 3 {
 		t.Fatal("agent session limits not narrowed")
+	}
+	if got.AgentMaxActionSeconds != 5 || got.AgentMaxResultRows != 10 || got.AgentMaxResultBytes != 512 || got.AgentMaxActionsPerMinute != 4 {
+		t.Fatal("agent action limits not narrowed")
 	}
 	if got.QueryMaxResultRows != 25 || got.QueryHistoryRetentionCount != 10 {
 		t.Fatalf("narrowing overrides not applied: %+v", got)
@@ -386,6 +390,11 @@ func TestValidate(t *testing.T) {
 		"empty name":               func(in *settings.Instance) { in.InstanceName = " " },
 		"bad base url":             func(in *settings.Instance) { in.BaseURL = "not a url" },
 		"bad support email":        func(in *settings.Instance) { in.SupportEmail = "nope" },
+		"zero action duration":     func(in *settings.Instance) { in.AgentMaxActionSeconds = 0 },
+		"long action duration":     func(in *settings.Instance) { in.AgentMaxActionSeconds = settings.MaxDurationSeconds + 1 },
+		"zero action rows":         func(in *settings.Instance) { in.AgentMaxResultRows = 0 },
+		"zero action bytes":        func(in *settings.Instance) { in.AgentMaxResultBytes = 0 },
+		"zero action rate":         func(in *settings.Instance) { in.AgentMaxActionsPerMinute = 0 },
 		"zero grant cap":           func(in *settings.Instance) { in.AgentMaxSessionsPerGrant = 0 },
 		"negative account cap":     func(in *settings.Instance) { in.AgentMaxSessionsPerAccount = -1 },
 		"zero connection cap":      func(in *settings.Instance) { in.AgentMaxSessionsPerConnection = 0 },

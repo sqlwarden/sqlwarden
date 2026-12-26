@@ -20,8 +20,9 @@ type AuthorizeDelegatedReadInput struct {
 // DelegatedRead is an authorized read with its owner and bounds. AccountID and
 // GrantID, with the client of the grant, identify the owner. CredentialID only
 // names the credential that asked for the read. The read must end at Deadline,
-// when the grant expires, and may take MaxDuration when that is not zero.
+// when the grant expires, and may take MaxDuration at most.
 type DelegatedRead struct {
+	rateLimit    int
 	driver       string
 	agentLimits  execution.AgentSessionLimits
 	Ref          access.ConnRef
@@ -78,15 +79,26 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	if err != nil {
 		return DelegatedRead{}, err
 	}
+	lim := limits(policy)
+	lim.MaxRows = min(lim.MaxRows, policy.AgentMaxRows)
+	lim.MaxBytes = min(lim.MaxBytes, policy.AgentMaxBytes)
+	if lim.MaxRows <= 0 || lim.MaxBytes <= 0 || policy.AgentMaxDuration <= 0 || policy.AgentMaxActionsPerMinute <= 0 {
+		return DelegatedRead{}, ErrForbidden
+	}
+	duration := policy.AgentMaxDuration
+	if grant.MaxDuration > 0 {
+		duration = min(duration, grant.MaxDuration)
+	}
 	return DelegatedRead{
+		rateLimit:    policy.AgentMaxActionsPerMinute,
 		driver:       conn.Driver,
 		agentLimits:  policy.AgentLimits,
 		Ref:          in.Ref,
 		AccountID:    p.Subject.ID,
 		CredentialID: p.Credential.ID,
 		GrantID:      grant.ID,
-		Limits:       grantLimits(limits(policy), grant),
-		MaxDuration:  grant.MaxDuration,
+		Limits:       grantLimits(lim, grant),
+		MaxDuration:  duration,
 		Deadline:     grant.ExpiresAt,
 	}, nil
 }

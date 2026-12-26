@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestMigration49AgentSessionLimits(t *testing.T) {
+func TestMigration50AgentLimits(t *testing.T) {
 	for _, driver := range testDrivers() {
 		t.Run(driver, func(t *testing.T) {
 			db := newTestDBAtVersion(t, driver, 48)
@@ -21,18 +21,20 @@ func TestMigration49AgentSessionLimits(t *testing.T) {
 				if i == 1 {
 					migrateTestDBToVersion(t, db, 48)
 				}
-				migrateTestDBToVersion(t, db, 49)
+				migrateTestDBToVersion(t, db, 50)
 				in, ok, err := db.GetInstanceSettings(ctx)
-				if err != nil || !ok || in.AgentMaxSessionsPerGrant != 2 || in.AgentMaxSessionsPerAccount != 4 || in.AgentMaxSessionsPerConnection != 20 {
+				if err != nil || !ok || in.AgentMaxSessionsPerGrant != 2 || in.AgentMaxSessionsPerAccount != 4 || in.AgentMaxSessionsPerConnection != 20 ||
+					in.AgentMaxActionSeconds != 15 || in.AgentMaxResultRows != 500 || in.AgentMaxResultBytes != 10485760 || in.AgentMaxActionsPerMinute != 30 {
 					t.Fatalf("instance defaults missing: %v", err)
 				}
 				org, ok, err := db.GetOrganizationRuntimeSettings(ctx, 1)
-				if err != nil || !ok || org.AgentMaxSessionsPerGrant != nil || org.AgentMaxSessionsPerAccount != nil || org.AgentMaxSessionsPerConnection != nil || org.QueryMaxResultRows == nil || *org.QueryMaxResultRows != 10 {
+				if err != nil || !ok || org.AgentMaxSessionsPerGrant != nil || org.AgentMaxSessionsPerAccount != nil || org.AgentMaxSessionsPerConnection != nil ||
+					org.AgentMaxActionSeconds != nil || org.AgentMaxResultRows != nil || org.AgentMaxResultBytes != nil || org.AgentMaxActionsPerMinute != nil || org.QueryMaxResultRows == nil || *org.QueryMaxResultRows != 10 {
 					t.Fatalf("organization overrides not preserved: %v", err)
 				}
 				for _, table := range []string{"instance_settings", "organization_runtime_settings"} {
-					for _, key := range []string{"grant", "account", "connection"} {
-						if _, err := db.ExecContext(ctx, "UPDATE "+table+" SET agent_max_sessions_per_"+key+" = 0"); err == nil {
+					for _, key := range []string{"sessions_per_grant", "sessions_per_account", "sessions_per_connection", "action_seconds", "result_rows", "result_bytes", "actions_per_minute"} {
+						if _, err := db.ExecContext(ctx, "UPDATE "+table+" SET agent_max_"+key+" = 0"); err == nil {
 							t.Errorf("%s accepted zero for %s", table, key)
 						}
 					}

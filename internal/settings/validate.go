@@ -117,6 +117,18 @@ func validateAgentSessionLimits(in Instance) error {
 	if in.AgentMaxSessionsPerConnection <= 0 {
 		return fmt.Errorf("validate runtime settings: agent_max_sessions_per_connection must be greater than 0")
 	}
+	if in.AgentMaxActionSeconds <= 0 || in.AgentMaxActionSeconds > MaxDurationSeconds {
+		return fmt.Errorf("validate runtime settings: agent_max_action_seconds is outside the supported range")
+	}
+	if in.AgentMaxResultRows <= 0 {
+		return fmt.Errorf("validate runtime settings: agent_max_result_rows must be greater than 0")
+	}
+	if in.AgentMaxResultBytes <= 0 {
+		return fmt.Errorf("validate runtime settings: agent_max_result_bytes must be greater than 0")
+	}
+	if in.AgentMaxActionsPerMinute <= 0 {
+		return fmt.Errorf("validate runtime settings: agent_max_actions_per_minute must be greater than 0")
+	}
 	return nil
 }
 
@@ -134,6 +146,22 @@ func validateOrgOverrides(v *validator.Validator, o OrgOverrides, in Instance) {
 	if o.AgentMaxSessionsPerConnection != nil {
 		v.CheckField(*o.AgentMaxSessionsPerConnection > 0 && *o.AgentMaxSessionsPerConnection <= in.AgentMaxSessionsPerConnection,
 			"agent_max_sessions_per_connection", "Agent session limit per connection must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentMaxActionSeconds != nil {
+		v.CheckField(*o.AgentMaxActionSeconds > 0 && *o.AgentMaxActionSeconds <= in.AgentMaxActionSeconds,
+			"agent_max_action_seconds", "Time limit for an agent action must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentMaxResultRows != nil {
+		v.CheckField(*o.AgentMaxResultRows > 0 && *o.AgentMaxResultRows <= in.AgentMaxResultRows,
+			"agent_max_result_rows", "Row limit for an agent action must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentMaxResultBytes != nil {
+		v.CheckField(*o.AgentMaxResultBytes > 0 && *o.AgentMaxResultBytes <= in.AgentMaxResultBytes,
+			"agent_max_result_bytes", "Byte limit for an agent action must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentMaxActionsPerMinute != nil {
+		v.CheckField(*o.AgentMaxActionsPerMinute > 0 && *o.AgentMaxActionsPerMinute <= in.AgentMaxActionsPerMinute,
+			"agent_max_actions_per_minute", "Agent actions per minute must be greater than 0 and no greater than the instance limit.")
 	}
 	if o.QueryMaxResultRows != nil {
 		v.CheckField(*o.QueryMaxResultRows > 0 && *o.QueryMaxResultRows <= in.QueryMaxResultRows,

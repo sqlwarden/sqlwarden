@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
@@ -18,20 +19,14 @@ import (
 // already uses for a read that is still running.
 var ErrDelegatedReadActive = errors.New("query: a delegated read with this request id is still running")
 
-// ErrServerDeadlineRequired reports a delegated read without a deadline from the
-// server.
-var ErrServerDeadlineRequired = errors.New("query: a delegated read needs a server deadline")
-
 // RunDelegatedReadInput is a read on a connection that the grant selects.
 // RequestID is an opaque value that the server issues to name the read among the
 // running ones of the same grant and client; it is not a request id of the client's
-// protocol. ServerDeadline is the latest end that the server allows. A limit that
-// the client asks for can only shorten the read, through the context.
+// protocol.
 type RunDelegatedReadInput struct {
-	RequestID      string
-	ConnectionID   int64
-	SQL            string
-	ServerDeadline time.Time
+	RequestID    string
+	ConnectionID int64
+	SQL          string
 }
 
 // readKey names a running read. The request id alone never identifies one.
@@ -52,18 +47,15 @@ func readKeyOf(p access.Principal, requestID string) readKey {
 //
 // The credential must be valid when the read starts, and its later expiry does not
 // end the read. The grant and the account's access are checked again after the
-// connect. The read ends at the first of ServerDeadline, the end of ctx, the expiry
+// connect. The read ends at the first of the action time limit, the end of ctx, the expiry
 // of the grant, and the grant's duration, which includes the connect. The session
 // has ended or is closing when RunDelegatedRead returns, so it returns later than
 // that end by the time the driver needs to stop and close. The error of a stopped
 // read matches execution.ErrStopUnconfirmed when the target may still be running
 // the statement, including when stopping a partial result.
 func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in RunDelegatedReadInput) (*result.ResultSet, error) {
-	if in.ServerDeadline.IsZero() {
-		return nil, ErrServerDeadlineRequired
-	}
 	start := time.Now()
-	ctx, cancel := context.WithDeadline(ctx, in.ServerDeadline)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	key := readKeyOf(p, in.RequestID)
 	if _, active := s.reads.LoadOrStore(key, cancel); active {
@@ -86,6 +78,13 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	logAttrs := []any{
 		slog.Int64("connection_id", in.ConnectionID), slog.String("grant_id", read.GrantID), slog.String("credential_id", read.CredentialID),
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.actions.take(read.GrantID, read.rateLimit); err != nil {
+		s.deps.Logger.InfoContext(ctx, "agent action rate limit reached", logAttrs...)
+		return nil, err
+	}
 	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits, AgentLimits: read.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
@@ -107,9 +106,9 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	}()
 	// A revocation between the check above and Open found no session to end. From
 	// here on it finds this one. The token was valid at admission; only this
-	// in-flight recheck uses the read's server deadline instead of token expiry.
+	// in-flight recheck uses the read's deadline instead of token expiry.
 	admitted := p
-	admitted.Credential.ExpiresAt = in.ServerDeadline
+	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
 	read, err = s.AuthorizeDelegatedRead(ctx, admitted, AuthorizeDelegatedReadInput{Ref: read.Ref, SQL: in.SQL})
 	if err != nil {
 		return nil, err
@@ -124,8 +123,12 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 func (s *Service) runAgentAction(ctx context.Context, sc execution.Scope, session execution.SessionInfo, sql string, limits execution.Limits, start time.Time, logAttrs []any) (*result.ResultSet, error) {
 	// Closing a cursor stops the statement, but a buffered read that reached its
 	// limit can first read the rest of the result.
+	scan := limits
+	if scan.MaxRows < math.MaxInt {
+		scan.MaxRows++
+	}
 	out, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
-		SessionID: session.ID, SQL: sql, Limits: limits, UseCursor: true, RequireCursor: true, PageSize: limits.MaxRows,
+		SessionID: session.ID, SQL: sql, Limits: scan, UseCursor: true, RequireCursor: true, PageSize: scan.MaxRows,
 	})
 	if err == nil {
 		err = s.deps.Runtime.CloseCursor(context.WithoutCancel(ctx), sc, session.ID, out.CursorID)
@@ -138,7 +141,16 @@ func (s *Service) runAgentAction(ctx context.Context, sc execution.Scope, sessio
 		s.logExecuteFailure(ctx, session.Driver, err, start, logAttrs)
 		return nil, err
 	}
-	out.Result.QueryCursorID = ""
+	if err := limitAgentResult(out.Result, limits); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The deadline can pass before the context's timer runs.
+	if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+		return nil, context.DeadlineExceeded
+	}
 	s.deps.Logger.InfoContext(ctx, "delegated read finished", append(logAttrs, "duration_ms", time.Since(start).Milliseconds(), "rows", out.Result.RowsReturned)...)
 	return out.Result, nil
 }
@@ -151,7 +163,7 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, read 
 		reason = agentActionReason(actionErr)
 	} else {
 		rows = rs.RowsReturned
-		truncated = rs.Exhausted != nil && !*rs.Exhausted
+		truncated = rs.Truncated
 	}
 	err := audit.Emit(ctx, s.deps.Audit, audit.Event{
 		OrgID:          &read.Ref.OrgID,
@@ -184,6 +196,8 @@ func agentActionReason(err error) string {
 		return "timed_out"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case errors.Is(err, ErrRowTooLarge):
+		return "result_too_large"
 	case errors.Is(err, execution.ErrReadOnlyViolation):
 		return "read_only_violation"
 	default:

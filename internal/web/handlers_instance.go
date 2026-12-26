@@ -229,6 +229,10 @@ type updateInstanceSettingsRequest struct {
 	AgentMaxSessionsPerGrant      *int                   `json:"agent_max_sessions_per_grant"`
 	AgentMaxSessionsPerAccount    *int                   `json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection *int                   `json:"agent_max_sessions_per_connection"`
+	AgentMaxActionSeconds         *int64                 `json:"agent_max_action_seconds"`
+	AgentMaxResultRows            *int                   `json:"agent_max_result_rows"`
+	AgentMaxResultBytes           *int64                 `json:"agent_max_result_bytes"`
+	AgentMaxActionsPerMinute      *int                   `json:"agent_max_actions_per_minute"`
 	QueryMaxResultRows            *int                   `json:"query_max_result_rows"`
 	QueryCursorPageSize           *int                   `json:"query_cursor_page_size"`
 	QueryMaxResultBytes           *int64                 `json:"query_max_result_bytes"`
@@ -294,6 +298,10 @@ func instanceSettingsResponse(in settings.Instance) map[string]any {
 		"agent_max_sessions_per_grant":      in.AgentMaxSessionsPerGrant,
 		"agent_max_sessions_per_account":    in.AgentMaxSessionsPerAccount,
 		"agent_max_sessions_per_connection": in.AgentMaxSessionsPerConnection,
+		"agent_max_action_seconds":          in.AgentMaxActionSeconds,
+		"agent_max_result_rows":             in.AgentMaxResultRows,
+		"agent_max_result_bytes":            in.AgentMaxResultBytes,
+		"agent_max_actions_per_minute":      in.AgentMaxActionsPerMinute,
 		"query_max_result_rows":             in.QueryMaxResultRows,
 		"query_cursor_page_size":            in.QueryCursorPageSize,
 		"query_max_result_bytes":            in.QueryMaxResultBytes,

@@ -156,7 +156,7 @@ type readOutcome struct {
 }
 
 func (f *targetFixture) run(ctx context.Context, p access.Principal, requestID, statement string) readOutcome {
-	rs, err := f.svc.Query.RunDelegatedRead(ctx, p, query.RunDelegatedReadInput{RequestID: requestID, ConnectionID: f.refs["x"].ConnectionID, SQL: statement, ServerDeadline: time.Now().Add(time.Minute)})
+	rs, err := f.svc.Query.RunDelegatedRead(ctx, p, query.RunDelegatedReadInput{RequestID: requestID, ConnectionID: f.refs["x"].ConnectionID, SQL: statement})
 	return readOutcome{rs, err}
 }
 
@@ -219,6 +219,10 @@ func TestAgentSessionLimitsPostgres(t *testing.T) {
 	p := f.delegate(t, access.CredentialAPIKey)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	admin := accountPrincipal(f.alice)
+	admin.InstanceAdmin = true
+	_, err := f.svc.Settings.UpdateInstance(ctx, admin, settings.UpdateInstanceInput{AgentMaxActionSeconds: new(int64(60)), AgentMaxActionsPerMinute: new(100)})
+	mustFor(t)(err)
 	results := make(chan error, 50)
 	for i := range 50 {
 		go func() {
@@ -246,8 +250,6 @@ func TestAgentSessionLimitsPostgres(t *testing.T) {
 		t.Fatalf("running %d actions, want 2", n)
 	}
 	t.Log("pg_stat_activity: two of 50 actions running; 48 refused")
-	admin := accountPrincipal(f.alice)
-	admin.InstanceAdmin = true
 	setLimit := func(limit int) {
 		_, err := f.svc.Settings.UpdateInstance(ctx, admin, settings.UpdateInstanceInput{AgentMaxSessionsPerGrant: &limit})
 		mustFor(t)(err)
@@ -282,6 +284,50 @@ func requireAgentSessionLimit(t *testing.T, err error) {
 	}
 }
 
+func TestAgentActionLimitsPostgres(t *testing.T) {
+	f := newTargetFixture(t, newTestDeps(t), startTarget(t))
+	ctx := t.Context()
+	p := f.delegate(t, access.CredentialAPIKey)
+	f.grants.change(p.Credential.GrantID, func(g *access.Grant) { g.MaxRows = 0 })
+	admin := accountPrincipal(f.alice)
+	admin.InstanceAdmin = true
+	update := func(in settings.UpdateInstanceInput) {
+		_, err := f.svc.Settings.UpdateInstance(ctx, admin, in)
+		mustFor(t)(err)
+	}
+	check := func(sql string, rows int, reason string) {
+		t.Helper()
+		out := f.run(ctx, p, "1", sql)
+		mustFor(t)(out.err)
+		rs := out.rs
+		if len(rs.Rows) != rows || rs.RowsReturned != rows || rs.TruncationReason != reason || rs.Truncated != (reason != "") || *rs.Exhausted == rs.Truncated || rs.QueryCursorID != "" {
+			t.Fatalf("rows=%d, reason=%q, truncated=%t, exhausted=%v", len(rs.Rows), rs.TruncationReason, rs.Truncated, *rs.Exhausted)
+		}
+	}
+	check("SELECT generate_series(1,500)", 500, "")
+	check("SELECT generate_series(1,501)", 500, cursor.TruncationReasonMaxRows)
+	update(settings.UpdateInstanceInput{AgentMaxResultRows: new(2)})
+	check("SELECT generate_series(1,3)", 2, cursor.TruncationReasonMaxRows)
+	update(settings.UpdateInstanceInput{AgentMaxResultBytes: new(int64(150000))})
+	check("SELECT repeat('x',100000) FROM generate_series(1,2)", 1, cursor.TruncationReasonMaxBytes)
+	update(settings.UpdateInstanceInput{AgentMaxActionSeconds: new(int64(1))})
+	slow, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	done := f.start(slow, p, "slow", "SELECT pg_sleep(600) AS action_deadline")
+	f.awaitRunning(t, "action_deadline", 1)
+	requireConfirmedStop(t, awaitRead(t, done).err, context.DeadlineExceeded)
+	mustFor(t)(slow.Err())
+	f.awaitRunning(t, "action_deadline", 0)
+	update(settings.UpdateInstanceInput{AgentMaxActionsPerMinute: new(5)})
+	var rate *query.AgentActionRateError
+	if _, err := f.svc.Query.RunDelegatedRead(ctx, p, query.RunDelegatedReadInput{RequestID: "rate", ConnectionID: f.refs["v"].ConnectionID, SQL: "SELECT 1"}); !errors.As(err, &rate) {
+		t.Fatalf("rate refusal = %v", err)
+	}
+	update(settings.UpdateInstanceInput{AgentMaxActionsPerMinute: new(6)})
+	mustFor(t)(f.inspect(t, p, "x"))
+	check("SELECT 1", 1, "")
+}
+
 func TestAgentActionAuditPostgres(t *testing.T) {
 	f := newTargetFixture(t, newTestDeps(t), startTarget(t))
 	ctx := t.Context()
@@ -295,11 +341,20 @@ func TestAgentActionAuditPostgres(t *testing.T) {
 	if err := f.run(ctx, p, "function", "SELECT write_edit()").err; !errors.Is(err, execution.ErrReadOnlyViolation) {
 		t.Fatalf("writing function error = %v", err)
 	}
+	if out := f.run(ctx, p, "nan", "SELECT 'NaN'::float8"); out.err == nil || out.rs != nil {
+		t.Fatalf("NaN result = %v, %v", out.rs, out.err)
+	}
+	f.grants.change(p.Credential.GrantID, func(g *access.Grant) { g.MaxBytes = 1 })
+	if out := f.run(ctx, p, "big", "SELECT 1"); !errors.Is(out.err, query.ErrRowTooLarge) || out.rs != nil {
+		t.Fatalf("oversized result = %v, %v", out.rs, out.err)
+	}
 	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
 	mustFor(t)(err)
-	if len(events) != 3 || events[0].Action != "agent.action" || events[0].Outcome != audit.OutcomeSuccess || events[0].Metadata["rows"] != "1" ||
+	if len(events) != 5 || events[0].Action != "agent.action" || events[0].Outcome != audit.OutcomeSuccess || events[0].Metadata["rows"] != "1" ||
 		events[1].Action != audit.ActionAccessDenied || events[1].Outcome != audit.OutcomeDenied ||
-		events[2].Action != "agent.action" || events[2].Outcome != audit.OutcomeFailure || events[2].DecisionReason != "read_only_violation" {
+		events[2].Action != "agent.action" || events[2].Outcome != audit.OutcomeFailure || events[2].DecisionReason != "read_only_violation" ||
+		events[3].Action != "agent.action" || events[3].Outcome != audit.OutcomeFailure || events[3].DecisionReason != "failed" ||
+		events[4].Action != "agent.action" || events[4].Outcome != audit.OutcomeFailure || events[4].DecisionReason != "result_too_large" {
 		t.Fatalf("events = %+v", events)
 	}
 	for _, e := range events {
@@ -665,16 +720,23 @@ func testDelegatedLimits(t *testing.T, f *targetFixture) {
 		exhausted      bool
 	}{
 		"rows below the limit":       {4, 3, 0, "SELECT 'x' FROM generate_series(1, 3)", "", true},
-		"rows at the limit":          {3, 3, 0, "SELECT 'x' FROM generate_series(1, 3)", "", false},
-		"rows over the limit":        {3, 3, 0, "SELECT 'x' FROM generate_series(1, 4)", "", false},
-		"bytes at the limit":         {0, 2, 20, "SELECT repeat('x', 10) FROM generate_series(1, 2)", "", true},
-		"bytes over the limit":       {0, 1, 19, "SELECT repeat('x', 10) FROM generate_series(1, 2)", cursor.TruncationReasonMaxBytes, false},
-		"first row over the limit":   {0, 0, 9, "SELECT repeat('x', 10) FROM generate_series(1, 2)", cursor.TruncationReasonMaxBytes, false},
-		"endless result is stopped":  {3, 3, 0, "SELECT generate_series(1, 2000000000)", "", false},
+		"rows at the limit":          {3, 3, 0, "SELECT 'x' FROM generate_series(1, 3)", "", true},
+		"rows over the limit":        {3, 3, 0, "SELECT 'x' FROM generate_series(1, 4)", cursor.TruncationReasonMaxRows, false},
+		"bytes below the limit":      {0, 2, 3000, "SELECT repeat('x', 1000) FROM generate_series(1, 2)", "", true},
+		"bytes over the limit":       {0, 1, 1800, "SELECT repeat('x', 1000) FROM generate_series(1, 2)", cursor.TruncationReasonMaxBytes, false},
+		"first row over the limit":   {0, 0, 9, "SELECT repeat('x', 10) FROM generate_series(1, 2)", "", false},
+		"lookahead exceeds bytes":    {1, 1, 1000, "SELECT repeat('x', i * 10000) FROM generate_series(0, 1) AS i", cursor.TruncationReasonMaxRows, false},
+		"endless result is stopped":  {3, 3, 0, "SELECT generate_series(1, 2000000000)", cursor.TruncationReasonMaxRows, false},
 		"no limits of the grant own": {0, 20, 0, "SELECT 'x' FROM generate_series(1, 20)", "", true},
 	} {
 		f.grants.change(string(kind), func(grant *access.Grant) { grant.MaxRows, grant.MaxBytes = tc.rows, tc.bytes })
 		out := f.run(t.Context(), p, "1", tc.sql)
+		if tc.wantRows == 0 {
+			if !errors.Is(out.err, query.ErrRowTooLarge) || out.rs != nil {
+				t.Errorf("%s: %v, %v", name, out.rs, out.err)
+			}
+			continue
+		}
 		if out.err != nil {
 			t.Fatalf("%s: %v", name, out.err)
 		}
