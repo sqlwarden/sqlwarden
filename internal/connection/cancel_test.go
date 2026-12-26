@@ -145,3 +145,36 @@ func TestSessionCloseInterruptsRunningStatement(t *testing.T) {
 		t.Fatal("close waited for the running statement")
 	}
 }
+
+func TestLoadMetadataIsAStatementOfTheSession(t *testing.T) {
+	s := &Session{ID: "s1", readOnly: true, Conn: &cancelingTxDriver{}}
+	started, closed := make(chan struct{}), make(chan error, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- s.LoadMetadata(t.Context(), func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			select {
+			case err := <-closed:
+				t.Errorf("close did not wait for the load: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+			return nil
+		})
+	}()
+	<-started
+	if !s.Busy() {
+		t.Error("the session is not busy while it loads metadata")
+	}
+	go func() { closed <- s.close() }()
+	if err := awaitErr(t, done); !errors.Is(err, ErrStatementCanceled) || errors.Is(err, ErrStopUnconfirmed) {
+		t.Errorf("err = %v, want a confirmed ErrStatementCanceled", err)
+	}
+	if err := awaitErr(t, closed); err != nil {
+		t.Error(err)
+	}
+	err := s.LoadMetadata(t.Context(), func(context.Context) error { t.Error("loaded on a closed session"); return nil })
+	if !errors.Is(err, ErrSessionClosed) {
+		t.Errorf("err = %v, want ErrSessionClosed", err)
+	}
+}

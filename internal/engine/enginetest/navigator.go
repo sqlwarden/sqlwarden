@@ -2,9 +2,13 @@ package enginetest
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/metadata"
 )
 
@@ -66,4 +70,51 @@ func RunNavigatorContract(t *testing.T, inspector metadata.SchemaInspector, data
 			}
 		}
 	}
+}
+
+// PinningDriver runs the statements of one StatementContext on one connection of
+// its pool.
+type PinningDriver interface {
+	metadata.SchemaInspector
+	cancel.StatementCanceler
+	// DB returns the connection pool.
+	DB() *sql.DB
+}
+
+// RunPinnedMetadataContract asserts that every folder of the nodes in parents, and
+// the details of refs, load on the connection of their StatementContext. The pool
+// gets no second connection, so a query beside the pinned one ends with an error.
+func RunPinnedMetadataContract(t *testing.T, d PinningDriver, parents []metadata.ScopePath, refs []metadata.ObjectRef) {
+	t.Helper()
+	d.DB().SetMaxOpenConns(1)
+	pinned := func(what string, load func(ctx context.Context) error) {
+		t.Helper()
+		ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+		defer stop()
+		stmtCtx, release := d.StatementContext(ctx)
+		err := load(stmtCtx)
+		if !release() || err != nil {
+			t.Errorf("%s on the pinned connection: %v", what, err)
+		}
+	}
+	for _, parent := range parents {
+		node, _ := d.Tree().Node(d.Tree().NodeKindOf(parent))
+		for _, folder := range node.Folders {
+			pinned(folder.Kind, func(ctx context.Context) error {
+				q, err := d.Querier(ctx, d.Tree().DatabaseOf(parent))
+				if err != nil {
+					return err
+				}
+				_, err = folder.List(ctx, q, []metadata.ScopePath{parent})
+				return err
+			})
+		}
+	}
+	pinned("objects", func(ctx context.Context) error {
+		objects, err := d.InspectObjects(ctx, refs)
+		if err == nil && len(objects) != len(refs) {
+			err = fmt.Errorf("got %d objects, want %d", len(objects), len(refs))
+		}
+		return err
+	})
 }

@@ -629,6 +629,36 @@ func (s *Session) Stream(ctx context.Context, description string, fn func(ctx co
 	})
 }
 
+// LoadMetadata runs load as one statement on the session: other statements and the
+// end of the session wait for it, and CancelStatement, the end of the session and
+// the end of ctx stop it. load may run several catalog queries but must finish each
+// before the next, because the driver can put them on one connection. It must not
+// change anything, because a read-only session runs it without target enforcement.
+// After an interrupt the error is set even if load succeeded.
+func (s *Session) LoadMetadata(ctx context.Context, load func(ctx context.Context) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touch()
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !start(ctx, false) {
+		return ErrNotStarted
+	}
+	st := s.newStatement(ctx)
+	untrack := s.track(st)
+	err := load(st.stmtCtx)
+	untrack()
+	if err == nil {
+		// Some targets answer an interrupted query with a part of its rows.
+		err = context.Cause(st.ctx)
+	}
+	return st.end(err)
+}
+
 // RunPinned runs fn with a driver guaranteed to execute every statement fn
 // issues on the same physical connection — needed when a sequence of
 // statements depends on connection-scoped state set by an earlier statement

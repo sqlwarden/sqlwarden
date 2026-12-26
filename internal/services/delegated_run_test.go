@@ -183,7 +183,7 @@ func (f *targetFixture) inspectEdits(ctx context.Context, p access.Principal, id
 }
 
 // requireDiscovery checks that p lists its connections and reads the columns of
-// the table edits, which were cached from the target, without a session.
+// the table edits.
 func (f *targetFixture) requireDiscovery(t *testing.T, p access.Principal) {
 	t.Helper()
 	if got, err := f.list(t, p); err != nil || got != "Billing/Production/x Support/Production/v" {
@@ -550,16 +550,10 @@ func (f *targetFixture) openEditor(t *testing.T, alice access.Principal) executi
 }
 
 // discoverReadAndCancel takes each principal through list, inspect, a bounded
-// read and a canceled read.
-func (f *targetFixture) discoverReadAndCancel(t *testing.T, editor execution.SessionInfo, principals ...access.Principal) {
+// read and a canceled read. The first one fills the metadata cache from the target.
+func (f *targetFixture) discoverReadAndCancel(t *testing.T, principals ...access.Principal) {
 	t.Helper()
 	ctx := t.Context()
-	if _, err := f.inspectEdits(ctx, principals[0], editor.ID); !errors.Is(err, query.ErrSchemaSessionRequired) {
-		t.Fatalf("inspect before the metadata is cached = %v, want ErrSchemaSessionRequired", err)
-	}
-	// The editor fills the metadata cache from the target.
-	_, err := f.inspectEdits(ctx, accountPrincipal(f.alice), editor.ID)
-	mustFor(t)(err)
 	for _, p := range principals {
 		f.requireDiscovery(t, p)
 		if out := f.run(ctx, p, "bounded", "SELECT generate_series(1, 50)"); out.err != nil || len(out.rs.Rows) != 10 {
@@ -621,7 +615,7 @@ func testRevokedGrantStopsAlone(t *testing.T, f *targetFixture, g, h access.Cred
 	_, err = gate.ExecContext(ctx, "SELECT pg_advisory_lock(42)")
 	must(err)
 	pg, ph := f.delegate(t, g), f.delegate(t, h)
-	f.discoverReadAndCancel(t, editor, pg, ph)
+	f.discoverReadAndCancel(t, pg, ph)
 	readG := f.start(ctx, pg, "g-read", "SELECT pg_sleep(600) AS g_read")
 	readH := f.start(ctx, ph, "h-read", "SELECT pg_advisory_lock_shared(42) AS h_read")
 	f.awaitRunning(t, "g_read", 1)

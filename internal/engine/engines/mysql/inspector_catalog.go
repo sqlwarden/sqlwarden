@@ -11,7 +11,7 @@ import (
 )
 
 // EventObjects fetches schedule/status detail for events named in refs.
-func EventObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func EventObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT event_schema, event_name, event_type, interval_value, interval_field, status
@@ -47,7 +47,7 @@ WHERE (event_schema, event_name) IN (` + pairs + `)`
 // IndexObjects fetches column/uniqueness/table detail for indexes named in
 // refs. A name may span multiple tables (see ListDatabaseIndexes); every table's
 // instance is rendered as its own descriptor.
-func IndexObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func IndexObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT table_schema, index_name, table_name, non_unique, column_name, seq_in_index
@@ -114,7 +114,7 @@ ORDER BY table_schema, index_name, table_name, seq_in_index`
 // target (all_constraints.r_owner/r_constraint_name). Non-FK constraint
 // types (PRIMARY KEY, UNIQUE, CHECK) have no referenced target, so those
 // descriptors keep the plain Table/Type shape.
-func ConstraintObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func ConstraintObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT tc.table_schema, tc.constraint_name, tc.table_name, tc.constraint_type,
@@ -191,7 +191,7 @@ ORDER BY tc.table_schema, tc.constraint_name, tc.table_name, kcu.ordinal_positio
 // expression, row count) to every partitioned table object in objs, mirroring
 // Postgres's attachPostgresPartitions. Non-partitioned tables (a single NULL
 // PARTITION_NAME row per information_schema.PARTITIONS) are left unchanged.
-func attachMySQLPartitions(ctx context.Context, db *sql.DB, objs []metadata.Object) error {
+func attachMySQLPartitions(ctx context.Context, db metadata.Querier, objs []metadata.Object) error {
 	var tableRefs []metadata.ObjectRef
 	for _, obj := range objs {
 		if obj.Ref.Kind == "table" {

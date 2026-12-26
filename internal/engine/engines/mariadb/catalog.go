@@ -27,7 +27,7 @@ func mariadbPairFilter(refs []metadata.ObjectRef) (string, []any) {
 // served lazily through InspectDefinition's "SHOW CREATE SEQUENCE", matching
 // how table DDL and view/routine bodies are handled elsewhere in this engine
 // family — this only surfaces the cheap information_schema.tables detail.
-func SequenceObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func SequenceObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mariadbPairFilter(refs)
 	q := `
 SELECT table_schema, table_name, engine

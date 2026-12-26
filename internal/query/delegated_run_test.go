@@ -20,6 +20,7 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 )
@@ -37,6 +38,18 @@ type blockingTarget struct {
 	onConnect, onQuery        func(ctx context.Context) error
 	onClassify, onCursorClose func()
 	onDriverClose             func()
+	// lookups counts the catalog queries, and onLookup gets the number of its query.
+	lookups  int
+	onLookup func(ctx context.Context, n int) error
+}
+
+func (b *blockingTarget) lookUp(ctx context.Context) error {
+	var n int
+	b.count(&b.lookups, func() { n = b.lookups })
+	if b.onLookup != nil {
+		return b.onLookup(ctx, n)
+	}
+	return nil
 }
 
 func untilDone(ctx context.Context) error {
@@ -95,6 +108,38 @@ func (d *blockingDriver) Classify(context.Context, classifier.Request) (classifi
 	return classifier.Result{Kind: classifier.KindDQL}, nil
 }
 
+var triggerRef = metadata.ObjectRef{Scope: mainScope, Kind: "trigger", Name: "audit"}
+
+type blockingQuerier struct {
+	metadata.Querier
+	target *blockingTarget
+}
+
+func (*blockingDriver) Tree() metadata.Tree {
+	list := func(ctx context.Context, q metadata.Querier, parents []metadata.ScopePath) (map[metadata.ScopePath][]metadata.Child, error) {
+		err := q.(blockingQuerier).target.lookUp(ctx)
+		return map[metadata.ScopePath][]metadata.Child{parents[0]: {{Kind: "database", Name: "main"}}}, err
+	}
+	return metadata.Tree{
+		Root:  metadata.Node{Folders: []metadata.Folder{{Kind: "databases", Child: "database", List: list}}},
+		Nodes: map[string]metadata.Node{"database": {Scope: true}},
+	}
+}
+
+func (d *blockingDriver) Querier(context.Context, string) (metadata.Querier, error) {
+	return blockingQuerier{target: d.target}, nil
+}
+
+func (d *blockingDriver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+	objects := make([]metadata.Object, 0, len(refs))
+	for _, ref := range refs {
+		objects = append(objects, metadata.Object{Ref: ref, Descriptors: []metadata.Descriptor{
+			{Kind: "source", Source: &metadata.Source{Body: "source-marker"}}, {Kind: "fields", Title: "Trigger"},
+		}})
+	}
+	return objects, d.target.lookUp(ctx)
+}
+
 type blockingCursor struct{ target *blockingTarget }
 
 func (*blockingCursor) Columns() []result.Column { return nil }
@@ -122,6 +167,7 @@ type uncancelableDriver struct {
 	engine.Driver
 	cursor.QueryCursorDriver
 	engine.ReadOnlyDriver
+	metadata.SchemaInspector
 }
 
 // currentTarget is what the engines of these tests connect to. The tests that use it
@@ -141,7 +187,7 @@ func init() {
 		ID: "uncancelable", DisplayName: "Uncancelable", Dialect: engine.DialectSQLite,
 		New: func() engine.Driver {
 			d := &blockingDriver{target: currentTarget}
-			return uncancelableDriver{d, d, d}
+			return uncancelableDriver{d, d, d, d}
 		},
 	})
 }
@@ -206,7 +252,7 @@ func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 		h.runtime = execution.NewLocal(execution.LocalConfig{Credentials: blockingCredentials{}, Policy: openPolicy{}, IdleTimeout: time.Hour, Logger: slog.New(slog.NewTextHandler(h.logs, nil))})
 		defer h.runtime.Shutdown()
 		h.svc = New(Deps{
-			Settings: h.policy, Runtime: h.runtime, Analyzers: &fakeAnalyzers{},
+			Settings: h.policy, Runtime: h.runtime, Analyzers: &fakeAnalyzers{}, SchemaStore: fakeSchemaStore{},
 			Requirer: access.NewRequirer(blockingDirectory{}, fakePolicy{}, access.WithGrants(h.grants)),
 		})
 		test(t, h)

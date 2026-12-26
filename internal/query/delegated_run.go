@@ -101,7 +101,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 			s.deps.Logger.WarnContext(cleanup, "delegated session close failed", logAttrs...)
 		}
 		if ran {
-			s.emitAgentAction(cleanup, p, read, rs, err, time.Since(start))
+			s.emitAgentAction(cleanup, p, read, access.OperationQueriesRead, rs, err, time.Since(start))
 		}
 	}()
 	// A revocation between the check above and Open found no session to end. From
@@ -155,7 +155,7 @@ func (s *Service) runAgentAction(ctx context.Context, sc execution.Scope, sessio
 	return out.Result, nil
 }
 
-func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, read DelegatedRead, rs *result.ResultSet, actionErr error, duration time.Duration) {
+func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, read DelegatedRead, operation string, rs *result.ResultSet, actionErr error, duration time.Duration) {
 	outcome, reason := audit.OutcomeSuccess, ""
 	rows, truncated := 0, false
 	if actionErr != nil {
@@ -174,7 +174,7 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, read 
 		Outcome:        outcome,
 		DecisionReason: reason,
 		Metadata: audit.WithRequestMetadata(p, map[string]string{
-			"operation":    access.OperationQueriesRead,
+			"operation":    operation,
 			"grant_id":     read.GrantID,
 			"workspace_id": strconv.FormatInt(read.Ref.WorkspaceID, 10),
 			"driver":       read.driver,
