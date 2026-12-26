@@ -225,7 +225,7 @@ For DQL/select-style queries, the editor can request cursor-backed results throu
 
 The instance administrator sets these positive limits with `PATCH /api/v1/instance/settings`:
 
-- `agent_max_action_seconds`: 15 seconds, including authorization, waiting for a session and connecting.
+- `agent_max_action_seconds`: 15 seconds, including authorization and connecting.
 - `agent_max_result_rows`: 500 rows.
 - `agent_max_result_bytes`: 10485760 bytes (10 MiB) for the whole JSON result, including column names.
 - `agent_max_actions_per_minute`: 30 actions per grant across all its connections.
@@ -244,7 +244,7 @@ Each API process counts agent sessions separately on each connection. The instan
 - `agent_max_sessions_per_account`: 4 across the account's grants by default.
 - `agent_max_sessions_per_connection`: 20 across all accounts by default.
 
-An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not.
+An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not. At a limit an agent action is refused at once and can be retried.
 
 ## Schema Snapshots
 

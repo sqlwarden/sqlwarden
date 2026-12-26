@@ -246,9 +246,7 @@ func TestAgentSessionLimitsPostgres(t *testing.T) {
 		case <-sample.C:
 		}
 	}
-	if n := f.running(t, "held_action"); n != 2 {
-		t.Fatalf("running %d actions, want 2", n)
-	}
+	f.awaitRunning(t, "held_action", 2)
 	t.Log("pg_stat_activity: two of 50 actions running; 48 refused")
 	setLimit := func(limit int) {
 		_, err := f.svc.Settings.UpdateInstance(ctx, admin, settings.UpdateInstanceInput{AgentMaxSessionsPerGrant: &limit})

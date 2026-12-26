@@ -608,38 +608,31 @@ func TestDelegatedReadChecksTheGrantAgainAfterItsTokenExpired(t *testing.T) {
 	}
 }
 
-func TestAgentSessionWaitingAction(t *testing.T) {
+func TestAgentActionIsRefusedAtTheSessionLimit(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
-		h.policy.policy.AgentMaxActionsPerMinute = 4
+		h.policy.policy.AgentMaxActionsPerMinute = 2
 		h.policy.policy.AgentLimits.PerGrant = 1
 		h.target.onQuery = untilDone
 		ctx := t.Context()
 		p := delegatedPrincipal("g", "private-credential")
 		first := h.start(ctx, p, delegatedRead("running"))
-		waiting := h.start(ctx, p, delegatedRead("waiting"))
-		requireRunning(t, "waiting", waiting)
-		h.svc.CancelDelegatedRead(ctx, p, "waiting")
-		requireEnded(t, "waiting", waiting, context.Canceled)
-		_, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("timeout"))
-		if !errors.Is(err, execution.ErrAgentSessionLimit) {
-			t.Fatalf("refusal: %v", err)
+		start := time.Now()
+		_, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("busy"))
+		if !errors.Is(err, execution.ErrAgentSessionLimit) || time.Since(start) != 0 {
+			t.Fatalf("refusal: %v after %v, want it at once", err, time.Since(start))
 		}
 		logs := h.logs.String()
 		if !strings.Contains(logs, "agent session limit reached") || strings.Contains(logs, "private-credential") || strings.Contains(logs, "SELECT 1") {
 			t.Fatal("missing or unsafe refusal log")
 		}
-		waiting = h.start(ctx, p, delegatedRead("revoked"))
-		if n, err := h.runtime.RevokeGrant(ctx, "g"); err != nil || n != 1 {
-			t.Fatalf("revoked %d: %v", n, err)
-		}
-		requireEnded(t, "revoked", waiting, execution.ErrOpenRevoked)
-		requireEnded(t, "running", first, context.Canceled)
 		var rate *AgentActionRateError
-		if _, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("busy")); !errors.As(err, &rate) {
+		if _, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("rate")); !errors.As(err, &rate) {
 			t.Fatalf("busy actions did not count: %v", err)
 		}
+		h.svc.CancelDelegatedRead(ctx, p, "running")
+		requireEnded(t, "running", first, context.Canceled)
 		if h.target.connects != 1 {
-			t.Fatal("waiting action reached the target")
+			t.Fatal("refused action reached the target")
 		}
 	})
 }

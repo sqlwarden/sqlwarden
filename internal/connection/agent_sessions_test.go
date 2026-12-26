@@ -33,10 +33,13 @@ func TestAgentSessionCaps(t *testing.T) {
 					results = append(results, openInBackground(t.Context(), m, owner, open))
 				}
 				synctest.Wait()
-				got := int(calls.Load())
+				got, refused := int(calls.Load()), 0
+				for _, result := range results {
+					refused += len(result)
+				}
 				close(gate)
-				if got != limit {
-					t.Fatalf("%d connects started, want %d", got, limit)
+				if got != limit || refused != 50-limit {
+					t.Fatalf("%d connects started and %d opens refused at once, want %d and %d", got, refused, limit, 50-limit)
 				}
 				other := agentOwner
 				other.ConnectionID = "other"
@@ -47,7 +50,6 @@ func TestAgentSessionCaps(t *testing.T) {
 						t.Fatal(r.err)
 					}
 				}
-				start := time.Now()
 				accepted := 0
 				for _, result := range results {
 					r := <-result
@@ -57,56 +59,12 @@ func TestAgentSessionCaps(t *testing.T) {
 						t.Fatal(r.err)
 					}
 				}
-				if accepted != limit || int(calls.Load()) != limit || time.Since(start) != 3*time.Second {
-					t.Fatalf("%d sessions, %d connects after %v", accepted, calls.Load(), time.Since(start))
+				if accepted != limit || int(calls.Load()) != limit {
+					t.Fatalf("%d sessions, %d connects", accepted, calls.Load())
 				}
 				m.Close()
 				if len(m.agents) != 0 {
 					t.Fatal("shutdown retained slots")
-				}
-			})
-		})
-	}
-}
-
-func TestAgentSessionWaitEnds(t *testing.T) {
-	for reason, want := range map[string]error{"cancel": context.Canceled, "deadline": context.DeadlineExceeded, "revoke": ErrOpeningRevoked, "shutdown": ErrManagerClosed} {
-		t.Run(reason, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				m := New(time.Hour)
-				defer m.Close()
-				owner := agentOwner
-				owner.AgentLimits.PerGrant = 1
-				if r := <-openInBackground(t.Context(), m, owner, agentTarget); r.err != nil {
-					t.Fatal(r.err)
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-				defer cancel()
-				start := time.Now()
-				waiting := openInBackground(ctx, m, owner, func(context.Context) (Target, error) {
-					t.Error("waiter reached target")
-					return Target{}, errors.New("unexpected connect")
-				})
-				synctest.Wait()
-				var elapsed time.Duration
-				switch reason {
-				case "cancel":
-					cancel()
-				case "deadline":
-					elapsed = time.Second
-				case "revoke":
-					if _, err := m.RemoveForGrant(t.Context(), owner.GrantID); err != nil {
-						t.Fatal(err)
-					}
-				case "shutdown":
-					m.Close()
-				}
-				if r := <-waiting; !errors.Is(r.err, want) || time.Since(start) != elapsed {
-					t.Fatalf("wait ended after %v with %v, want %v after %v", time.Since(start), r.err, want, elapsed)
-				}
-				m.Close()
-				if len(m.agents) != 0 {
-					t.Fatal("slot retained")
 				}
 			})
 		})
@@ -131,21 +89,22 @@ func TestAgentSessionLateConnect(t *testing.T) {
 			t.Fatal(r.err)
 		}
 		owner.GrantID = "another"
-		start := time.Now()
 		var calls atomic.Int32
-		waiting := openInBackground(t.Context(), m, owner, func(ctx context.Context) (Target, error) { calls.Add(1); return agentTarget(ctx) })
-		synctest.Wait()
-		if calls.Load() != 0 {
-			t.Error("reused slot during revoked connect")
+		next := func() error {
+			return (<-openInBackground(t.Context(), m, owner, func(ctx context.Context) (Target, error) { calls.Add(1); return agentTarget(ctx) })).err
+		}
+		if err := next(); !errors.Is(err, ErrAgentSessionLimit) {
+			t.Errorf("during the revoked connect: %v", err)
 		}
 		close(gate.release)
 		synctest.Wait()
-		if calls.Load() != 0 {
-			t.Error("reused slot during late close")
+		if err := next(); !errors.Is(err, ErrAgentSessionLimit) || calls.Load() != 0 {
+			t.Errorf("during the late close: %v after %d connects", err, calls.Load())
 		}
 		close(finish)
-		if r := <-waiting; r.err != nil || time.Since(start) != 0 {
-			t.Fatalf("after late close: %v after %v", r.err, time.Since(start))
+		synctest.Wait()
+		if err := next(); err != nil {
+			t.Fatalf("after the late close: %v", err)
 		}
 		m.Close()
 		if len(m.agents) != 0 {
@@ -157,16 +116,11 @@ func TestAgentSessionLateConnect(t *testing.T) {
 func TestAgentSessionShutdownWhileClosing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := New(time.Hour)
-		owner := agentOwner
-		owner.AgentLimits.PerConnection = 1
-		release := closeSlowly(t, m, owner)
-		owner.AccountID, owner.GrantID = "bob", "another"
-		waiting := openInBackground(t.Context(), m, owner, agentTarget)
-		synctest.Wait()
-		start := time.Now()
+		release := closeSlowly(t, m, agentOwner)
 		closed := inBackground(m.Close)
-		if r := <-waiting; !errors.Is(r.err, ErrManagerClosed) || time.Since(start) != 0 {
-			t.Fatalf("shutdown wait = %v after %v", r.err, time.Since(start))
+		synctest.Wait()
+		if r := <-openInBackground(t.Context(), m, agentOwner, agentTarget); !errors.Is(r.err, ErrManagerClosed) {
+			t.Fatalf("open during shutdown = %v", r.err)
 		}
 		release()
 		<-closed
@@ -202,15 +156,12 @@ func TestAgentSessionCloseAndFailure(t *testing.T) {
 		}
 		m.Remove(r.sess.ID)
 		release := closeSlowly(t, m, owner)
-		next := openInBackground(t.Context(), m, owner, agentTarget)
-		synctest.Wait()
-		select {
-		case <-next:
-			t.Fatal("admitted before close")
-		default:
+		if r := <-openInBackground(t.Context(), m, owner, agentTarget); !errors.Is(r.err, ErrAgentSessionLimit) {
+			t.Fatalf("open before the close ended = %v", r.err)
 		}
 		release()
-		if r := <-next; r.err != nil {
+		synctest.Wait()
+		if r := <-openInBackground(t.Context(), m, owner, agentTarget); r.err != nil {
 			t.Fatal(r.err)
 		}
 		m.Close()
