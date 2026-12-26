@@ -219,6 +219,15 @@ func TestConnectionContract(t *testing.T) {
 	if _, err := d.Query(ctx, "SELECT 1"); err != nil {
 		t.Fatalf("Query: %v", err)
 	}
+	rs, err := d.Query(ctx, "SELECT 'NaN'::float8, 'Infinity'::float8, '-Infinity'::float8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"NaN", "Infinity", "-Infinity"} {
+		if got := rs.Rows[0][i]; got.Type != "text" || got.Text != want {
+			t.Errorf("column %d = %+v, want text %q", i, got, want)
+		}
+	}
 }
 
 func TestMalformedDSNRejected(t *testing.T) {

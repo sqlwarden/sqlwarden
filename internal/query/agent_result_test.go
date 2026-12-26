@@ -93,7 +93,10 @@ func TestAgentActionRows(t *testing.T) {
 		}
 	}
 	rs := result.ResultSet{Rows: []result.Row{{cursor.NormalizeValue(math.NaN())}}, Exhausted: new(true)}
-	if err := limitAgentResult(&rs, execution.Limits{MaxRows: 500, MaxBytes: 100000}); err == nil {
-		t.Fatal("NaN accepted")
+	if err := limitAgentResult(&rs, execution.Limits{MaxRows: 500, MaxBytes: 100000}); err != nil {
+		t.Fatal(err)
+	}
+	if cell := rs.Rows[0][0]; cell.Type != result.ValueTypeText || cell.Text != "NaN" || rs.BytesReturned != 3 {
+		t.Fatalf("NaN result = %+v", rs)
 	}
 }

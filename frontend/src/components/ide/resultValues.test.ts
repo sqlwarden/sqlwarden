@@ -25,6 +25,18 @@ describe('result selection', () => {
 
 describe('formatResultValue', () => {
   const cases: Array<[ResultValue, { display: string; isNull: boolean; isNumeric: boolean }]> = [
+    [
+      { type: 'text', text: 'NaN' },
+      { display: 'NaN', isNull: false, isNumeric: false },
+    ],
+    [
+      { type: 'text', text: 'Infinity' },
+      { display: 'Infinity', isNull: false, isNumeric: false },
+    ],
+    [
+      { type: 'text', text: '-Infinity' },
+      { display: '-Infinity', isNull: false, isNumeric: false },
+    ],
     [{ type: 'null' }, { display: 'NULL', isNull: true, isNumeric: false }],
     [
       { type: 'text', text: 'hello' },

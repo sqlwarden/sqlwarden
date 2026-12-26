@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -243,7 +244,20 @@ func NormalizeValue(v any) result.Value {
 	switch val := v.(type) {
 	case int64:
 		return result.Value{Type: result.ValueTypeInteger, Integer: val}
+	case float32:
+		if math.IsInf(float64(val), 0) || math.IsNaN(float64(val)) {
+			return NormalizeValue(float64(val))
+		}
+		return result.Value{Type: result.ValueTypeText, Text: fmt.Sprint(val)}
 	case float64:
+		switch {
+		case math.IsNaN(val):
+			return result.Value{Type: result.ValueTypeText, Text: "NaN"}
+		case math.IsInf(val, 1):
+			return result.Value{Type: result.ValueTypeText, Text: "Infinity"}
+		case math.IsInf(val, -1):
+			return result.Value{Type: result.ValueTypeText, Text: "-Infinity"}
+		}
 		return result.Value{Type: result.ValueTypeFloat, Float: val}
 	case bool:
 		return result.Value{Type: result.ValueTypeBool, Bool: val}

@@ -4,6 +4,8 @@ insert
 {"columns":null,"rows":null,"rows_affected":3,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
 zero affected rows
 {"columns":null,"rows":null,"rows_affected":0,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
+infinities
+{"columns":[{"name":"pos","type":"text","raw_type":"","nullable":true},{"name":"neg","type":"text","raw_type":"","nullable":true}],"rows":[[{"type":"text","text":"Infinity"},{"type":"text","text":"-Infinity"}]],"duration_ms":0,"truncated":false,"rows_returned":1,"bytes_returned":17,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
 no rows
 {"columns":[{"name":"id","type":"integer","raw_type":"INTEGER","nullable":true}],"rows":null,"duration_ms":0,"truncated":false,"rows_returned":0,"bytes_returned":0,"transaction":{"mode":"auto","open":false,"pending_statements":0,"statements":[]}}
 execute page
