@@ -262,9 +262,7 @@ func TestAgentSessionLimitsPostgres(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatal("agent session refusal wrote an audit event")
 	}
-	if n := f.running(t, "held_action"); n != 2 {
-		t.Fatalf("after decrease running %d actions, want 2", n)
-	}
+	f.awaitRunning(t, "held_action", 2)
 	setLimit(3)
 	mustFor(t)(f.run(ctx, p, "higher", "SELECT 1").err)
 	cancel()
@@ -625,8 +623,16 @@ func testRevokedGrantStopsAlone(t *testing.T, f *targetFixture, g, h access.Cred
 	if sessions, err := f.runtime.List(ctx, execution.SessionFilter{AccountID: fmt.Sprint(f.alice)}); err != nil || len(sessions) != 1 || sessions[0].ID != editor.ID {
 		t.Fatalf("listed sessions = %+v, %v, want the editor's only", sessions, err)
 	}
-	if f.running(t, "g_read") != 1 || f.running(t, "h_read") != 1 {
-		t.Fatal("a foreign cancel stopped a read")
+	// PostgreSQL shows a prepared statement as idle between its parse and its
+	// execution, so one look can miss a read that has just started.
+	f.awaitRunning(t, "g_read", 1)
+	f.awaitRunning(t, "h_read", 1)
+	select {
+	case out := <-readG:
+		t.Fatalf("a foreign cancel stopped a read: %v", out.err)
+	case out := <-readH:
+		t.Fatalf("a foreign cancel stopped a read: %v", out.err)
+	default:
 	}
 
 	now := time.Now()
