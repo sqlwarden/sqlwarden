@@ -16,7 +16,6 @@ import (
 	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/revocation"
 	"github.com/testcontainers/testcontainers-go"
-	tccockroachdb "github.com/testcontainers/testcontainers-go/modules/cockroachdb"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 
@@ -280,24 +279,20 @@ func TestSchemaLookupMySQL(t *testing.T) {
 
 func TestSchemaLookupWithoutReadOnlySupport(t *testing.T) {
 	ctx, must := t.Context(), mustFor(t)
-	container, err := tccockroachdb.Run(ctx, "cockroachdb/cockroach:v23.2.20", tccockroachdb.WithInsecure())
-	testcontainers.CleanupContainer(t, container)
-	must(err)
-	dsn, err := container.ConnectionString(ctx)
-	must(err)
-	f := newActionFixture(t, newTestDeps(t), targetCredentials{"cockroachdb", dsn}, "pgx")
-	f.useDriver(t, "cockroachdb")
-	// A table without a primary key has an extra rowid column on CockroachDB.
-	_, err = f.admin.ExecContext(ctx, "DROP TABLE edits")
-	must(err)
-	_, err = f.admin.ExecContext(ctx, "CREATE TABLE edits (id int PRIMARY KEY)")
-	must(err)
+	f := newActionFixture(t, newTestDeps(t), targetCredentials{"neon", startTarget(t)}, "pgx")
+	f.useDriver(t, "neon")
 	p := f.delegate(t, access.CredentialAPIKey)
-	if err := f.run(t.Context(), p, "1", "SELECT 1").err; !errors.Is(err, execution.ErrReadOnlyUnsupported) {
-		t.Errorf("read = %v, want ErrReadOnlyUnsupported", err)
+	// An attempted open would return a connection error instead of a capability refusal.
+	gate, err := f.admin.Conn(ctx)
+	must(err)
+	defer func() { _ = gate.Close() }()
+	_, err = gate.ExecContext(ctx, "ALTER ROLE test NOLOGIN")
+	must(err)
+	if err := f.run(ctx, p, "1", "SELECT 1").err; !errors.Is(err, execution.ErrReadOnlyUnsupported) {
+		t.Errorf("read = %T, want ErrReadOnlyUnsupported", err)
 	}
-	var name string
-	must(f.admin.QueryRowContext(ctx, "SELECT current_database()").Scan(&name))
-	database, public := path("database", name), path("database", name, "schema", "public")
+	_, err = gate.ExecContext(ctx, "ALTER ROLE test LOGIN")
+	must(err)
+	database, public := path("database", "target"), path("database", "target", "schema", "public")
 	f.requireLookups(t, public, lookupFolder{database, "schemas", "public"}, lookupFolder{public, "tables", "edits"})
 }

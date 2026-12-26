@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 )
 
 func TestAgentActionUnsupported(t *testing.T) {
@@ -25,8 +26,18 @@ func TestAgentActionUnsupported(t *testing.T) {
 		t.Fatalf("start historical read: %T", err)
 	}
 	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
+	const read = "SELECT NEXTVAL(action_seq)"
+	classification, err := d.Classify(ctx, classifier.Request{SQL: read})
+	if err != nil || classification.Kind != classifier.KindDQL {
+		t.Fatal("expected a classified read")
+	}
+	stmt, err := conn.PrepareContext(ctx, read)
+	if err != nil {
+		t.Fatalf("prepare read: %T", err)
+	}
+	defer func() { _ = stmt.Close() }()
 	var first, second int
-	if err := conn.QueryRowContext(ctx, "SELECT NEXTVAL(action_seq)").Scan(&first); err != nil {
+	if err := stmt.QueryRowContext(ctx).Scan(&first); err != nil {
 		t.Fatalf("advance sequence: %T", err)
 	}
 	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
