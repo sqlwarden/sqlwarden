@@ -2,7 +2,7 @@
 
 This file is the source for the user documentation about agent access and for the hints in the UI (SQLW-355). Agent access is not available yet.
 
-SQLWarden runs every query of an agent in the read-only mode of the database and refuses SQL that is not a read. No database refuses everything in that mode. A query can call a function, and some functions can still change something.
+SQLWarden accepts only a single read for an agent action. It uses the database's read-only mode except on TiDB and SQL Server. On those two databases it checks the query and rolls back an ordinary transaction. Neither protection stops every change. For example, a view can call a function that changes data.
 
 ## Use A Restricted Database Login
 
@@ -27,9 +27,23 @@ The list says what the read-only mode does not stop. The tested versions and the
 | YugabyteDB | Change settings of its own session until the query ends. | Nothing to do. Other users do not notice it. |
 | CockroachDB | Change settings of its own session. | Nothing to do. Other users do not notice it. |
 | SQLite | Nothing that SQLWarden lets through. | Make the file read-only for SQLWarden if nobody has to change it. |
+| TiDB | Use up or skip sequence numbers through a view, or hold a named lock until the connection closes. | See below. |
+| SQL Server | Change data on a linked server through a view, or call an extended procedure through a function. | See below. |
 | Oracle | Change data through a function that saves its changes on its own, and use up numbers of a sequence. | See below. |
 
-Agents cannot run queries on other databases yet.
+Neon and Supabase are untested. Agent queries are not enabled on them.
+
+## TiDB
+
+SQLWarden refuses direct calls to `NEXTVAL`, `SETVAL` and `LASTVAL`. But if the view `action_numbers` calls `NEXTVAL`, reading it with `SELECT n FROM action_numbers` uses up a number. Rolling back does not give the number back.
+
+Do not let the login read views that change sequences. Check whether your programs wait for named locks. An agent can take one with `GET_LOCK` until SQLWarden closes the connection.
+
+## SQL Server
+
+SQLWarden refuses direct use of sequences and remote servers. But a view can send a query to a linked server. For example, `SELECT n FROM action_numbers` can use up a sequence number on that server. Rolling back the local transaction does not undo it.
+
+Give the login only `SELECT` on the tables and views the agent needs. Check what each view reads. Give the login no `UPDATE` permission on sequences. Make sure no linked server maps it to a remote login with more rights. Do not let it run extended procedures, even through a function.
 
 ## Oracle
 

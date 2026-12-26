@@ -209,7 +209,7 @@ func TestReadOnlyEngines(t *testing.T) {
 			enabled = append(enabled, string(set.Engine.ID))
 		}
 	}
-	if !slices.Equal(enabled, []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "yugabyte"}) {
+	if !slices.Equal(enabled, []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "tidb", "yugabyte"}) {
 		t.Fatalf("read-only engines = %v", enabled)
 	}
 }

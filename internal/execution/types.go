@@ -49,7 +49,7 @@ type AgentSessionLimits = connection.AgentSessionLimits
 type OpenRequest struct {
 	Scope     Scope
 	Ephemeral bool
-	// ReadOnly requires target enforcement for every statement. It always
+	// ReadOnly requires the engine's read-only protections for every statement. It always
 	// opens a private database session that the caller must close.
 	ReadOnly bool
 	// Limits cap result size for statements run on the session; zero values
