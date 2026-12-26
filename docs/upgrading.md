@@ -163,7 +163,7 @@ These failures have named codes. Earlier versions returned `http_<status>`, such
 - `GET /api/v1/engines` returns the list under `items` instead of `engines`.
 - `GET /api/v1/session` no longer returns `feature_flags`, which was always empty.
 - `POST .../session/cancel` cancels the statement that is running. The database session and its open transaction are kept. There are two exceptions:
-  - Oracle normally stops the running statement and keeps the database session and transaction. If Oracle does not respond within 5 seconds, for example while waiting for a row lock, SQLWarden closes the database session. Oracle rolls back the transaction and releases its locks when the query ends.
+  - Oracle normally stops the running statement and keeps the database session and transaction. If Oracle does not respond within 5 seconds, for example while waiting for a row lock, the open transaction is lost, but the database session stays usable. Oracle rolls the transaction back and releases its locks when the query ends.
   - SQL Server, if you turned `XACT_ABORT` on: the session is kept, but SQL Server rolls the open transaction back. Closing a half-read result, running another statement, and committing do not roll it back; they wait until the query has finished.
 - While 3 of an account's editor sessions on one connection are still ending, connecting there again is refused with `409` `too_many_closing_sessions`.
 - The `499` answer of a cancelled query says in `details` what else ended. Both fields are left out when false, and `details` when both are:

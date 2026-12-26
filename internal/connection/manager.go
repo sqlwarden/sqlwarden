@@ -50,8 +50,8 @@ type TransactionStatus struct {
 	// last commit/rollback, in execution order. In-memory only — never
 	// persisted or logged, since it may echo user-authored SQL.
 	Statements []string
-	// CancelDiscardsChanges reports whether cancelling a statement can close
-	// the database session and roll back uncommitted changes.
+	// CancelDiscardsChanges reports whether cancelling a statement can roll
+	// back uncommitted changes.
 	CancelDiscardsChanges bool
 }
 

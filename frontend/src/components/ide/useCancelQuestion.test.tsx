@@ -191,7 +191,7 @@ describe('cancelling a query', () => {
     const question = await ui.question()
     expect(question).toHaveAccessibleName('Cancel and risk your changes?')
     expect(question).toHaveAccessibleDescription(
-      'Cancelling on Oracle can close your database session and roll back any uncommitted changes. The query keeps running until you decide.',
+      'Cancelling on Oracle can roll back your uncommitted changes. The query keeps running until you decide.',
     )
     expect(within(question).getByRole('button', { name: 'Keep running' })).toHaveFocus()
     expect(cancels).toBe(0)
