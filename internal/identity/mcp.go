@@ -9,7 +9,7 @@ import (
 )
 
 // VerifiedToken contains only verified, non-secret access token data. ID identifies
-// the credential, not its grant. Nil Operations adds no limit; empty permits none.
+// the credential, not its grant. Operations limits permissions; nil adds no limit, empty permits none.
 type VerifiedToken struct {
 	AccountID  int64
 	Kind       access.CredentialKind

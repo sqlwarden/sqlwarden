@@ -19,7 +19,7 @@ const maxLookupObjects = 20
 // from the target now. The bounds are those of a read without its result limits.
 func (s *Service) authorizeSchemaLookup(ctx context.Context, p access.Principal, ref access.ConnRef) (DelegatedRead, error) {
 	authz := access.BeginOperation(ctx)
-	p, err := s.deps.Requirer.Delegate(authz, p, access.OperationSchemaRead)
+	p, err := s.deps.Requirer.DelegateMetadata(authz, p)
 	if err != nil {
 		return DelegatedRead{}, err
 	}
@@ -94,7 +94,7 @@ func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *
 			s.deps.Logger.WarnContext(cleanup, "schema lookup session close failed", logAttrs...)
 		}
 		if ran {
-			s.emitAgentAction(cleanup, p, lookup, access.OperationSchemaRead, &result.ResultSet{RowsReturned: rows}, err, time.Since(start))
+			s.emitAgentAction(cleanup, p, lookup, "schema:read", &result.ResultSet{RowsReturned: rows}, err, time.Since(start))
 		}
 	}()
 	// See RunDelegatedRead: only this recheck ignores the expiry of the token.

@@ -74,8 +74,7 @@ func (s *Service) StartCursor(ctx context.Context, p access.Principal, in StartC
 	if err != nil {
 		return CursorPage{}, err
 	}
-	hasBroadExecute := s.can(authz, p, ref, ws, conn, access.PermConnExecute)
-	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind); err != nil {
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, ref, ws, conn, classification), "required_permission", required)...)
 		}

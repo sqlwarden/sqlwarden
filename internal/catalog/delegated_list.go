@@ -9,12 +9,11 @@ import (
 
 // ListDelegatedConnections returns the connections that a delegated principal's
 // grant selects and that its account can still list, across workspaces. The
-// organization and the connections come from the grant. It needs
-// access.OperationConnectionsRead, and a principal without a grant is
-// ErrForbidden.
+// organization and the connections come from the grant. A principal without
+// a grant or a shared listable permission gets ErrForbidden.
 func (s *Service) ListDelegatedConnections(ctx context.Context, p access.Principal) ([]database.ConnectionLabel, error) {
 	ctx = access.BeginOperation(ctx)
-	p, err := s.deps.Requirer.Delegate(ctx, p, access.OperationConnectionsRead)
+	p, err := s.deps.Requirer.DelegateMetadata(ctx, p)
 	if err != nil {
 		return nil, err
 	}

@@ -102,7 +102,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 			s.deps.Logger.WarnContext(cleanup, "delegated session close failed", logAttrs...)
 		}
 		if ran {
-			s.emitAgentAction(cleanup, p, read, access.OperationQueriesRead, rs, err, time.Since(start))
+			s.emitAgentAction(cleanup, p, read, "queries:read", rs, err, time.Since(start))
 		}
 	}()
 	// A revocation between the check above and Open found no session to end. From

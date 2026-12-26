@@ -7,24 +7,9 @@ import (
 	"time"
 )
 
-// Operations a Grant can allow. They are not RBAC permissions: the account must
-// also hold a permission that allows the operation.
-const (
-	OperationConnectionsRead = "connections:read"
-	OperationSchemaRead      = "schema:read"
-	OperationQueriesRead     = "queries:read"
-)
-
-// operationPermissions holds the RBAC permissions that each allow an operation.
-var operationPermissions = map[string][]string{
-	OperationConnectionsRead: ListableConnectionPermissions,
-	OperationSchemaRead:      RuntimeConnectionPermissions,
-	OperationQueriesRead:     {PermConnExecute, PermConnDQL},
-}
-
 // Grant is an account's approval for a personal access token or an OAuth client
-// to act for it. It only narrows what the account may do now. All Operations
-// apply to all ConnectionIDs, which belong to one organization.
+// to act for it. It only narrows what the account may do now. Operations are connection
+// permissions and apply to all ConnectionIDs, which belong to one organization.
 type Grant struct {
 	ID        string
 	AccountID int64
@@ -93,17 +78,22 @@ func (r *Requirer) loadGrant(ctx context.Context, p Principal) (Grant, error) {
 	return grant, nil
 }
 
-// Delegate admits a delegated principal to one operation. Other checks refuse a
-// delegated principal that did not pass through it, so a service method is closed
-// to delegated principals unless it calls Delegate.
-//
-// It needs a current grant that matches the credential and allows the operation,
-// and it does not check org membership or permissions. The returned principal is
-// bound to the grant's organization and limited to its connections and to the
-// permissions the operation can use; use it for this service call only. Any other
-// principal is returned unchanged. A refusal is ErrForbidden and is recorded, and
-// a failed grant lookup is returned as an error.
-func (r *Requirer) Delegate(ctx context.Context, p Principal, operation string) (Principal, error) {
+// Delegate limits a delegated principal to one permission on the grant's
+// connections for this call. It leaves other principals unchanged. Grant
+// refusals are recorded and return ErrForbidden; lookup errors propagate.
+// The caller must still authorize the account on the connection.
+func (r *Requirer) Delegate(ctx context.Context, p Principal, permission string) (Principal, error) {
+	return r.delegate(ctx, p, []string{permission})
+}
+
+// DelegateMetadata admits listing and schema reads when the grant and token
+// share a listable permission. Use the result only for the account's existing
+// metadata checks. Errors and non-delegated principals follow Delegate.
+func (r *Requirer) DelegateMetadata(ctx context.Context, p Principal) (Principal, error) {
+	return r.delegate(ctx, p, ListableConnectionPermissions)
+}
+
+func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []string) (Principal, error) {
 	if !p.Credential.Kind.Delegated() {
 		return p, nil
 	}
@@ -111,12 +101,12 @@ func (r *Requirer) Delegate(ctx context.Context, p Principal, operation string) 
 	if err != nil {
 		return Principal{}, err
 	}
-	if reason := grant.refusal(p, operation, r.now()); reason != "" {
+	if reason := grant.refusal(p, permissions, r.now()); reason != "" {
 		return Principal{}, r.deny(ctx, ErrForbidden, Denial{Principal: p, OrgID: grant.OrgID, ResourceType: "org", ResourceID: grant.OrgID, Reason: reason})
 	}
 	p.grant = &grant
 	p.OrgBinding = &grant.OrgID
-	p.Ceiling = &ScopeSet{Permissions: slices.DeleteFunc(slices.Clone(operationPermissions[operation]), func(permission string) bool {
+	p.Ceiling = &ScopeSet{Permissions: slices.DeleteFunc(slices.Clone(permissions), func(permission string) bool {
 		return !p.Ceiling.Allows(permission)
 	})}
 	return p, nil
@@ -141,8 +131,8 @@ func (r *Requirer) GrantedConnection(ctx context.Context, p Principal, connectio
 	return ConnRef{OrgID: grant.OrgID, WorkspaceID: conn.WorkspaceID, ConnectionID: connectionID}, nil
 }
 
-// refusal returns why the grant does not admit p to operation, or "".
-func (g Grant) refusal(p Principal, operation string, now time.Time) string {
+// refusal returns why the grant does not admit p to any of the permissions, or "".
+func (g Grant) refusal(p Principal, permissions []string, now time.Time) string {
 	c := p.Credential
 	switch {
 	case !now.Before(c.ExpiresAt):
@@ -155,7 +145,11 @@ func (g Grant) refusal(p Principal, operation string, now time.Time) string {
 		return DenyReasonGrantRevoked
 	case !now.Before(g.ExpiresAt):
 		return DenyReasonGrantExpired
-	case !slices.Contains(g.Operations, operation) || (c.Operations != nil && !slices.Contains(c.Operations, operation)):
+	case !slices.ContainsFunc(permissions, func(permission string) bool {
+		grant := ScopeSet{Permissions: g.Operations}
+		token := ScopeSet{Permissions: c.Operations}
+		return grant.Allows(permission) && (c.Operations == nil || token.Allows(permission))
+	}):
 		return DenyReasonGrantOperation
 	}
 	return ""
@@ -167,7 +161,7 @@ func (g Grant) issuedFor(c CredentialInfo) bool {
 }
 
 func (g Grant) wellFormed() bool {
-	unknown := func(operation string) bool { return operationPermissions[operation] == nil }
+	unknown := func(permission string) bool { return !slices.Contains(ListableConnectionPermissions, permission) }
 	return g.OrgID != 0 && len(g.ConnectionIDs) > 0 && len(g.Operations) > 0 && !slices.ContainsFunc(g.Operations, unknown) &&
 		g.MaxRows >= 0 && g.MaxBytes >= 0 && g.MaxDuration >= 0
 }

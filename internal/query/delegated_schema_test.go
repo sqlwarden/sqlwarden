@@ -17,12 +17,12 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
-// schemaLookupTest runs test with grants that allow schema:read only.
+// schemaLookupTest runs test with grants that allow conn:read only.
 func schemaLookupTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 	t.Helper()
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		for id, grant := range h.grants {
-			grant.Operations = []string{access.OperationSchemaRead}
+			grant.Operations = []string{access.PermConnRead}
 			h.grants[id] = grant
 		}
 		test(t, h)
@@ -63,7 +63,7 @@ func TestSchemaLookupConnectsOnceForTheSameRequest(t *testing.T) {
 			t.Errorf("the account does not get the cached folder: %v", err)
 		}
 		if _, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("1")); !errors.Is(err, ErrForbidden) || h.target.queries != 0 {
-			t.Errorf("read with schema:read only = %v after %d queries", err, h.target.queries)
+			t.Errorf("read with conn:read only = %v after %d queries", err, h.target.queries)
 		}
 	})
 }
@@ -98,7 +98,7 @@ func TestRefusedSchemaLookupDoesNotOpenTheTarget(t *testing.T) {
 		refs   int
 		want   error
 	}{
-		"no schema:read":     {func(_ *delegatedHarness, g *access.Grant) { g.Operations = []string{access.OperationQueriesRead} }, 1, ErrForbidden},
+		"no permissions":     {func(_ *delegatedHarness, g *access.Grant) { g.Operations = nil }, 1, ErrForbidden},
 		"another connection": {func(_ *delegatedHarness, g *access.Grant) { g.ConnectionIDs = []int64{testConn + 1} }, 1, ErrForbidden},
 		"revoked grant":      {func(_ *delegatedHarness, g *access.Grant) { now := time.Now(); g.RevokedAt = &now }, 1, ErrForbidden},
 		"expired grant":      {func(_ *delegatedHarness, g *access.Grant) { g.ExpiresAt = time.Now() }, 1, ErrForbidden},
@@ -332,7 +332,7 @@ func TestSchemaLookupAudit(t *testing.T) {
 					outcome, rows = audit.OutcomeFailure, "0"
 				}
 				want := map[string]string{
-					"operation": access.OperationSchemaRead, "grant_id": "g", "workspace_id": "10", "driver": "blocking",
+					"operation": "schema:read", "grant_id": "g", "workspace_id": "10", "driver": "blocking",
 					"duration_ms": "0", "rows": rows, "truncated": "false",
 				}
 				if e := events[0]; e.Action != "agent.action" || e.ResourceID != "30" || e.Outcome != outcome || e.DecisionReason != tc.reason || !reflect.DeepEqual(e.Metadata, want) {

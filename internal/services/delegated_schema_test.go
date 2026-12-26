@@ -57,7 +57,7 @@ func (f *targetFixture) requireDetails(t *testing.T, scope metadata.ScopePath, s
 	must(err)
 	_, err = f.runtime.SetMode(ctx, editor.Scope, editor.ID, execution.TxModeManual)
 	must(err)
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	var refs []metadata.ObjectRef
 	for _, obj := range []metadata.ObjectRef{
 		{Scope: scope, Kind: "table", Name: "edits"},
@@ -133,7 +133,7 @@ func (f *targetFixture) requireLookupEvent(t *testing.T, rows string) {
 	if len(events) == 0 {
 		t.Fatal("missing lookup event")
 	}
-	if e := events[len(events)-1]; e.Metadata["rows"] != rows || e.Outcome != audit.OutcomeSuccess || e.Metadata["operation"] != access.OperationSchemaRead {
+	if e := events[len(events)-1]; e.Metadata["rows"] != rows || e.Outcome != audit.OutcomeSuccess || e.Metadata["operation"] != "schema:read" {
 		t.Errorf("want a successful lookup with %s rows", rows)
 	}
 }
@@ -158,7 +158,7 @@ type lookupFolder struct {
 // shut down before the second round, so only the cache can answer it.
 func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, folders ...lookupFolder) {
 	t.Helper()
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	for round := range 2 {
 		for _, l := range folders {
 			if names, err := f.folder(t.Context(), p, l.parent, l.folder); err != nil || !slices.Contains(names, l.want) {
@@ -182,7 +182,7 @@ func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, f
 	}
 	lookups := 0
 	for _, e := range events {
-		if e.Action == "agent.action" && e.Metadata["operation"] == access.OperationSchemaRead && e.Outcome == audit.OutcomeSuccess {
+		if e.Action == "agent.action" && e.Metadata["operation"] == "schema:read" && e.Outcome == audit.OutcomeSuccess {
 			lookups++
 		}
 	}
@@ -224,7 +224,7 @@ func (f *targetFixture) detailLookup(name string, obj metadata.ObjectRef) func(c
 func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Context, access.Principal) error, running func(want int), idle func()) {
 	t.Helper()
 	kind := access.CredentialAPIKey
-	p := f.delegate(t, kind, access.OperationSchemaRead)
+	p := f.delegate(t, kind, access.PermConnRead)
 	start := func(ctx context.Context) <-chan readOutcome {
 		done := make(chan readOutcome, 1)
 		go func() { done <- readOutcome{err: lookup(ctx, p)} }()
@@ -270,7 +270,7 @@ func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Con
 	var reasons []string
 	for _, e := range events {
 		if e.Action == "agent.action" {
-			if e.Outcome != audit.OutcomeFailure || e.Metadata["rows"] != "0" || e.Metadata["operation"] != access.OperationSchemaRead {
+			if e.Outcome != audit.OutcomeFailure || e.Metadata["rows"] != "0" || e.Metadata["operation"] != "schema:read" {
 				t.Error("expected a failed schema lookup with no rows")
 			}
 			reasons = append(reasons, e.DecisionReason)
@@ -351,7 +351,7 @@ func testSchemaLookupInOtherDatabases(t *testing.T, f *targetFixture, dsn string
 		release[name] = lock(t, other, "BEGIN; LOCK TABLE pg_catalog.pg_inherits IN ACCESS EXCLUSIVE MODE")
 		refs = append(refs, metadata.ObjectRef{Scope: path("database", name, "schema", "public"), Kind: "table", Name: "edits"})
 	}
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	request, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan readOutcome, 1)
@@ -456,7 +456,7 @@ func TestSchemaLookupSQLite(t *testing.T) {
 	const ddl = "CREATE TABLE changes (id INTEGER REFERENCES edits(id))"
 	_, err := f.admin.ExecContext(ctx, ddl)
 	must(err)
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	obj := metadata.ObjectRef{Scope: path("database", "main"), Kind: "table", Name: "changes"}
 	def, err := f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["x"], Object: obj})
 	must(err)

@@ -107,6 +107,7 @@ func (d *deniedEvents) Write(_ context.Context, e audit.Event) error {
 // for x and v. Bob owns organization B with z.
 type delegationFixture struct {
 	svc         *Services
+	requirer    *access.Requirer
 	deps        Deps
 	runtime     *browserRuntime
 	denied      *deniedEvents
@@ -128,6 +129,7 @@ func newDelegationFixture(t *testing.T, deps Deps) *delegationFixture {
 	g := newGraph(deps)
 	g.requirer = access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
 		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)), access.WithGrants(f.table))
+	f.requirer = g.requirer
 	f.svc = &Services{Catalog: g.newCatalog(), Query: g.newQuery(), Files: g.newFiles(), Orgs: g.newOrgs(), RBAC: g.newRBAC(), Identity: g.newIdentity(),
 		KeyRotation: g.newKeyRotation(), Jobs: jobs.New(jobs.Deps{Store: g.jobStore, Requirer: g.requirer, Logger: deps.Logger})}
 	f.svc.Exports = g.newExports(f.svc.Files)
@@ -201,7 +203,7 @@ func (f *delegationFixture) grant(kind access.CredentialKind) access.Grant {
 	x, v := f.refs["x"].ConnectionID, f.refs["v"].ConnectionID
 	g := access.Grant{
 		ID: string(kind), AccountID: f.alice, Resource: delegatedAudience, OrgID: f.orgA, ConnectionIDs: []int64{x, v, x},
-		Operations: []string{access.OperationConnectionsRead, access.OperationSchemaRead, access.OperationQueriesRead},
+		Operations: []string{access.PermConnRead, access.PermConnExecute},
 		ExpiresAt:  time.Now().Add(2 * time.Hour).UTC(), MaxRows: 10, MaxDuration: time.Minute,
 	}
 	if kind == access.CredentialOAuthToken {
@@ -273,6 +275,8 @@ func TestDelegatedAccess(t *testing.T) {
 	}
 	groups := map[string]func(*testing.T, *delegationFixture){
 		"allowed":        testDelegatedAllowed,
+		"permissions":    testDelegatedPermissions,
+		"metadata":       testDelegatedMetadata,
 		"grant state":    testDelegatedGrantState,
 		"token scope":    testDelegatedTokenScope,
 		"current access": testDelegatedCurrentAccess,
@@ -316,6 +320,84 @@ func postgresDeps(t *testing.T) func(*testing.T) Deps {
 		mustFor(t)(err)
 		return newTestDepsOver(t, "postgres", strings.Replace(dsn, "/test?", "/"+name+"?", 1))
 	}
+}
+
+func testDelegatedPermissions(t *testing.T, f *delegationFixture) {
+	execute := []string{access.PermConnExecute}
+	read := []string{access.PermConnDQL}
+	change := []string{access.PermConnDQL, access.PermConnDML}
+	for _, kind := range delegatedKinds {
+		for _, tc := range []struct {
+			name, connection string
+			grant, token     []string
+			want             [4]bool
+		}{
+			{"execute/dql", "x", read, nil, [4]bool{true}},
+			{"execute/dql+dml", "x", change, nil, [4]bool{true, true}},
+			{"dql/execute", "v", execute, nil, [4]bool{true}},
+			{"execute/execute", "x", execute, nil, [4]bool{true, true, true, true}},
+			{"execute/execute/dql", "x", execute, read, [4]bool{true}},
+			{"execute/execute/dql+dml", "x", execute, change, [4]bool{true, true}},
+			{"dql/execute/dql+dml", "v", execute, change, [4]bool{true}},
+			{"execute/dql/execute", "x", read, execute, [4]bool{true}},
+			{"execute/dql/dml", "x", read, []string{access.PermConnDML}, [4]bool{}},
+		} {
+			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
+				g := f.grant(kind)
+				g.Operations = tc.grant
+				f.table.grants[g.ID] = g
+				p := f.delegate(t, kind, tc.token...)
+				ref := f.refs[tc.connection]
+				for i, permission := range []string{access.PermConnDQL, access.PermConnDML, access.PermConnDDL, access.PermConnExecute} {
+					scoped, err := f.requirer.Delegate(t.Context(), p, permission)
+					if err == nil {
+						_, _, err = f.requirer.Connection(t.Context(), scoped, ref, permission)
+					}
+					if (err == nil) != tc.want[i] || (err != nil && !errors.Is(err, access.ErrForbidden)) {
+						t.Errorf("%s: got %v, want allowed=%t", permission, err, tc.want[i])
+					}
+				}
+			})
+		}
+	}
+	f.untouched(t)
+}
+
+func testDelegatedMetadata(t *testing.T, f *delegationFixture) {
+	for _, kind := range delegatedKinds {
+		for _, permission := range access.ListableConnectionPermissions {
+			g := f.grant(kind)
+			g.Operations = []string{permission}
+			g.ConnectionIDs = append(g.ConnectionIDs, f.refs["y"].ConnectionID)
+			f.table.grants[g.ID] = g
+			p := f.delegate(t, kind)
+			if got, err := f.list(t, p); err != nil || got != "Billing/Production/x Billing/Production/y Support/Production/v" {
+				t.Errorf("%s/%s list = %q, %v", kind, permission, got, err)
+			}
+			mustFor(t)(f.inspect(t, p, "v"))
+			f.refused(t, "metadata-only account", access.ErrForbidden, access.DenyReasonMissingPermission, func() error { return f.inspect(t, p, "y") })
+			if permission == access.PermConnDML {
+				f.refused(t, "DML only", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.read(t, p, "x", "SELECT 1") })
+			}
+		}
+		g := f.grant(kind)
+		g.Operations = []string{access.PermConnDQL}
+		f.table.grants[g.ID] = g
+		p := f.delegate(t, kind, access.PermConnDML)
+		f.refused(t, "disjoint list", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { _, err := f.list(t, p); return err })
+		f.refused(t, "disjoint schema", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.inspect(t, p, "x") })
+		for _, pair := range [][2]string{{access.PermConnExecute, access.PermConnDQL}, {access.PermConnDQL, access.PermConnExecute}} {
+			g.Operations = []string{pair[0]}
+			f.table.grants[g.ID] = g
+			p = f.delegate(t, kind, pair[1])
+			if got, err := f.list(t, p); err != nil || got == "" {
+				t.Errorf("%s/%v list = %q, %v", kind, pair, got, err)
+			}
+			mustFor(t)(f.inspect(t, p, "v"))
+			mustFor(t)(f.read(t, p, "x", "SELECT 1"))
+		}
+	}
+	f.untouched(t)
 }
 
 func testDelegatedAllowed(t *testing.T, f *delegationFixture) {
@@ -368,10 +450,10 @@ func testDelegatedGrantState(t *testing.T, f *delegationFixture) {
 		each(access.ErrForbidden, access.DenyReasonGrantInvalid)
 
 		g := f.grant(kind)
-		g.Operations = []string{access.OperationConnectionsRead}
+		g.Operations = []string{access.PermConnRead}
 		f.table.grants[g.ID] = g
 		if _, err := f.list(t, p); err != nil {
-			t.Errorf("%s list without queries:read: %v", kind, err)
+			t.Errorf("%s list without conn:dql: %v", kind, err)
 		}
 		f.refused(t, "read not granted", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.read(t, p, "x", "SELECT 1") })
 
@@ -390,17 +472,17 @@ func testDelegatedGrantState(t *testing.T, f *delegationFixture) {
 }
 
 func testDelegatedTokenScope(t *testing.T, f *delegationFixture) {
-	p := f.delegate(t, access.CredentialOAuthToken, access.OperationConnectionsRead)
+	p := f.delegate(t, access.CredentialOAuthToken, access.PermConnRead)
 	if got, err := f.list(t, p); err != nil || got == "" {
 		t.Errorf("list = %q, %v", got, err)
 	}
-	f.refused(t, "inspect", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.inspect(t, p, "x") })
+	mustFor(t)(f.inspect(t, p, "x"))
 	f.refused(t, "read", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.read(t, p, "x", "SELECT 1") })
 
 	g := f.grant(access.CredentialOAuthToken)
-	g.Operations = []string{access.OperationConnectionsRead}
+	g.Operations = []string{access.PermConnRead}
 	f.table.grants[g.ID] = g
-	refreshed := f.delegate(t, access.CredentialOAuthToken, access.OperationConnectionsRead, access.OperationQueriesRead)
+	refreshed := f.delegate(t, access.CredentialOAuthToken, access.PermConnRead, access.PermConnDQL)
 	f.refused(t, "refreshed token", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.read(t, refreshed, "x", "SELECT 1") })
 	f.untouched(t)
 }

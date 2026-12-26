@@ -34,13 +34,13 @@ type DelegatedRead struct {
 }
 
 // AuthorizeDelegatedRead decides whether a delegated principal may run the
-// statement now. It needs access.OperationQueriesRead, and it refuses every
+// statement now. It needs conn:dql, and it refuses every
 // statement that is not a read with ErrForbidden, whatever the account holds. It
 // does not use a database session or run the statement, and a later run needs a
 // new decision.
 func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal, in AuthorizeDelegatedReadInput) (DelegatedRead, error) {
 	authz := access.BeginOperation(ctx)
-	p, err := s.deps.Requirer.Delegate(authz, p, access.OperationQueriesRead)
+	p, err := s.deps.Requirer.Delegate(authz, p, access.PermConnDQL)
 	if err != nil {
 		return DelegatedRead{}, err
 	}
@@ -53,7 +53,7 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 			return DelegatedRead{}, err
 		}
 	}
-	conn, ws, err := s.runtimeConnection(authz, p, in.Ref)
+	conn, ws, err := s.deps.Requirer.Connection(authz, p, in.Ref, access.PermConnDQL)
 	if err != nil {
 		return DelegatedRead{}, err
 	}
@@ -65,14 +65,12 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		return DelegatedRead{}, err
 	}
 	if classification.Kind != classifier.KindDQL {
-		p.Ceiling = &access.ScopeSet{}
-	}
-	hasBroadExecute := s.can(authz, p, in.Ref, ws, conn, access.PermConnExecute)
-	if required, err := s.kindPermission(authz, p, in.Ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+		// The read ceiling denies every other class. Authorize it to record the denial.
+		required, err := s.kindPermission(authz, p, in.Ref, ws, conn, classification.Kind)
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, in.Ref, ws, conn, classification), "required_permission", required)...)
 		}
-		return DelegatedRead{}, err
+		return DelegatedRead{}, ErrForbidden
 	}
 	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
 	if err != nil {

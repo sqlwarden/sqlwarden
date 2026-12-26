@@ -97,10 +97,10 @@ type schemaRequest struct {
 
 // authorizeSchema checks that the principal may use a database session on the
 // connection, which is also what reading its schema requires. A delegated
-// principal also needs access.OperationSchemaRead. A database session belongs to
+// principal also needs a shared listable permission. A database session belongs to
 // the account, so the one that a delegated principal names is not used.
 func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (*schemaRequest, error) {
-	p, err := s.deps.Requirer.Delegate(ctx, p, access.OperationSchemaRead)
+	p, err := s.deps.Requirer.DelegateMetadata(ctx, p)
 	if err != nil {
 		return nil, err
 	}
