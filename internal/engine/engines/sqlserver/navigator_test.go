@@ -167,6 +167,11 @@ func TestSQLServerNavigator(t *testing.T) {
 	t.Run("requested name case", func(t *testing.T) {
 		upperSchema := navScope("schema", "NAV")
 		childNamed(t, navList(t, d, navDatabase, "schema", "tables", upperSchema)[upperSchema], "table", "parent")
+		ref := metadata.ObjectRef{Scope: upperSchema, Kind: "table", Name: "PARENT"}
+		objects, err := d.InspectObjects(ctx, []metadata.ObjectRef{ref})
+		if err != nil || len(objects) != 1 || objects[0].Ref != ref || len(objects[0].Relational.Columns) == 0 {
+			t.Fatalf("requested case: got %d objects, %v; want one table with columns", len(objects), err)
+		}
 		upperTable := navScope("schema", "NAV", "table", "PARENT")
 		childNamed(t, navList(t, d, navDatabase, "table", "columns", upperTable)[upperTable], "column", "code")
 	})

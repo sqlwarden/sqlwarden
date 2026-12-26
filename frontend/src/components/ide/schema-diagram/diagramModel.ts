@@ -194,7 +194,7 @@ function byJson<T>(entries: T[]): T[] {
 export function relationalSignature(detail: ObjectDetail | null | undefined): string {
   const rel = detail?.relational
   if (!rel) return ''
-  const columns = rel.columns.map((c) => ({
+  const columns = (rel.columns ?? []).map((c) => ({
     name: c.name,
     data_type: c.data_type,
     nullable: !!c.nullable,

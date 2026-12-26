@@ -15,6 +15,11 @@ describe('resolveObjectViewState', () => {
       resolveObjectViewState({ hasSession: true, isLoading: true, error: null, hasData: false }),
     ).toEqual({ kind: 'loading' })
   })
+  it('shows not found when the response omits the object', () => {
+    expect(
+      resolveObjectViewState({ hasSession: true, isLoading: false, error: null, hasData: false }),
+    ).toEqual({ kind: 'error', message: 'Object not found, or you do not have access to it.' })
+  })
   it('501 -> unsupported', () => {
     expect(
       resolveObjectViewState({

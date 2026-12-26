@@ -55,8 +55,8 @@ func RelationalObjects(ctx context.Context, db metadata.Querier, refs []metadata
 		return nil, err
 	}
 
-	out := b.Build()
-	if err := attachMySQLTableAttributes(ctx, db, out, pairs, args); err != nil {
+	out, err := attachMySQLTableAttributes(ctx, db, b.Build(), pairs, args)
+	if err != nil {
 		return nil, err
 	}
 	if err := attachMySQLPartitions(ctx, db, out); err != nil {
@@ -204,16 +204,17 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
 	return nil
 }
 
-// attachMySQLTableAttributes populates each table object's engine, collation,
-// and estimated row count from information_schema.tables.
-func attachMySQLTableAttributes(ctx context.Context, db metadata.Querier, objs []metadata.Object, pairs string, args []any) error {
+// attachMySQLTableAttributes keeps visible tables and views and adds their
+// engine, collation and estimated row count.
+func attachMySQLTableAttributes(ctx context.Context, db metadata.Querier, objs []metadata.Object, pairs string, args []any) ([]metadata.Object, error) {
 	q := `
 SELECT table_schema, table_name, engine, table_collation, table_rows
 FROM information_schema.tables
-WHERE (table_schema, table_name) IN (` + pairs + `)`
+WHERE table_type IN ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW', 'SYSTEM VIEW')
+  AND (table_schema, table_name) IN (` + pairs + `)`
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return fmt.Errorf("mysql: table attributes: %w", err)
+		return nil, fmt.Errorf("mysql: table attributes: %w", err)
 	}
 	defer rows.Close()
 
@@ -228,7 +229,7 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		var engine, collation sql.NullString
 		var tableRows sql.NullInt64
 		if err := rows.Scan(&ns, &tbl, &engine, &collation, &tableRows); err != nil {
-			return fmt.Errorf("mysql: table attributes scan: %w", err)
+			return nil, fmt.Errorf("mysql: table attributes scan: %w", err)
 		}
 		m := meta{engine: engine.String, collation: collation.String}
 		if tableRows.Valid {
@@ -237,8 +238,9 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		byName[ns+"\x00"+tbl] = m
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("mysql: table attributes rows: %w", err)
+		return nil, fmt.Errorf("mysql: table attributes rows: %w", err)
 	}
+	visible := objs[:0]
 	for i := range objs {
 		m, ok := byName[objs[i].Ref.Scope.Name("database")+"\x00"+objs[i].Ref.Name]
 		if !ok {
@@ -247,8 +249,9 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		setObjectAttr(&objs[i], "engine", m.engine)
 		setObjectAttr(&objs[i], "collation", m.collation)
 		setObjectAttr(&objs[i], "row_estimate", m.rows)
+		visible = append(visible, objs[i])
 	}
-	return nil
+	return visible, nil
 }
 
 func setColumnAttr(c *metadata.Column, key, value string) {

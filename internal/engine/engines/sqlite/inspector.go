@@ -134,8 +134,6 @@ func (d *sqliteDriver) sqliteNamespaceSet(ctx context.Context) (map[string]bool,
 }
 
 func (d *sqliteDriver) inspectSQLiteRelational(ctx context.Context, b *build.RelationalBuilder, ref metadata.ObjectRef) ([]metadata.Descriptor, error) {
-	b.Ensure(ref)
-
 	// SQLite cannot bind PRAGMA identifiers, so the queries embed these escaped
 	// forms.
 	tableArg := sqliteQuoteIdent(ref.Name)

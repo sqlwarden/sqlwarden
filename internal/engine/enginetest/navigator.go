@@ -22,7 +22,7 @@ type NavigatorCase struct {
 
 // RunNavigatorContract asserts that each folder loader, given several parents
 // at once, returns only requested parents and the same children it returns for
-// each parent alone.
+// each parent alone. Inspection must omit missing relations.
 func RunNavigatorContract(t *testing.T, inspector metadata.SchemaInspector, database string, cases []NavigatorCase) {
 	t.Helper()
 	tree := inspector.Tree()
@@ -63,12 +63,31 @@ func RunNavigatorContract(t *testing.T, inspector metadata.SchemaInspector, data
 			if !reflect.DeepEqual(single[p], batch[p]) {
 				t.Fatalf("%s/%s parent %q: batch %v != single %v", c.NodeKind, c.Folder, p, batch[p], single[p])
 			}
+			if (c.Folder == "tables" || c.Folder == "views") && len(batch[p]) > 0 {
+				checkRelationDetails(t, inspector, metadata.ObjectRef{Scope: p, Kind: "table", Name: batch[p][0].Name})
+			}
 			for _, child := range batch[p] {
 				if !folder.Contains(child.Kind) {
 					t.Fatalf("%s/%s returned kind %q outside the folder", c.NodeKind, c.Folder, child.Kind)
 				}
 			}
 		}
+	}
+}
+
+func checkRelationDetails(t *testing.T, inspector metadata.ObjectInspector, table metadata.ObjectRef) {
+	t.Helper()
+	missing := []metadata.ObjectRef{
+		{Scope: table.Scope, Kind: "table", Name: "SW_ABSENT_TABLE"},
+		{Scope: table.Scope, Kind: "view", Name: "SW_ABSENT_VIEW"},
+	}
+	objects, err := inspector.InspectObjects(t.Context(), append(missing, table))
+	if err != nil || len(objects) != 1 || objects[0].Ref != table || objects[0].Relational == nil {
+		t.Fatalf("mixed inspection: got %d objects, %v; want only the listed table", len(objects), err)
+	}
+	objects, err = inspector.InspectObjects(t.Context(), missing)
+	if err != nil || len(objects) != 0 {
+		t.Fatalf("repeated inspection: got %d objects, %v; want none", len(objects), err)
 	}
 }
 

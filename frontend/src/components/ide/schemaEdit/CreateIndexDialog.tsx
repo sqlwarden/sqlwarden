@@ -134,6 +134,8 @@ export function CreateIndexDialog({
                   Retry
                 </Button>
               </Field>
+            ) : detail.data?.detail === null ? (
+              <FieldError>Table not found, or you do not have access to it.</FieldError>
             ) : columns.length === 0 ? (
               <FieldDescription>This table has no available columns.</FieldDescription>
             ) : (

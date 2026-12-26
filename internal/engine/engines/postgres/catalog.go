@@ -57,8 +57,8 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 		return nil, err
 	}
 
-	out := b.Build()
-	if err := attachPostgresComments(ctx, db, out, pairs, args); err != nil {
+	out, err := attachPostgresComments(ctx, db, b.Build(), pairs, args)
+	if err != nil {
 		return nil, err
 	}
 	if err := attachPostgresPartitions(ctx, db, out); err != nil {
@@ -219,31 +219,30 @@ ORDER BY ns.nspname, t.relname, i.relname, g.n`
 	return nil
 }
 
-// attachPostgresComments populates table and column "comment" attributes from
-// obj_description / col_description.
-func attachPostgresComments(ctx context.Context, db *sql.DB, objs []metadata.Object, pairs string, args []any) error {
+// attachPostgresComments keeps relations visible in information_schema.tables
+// and adds table and column comments. pg_class alone also lists inaccessible tables.
+func attachPostgresComments(ctx context.Context, db *sql.DB, objs []metadata.Object, pairs string, args []any) ([]metadata.Object, error) {
 	tableComments := map[string]string{}
 	trows, err := db.QueryContext(ctx, `
 SELECT n.nspname, c.relname, obj_description(c.oid)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN information_schema.tables t ON t.table_schema = n.nspname AND t.table_name = c.relname
 WHERE (n.nspname, c.relname) IN (`+pairs+`)`, args...)
 	if err != nil {
-		return fmt.Errorf("postgres: table comments: %w", err)
+		return nil, fmt.Errorf("postgres: table comments: %w", err)
 	}
 	for trows.Next() {
 		var ns, name string
 		var comment sql.NullString
 		if err := trows.Scan(&ns, &name, &comment); err != nil {
 			trows.Close()
-			return fmt.Errorf("postgres: table comments scan: %w", err)
+			return nil, fmt.Errorf("postgres: table comments scan: %w", err)
 		}
-		if comment.Valid && comment.String != "" {
-			tableComments[ns+"\x00"+name] = comment.String
-		}
+		tableComments[ns+"\x00"+name] = comment.String
 	}
 	if err := trows.Err(); err != nil {
 		trows.Close()
-		return fmt.Errorf("postgres: table comments rows: %w", err)
+		return nil, fmt.Errorf("postgres: table comments rows: %w", err)
 	}
 	trows.Close()
 
@@ -256,14 +255,14 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 WHERE (n.nspname, c.relname) IN (`+pairs+`)`, args...)
 	if err != nil {
-		return fmt.Errorf("postgres: column comments: %w", err)
+		return nil, fmt.Errorf("postgres: column comments: %w", err)
 	}
 	for crows.Next() {
 		var ns, tbl, col string
 		var comment sql.NullString
 		if err := crows.Scan(&ns, &tbl, &col, &comment); err != nil {
 			crows.Close()
-			return fmt.Errorf("postgres: column comments scan: %w", err)
+			return nil, fmt.Errorf("postgres: column comments scan: %w", err)
 		}
 		if comment.Valid && comment.String != "" {
 			colComments[colKey{ns: ns, tbl: tbl, col: col}] = comment.String
@@ -271,17 +270,19 @@ WHERE (n.nspname, c.relname) IN (`+pairs+`)`, args...)
 	}
 	if err := crows.Err(); err != nil {
 		crows.Close()
-		return fmt.Errorf("postgres: column comments rows: %w", err)
+		return nil, fmt.Errorf("postgres: column comments rows: %w", err)
 	}
 	crows.Close()
 
+	visible := objs[:0]
 	for i := range objs {
 		ns, name := objs[i].Ref.Scope.Name("schema"), objs[i].Ref.Name
-		if c := tableComments[ns+"\x00"+name]; c != "" {
-			setObjectAttr(&objs[i], "comment", c)
-		}
-		if objs[i].Relational == nil {
+		c, ok := tableComments[ns+"\x00"+name]
+		if !ok {
 			continue
+		}
+		if c != "" {
+			setObjectAttr(&objs[i], "comment", c)
 		}
 		for j := range objs[i].Relational.Columns {
 			col := &objs[i].Relational.Columns[j]
@@ -289,8 +290,9 @@ WHERE (n.nspname, c.relname) IN (`+pairs+`)`, args...)
 				setColumnAttr(col, "comment", c)
 			}
 		}
+		visible = append(visible, objs[i])
 	}
-	return nil
+	return visible, nil
 }
 
 func setObjectAttr(o *metadata.Object, key, value string) {
@@ -317,9 +319,6 @@ func setColumnAttr(c *metadata.Column, key, value string) {
 // in refs.
 func MaterializedViewObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	b := build.NewRelational()
-	for _, r := range refs {
-		b.Ensure(r)
-	}
 	refFor := func(ns, name string) metadata.ObjectRef {
 		return postgresRequestedRef(refs, ns, name, "materialized_view")
 	}
@@ -329,21 +328,28 @@ func MaterializedViewObjects(ctx context.Context, db *sql.DB, refs []metadata.Ob
 SELECT n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnum
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-WHERE c.relkind = 'm' AND (n.nspname, c.relname) IN (` + pairs + `)
+LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+WHERE c.relkind = 'm'
+  AND (has_table_privilege(c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid, 'SELECT'))
+  AND (n.nspname, c.relname) IN (` + pairs + `)
 ORDER BY n.nspname, c.relname, a.attnum`
 	rows, err := db.QueryContext(ctx, colQ, args...)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: matview columns: %w", err)
 	}
 	for rows.Next() {
-		var ns, mv, col, dtype string
-		var attnum int
+		var ns, mv string
+		var col, dtype sql.NullString
+		var attnum sql.NullInt64
 		if err := rows.Scan(&ns, &mv, &col, &dtype, &attnum); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("postgres: matview columns scan: %w", err)
 		}
-		b.AddColumn(refFor(ns, mv), metadata.Column{Name: col, DataType: dtype, Ordinal: attnum})
+		ref := refFor(ns, mv)
+		b.Ensure(ref)
+		if col.Valid {
+			b.AddColumn(ref, metadata.Column{Name: col.String, DataType: dtype.String, Ordinal: int(attnum.Int64)})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

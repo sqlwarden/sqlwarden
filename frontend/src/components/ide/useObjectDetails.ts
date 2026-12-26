@@ -9,6 +9,7 @@ export const OBJECT_DETAIL_MAX_CONCURRENT_CHUNKS = 3
 export interface ObjectDetailEntry {
   detail: ObjectDetail | null
   loading: boolean
+  missing: boolean
 }
 
 export interface ObjectDetailsResult {
@@ -91,7 +92,7 @@ export function useObjectDetails(opts: {
       const loading = result?.isLoading ?? false
       for (const ref of chunkRefs) {
         const detail = objects?.find((o) => objectRefKey(o.ref) === objectRefKey(ref)) ?? null
-        map.set(objectRefKey(ref), { detail, loading })
+        map.set(objectRefKey(ref), { detail, loading, missing: result.isSuccess && !detail })
       }
     })
     return { byRef: map, errors: results.map((r) => r.error) }

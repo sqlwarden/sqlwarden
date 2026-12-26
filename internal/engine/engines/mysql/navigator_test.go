@@ -176,6 +176,8 @@ func TestNavigatorListsDatabaseObjects(t *testing.T) {
 
 func TestMySQLDatabaseNavigatorContract(t *testing.T) {
 	d := newConnectedDriver(t)
+	navExec(t, d, "CREATE TABLE nav_detail (id INT)")
+	t.Cleanup(func() { navExec(t, d, "DROP TABLE nav_detail") })
 	db := navDatabase("testdb")
 	cases := []enginetest.NavigatorCase{
 		{NodeKind: "", Folder: "databases", Parents: []metadata.ScopePath{""}},

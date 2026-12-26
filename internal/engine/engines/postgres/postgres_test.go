@@ -672,6 +672,41 @@ func TestPostgresInspectObjectsRelational(t *testing.T) {
 	}
 }
 
+func TestPostgresInspectVisibleRelations(t *testing.T) {
+	d := newConnectedDriver(t)
+	mustExec(t, d, "CREATE ROLE detail_reader LOGIN PASSWORD 'limited'")
+	t.Cleanup(func() {
+		mustExec(t, d, "DROP SCHEMA IF EXISTS detail_test CASCADE")
+		mustExec(t, d, "DROP ROLE detail_reader")
+	})
+	mustExec(t, d, "CREATE SCHEMA detail_test")
+	mustExec(t, d, "GRANT USAGE ON SCHEMA detail_test TO detail_reader")
+	mustExec(t, d, "CREATE TABLE detail_test.empty ()")
+	mustExec(t, d, "CREATE TABLE detail_test.secret (id int UNIQUE)")
+	mustExec(t, d, "CREATE INDEX secret_idx ON detail_test.secret(id)")
+	mustExec(t, d, "CREATE MATERIALIZED VIEW detail_test.hidden AS SELECT 1 AS id")
+	mustExec(t, d, "CREATE MATERIALIZED VIEW detail_test.partly AS SELECT 1 AS id, 2 AS other")
+	mustExec(t, d, "GRANT SELECT ON detail_test.empty TO detail_reader")
+	mustExec(t, d, "GRANT SELECT (id) ON detail_test.partly TO detail_reader")
+	reader := &Driver{}
+	if err := reader.Connect(t.Context(), engine.ConnectionConfig{DSN: replaceDSNUser(t, testDSN, "detail_reader", "limited"), Driver: "postgres"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reader.Close() })
+	scope := pgTestScope("detail_test")
+	refs := []metadata.ObjectRef{
+		{Scope: scope, Kind: "table", Name: "empty"},
+		{Scope: scope, Kind: "table", Name: "secret"},
+		{Scope: scope, Kind: "materialized_view", Name: "hidden"},
+		{Scope: scope, Kind: "foreign_table", Name: "missing"},
+		{Scope: scope, Kind: "materialized_view", Name: "partly"},
+	}
+	objects, err := reader.InspectObjects(t.Context(), refs)
+	if err != nil || len(objects) != 2 || objects[0].Ref != refs[0] || objects[0].Relational == nil || len(objects[0].Relational.Columns) != 0 || objects[1].Ref != refs[4] {
+		t.Fatalf("got %d objects, %v; want the zero-column table and the partly readable view", len(objects), err)
+	}
+}
+
 func TestPostgresInspectObjectsHonorsFilter(t *testing.T) {
 	d := newConnectedDriver(t)
 	ctx := context.Background()
