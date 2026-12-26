@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -37,13 +39,103 @@ func (f *targetFixture) folder(ctx context.Context, p access.Principal, parent m
 	return names, err
 }
 
-func (f *targetFixture) startFolder(ctx context.Context, p access.Principal, parent metadata.ScopePath, folder string) <-chan readOutcome {
-	done := make(chan readOutcome, 1)
-	go func() {
-		_, err := f.folder(ctx, p, parent, folder)
-		done <- readOutcome{err: err}
-	}()
-	return done
+func (f *targetFixture) requireDetails(t *testing.T, scope metadata.ScopePath, setup ...string) {
+	t.Helper()
+	ctx, must, ref := t.Context(), mustFor(t), f.refs["x"]
+	for _, stmt := range append([]string{
+		"CREATE TABLE parents (id int PRIMARY KEY)",
+		"ALTER TABLE edits ADD FOREIGN KEY (id) REFERENCES parents(id)",
+		"ALTER TABLE edits ADD COLUMN parent_id int",
+		"ALTER TABLE edits ADD FOREIGN KEY (parent_id) REFERENCES parents(id)",
+		"CREATE VIEW visible_edits AS SELECT id FROM edits",
+	}, setup...) {
+		_, err := f.admin.ExecContext(ctx, stmt)
+		must(err)
+	}
+	alice := accountPrincipal(f.alice)
+	editor, err := f.svc.Query.Connect(ctx, alice, ref)
+	must(err)
+	_, err = f.runtime.SetMode(ctx, editor.Scope, editor.ID, execution.TxModeManual)
+	must(err)
+	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	var refs []metadata.ObjectRef
+	for _, obj := range []metadata.ObjectRef{
+		{Scope: scope, Kind: "table", Name: "edits"},
+		{Scope: scope, Kind: "view", Name: "visible_edits"},
+		{Scope: scope, Kind: "function", Name: "noop"},
+		{Scope: scope, Kind: "trigger", Name: "watch"},
+		{Scope: scope, Kind: "function", Name: "absent"},
+	} {
+		in := query.ObjectDefinitionInput{Ref: ref, ID: editor.ID, Object: obj}
+		want, err := f.svc.Query.ObjectDefinition(ctx, alice, in)
+		must(err)
+		if obj.Name != "absent" {
+			refs = append(refs, obj)
+		}
+		for range 2 {
+			got, err := f.svc.Query.ObjectDefinition(ctx, p, in)
+			must(err)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s definition differs from the editor", obj.Kind)
+			}
+			rows := "0"
+			if want != nil {
+				rows = "1"
+			}
+			f.requireLookupEvent(t, rows)
+		}
+	}
+	f.requireObjectSources(t, editor, p, refs)
+	in := query.SchemaRelationshipsInput{Ref: ref, ID: editor.ID, Path: scope}
+	graph, err := f.svc.Query.SchemaRelationships(ctx, p, in)
+	must(err)
+	f.requireLookupEvent(t, "2")
+	fromEditor, err := f.runtime.InspectRelationships(ctx, editor.Scope, editor.ID, scope)
+	must(err)
+	f.runtime.Shutdown()
+	again, err := f.svc.Query.SchemaRelationships(ctx, p, in)
+	must(err)
+	if len(graph.Relationships) != 2 || !reflect.DeepEqual(graph, fromEditor) || !reflect.DeepEqual(graph, again) {
+		t.Error("expected the same two foreign keys on all reads")
+	}
+	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
+	must(err)
+	if len(events) != 12 {
+		t.Errorf("got %d events, want ten definitions, one object lookup and one graph", len(events))
+	}
+}
+
+func (f *targetFixture) requireObjectSources(t *testing.T, editor execution.SessionInfo, p access.Principal, refs []metadata.ObjectRef) {
+	t.Helper()
+	want, err := f.runtime.InspectObjects(t.Context(), editor.Scope, editor.ID, refs)
+	mustFor(t)(err)
+	for _, principal := range []access.Principal{p, accountPrincipal(f.alice), p} {
+		got, err := f.describe(t.Context(), principal, refs...)
+		mustFor(t)(err)
+		if !reflect.DeepEqual(got, want) || len(got) != len(refs) {
+			t.Fatal("object details missing or different from the editor")
+		}
+		for _, obj := range got {
+			if obj.Ref.Kind == "trigger" {
+				d := obj.Descriptors
+				if len(d) != 2 || d[0].Kind != "fields" || d[1].Kind != "source" || d[1].Source == nil || d[1].Source.Body == "" {
+					t.Error("expected trigger fields and source")
+				}
+			}
+		}
+	}
+}
+
+func (f *targetFixture) requireLookupEvent(t *testing.T, rows string) {
+	t.Helper()
+	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(t.Context(), 0)
+	mustFor(t)(err)
+	if len(events) == 0 {
+		t.Fatal("missing lookup event")
+	}
+	if e := events[len(events)-1]; e.Metadata["rows"] != rows || e.Outcome != audit.OutcomeSuccess || e.Metadata["operation"] != access.OperationSchemaRead {
+		t.Errorf("want a successful lookup with %s rows", rows)
+	}
 }
 
 func (f *targetFixture) describe(ctx context.Context, p access.Principal, refs ...metadata.ObjectRef) ([]metadata.Object, error) {
@@ -116,18 +208,34 @@ func lock(t *testing.T, db *sql.DB, statement string) (release func()) {
 	}
 }
 
+func (f *targetFixture) detailLookup(name string, obj metadata.ObjectRef) func(context.Context, access.Principal) error {
+	return func(ctx context.Context, p access.Principal) error {
+		if name == "definition" {
+			_, err := f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["x"], Object: obj})
+			return err
+		}
+		_, err := f.svc.Query.SchemaRelationships(ctx, p, query.SchemaRelationshipsInput{Ref: f.refs["x"], Path: obj.Scope})
+		return err
+	}
+}
+
 // requireLookupStops stops a blocked lookup in each way. running checks how many
 // catalog queries of lookups the target is running, and idle that it has no session.
-func (f *targetFixture) requireLookupStops(t *testing.T, parent metadata.ScopePath, folder string, running func(want int), idle func()) {
+func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Context, access.Principal) error, running func(want int), idle func()) {
 	t.Helper()
 	kind := access.CredentialAPIKey
 	p := f.delegate(t, kind, access.OperationSchemaRead)
+	start := func(ctx context.Context) <-chan readOutcome {
+		done := make(chan readOutcome, 1)
+		go func() { done <- readOutcome{err: lookup(ctx, p)} }()
+		return done
+	}
 
 	request, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	first, second := f.startFolder(request, p, parent, folder), f.startFolder(request, p, parent, folder)
+	first, second := start(request), start(request)
 	running(2)
-	_, err := f.folder(t.Context(), p, parent, folder)
+	err := lookup(t.Context(), p)
 	requireAgentSessionLimit(t, err)
 	running(2)
 	cancel()
@@ -137,13 +245,13 @@ func (f *targetFixture) requireLookupStops(t *testing.T, parent metadata.ScopePa
 	idle()
 
 	f.grants.change(string(kind), func(g *access.Grant) { g.MaxDuration = time.Second })
-	_, err = f.folder(t.Context(), p, parent, folder)
+	err = lookup(t.Context(), p)
 	requireConfirmedStop(t, err, context.DeadlineExceeded)
 	running(0)
 	idle()
 
 	f.grants.change(string(kind), func(g *access.Grant) { g.MaxDuration = time.Minute })
-	revoked := f.startFolder(t.Context(), p, parent, folder)
+	revoked := start(t.Context())
 	running(1)
 	now := time.Now()
 	f.grants.change(string(kind), func(g *access.Grant) { g.RevokedAt = &now })
@@ -153,10 +261,24 @@ func (f *targetFixture) requireLookupStops(t *testing.T, parent metadata.ScopePa
 	requireConfirmedStop(t, awaitRead(t, revoked).err, context.Canceled)
 	running(0)
 	idle()
-	if _, err := f.folder(t.Context(), p, parent, folder); !errors.Is(err, access.ErrForbidden) {
+	if err := lookup(t.Context(), p); !errors.Is(err, access.ErrForbidden) {
 		t.Errorf("lookup after the revocation = %v, want ErrForbidden", err)
 	}
 	f.grants.change(string(kind), func(g *access.Grant) { g.RevokedAt = nil })
+	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(t.Context(), 0)
+	mustFor(t)(err)
+	var reasons []string
+	for _, e := range events {
+		if e.Action == "agent.action" {
+			if e.Outcome != audit.OutcomeFailure || e.Metadata["rows"] != "0" || e.Metadata["operation"] != access.OperationSchemaRead {
+				t.Error("expected a failed schema lookup with no rows")
+			}
+			reasons = append(reasons, e.DecisionReason)
+		}
+	}
+	if !slices.Equal(reasons, []string{"cancelled", "cancelled", "timed_out", "cancelled"}) {
+		t.Errorf("lookup failures = %v", reasons)
+	}
 }
 
 func TestSchemaLookupPostgres(t *testing.T) {
@@ -170,40 +292,36 @@ func TestSchemaLookupPostgres(t *testing.T) {
 	t.Run("stops", func(t *testing.T) {
 		f := newTargetFixture(t, newTestDeps(t), dsn)
 		release := lock(t, f.admin, "BEGIN; LOCK TABLE pg_catalog.pg_trigger IN ACCESS EXCLUSIVE MODE")
-		f.requireLookupStops(t, public.Child(metadata.ScopeSegment{Kind: "table", Name: "edits"}), "triggers",
+		f.requireLookupStops(t, func(ctx context.Context, p access.Principal) error {
+			_, err := f.folder(ctx, p, public.Child(metadata.ScopeSegment{Kind: "table", Name: "edits"}), "triggers")
+			return err
+		},
 			func(want int) { f.awaitRunning(t, "JOIN pg_catalog.pg_trigger", want) },
 			func() { f.awaitSessions(t, 1) }) // the session that holds the lock
 		release()
 		f.awaitSessions(t, 0)
 	})
+	for name, tc := range map[string]struct{ lock, marker string }{
+		"definition":    {"pg_catalog.pg_trigger", "pg_get_triggerdef"},
+		"relationships": {"pg_catalog.pg_constraint", "information_schema.table_constraints"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTargetFixture(t, newTestDeps(t), dsn)
+			release := lock(t, f.admin, "BEGIN; LOCK TABLE "+tc.lock+" IN ACCESS EXCLUSIVE MODE")
+			f.requireLookupStops(t, f.detailLookup(name, metadata.ObjectRef{Scope: public, Kind: "trigger", Name: "watch"}),
+				func(want int) { f.awaitRunning(t, tc.marker, want) },
+				func() { f.awaitSessions(t, 1) })
+			release()
+			f.awaitSessions(t, 0)
+		})
+	}
+	t.Run("other databases", func(t *testing.T) { testSchemaLookupInOtherDatabases(t, newTargetFixture(t, newTestDeps(t), dsn), dsn) })
 	t.Run("source", func(t *testing.T) {
 		f := newTargetFixture(t, newTestDeps(t), dsn)
-		_, err := f.admin.ExecContext(t.Context(), "CREATE FUNCTION noop() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'")
-		mustFor(t)(err)
-		_, err = f.admin.ExecContext(t.Context(), "CREATE TRIGGER watch BEFORE INSERT ON edits FOR EACH ROW EXECUTE FUNCTION noop()")
-		mustFor(t)(err)
-		watch := metadata.ObjectRef{Scope: public, Kind: "trigger", Name: "watch"}
-		kinds := func(p access.Principal) (kinds []string) {
-			objects, err := f.describe(t.Context(), p, watch)
-			if err != nil || len(objects) != 1 {
-				t.Fatalf("trigger = %+v, %v", objects, err)
-			}
-			for _, d := range objects[0].Descriptors {
-				kinds = append(kinds, d.Kind)
-			}
-			return kinds
-		}
-		p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
-		for range 2 {
-			if got := kinds(p); !slices.Equal(got, []string{"fields"}) {
-				t.Errorf("descriptors of the agent = %q", got)
-			}
-			if got := kinds(accountPrincipal(f.alice)); !slices.Equal(got, []string{"fields", "source"}) {
-				t.Errorf("descriptors of the account = %q", got)
-			}
-		}
+		f.requireDetails(t, public,
+			"CREATE FUNCTION noop() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'",
+			"CREATE TRIGGER watch BEFORE INSERT ON edits FOR EACH ROW EXECUTE FUNCTION noop()")
 	})
-	t.Run("other databases", func(t *testing.T) { testSchemaLookupInOtherDatabases(t, newTargetFixture(t, newTestDeps(t), dsn), dsn) })
 }
 
 // PostgreSQL needs a connection for each database, so one lookup can hold several.
@@ -276,12 +394,80 @@ func TestSchemaLookupMySQL(t *testing.T) {
 		f := newActionFixture(t, newTestDeps(t), target, "mysql")
 		f.useDriver(t, "mysql")
 		release := lock(t, f.admin, "LOCK TABLES mysql.user WRITE")
-		f.requireLookupStops(t, "", "users",
+		f.requireLookupStops(t, func(ctx context.Context, p access.Principal) error {
+			_, err := f.folder(ctx, p, "", "users")
+			return err
+		},
 			func(want int) { f.awaitMySQL(t, "AND INFO LIKE '%FROM mysql.user%'", want) },
 			func() { f.awaitMySQL(t, "", 1) }) // the session that holds the lock
 		release()
 		f.awaitMySQL(t, "", 0)
 	})
+	// MySQL's information_schema views do not wait for a lock on the tables
+	// they describe. Have the server join a locked table to each catalog query.
+	code, _, err := container.Exec(t.Context(), []string{"sh", "-c", `mysql -uroot -p"$MYSQL_ROOT_PASSWORD" < /usr/share/mysql-8.0/install_rewriter.sql`})
+	mustFor(t)(err)
+	if code != 0 {
+		t.Fatal("could not install the MySQL query rewriter")
+	}
+	for name, pattern := range map[string]string{
+		"definition": `SELECT table_name, non_unique, index_type, column_name, sub_part, collation, expression AS expression, seq_in_index
+			FROM information_schema.statistics
+			WHERE table_schema = ? AND index_name = ? AND index_name <> 'PRIMARY' AND (? = '' OR table_name = ?)
+			ORDER BY table_name, seq_in_index`,
+		"relationships": `SELECT table_schema, table_name, constraint_name, column_name,
+			referenced_table_schema, referenced_table_name, referenced_column_name
+			FROM information_schema.key_column_usage
+			WHERE referenced_table_name IS NOT NULL AND table_schema = ?
+			ORDER BY table_schema, table_name, constraint_name, ordinal_position`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newActionFixture(t, newTestDeps(t), target, "mysql")
+			f.useDriver(t, "mysql")
+			replacement := strings.Replace(pattern, "WHERE", "CROSS JOIN target.edits WHERE", 1)
+			_, err := f.admin.ExecContext(t.Context(), "INSERT INTO query_rewrite.rewrite_rules (pattern, pattern_database, replacement) VALUES (?, 'target', ?)", pattern, replacement)
+			mustFor(t)(err)
+			_, err = f.admin.ExecContext(t.Context(), "CALL query_rewrite.flush_rewrite_rules()")
+			mustFor(t)(err)
+			release := lock(t, f.admin, "LOCK TABLES edits WRITE")
+			f.requireLookupStops(t, f.detailLookup(name, metadata.ObjectRef{Scope: database, Kind: "index", Name: "idx"}),
+				func(want int) { f.awaitMySQL(t, "AND INFO LIKE '%FROM information_schema.%'", want) },
+				func() { f.awaitMySQL(t, "", 1) })
+			release()
+			f.awaitMySQL(t, "", 0)
+		})
+	}
+	t.Run("source", func(t *testing.T) {
+		f := newActionFixture(t, newTestDeps(t), target, "mysql")
+		f.useDriver(t, "mysql")
+		_, err := f.admin.ExecContext(t.Context(), "SET GLOBAL rewriter_enabled = OFF")
+		mustFor(t)(err)
+		f.requireDetails(t, database,
+			"CREATE FUNCTION noop() RETURNS INT DETERMINISTIC RETURN 1",
+			"CREATE TRIGGER watch BEFORE INSERT ON edits FOR EACH ROW SET NEW.id = 1")
+	})
+}
+
+func TestSchemaLookupSQLite(t *testing.T) {
+	target := targetCredentials{"sqlite", filepath.Join(t.TempDir(), "target.db")}
+	f := newActionFixture(t, newTestDeps(t), target, "sqlite")
+	f.useDriver(t, "sqlite")
+	ctx, must := t.Context(), mustFor(t)
+	const ddl = "CREATE TABLE changes (id INTEGER REFERENCES edits(id))"
+	_, err := f.admin.ExecContext(ctx, ddl)
+	must(err)
+	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	obj := metadata.ObjectRef{Scope: path("database", "main"), Kind: "table", Name: "changes"}
+	def, err := f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["x"], Object: obj})
+	must(err)
+	if def == nil || def.Source == nil || def.Source.Body != ddl {
+		t.Error("missing or incorrect table definition")
+	}
+	graph, err := f.svc.Query.SchemaRelationships(ctx, p, query.SchemaRelationshipsInput{Ref: f.refs["x"], Path: obj.Scope})
+	must(err)
+	if len(graph.Relationships) != 1 || graph.Relationships[0].Source != obj || graph.Relationships[0].References.Name != "edits" {
+		t.Error("expected a foreign key from changes to edits")
+	}
 }
 
 func TestSchemaLookupWithoutReadOnlySupport(t *testing.T) {

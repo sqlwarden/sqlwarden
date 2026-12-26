@@ -80,11 +80,9 @@ func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id
 	if !ok {
 		return nil, ErrRelationshipsUnsupported
 	}
-	graph, err := inspector.InspectRelationshipsInScope(ctx, path)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return graph, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) (*metadata.RelationshipGraph, error) {
+		return inspector.InspectRelationshipsInScope(ctx, path)
+	})
 }
 
 // InspectDefinition implements [Metadata]. It returns ErrDefinitionUnsupported
@@ -98,11 +96,9 @@ func (r *LocalRuntime) InspectDefinition(ctx context.Context, scope Scope, id Se
 	if !ok {
 		return nil, ErrDefinitionUnsupported
 	}
-	desc, err := inspector.InspectDefinition(ctx, ref)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return desc, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) (*metadata.Descriptor, error) {
+		return inspector.InspectDefinition(ctx, ref)
+	})
 }
 
 // CurrentScope reports the session's current scope. Engines that cannot

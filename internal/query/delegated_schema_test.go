@@ -68,7 +68,7 @@ func TestSchemaLookupConnectsOnceForTheSameRequest(t *testing.T) {
 	})
 }
 
-func TestSchemaLookupHidesSources(t *testing.T) {
+func TestSchemaLookupIncludesSources(t *testing.T) {
 	schemaLookupTest(t, func(t *testing.T, h *delegatedHarness) {
 		read := func(p access.Principal) []metadata.Descriptor {
 			t.Helper()
@@ -79,8 +79,8 @@ func TestSchemaLookupHidesSources(t *testing.T) {
 			return objects[0].Descriptors
 		}
 		for _, state := range []string{"loaded", "cached"} {
-			if got := read(delegatedPrincipal("g", "c")); len(got) != 1 || got[0].Kind != "fields" {
-				t.Errorf("%s descriptors of the agent = %+v, want the fields only", state, got)
+			if got := read(delegatedPrincipal("g", "c")); len(got) != 2 || got[0].Source == nil || got[0].Source.Body != "source-marker" || got[1].Kind != "fields" {
+				t.Errorf("%s descriptors of the agent = %+v, want source and fields", state, got)
 			}
 			if got := read(principal(dqlUser)); len(got) != 2 || got[0].Source == nil || got[0].Source.Body != "source-marker" {
 				t.Errorf("descriptors of the account after the %s ones = %+v, want the source kept", state, got)
@@ -100,6 +100,7 @@ func TestRefusedSchemaLookupDoesNotOpenTheTarget(t *testing.T) {
 	}{
 		"no schema:read":     {func(_ *delegatedHarness, g *access.Grant) { g.Operations = []string{access.OperationQueriesRead} }, 1, ErrForbidden},
 		"another connection": {func(_ *delegatedHarness, g *access.Grant) { g.ConnectionIDs = []int64{testConn + 1} }, 1, ErrForbidden},
+		"revoked grant":      {func(_ *delegatedHarness, g *access.Grant) { now := time.Now(); g.RevokedAt = &now }, 1, ErrForbidden},
 		"expired grant":      {func(_ *delegatedHarness, g *access.Grant) { g.ExpiresAt = time.Now() }, 1, ErrForbidden},
 		"no time limit": {func(h *delegatedHarness, g *access.Grant) {
 			h.policy.policy.AgentMaxDuration, g.MaxDuration = 0, time.Second
@@ -118,6 +119,12 @@ func TestRefusedSchemaLookupDoesNotOpenTheTarget(t *testing.T) {
 					t.Errorf("objects = %v, want %v", err, tc.want)
 				}
 				if tc.refs == 1 {
+					if d, err := h.svc.ObjectDefinition(t.Context(), p, ObjectDefinitionInput{Ref: connRef(), Object: triggerRef}); d != nil || !errors.Is(err, tc.want) {
+						t.Errorf("definition = %v, %v, want nil, %v", d, err, tc.want)
+					}
+					if g, err := h.svc.SchemaRelationships(t.Context(), p, SchemaRelationshipsInput{Ref: connRef(), Path: mainScope}); g != nil || !errors.Is(err, tc.want) {
+						t.Errorf("relationships = %v, %v, want nil, %v", g, err, tc.want)
+					}
 					if err := h.listDatabases(t.Context(), p, ""); !errors.Is(err, tc.want) {
 						t.Errorf("folder = %v, want %v", err, tc.want)
 					}
@@ -134,15 +141,25 @@ func TestOtherDelegatedSchemaCallsDoNotOpenTheTarget(t *testing.T) {
 	schemaLookupTest(t, func(t *testing.T, h *delegatedHarness) {
 		p := delegatedPrincipal("g", "c")
 		_, refresh := h.svc.RefreshSchema(t.Context(), p, RefreshSchemaInput{Ref: connRef()})
-		_, definition := h.svc.ObjectDefinition(t.Context(), p, ObjectDefinitionInput{Ref: connRef(), Object: triggerRef})
-		_, relationships := h.svc.SchemaRelationships(t.Context(), p, SchemaRelationshipsInput{Ref: connRef(), Path: mainScope})
-		for name, err := range map[string]error{"refresh": refresh, "definition": definition, "relationships": relationships} {
-			if !errors.Is(err, ErrSchemaSessionRequired) {
-				t.Errorf("%s = %v, want ErrSchemaSessionRequired", name, err)
-			}
+		if !errors.Is(refresh, ErrSchemaSessionRequired) {
+			t.Errorf("refresh = %v, want ErrSchemaSessionRequired", refresh)
 		}
 		if h.target.connects != 0 {
 			t.Errorf("connects = %d, want none", h.target.connects)
+		}
+	})
+}
+
+func TestUnsupportedSchemaLookups(t *testing.T) {
+	schemaLookupTest(t, func(t *testing.T, h *delegatedHarness) {
+		p := delegatedPrincipal("g", "c")
+		_, definition := h.svc.ObjectDefinition(t.Context(), p, ObjectDefinitionInput{Ref: connRef(), Object: triggerRef})
+		_, relationships := h.svc.SchemaRelationships(t.Context(), p, SchemaRelationshipsInput{Ref: connRef(), Path: mainScope})
+		if !errors.Is(definition, execution.ErrDefinitionUnsupported) || !errors.Is(relationships, execution.ErrRelationshipsUnsupported) {
+			t.Errorf("definition = %v, relationships = %v, want unsupported", definition, relationships)
+		}
+		if h.target.connects != 2 || h.target.closes != 2 {
+			t.Errorf("connects = %d, closes = %d, want two each", h.target.connects, h.target.closes)
 		}
 	})
 }

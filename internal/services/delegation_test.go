@@ -480,16 +480,22 @@ func testDelegatedIgnoresBrowserSession(t *testing.T, f *delegationFixture) {
 		_, definition := f.svc.Query.ObjectDefinition(t.Context(), p, query.ObjectDefinitionInput{Ref: ref, ID: "browser", Object: object})
 		_, refresh := f.svc.Query.RefreshSchema(t.Context(), p, query.RefreshSchemaInput{Ref: ref, ID: "browser"})
 		_, objects := f.svc.Query.SchemaObjects(t.Context(), p, query.SchemaObjectsInput{Ref: ref, ID: "browser", Refs: []metadata.ObjectRef{object}})
-		for name, err := range map[string]error{"definition": definition, "refresh": refresh} {
-			if !errors.Is(err, query.ErrSchemaSessionRequired) {
-				t.Errorf("%s %s: error = %v, want ErrSchemaSessionRequired", kind, name, err)
+		_, relationships := f.svc.Query.SchemaRelationships(t.Context(), p, query.SchemaRelationshipsInput{Ref: ref, ID: "browser"})
+		if !errors.Is(refresh, query.ErrSchemaSessionRequired) {
+			t.Errorf("%s refresh = %v, want ErrSchemaSessionRequired", kind, refresh)
+		}
+		for name, err := range map[string]error{"objects": objects, "definition": definition, "relationships": relationships} {
+			if !errors.Is(err, errNoTarget) {
+				t.Errorf("%s %s = %v, want errNoTarget", kind, name, err)
 			}
 		}
-		if !errors.Is(objects, errNoTarget) || len(f.runtime.opens) != 1 {
-			t.Fatalf("%s objects: error = %v after %d opens, want one session of its own", kind, objects, len(f.runtime.opens))
+		if len(f.runtime.opens) != 3 {
+			t.Fatalf("%s: %d opens, want one per lookup", kind, len(f.runtime.opens))
 		}
-		if open := f.runtime.opens[0]; open.Scope.GrantID != string(kind) || !open.Ephemeral || !open.ReadOnly || open.AgentLimits.PerGrant != 2 {
-			t.Errorf("%s session = %+v, want a read-only agent session", kind, open)
+		for _, open := range f.runtime.opens {
+			if open.Scope.GrantID != string(kind) || !open.Ephemeral || !open.ReadOnly || open.AgentLimits.PerGrant != 2 {
+				t.Errorf("%s session = %+v, want a read-only agent session", kind, open)
+			}
 		}
 		f.runtime.opens = nil
 	}

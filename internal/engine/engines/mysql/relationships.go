@@ -18,7 +18,11 @@ SELECT table_schema, table_name, constraint_name, column_name,
 FROM information_schema.key_column_usage
 WHERE referenced_table_name IS NOT NULL AND table_schema = ?
 ORDER BY table_schema, table_name, constraint_name, ordinal_position`
-	rows, err := d.db.QueryContext(ctx, q, namespace)
+	db, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, q, namespace)
 	if err != nil {
 		return nil, fmt.Errorf("mysql: relationships: %w", err)
 	}

@@ -294,7 +294,7 @@ func SourceDescriptor(title, body string) *metadata.Descriptor {
 // definition contract. A compatible engine (e.g. MariaDB adding
 // "SHOW CREATE SEQUENCE") calls this directly for its own kinds and delegates
 // everything else to d.Driver.InspectDefinition.
-func ShowCreateDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, stmt, title string) (*metadata.Descriptor, error) {
+func ShowCreateDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, stmt, title string) (*metadata.Descriptor, error) {
 	// MySQL cannot bind identifiers; mysqlQuoteQualified escapes both components.
 	// codeql[go/sql-injection]
 	rows, err := db.QueryContext(ctx, stmt+mysqlQuoteQualified(ref.Scope.Name("database"), ref.Name))

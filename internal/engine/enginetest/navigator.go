@@ -10,6 +10,7 @@ import (
 
 	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/metadata"
+	"github.com/sqlwarden/internal/engine/transaction"
 )
 
 // NavigatorCase names a folder that a navigator test loads for a batch of
@@ -95,23 +96,39 @@ func checkRelationDetails(t *testing.T, inspector metadata.ObjectInspector, tabl
 // its pool.
 type PinningDriver interface {
 	metadata.SchemaInspector
+	metadata.DefinitionInspector
+	metadata.RelationshipInspector
+	transaction.Controller
 	cancel.StatementCanceler
 	// DB returns the connection pool.
 	DB() *sql.DB
 }
 
-// RunPinnedMetadataContract asserts that every folder of the nodes in parents, and
-// the details of refs, load on the connection of their StatementContext. The pool
+// RunPinnedMetadataContract checks that folders, objects, definitions and
+// relationships load on the connection of their StatementContext. The pool
 // gets no second connection, so a query beside the pinned one ends with an error.
 func RunPinnedMetadataContract(t *testing.T, d PinningDriver, parents []metadata.ScopePath, refs []metadata.ObjectRef) {
 	t.Helper()
+	if err := d.BeginTx(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if q, err := d.Querier(t.Context(), ""); err != nil || q != d.DB() {
+		t.Errorf("editor catalog reads must use the pool beside a transaction: %v", err)
+	}
+	if err := d.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	d.DB().SetMaxOpenConns(1)
 	pinned := func(what string, load func(ctx context.Context) error) {
 		t.Helper()
 		ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
 		defer stop()
 		stmtCtx, release := d.StatementContext(ctx)
+		before := d.DB().Stats().WaitCount
 		err := load(stmtCtx)
+		if d.DB().Stats().WaitCount != before {
+			t.Errorf("%s tried to use a second connection", what)
+		}
 		if !release() || err != nil {
 			t.Errorf("%s on the pinned connection: %v", what, err)
 		}
@@ -129,6 +146,16 @@ func RunPinnedMetadataContract(t *testing.T, d PinningDriver, parents []metadata
 			})
 		}
 	}
+	for _, ref := range refs {
+		pinned(ref.Kind+" definition", func(ctx context.Context) error {
+			_, err := d.InspectDefinition(ctx, ref)
+			return err
+		})
+	}
+	pinned("relationships", func(ctx context.Context) error {
+		_, err := d.InspectRelationshipsInScope(ctx, refs[0].Scope)
+		return err
+	})
 	pinned("objects", func(ctx context.Context) error {
 		objects, err := d.InspectObjects(ctx, refs)
 		if err == nil && len(objects) != len(refs) {

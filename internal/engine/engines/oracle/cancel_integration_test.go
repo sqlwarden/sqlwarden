@@ -408,6 +408,19 @@ func TestOracleMetadataLoadsOnThePinnedConnection(t *testing.T) {
 	parents := []metadata.ScopePath{"", itScope(), navRelation("table", "PINNED_T"), navRelation("view", "PINNED_V"), navRelation("materialized_view", "PINNED_MV")}
 	enginetest.RunPinnedMetadataContract(t, pinningDriver{d}, parents, refs)
 
+	// The definition fallback may return no source and no error after an interrupt.
+	session := &connection.Session{Conn: d}
+	request, cancelRequest := context.WithCancel(t.Context())
+	defer cancelRequest()
+	err := session.LoadMetadata(request, func(ctx context.Context) error {
+		cancelRequest()
+		_, err := d.InspectDefinition(ctx, metadata.ObjectRef{Scope: itScope(), Kind: "table", Name: "MISSING"})
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled definition = %v, want context.Canceled", err)
+	}
+
 	ctx, cancelLoad := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancelLoad()
 	stmtCtx, release := d.StatementContext(ctx)

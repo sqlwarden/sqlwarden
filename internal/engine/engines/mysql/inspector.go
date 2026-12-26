@@ -45,15 +45,19 @@ func (d *Driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 // method, handles its own kinds, and delegates everything else to this default
 // via d.Driver.InspectDefinition(ctx, ref).
 func (d *Driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	switch ref.Kind {
 	case "index":
-		def, err := IndexDefinition(ctx, d.db, ref, true)
+		def, err := IndexDefinition(ctx, q, ref, true)
 		if err != nil {
 			return nil, err
 		}
 		return SourceDescriptor("DDL", def), nil
 	case "constraint":
-		def, err := ConstraintDefinition(ctx, d.db, ref, false)
+		def, err := ConstraintDefinition(ctx, q, ref, false)
 		if err != nil {
 			return nil, err
 		}
@@ -74,5 +78,5 @@ func (d *Driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) 
 	default:
 		return nil, nil
 	}
-	return ShowCreateDefinition(ctx, d.db, ref, stmt, title)
+	return ShowCreateDefinition(ctx, q, ref, stmt, title)
 }
