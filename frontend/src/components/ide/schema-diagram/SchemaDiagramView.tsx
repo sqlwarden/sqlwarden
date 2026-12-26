@@ -31,7 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import type { NavigatorItem, ObjectDetail, ObjectRef, Workspace } from '#/lib/api/types'
+import type { NavigatorItem, ObjectRef, Workspace } from '#/lib/api/types'
 import { scopeLabel } from '#/lib/api/scope'
 import {
   objectRefKey,
@@ -44,7 +44,7 @@ import { refOfPath } from '../navigator/model'
 import { diagramFolders } from './capability'
 import { useIde, type EditorTab } from '../useIdeStore'
 import { newObjectTab } from '../object-detail/objectTab'
-import { useObjectDetails } from '../useObjectDetails'
+import { type ObjectDetailEntry, useObjectDetails } from '../useObjectDetails'
 import {
   edgeCardinality,
   estimateNodeSize,
@@ -313,10 +313,10 @@ function DiagramCanvas({
   })
   useEvictGoneSession(connectionId, objectDetails.errors)
   const detailByKey = useMemo(() => {
-    const map = new Map<string, { detail: ObjectDetail | null; loading: boolean }>()
+    const map = new Map<string, ObjectDetailEntry>()
     for (const ref of present) {
       const entry = objectDetails.byRef.get(objectRefKey(ref))
-      map.set(refKey(ref), { detail: entry?.detail ?? null, loading: entry?.loading ?? false })
+      if (entry) map.set(refKey(ref), entry)
     }
     return map
   }, [present, objectDetails])
@@ -472,7 +472,7 @@ function DiagramCanvas({
   const detailSig = present
     .map((r) => {
       const e = detailByKey.get(refKey(r))
-      return `${refKey(r)}:${e?.loading ? 1 : 0}:${relationalSignature(e?.detail)}`
+      return `${refKey(r)}:${e?.loading ? 1 : 0}:${e?.missing}:${relationalSignature(e?.detail)}`
     })
     .join('|')
 
@@ -523,6 +523,7 @@ function DiagramCanvas({
             collapsed: collapsed.has(key),
             keysOnly,
             loading: entry?.loading ?? false,
+            missing: entry?.missing ?? false,
             onToggleCollapse: () => toggleCollapse(key),
             onExpand: expandFrom,
             onOpenDetail: () => {

@@ -29,6 +29,7 @@ export type TableNodeData = {
   collapsed: boolean
   keysOnly: boolean // render only PK/FK columns (plus a "N more" indicator)
   loading: boolean
+  missing: boolean
   hasHidden: boolean
   onToggleCollapse: () => void
   onExpand: (refs: ObjectRef[], opts: { fromKey: string; direction: 'in' | 'out' }) => void
@@ -151,7 +152,9 @@ export function TableNode({ id, data }: NodeProps & { data: TableNodeData }) {
             <div className="px-2 py-1 text-[10px] text-muted-foreground">Loading columns…</div>
           )}
           {!data.loading && data.columns.length === 0 && (
-            <div className="px-2 py-1 text-[10px] text-muted-foreground">No columns</div>
+            <div className="px-2 py-1 text-[10px] text-muted-foreground">
+              {data.missing ? 'Object not found, or you do not have access to it.' : 'No columns'}
+            </div>
           )}
           {visibleColumns.map((c) => {
             const out = outgoingByCol[c.name]

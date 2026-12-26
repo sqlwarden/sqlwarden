@@ -121,11 +121,11 @@ func TestSchemaRoutesCharacterization(t *testing.T) { //nolint:funlen // one dec
 		{
 			name: "statement generation", method: http.MethodPost, suffix: "/schema/statements", usesSession: true,
 			body:    map[string]any{"operation": "select", "ref": tableRef},
-			allow:   accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"},
+			allow:   expectNotFound,
 			unknown: accessExpect{http.StatusGone, apiErrorDatabaseSessionUnavailable},
 			extra: []schemaCharacterizationCase{
 				{name: "unsupported operation for kind", body: map[string]any{"operation": "delete", "ref": viewRef}, want: accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"}},
-				{name: "object missing from the catalog", body: map[string]any{"operation": "select", "ref": missingRef}, want: accessExpect{http.StatusUnprocessableEntity, "statement_generation_failed"}},
+				{name: "object missing from the catalog", body: map[string]any{"operation": "select", "ref": missingRef}, want: expectNotFound},
 				{name: "malformed body", body: map[string]any{"operation": 5}, want: accessExpect{http.StatusBadRequest, apiErrorBadRequest}},
 			},
 		},

@@ -73,7 +73,11 @@ func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, f
 				t.Fatalf("round %d: %s = %q, %v, want %s", round, l.folder, names, err, l.want)
 			}
 		}
-		objects, err := f.describe(t.Context(), p, metadata.ObjectRef{Scope: scope, Kind: "table", Name: "edits"})
+		refs := []metadata.ObjectRef{{Scope: scope, Kind: "table", Name: "edits"}}
+		if round == 0 {
+			refs = append(refs, metadata.ObjectRef{Scope: scope, Kind: "table", Name: "absent"})
+		}
+		objects, err := f.describe(t.Context(), p, refs...)
 		if err != nil || len(objects) != 1 || objects[0].Relational == nil || len(objects[0].Relational.Columns) != 1 || objects[0].Relational.Columns[0].Name != "id" {
 			t.Fatalf("round %d: edits = %+v, %v", round, objects, err)
 		}
@@ -81,6 +85,9 @@ func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, f
 	}
 	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(t.Context(), 0)
 	mustFor(t)(err)
+	if len(events) == 0 || events[0].Metadata["rows"] != "1" {
+		t.Fatal("the object lookup must count only the returned table")
+	}
 	lookups := 0
 	for _, e := range events {
 		if e.Action == "agent.action" && e.Metadata["operation"] == access.OperationSchemaRead && e.Outcome == audit.OutcomeSuccess {

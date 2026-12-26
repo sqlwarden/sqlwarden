@@ -45,6 +45,9 @@ func TestObjectsInspectsOnlyMisses(t *testing.T) {
 	if calls := cat.callLog(); !slices.Equal(calls, []string{"objects:1", "objects:2"}) {
 		t.Fatalf("calls = %v", calls)
 	}
+	if _, err := n.Objects(ctx, conn, nil, []metadata.ObjectRef{missing}); !errors.Is(err, ErrSessionRequired) {
+		t.Fatalf("missing object in memory: %v", err)
+	}
 	restarted := newTestNavigator(store)
 	fromStore, err := restarted.Objects(ctx, conn, nil, []metadata.ObjectRef{users})
 	if err != nil || len(fromStore) != 1 || fromStore[0].Attributes["n"] != "u" {

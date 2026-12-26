@@ -516,6 +516,7 @@ func TestOracleInspectObjectsMaterializedViews(t *testing.T) {
 	objs, err := d.InspectObjects(ctx, []metadata.ObjectRef{
 		{Scope: itScope(), Kind: "materialized_view", Name: "MV_A"},
 		{Scope: itScope(), Kind: "materialized_view", Name: "MV_B"},
+		{Scope: itScope(), Kind: "materialized_view", Name: "MV_MISSING"},
 	})
 	if err != nil {
 		t.Fatalf("InspectObjects: %v", err)

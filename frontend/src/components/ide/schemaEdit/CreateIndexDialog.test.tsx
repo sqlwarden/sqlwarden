@@ -16,6 +16,29 @@ vi.mock('../sessionErrors', () => ({ useEvictGoneSession: vi.fn() }))
 const objectRef = { scope: [{ kind: 'schema', name: 'HR' }], kind: 'table', name: 'ORDERS' }
 
 describe('CreateIndexDialog', () => {
+  it('reports a missing table instead of an empty column list', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+    client.setQueryData(['index-table'], { detail: null })
+    render(
+      <QueryClientProvider client={client}>
+        <CreateIndexDialog
+          objectRef={objectRef}
+          orgSlug="acme"
+          workspaceId={1}
+          connectionId={2}
+          sessionId="session"
+          pending={false}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    expect(
+      await screen.findByText('Table not found, or you do not have access to it.'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create index' })).toBeDisabled()
+  })
+
   it('loads columns on open and preserves reordered columns, direction, and uniqueness', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

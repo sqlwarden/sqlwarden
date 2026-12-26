@@ -43,14 +43,14 @@ type SchemaInspector interface {
 	Tree() Tree
 	// Querier returns a handle scoped to database ("" = connection default).
 	Querier(ctx context.Context, database string) (Querier, error)
-	// InspectObjects returns detail only for the requested refs.
+	// InspectObjects returns detail only for requested objects visible to the login.
 	InspectObjects(ctx context.Context, refs []ObjectRef) ([]Object, error)
 }
 
 // ObjectInspector loads the details of single objects on demand.
 type ObjectInspector interface {
 	// InspectObjects returns the details of the objects named by refs. Objects
-	// that do not exist are left out.
+	// that do not exist or are not visible to the login are left out.
 	InspectObjects(ctx context.Context, refs []ObjectRef) ([]Object, error)
 }
 

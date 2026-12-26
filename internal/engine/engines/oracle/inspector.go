@@ -249,9 +249,6 @@ func (d *oracleDriver) inspectRelational(ctx context.Context, dict oracleDict, r
 	}
 
 	b := build.NewRelational()
-	for _, ref := range refs {
-		b.Ensure(ref)
-	}
 
 	queries := oracleRelationalQueries{db: d.catalog(ctx), b: b, dict: dict, refs: refs, ownerFor: ownerFor, refFor: refFor}
 	if err := queries.addColumns(ctx); err != nil {
@@ -766,7 +763,11 @@ func (d *oracleDriver) inspectMaterializedViews(ctx context.Context, dict oracle
 		if cols := columns[owner+"\x00"+ref.Name]; len(cols) > 0 {
 			obj.Relational = &metadata.RelationalDetail{Columns: cols}
 		}
-		if body := definitions[owner+"\x00"+ref.Name]; body != "" {
+		body, ok := definitions[owner+"\x00"+ref.Name]
+		if !ok {
+			continue
+		}
+		if body != "" {
 			obj.Descriptors = append(obj.Descriptors, metadata.Descriptor{
 				Kind:   "source",
 				Title:  "Definition",
@@ -801,9 +802,7 @@ WHERE ` + defFilter
 		if err := rows.Scan(&owner, &mv, &query); err != nil {
 			return nil, fmt.Errorf("oracle: mview query scan: %w", err)
 		}
-		if query.Valid && query.String != "" {
-			definitions[ownerFor(owner)+"\x00"+mv] = query.String
-		}
+		definitions[ownerFor(owner)+"\x00"+mv] = query.String
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("oracle: mview query rows: %w", err)

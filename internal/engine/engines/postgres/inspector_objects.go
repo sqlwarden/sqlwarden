@@ -200,9 +200,6 @@ WHERE t.typtype = 'd' AND (n.nspname, t.typname) IN (` + pairs + `)`
 // foreign tables expose the same column catalog shape.
 func ForeignTableObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	b := build.NewRelational()
-	for _, r := range refs {
-		b.Ensure(r)
-	}
 	refFor := func(ns, name string) metadata.ObjectRef { return postgresRequestedRef(refs, ns, name, "foreign_table") }
 	pairs, args := pairFilter(refs, 1)
 	colQ := `
@@ -242,16 +239,18 @@ WHERE (foreign_table_schema, foreign_table_name) IN (` + pairs + `)`
 		if err := srows.Scan(&ns, &tbl, &server); err != nil {
 			return nil, fmt.Errorf("postgres: foreign table server scan: %w", err)
 		}
+		b.Ensure(refFor(ns, tbl))
 		servers[ns+"\x00"+tbl] = server
 	}
 	if err := srows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: foreign table server rows: %w", err)
 	}
 
-	out := b.Build()
-	for i := range out {
-		if server, ok := servers[out[i].Ref.Scope.Name("schema")+"\x00"+out[i].Ref.Name]; ok {
-			setObjectAttr(&out[i], "server", server)
+	var out []metadata.Object
+	for _, obj := range b.Build() {
+		if server, ok := servers[obj.Ref.Scope.Name("schema")+"\x00"+obj.Ref.Name]; ok {
+			setObjectAttr(&obj, "server", server)
+			out = append(out, obj)
 		}
 	}
 	return out, nil
