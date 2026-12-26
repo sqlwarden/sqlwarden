@@ -337,8 +337,11 @@ func TestAgentActionAuditPostgres(t *testing.T) {
 	if err := f.run(ctx, p, "function", "SELECT write_edit()").err; !errors.Is(err, execution.ErrReadOnlyViolation) {
 		t.Fatalf("writing function error = %v", err)
 	}
-	if out := f.run(ctx, p, "nan", "SELECT 'NaN'::float8"); out.err == nil || out.rs != nil {
+	if out := f.run(ctx, p, "nan", "SELECT 'NaN'::float8"); out.err != nil || out.rs.Rows[0][0].Type != result.ValueTypeText || out.rs.Rows[0][0].Text != "NaN" {
 		t.Fatalf("NaN result = %v, %v", out.rs, out.err)
+	}
+	if out := f.run(ctx, p, "divide", "SELECT 1 / 0"); out.err == nil || out.rs != nil {
+		t.Fatalf("division by zero = %v, %v", out.rs, out.err)
 	}
 	f.grants.change(p.Credential.GrantID, func(g *access.Grant) { g.MaxBytes = 1 })
 	if out := f.run(ctx, p, "big", "SELECT 1"); !errors.Is(out.err, query.ErrRowTooLarge) || out.rs != nil {
@@ -346,11 +349,12 @@ func TestAgentActionAuditPostgres(t *testing.T) {
 	}
 	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
 	mustFor(t)(err)
-	if len(events) != 5 || events[0].Action != "agent.action" || events[0].Outcome != audit.OutcomeSuccess || events[0].Metadata["rows"] != "1" ||
+	if len(events) != 6 || events[0].Action != "agent.action" || events[0].Outcome != audit.OutcomeSuccess || events[0].Metadata["rows"] != "1" ||
 		events[1].Action != audit.ActionAccessDenied || events[1].Outcome != audit.OutcomeDenied ||
 		events[2].Action != "agent.action" || events[2].Outcome != audit.OutcomeFailure || events[2].DecisionReason != "read_only_violation" ||
-		events[3].Action != "agent.action" || events[3].Outcome != audit.OutcomeFailure || events[3].DecisionReason != "failed" ||
-		events[4].Action != "agent.action" || events[4].Outcome != audit.OutcomeFailure || events[4].DecisionReason != "result_too_large" {
+		events[3].Action != "agent.action" || events[3].Outcome != audit.OutcomeSuccess || events[3].Metadata["rows"] != "1" ||
+		events[4].Action != "agent.action" || events[4].Outcome != audit.OutcomeFailure || events[4].DecisionReason != "failed" ||
+		events[5].Action != "agent.action" || events[5].Outcome != audit.OutcomeFailure || events[5].DecisionReason != "result_too_large" {
 		t.Fatalf("events = %+v", events)
 	}
 	for _, e := range events {

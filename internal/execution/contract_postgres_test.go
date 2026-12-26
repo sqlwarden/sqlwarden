@@ -3,6 +3,7 @@ package execution_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/execution/executiontest"
+	"github.com/sqlwarden/internal/execution/resultstream"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
@@ -123,6 +125,43 @@ func TestLocalRuntimeContractPostgres(t *testing.T) {
 		},
 		RunningStatements: provider.runningStatements,
 	})
+}
+
+func TestPostgresFloatResults(t *testing.T) {
+	factory, _ := newPostgresRuntimeFactory(t)
+	rt := factory(t)
+	ctx := t.Context()
+	scope := execution.Scope{OrgID: "o1", WorkspaceID: "w1", AccountID: "a1", ConnectionID: "floats"}
+	info, err := rt.Open(ctx, execution.OpenRequest{Scope: scope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sql = "SELECT v::float8 AS f8, v::float4 AS f4 FROM (VALUES ('NaN'), ('Infinity'), ('-Infinity'), ('1.25')) AS readings(v)"
+	const want = `[[{"type":"text","text":"NaN"},{"type":"text","text":"NaN"}],[{"type":"text","text":"Infinity"},{"type":"text","text":"Infinity"}],[{"type":"text","text":"-Infinity"},{"type":"text","text":"-Infinity"}],[{"type":"float","float":1.25},{"type":"float","float":1.25}]]`
+	for _, paged := range []bool{false, true} {
+		q, err := rt.Query(ctx, scope, execution.QueryRequest{SessionID: info.ID, SQL: sql, UseCursor: paged, RequireCursor: paged, PageSize: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := q.Result.Rows
+		if paged {
+			page, err := rt.Fetch(ctx, scope, execution.FetchRequest{SessionID: info.ID, CursorID: q.CursorID, PageSize: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, page.Result.Rows...)
+		}
+		if got, err := json.Marshal(rows); err != nil || string(got) != want {
+			t.Fatalf("paged=%t: rows = %s, %v", paged, got, err)
+		}
+	}
+	var csv strings.Builder
+	if _, err := rt.Stream(ctx, scope, info.ID, execution.StreamRequest{SQL: sql, Format: resultstream.FormatCSV}, &csv); err != nil {
+		t.Fatal(err)
+	}
+	if csv.String() != "f8,f4\nNaN,NaN\nInfinity,Infinity\n-Infinity,-Infinity\n1.25,1.25\n" {
+		t.Fatalf("CSV = %q", csv.String())
+	}
 }
 
 func TestCancelledExplainKeepsPostgresTransaction(t *testing.T) {

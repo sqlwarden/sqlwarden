@@ -3,11 +3,30 @@ package cursor
 import (
 	"context"
 	"database/sql"
+	"math"
 	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
 )
+
+func TestNormalizeFloat(t *testing.T) {
+	for _, tc := range []struct {
+		value any
+		text  string
+	}{
+		{math.NaN(), "NaN"}, {math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"},
+		{float32(math.NaN()), "NaN"}, {float32(math.Inf(1)), "Infinity"}, {float32(math.Inf(-1)), "-Infinity"},
+		{float32(1.2), "1.2"},
+	} {
+		if got := NormalizeValue(tc.value); got.Type != "text" || got.Text != tc.text || valueSize(got) != int64(len(tc.text)) {
+			t.Errorf("NormalizeValue(%T %v) = %+v, want text %q", tc.value, tc.value, got, tc.text)
+		}
+	}
+	if got := NormalizeValue(1.2); got.Type != "float" || got.Float != 1.2 {
+		t.Errorf("NormalizeValue(1.2) = %+v", got)
+	}
+}
 
 func TestScanRowsTruncatesByMaxRows(t *testing.T) {
 	db := openScanTestDB(t)

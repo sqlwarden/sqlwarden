@@ -16,6 +16,7 @@ These changes are new since v0.9.6. Everything else in this guide already applie
 
 **API clients**
 
+- Query results use the cell type `text` for `NaN`, `Infinity`, and `-Infinity`, even in numeric columns. CSV exports use the same spellings.
 - **Breaking:** `GET /api/v1/me` is removed. Use `GET /api/v1/account`.
 - **Breaking:** routes for one connection no longer exist under `.../environments/{env_id}/connections/{conn_id}`. See [Connections](#connections-1).
 - **Breaking:** a connection update refused with `409` uses `connection_active_sessions` or `connection_changed` instead of `conflict`. See [Connections](#connections-1).

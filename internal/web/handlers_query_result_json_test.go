@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -12,6 +13,35 @@ import (
 
 	"github.com/sqlwarden/internal/assert"
 )
+
+func TestQueryPostgresFloatResults(t *testing.T) {
+	app, org, ws, tok := setupWorkspaceOwner(t)
+	envID := defaultEnvironmentID(t, app, ws.ID)
+	target, err := url.Parse("postgres://" + pgAdminDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, _ := target.User.Password()
+	create := send(t, newAuthRequest(t, http.MethodPost, orgEnvConnectionsURL(org.Slug, ws.ID, envID), map[string]any{
+		"name": "Readings", "driver": "postgres",
+		"params":  map[string]any{"host": target.Hostname(), "port": target.Port(), "database": strings.TrimPrefix(target.Path, "/"), "username": target.User.Username()},
+		"secrets": map[string]any{"password": password},
+	}, tok), app.routes())
+	assert.Equal(t, create.StatusCode, http.StatusCreated)
+	connURL := orgConnectionURL(org.Slug, ws.ID, strconv.FormatInt(int64(create.BodyFields["id"].(float64)), 10))
+	sessionID := connectCharacterizationSession(t, app, connURL, tok)
+	req := newAuthRequest(t, http.MethodPost, connURL+"/query", map[string]any{
+		"sql": "SELECT 'NaN'::float8, 'Infinity'::float4, '-Infinity'::float8, 1.25::float4",
+	}, tok)
+	req.Header.Set("X-Warden-Session", sessionID)
+	res := send(t, req, app.routes())
+	assert.Equal(t, res.StatusCode, http.StatusOK)
+	rows, err := json.Marshal(res.BodyFields["rows"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, string(rows), `[[{"text":"NaN","type":"text"},{"text":"Infinity","type":"text"},{"text":"-Infinity","type":"text"},{"float":1.25,"type":"float"}]]`)
+}
 
 var durationFieldPattern = regexp.MustCompile(`"duration_ms":\d+`)
 
@@ -59,6 +89,8 @@ func TestQueryResultWireJSON(t *testing.T) {
 	record("DDL", post("/query", map[string]any{"sql": "CREATE TABLE t (id INTEGER, name TEXT)"}))
 	record("insert", post("/query", map[string]any{"sql": "INSERT INTO t VALUES (1, 'a'), (2, NULL), (3, 'c')"}))
 	record("zero affected rows", post("/query", map[string]any{"sql": "UPDATE t SET id = id WHERE id = 99"}))
+
+	record("infinities", post("/query", map[string]any{"sql": "SELECT 9e999 AS pos, -9e999 AS neg", "use_cursor": false}))
 
 	const selectSQL = "SELECT id, name FROM t ORDER BY id"
 	record("no rows", post("/query", map[string]any{"sql": "SELECT id FROM t WHERE id = 99", "use_cursor": false}))
