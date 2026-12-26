@@ -72,6 +72,27 @@ func (p Principal) Grant() (Grant, bool) {
 	return *p.grant, true
 }
 
+// AgentActionOrg returns the grant's organization for rate limiting, even on
+// revocation or expiry. A missing grant gives zero. It does not authorize access.
+func (r *Requirer) AgentActionOrg(ctx context.Context, p Principal) (int64, error) {
+	grant, err := r.loadGrant(ctx, p)
+	return grant.OrgID, err
+}
+
+func (r *Requirer) loadGrant(ctx context.Context, p Principal) (Grant, error) {
+	var grant Grant
+	if r.grants != nil {
+		stored, found, err := r.grants.GetGrant(ctx, p.Credential.GrantID)
+		if err != nil {
+			return Grant{}, fmt.Errorf("access: load grant: %w", err)
+		}
+		if found {
+			grant = stored
+		}
+	}
+	return grant, nil
+}
+
 // Delegate admits a delegated principal to one operation. Other checks refuse a
 // delegated principal that did not pass through it, so a service method is closed
 // to delegated principals unless it calls Delegate.
@@ -86,15 +107,9 @@ func (r *Requirer) Delegate(ctx context.Context, p Principal, operation string) 
 	if !p.Credential.Kind.Delegated() {
 		return p, nil
 	}
-	var grant Grant
-	if r.grants != nil {
-		stored, found, err := r.grants.GetGrant(ctx, p.Credential.GrantID)
-		if err != nil {
-			return Principal{}, fmt.Errorf("access: load grant: %w", err)
-		}
-		if found {
-			grant = stored
-		}
+	grant, err := r.loadGrant(ctx, p)
+	if err != nil {
+		return Principal{}, err
 	}
 	if reason := grant.refusal(p, operation, r.now()); reason != "" {
 		return Principal{}, r.deny(ctx, ErrForbidden, Denial{Principal: p, OrgID: grant.OrgID, ResourceType: "org", ResourceID: grant.OrgID, Reason: reason})

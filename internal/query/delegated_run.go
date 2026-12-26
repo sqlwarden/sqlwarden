@@ -57,6 +57,11 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	start := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if p.Credential.Kind.Delegated() {
+		if err := s.takeAgentAction(ctx, p, in.ConnectionID); err != nil {
+			return nil, err
+		}
+	}
 	key := readKeyOf(p, in.RequestID)
 	if _, active := s.reads.LoadOrStore(key, cancel); active {
 		return nil, ErrDelegatedReadActive
@@ -79,10 +84,6 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 		slog.Int64("connection_id", in.ConnectionID), slog.String("grant_id", read.GrantID), slog.String("credential_id", read.CredentialID),
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := s.actions.take(read.GrantID, read.rateLimit); err != nil {
-		s.deps.Logger.InfoContext(ctx, "agent action rate limit reached", logAttrs...)
 		return nil, err
 	}
 	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, Limits: read.Limits, AgentLimits: read.agentLimits})
