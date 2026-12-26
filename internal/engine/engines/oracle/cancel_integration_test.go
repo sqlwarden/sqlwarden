@@ -438,9 +438,97 @@ type pinningDriver struct{ *oracleDriver }
 
 func (d pinningDriver) DB() *sql.DB { return d.db }
 
-// The setup of EXPLAIN ANALYZE runs the user's statement with the context of the
-// request, and the savepoint before it too. A cancel must keep the transaction and
-// hit nothing that follows.
+func (s cancelSession) cancelAnalyze(t *testing.T, query string) (time.Duration, error) {
+	t.Helper()
+	plan, err := s.d.Explain(query, explain.ModeAnalyze)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open("oracle", testSysDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.rt.Query(ctx, cancelTestScope, execution.QueryRequest{SessionID: s.id, Explain: &plan})
+		done <- err
+	}()
+	time.Sleep(500 * time.Millisecond)
+	if runningStatements(t, admin, oracleITSchema) == 0 {
+		t.Fatal("expected EXPLAIN ANALYZE to be running on the server")
+	}
+	start := time.Now()
+	abort := time.AfterFunc(8*time.Second, cancel)
+	defer abort.Stop()
+	if err := s.rt.Cancel(t.Context(), cancelTestScope, s.id); err != nil {
+		t.Fatal(err)
+	}
+	err = <-done
+	elapsed := time.Since(start)
+	t.Logf("cancel took %s", elapsed)
+	if !errors.Is(err, execution.ErrStopUnconfirmed) && runningStatements(t, admin, oracleITSchema) != 0 {
+		t.Error("statement still running after a confirmed stop")
+	}
+	return elapsed, err
+}
+
+func TestOracleCancelBusyExplainAnalyze(t *testing.T) {
+	s := newCancelSession(t)
+	elapsed, err := s.cancelAnalyze(t, "INSERT INTO cancel_widgets "+busyQuery)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, execution.ErrStopUnconfirmed) || elapsed > 2*time.Second {
+		t.Fatal("expected a prompt, confirmed stop")
+	}
+	s.requireOpen(t, true)
+	res, err := s.rt.Query(t.Context(), cancelTestScope, execution.QueryRequest{
+		SessionID: s.id, SQL: "SELECT UPPER(value) FROM v$parameter WHERE name = 'statistics_level'",
+	})
+	if err != nil || len(res.Result.Rows) != 1 || res.Result.Rows[0][0].Text != "TYPICAL" {
+		t.Fatal("expected STATISTICS_LEVEL to be restored on the same connection")
+	}
+	s.commit(t)
+	s.requireCommitted(t, 1)
+}
+
+func TestOracleCancelWaitingExplainAnalyze(t *testing.T) {
+	for _, mode := range []execution.TxMode{execution.TxModeManual, execution.TxModeAuto} {
+		t.Run(string(mode), func(t *testing.T) {
+			s := newCancelSession(t)
+			if mode == execution.TxModeAuto {
+				s.commit(t)
+				if _, err := s.rt.SetMode(t.Context(), cancelTestScope, s.id, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustExec(t, s.d, "INSERT INTO cancel_widgets VALUES (2)")
+			tx, err := s.d.db.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.Exec("UPDATE cancel_widgets SET id = 3 WHERE id = 2"); err != nil {
+				t.Fatal(err)
+			}
+			elapsed, err := s.cancelAnalyze(t, "UPDATE cancel_widgets SET id = 4 WHERE id = 2")
+			if elapsed < answerTimeout || elapsed > answerTimeout+time.Second || !errors.Is(err, execution.ErrStopUnconfirmed) {
+				t.Fatal("expected an unconfirmed stop after the answer timeout")
+			}
+			var interrupted *execution.InterruptedError
+			if errors.As(err, &interrupted) && interrupted.SessionClosed {
+				t.Fatal("cancel closed the database session")
+			}
+			if lost := interrupted != nil && interrupted.TransactionRolledBack; lost != (mode == execution.TxModeManual) {
+				t.Fatal("expected to lose only a previously open transaction")
+			}
+			s.requireOpen(t, false)
+			s.insert(t)
+		})
+	}
+}
+
+// A cancel must keep the transaction and hit nothing that follows.
 func TestOracleCancelledExplainAnalyzeKeepsTheTransaction(t *testing.T) {
 	s := newCancelSession(t)
 	if status, err := s.rt.Status(context.Background(), cancelTestScope, s.id); err != nil || !status.CancelDiscardsChanges {

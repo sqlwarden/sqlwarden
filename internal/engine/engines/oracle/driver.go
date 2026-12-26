@@ -237,8 +237,8 @@ func (d *oracleDriver) Execute(ctx context.Context, query string, args ...any) (
 // statement that returns rows.
 func (d *oracleDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	query = trimTrailingSemicolon(query)
-	// The setup of an explain passes the context of the request. A statement of
-	// the session is already detached from it.
+	// Explain teardown has its own deadline. A tracked statement already
+	// runs on a detached context, so StatementContext passes it through.
 	ctx, release := d.StatementContext(ctx)
 	defer release()
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
