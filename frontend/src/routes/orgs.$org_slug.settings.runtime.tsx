@@ -221,7 +221,44 @@ export function OrganizationRuntimeSettingsPanel({
     return <p className="text-muted-foreground">Failed to load data controls.</p>
   }
 
-  const { constraints } = settings.data
+  const { constraints, overrides, effective } = settings.data
+  const patch = buildRuntimeSettingsPatch(form, overrides)
+  const savedBounds = { min: 0, max: undefined }
+
+  function savedNote<K extends keyof OrganizationRuntimeOverrideValues>(
+    key: K,
+    format: (value: NonNullable<OrganizationRuntimeOverrideValues[K]>) => string,
+  ) {
+    const saved = overrides[key]
+    const applied = effective[key]
+    if (key in patch || saved == null || saved === applied) return
+    const reason =
+      typeof applied === 'number'
+        ? `The instance limit of ${format(applied)} applies.`
+        : 'Off for the whole instance.'
+    return { id: `${formId}-${key}`, text: `Saved: ${format(saved)}. ${reason}` }
+  }
+
+  const rows = savedNote('query_max_result_rows', (n) => `${n.toLocaleString()} rows`)
+  const bytes = savedNote('query_max_result_bytes', formatBytesValue)
+  const sync = savedNote('exports_sync_max_bytes', formatBytesValue)
+  const background = savedNote('exports_background_max_bytes', (n) =>
+    n === 0 ? 'Unlimited' : formatBytesValue(n),
+  )
+  const revisions = savedNote('file_revisions_enabled', (value) => (value ? 'Enabled' : 'Disabled'))
+  const latest = savedNote('file_revisions_keep_latest', (n) => `${n.toLocaleString()} revisions`)
+  const history = savedNote(
+    'query_history_mode',
+    (mode) => queryHistoryModeOptions.find((o) => o.value === mode)?.label ?? mode,
+  )
+  const retention = savedNote(
+    'query_history_retention_count',
+    (n) => `${n.toLocaleString()} entries`,
+  )
+  const favorites = savedNote(
+    'query_favorites_mode',
+    (mode) => queryFavoritesModeOptions.find((o) => o.value === mode)?.label ?? mode,
+  )
   const fileRevisionsDisabled = disabled || !constraints.file_revisions_available
 
   function updateForm<K extends keyof RuntimeSettingsFormState>(
@@ -265,14 +302,17 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={`${constraints.query_max_result_rows_max.toLocaleString()} rows`}
               limitDescription="This fixed number is the instance-wide maximum. The organization can use the same or a lower row limit."
+              note={rows}
               error={fieldErrors.query_max_result_rows}
             >
               <Input
                 aria-label="Query row limit"
+                aria-describedby={rows?.id}
                 aria-invalid={Boolean(fieldErrors.query_max_result_rows) || undefined}
                 type="number"
                 min={1}
                 max={constraints.query_max_result_rows_max}
+                {...(rows && savedBounds)}
                 step={1}
                 value={form.queryMaxResultRows.value}
                 disabled={disabled}
@@ -301,10 +341,12 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={formatBytesValue(constraints.query_max_result_bytes_max)}
               limitDescription="This fixed value is the instance-wide maximum result size. The organization can only choose a smaller limit."
+              note={bytes}
               error={fieldErrors.query_max_result_bytes}
             >
               <UnitInputField
                 label="Query byte limit"
+                describedBy={bytes?.id}
                 error={Boolean(fieldErrors.query_max_result_bytes)}
                 amount={bytesInUnit(form.queryMaxResultBytes.value, units.queryMaxResultBytes)}
                 unit={units.queryMaxResultBytes}
@@ -312,6 +354,7 @@ export function OrganizationRuntimeSettingsPanel({
                 disabled={disabled}
                 min={bytesInUnit(1, units.queryMaxResultBytes)}
                 max={bytesInUnit(constraints.query_max_result_bytes_max, units.queryMaxResultBytes)}
+                {...(bytes && savedBounds)}
                 onAmountChange={(amount) =>
                   updateForm('queryMaxResultBytes', {
                     ...form.queryMaxResultBytes,
@@ -341,10 +384,12 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={formatBytesValue(constraints.exports_sync_max_bytes_max)}
               limitDescription="This fixed value is the instance-wide maximum synchronous export size. The organization can only choose a smaller limit."
+              note={sync}
               error={fieldErrors.exports_sync_max_bytes}
             >
               <UnitInputField
                 label="Synchronous export limit"
+                describedBy={sync?.id}
                 error={Boolean(fieldErrors.exports_sync_max_bytes)}
                 amount={bytesInUnit(form.exportsSyncMaxBytes.value, units.exportsSyncMaxBytes)}
                 unit={units.exportsSyncMaxBytes}
@@ -352,6 +397,7 @@ export function OrganizationRuntimeSettingsPanel({
                 disabled={disabled}
                 min={bytesInUnit(1, units.exportsSyncMaxBytes)}
                 max={bytesInUnit(constraints.exports_sync_max_bytes_max, units.exportsSyncMaxBytes)}
+                {...(sync && savedBounds)}
                 onAmountChange={(amount) =>
                   updateForm('exportsSyncMaxBytes', {
                     ...form.exportsSyncMaxBytes,
@@ -389,10 +435,12 @@ export function OrganizationRuntimeSettingsPanel({
                   : formatBytesValue(constraints.exports_background_max_bytes_max)
               }
               limitDescription="This fixed value is the instance-wide background export limit. A finite instance limit cannot be relaxed by the organization."
+              note={background}
               error={fieldErrors.exports_background_max_bytes}
             >
               <UnitInputField
                 label="Background export limit"
+                describedBy={background?.id}
                 error={Boolean(fieldErrors.exports_background_max_bytes)}
                 amount={bytesInUnit(
                   form.exportsBackgroundMaxBytes.value,
@@ -414,6 +462,7 @@ export function OrganizationRuntimeSettingsPanel({
                         units.exportsBackgroundMaxBytes,
                       )
                 }
+                {...(background && savedBounds)}
                 onAmountChange={(amount) =>
                   updateForm('exportsBackgroundMaxBytes', {
                     ...form.exportsBackgroundMaxBytes,
@@ -453,11 +502,13 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={constraints.file_revisions_available ? 'Enabled' : 'Disabled'}
               limitDescription="This fixed state comes from the instance setting. The organization may disable revisions, but cannot enable them when the instance has disabled them."
+              note={revisions}
               error={fieldErrors.file_revisions_enabled}
             >
               <div className="flex items-center gap-2 text-sm">
                 <Checkbox
                   aria-label="File revisions enabled"
+                  aria-describedby={revisions?.id}
                   checked={form.fileRevisionsEnabled.value}
                   disabled={fileRevisionsDisabled}
                   onCheckedChange={(checked) =>
@@ -486,14 +537,17 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={`${constraints.file_revisions_keep_latest_max.toLocaleString()} revisions`}
               limitDescription="This fixed number is the instance-wide maximum. The organization can retain the same or fewer revisions per file."
+              note={latest}
               error={fieldErrors.file_revisions_keep_latest}
             >
               <Input
                 aria-label="Revisions to keep"
+                aria-describedby={latest?.id}
                 aria-invalid={Boolean(fieldErrors.file_revisions_keep_latest) || undefined}
                 type="number"
                 min={0}
                 max={constraints.file_revisions_keep_latest_max}
+                {...(latest && savedBounds)}
                 step={1}
                 value={form.fileRevisionsKeepLatest.value}
                 disabled={fileRevisionsDisabled}
@@ -532,6 +586,7 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText="Instance default applies when not overridden."
               limitDescription="The organization can only choose a mode the instance allows."
+              note={history}
               error={fieldErrors.query_history_mode}
             >
               <Select
@@ -547,6 +602,7 @@ export function OrganizationRuntimeSettingsPanel({
               >
                 <SelectTrigger
                   aria-label="Query history mode"
+                  aria-describedby={history?.id}
                   aria-invalid={Boolean(fieldErrors.query_history_mode) || undefined}
                   className="w-full"
                 >
@@ -582,14 +638,17 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText={`${constraints.query_history_retention_count_max.toLocaleString()} entries`}
               limitDescription="This fixed number is the instance-wide maximum. The organization can retain the same or fewer entries."
+              note={retention}
               error={fieldErrors.query_history_retention_count}
             >
               <Input
                 aria-label="Query history retention"
+                aria-describedby={retention?.id}
                 aria-invalid={Boolean(fieldErrors.query_history_retention_count) || undefined}
                 type="number"
                 min={1}
                 max={constraints.query_history_retention_count_max}
+                {...(retention && savedBounds)}
                 step={1}
                 value={form.queryHistoryRetentionCount.value}
                 disabled={disabled}
@@ -618,6 +677,7 @@ export function OrganizationRuntimeSettingsPanel({
               }
               limitText="Instance default applies when not overridden."
               limitDescription="The organization can only choose a mode the instance allows."
+              note={favorites}
               error={fieldErrors.query_favorites_mode}
             >
               <Select
@@ -633,6 +693,7 @@ export function OrganizationRuntimeSettingsPanel({
               >
                 <SelectTrigger
                   aria-label="Query favorites mode"
+                  aria-describedby={favorites?.id}
                   aria-invalid={Boolean(fieldErrors.query_favorites_mode) || undefined}
                   className="w-full"
                 >

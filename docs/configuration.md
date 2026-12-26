@@ -35,7 +35,7 @@ The following settings are database-backed at runtime:
 - Job worker count, polling, claim lease, and completed-job retention.
 - SMTP enablement, connection details, sender, and encrypted password.
 
-Query/export limits, file revision policy, and query history and favorites policy have nullable organization overrides. An organization may only tighten the instance policy: lower limits, fewer revisions or history entries, or a feature turned off. It cannot enable a feature the instance has disabled.
+Query/export limits, file revision policy, and query history and favorites policy have nullable organization overrides. An organization may only tighten the instance policy: lower limits, fewer revisions or history entries, or a feature turned off. It cannot enable a feature the instance has disabled. If the instance policy becomes stricter, the organization keeps its saved overrides. Only settings sent in an update are checked. A saved override applies again when the instance policy permits it.
 
 Operational settings are applied immediately on the process that accepts the update and are reconciled by every other replica from the shared application database.
 
