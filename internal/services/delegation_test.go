@@ -36,21 +36,43 @@ const delegatedAudience = "https://mcp.example.com"
 
 var delegatedKinds = []access.CredentialKind{access.CredentialAPIKey, access.CredentialOAuthToken}
 
-// grantTable is both the grant lookup of authentication and the grant store of
-// authorization.
 type grantTable struct {
-	grants map[string]access.Grant
-	err    error
+	t   *testing.T
+	db  *database.DB
+	err error
 }
 
-func (g *grantTable) GetGrant(_ context.Context, id string) (access.Grant, bool, error) {
-	grant, ok := g.grants[id]
-	return grant, ok, g.err
+func (g *grantTable) GetGrant(ctx context.Context, id string) (access.Grant, bool, error) {
+	if g.err != nil {
+		return access.Grant{}, false, g.err
+	}
+	return g.db.GetGrant(ctx, id)
 }
 
-func (g *grantTable) LookupGrant(_ context.Context, id string) (identity.GrantBinding, bool, error) {
-	grant, ok := g.grants[id]
-	return identity.GrantBinding{AccountID: grant.AccountID, Resource: grant.Resource, ClientID: grant.ClientID}, ok, nil
+func (g *grantTable) get(id string) access.Grant {
+	grant, found, err := g.db.GetGrant(g.t.Context(), id)
+	if err != nil || !found {
+		g.t.Fatal("missing grant", err)
+	}
+	return grant
+}
+
+func (g *grantTable) exec(query string, args ...any) {
+	g.t.Helper()
+	_, err := g.db.ExecContext(g.t.Context(), query, args...)
+	mustFor(g.t)(err)
+}
+
+func (g *grantTable) put(grant access.Grant) {
+	g.exec("DELETE FROM access_grants WHERE id = ?", grant.ID)
+	g.exec(`INSERT INTO access_grants (id, account_id, org_id, resource, client_id, created_at, expires_at, revoked_at, max_rows, max_bytes, max_duration_ns)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, grant.ID, grant.AccountID, grant.OrgID, grant.Resource, grant.ClientID, time.Now(), grant.ExpiresAt, grant.RevokedAt, grant.MaxRows, grant.MaxBytes, int64(grant.MaxDuration))
+	for _, id := range grant.ConnectionIDs {
+		g.exec("INSERT INTO grant_selections (grant_id, kind, resource_id) VALUES (?, 'connection', ?) ON CONFLICT DO NOTHING", grant.ID, id)
+	}
+	for _, permission := range grant.Operations {
+		g.exec("INSERT INTO grant_permissions (grant_id, permission) VALUES (?, ?)", grant.ID, permission)
+	}
 }
 
 type fixedVerifier struct{ token identity.VerifiedToken }
@@ -120,7 +142,7 @@ type delegationFixture struct {
 func newDelegationFixture(t *testing.T, deps Deps) *delegationFixture {
 	t.Helper()
 	must := mustFor(t)
-	f := &delegationFixture{runtime: &browserRuntime{}, denied: &deniedEvents{}, table: &grantTable{grants: map[string]access.Grant{}}, refs: map[string]access.ConnRef{}}
+	f := &delegationFixture{runtime: &browserRuntime{}, denied: &deniedEvents{}, table: &grantTable{t: t, db: deps.DB}, refs: map[string]access.ConnRef{}}
 	must(settings.InitializeInstanceBaseURL(t.Context(), deps.DB, "https://sqlwarden.example.com"))
 	deps.Runtime, deps.Revoker, deps.Credentials, deps.Audit = f.runtime, nil, unusedCredentials{}, f.denied
 	deps, err := deps.withDefaults()
@@ -160,7 +182,7 @@ func newDelegationFixture(t *testing.T, deps Deps) *delegationFixture {
 		SubjectType: access.SubjectTypeTeam, SubjectID: team.ID, ResourceType: "connection", ResourceID: f.refs["v"].ConnectionID,
 	})
 	for _, kind := range delegatedKinds {
-		f.table.grants[string(kind)] = f.grant(kind)
+		f.table.put(f.grant(kind))
 	}
 	return f
 }
@@ -218,7 +240,7 @@ func (f *delegationFixture) delegate(t *testing.T, kind access.CredentialKind, o
 	g := f.grant(kind)
 	token := identity.VerifiedToken{AccountID: f.alice, Kind: kind, ID: "credential", GrantID: g.ID, ClientID: g.ClientID, Resource: g.Resource, ExpiresAt: g.ExpiresAt.Add(-time.Hour), Operations: operations}
 	got, err := identity.Chain{}.ForMCP(identity.MCPAuthentication{
-		Resource: delegatedAudience, Accounts: f.deps.DB, Grants: f.table, Now: time.Now, Verifiers: []identity.TokenVerifier{fixedVerifier{token}},
+		Resource: delegatedAudience, Accounts: f.deps.DB, Grants: identity.PersonalAccessTokens{DB: f.deps.DB, Now: time.Now}, Now: time.Now, Verifiers: []identity.TokenVerifier{fixedVerifier{token}},
 	}).Authenticate(t.Context(), identity.Presented{Authorization: "Bearer test"})
 	mustFor(t)(err)
 	return got.Principal
@@ -275,6 +297,8 @@ func TestDelegatedAccess(t *testing.T) {
 	}
 	groups := map[string]func(*testing.T, *delegationFixture){
 		"allowed":        testDelegatedAllowed,
+		"token":          testPersonalAccessToken,
+		"grant cleanup":  testGrantCleanup,
 		"permissions":    testDelegatedPermissions,
 		"metadata":       testDelegatedMetadata,
 		"grant state":    testDelegatedGrantState,
@@ -306,11 +330,7 @@ func TestDelegatedAccess(t *testing.T) {
 // postgresDeps starts one PostgreSQL server and returns deps over a new
 // application database for each call.
 func postgresDeps(t *testing.T) func(*testing.T) Deps {
-	container, err := tcpostgres.Run(t.Context(), "postgres:16-alpine", tcpostgres.WithUsername("test"), tcpostgres.WithPassword("test"), tcpostgres.WithDatabase("test"), tcpostgres.BasicWaitStrategies())
-	testcontainers.CleanupContainer(t, container)
-	mustFor(t)(err)
-	dsn, err := container.ConnectionString(t.Context(), "sslmode=disable")
-	mustFor(t)(err)
+	dsn := delegationDSN(t)
 	admin := newTestDepsOver(t, "postgres", dsn).DB
 	created := 0
 	return func(t *testing.T) Deps {
@@ -320,6 +340,15 @@ func postgresDeps(t *testing.T) func(*testing.T) Deps {
 		mustFor(t)(err)
 		return newTestDepsOver(t, "postgres", strings.Replace(dsn, "/test?", "/"+name+"?", 1))
 	}
+}
+
+func delegationDSN(t *testing.T) string {
+	container, err := tcpostgres.Run(t.Context(), "postgres:16-alpine", tcpostgres.WithUsername("test"), tcpostgres.WithPassword("test"), tcpostgres.WithDatabase("test"), tcpostgres.BasicWaitStrategies())
+	testcontainers.CleanupContainer(t, container)
+	mustFor(t)(err)
+	dsn, err := container.ConnectionString(t.Context(), "sslmode=disable")
+	mustFor(t)(err)
+	return dsn
 }
 
 func testDelegatedPermissions(t *testing.T, f *delegationFixture) {
@@ -345,7 +374,7 @@ func testDelegatedPermissions(t *testing.T, f *delegationFixture) {
 			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
 				g := f.grant(kind)
 				g.Operations = tc.grant
-				f.table.grants[g.ID] = g
+				f.table.put(g)
 				p := f.delegate(t, kind, tc.token...)
 				ref := f.refs[tc.connection]
 				for i, permission := range []string{access.PermConnDQL, access.PermConnDML, access.PermConnDDL, access.PermConnExecute} {
@@ -369,7 +398,7 @@ func testDelegatedMetadata(t *testing.T, f *delegationFixture) {
 			g := f.grant(kind)
 			g.Operations = []string{permission}
 			g.ConnectionIDs = append(g.ConnectionIDs, f.refs["y"].ConnectionID)
-			f.table.grants[g.ID] = g
+			f.table.put(g)
 			p := f.delegate(t, kind)
 			if got, err := f.list(t, p); err != nil || got != "Billing/Production/x Billing/Production/y Support/Production/v" {
 				t.Errorf("%s/%s list = %q, %v", kind, permission, got, err)
@@ -382,13 +411,13 @@ func testDelegatedMetadata(t *testing.T, f *delegationFixture) {
 		}
 		g := f.grant(kind)
 		g.Operations = []string{access.PermConnDQL}
-		f.table.grants[g.ID] = g
+		f.table.put(g)
 		p := f.delegate(t, kind, access.PermConnDML)
 		f.refused(t, "disjoint list", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { _, err := f.list(t, p); return err })
 		f.refused(t, "disjoint schema", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.inspect(t, p, "x") })
 		for _, pair := range [][2]string{{access.PermConnExecute, access.PermConnDQL}, {access.PermConnDQL, access.PermConnExecute}} {
 			g.Operations = []string{pair[0]}
-			f.table.grants[g.ID] = g
+			f.table.put(g)
 			p = f.delegate(t, kind, pair[1])
 			if got, err := f.list(t, p); err != nil || got == "" {
 				t.Errorf("%s/%v list = %q, %v", kind, pair, got, err)
@@ -415,7 +444,7 @@ func testDelegatedAllowed(t *testing.T, f *delegationFixture) {
 				t.Fatalf("%s read %s: %v", kind, name, err)
 			}
 			if got.Ref != f.refs[name] || got.AccountID != f.alice || got.CredentialID != "credential" || got.GrantID != string(kind) ||
-				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != 15*time.Second || !got.Deadline.Equal(f.table.grants[string(kind)].ExpiresAt) {
+				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != 15*time.Second || !got.Deadline.Equal(f.table.get(string(kind)).ExpiresAt) {
 				t.Errorf("%s authorized read = %+v", kind, got)
 			}
 		}
@@ -443,15 +472,15 @@ func testDelegatedGrantState(t *testing.T, f *delegationFixture) {
 		} {
 			g := f.grant(kind)
 			change(&g)
-			f.table.grants[g.ID] = g
+			f.table.put(g)
 			each(access.ErrForbidden, reason)
 		}
-		delete(f.table.grants, string(kind))
+		f.table.exec("DELETE FROM access_grants WHERE id = ?", string(kind))
 		each(access.ErrForbidden, access.DenyReasonGrantInvalid)
 
 		g := f.grant(kind)
 		g.Operations = []string{access.PermConnRead}
-		f.table.grants[g.ID] = g
+		f.table.put(g)
 		if _, err := f.list(t, p); err != nil {
 			t.Errorf("%s list without conn:dql: %v", kind, err)
 		}
@@ -459,11 +488,11 @@ func testDelegatedGrantState(t *testing.T, f *delegationFixture) {
 
 		g = f.grant(kind)
 		g.OrgID = f.orgB
-		f.table.grants[g.ID] = g
+		f.table.put(g)
 		f.refused(t, "list in foreign org", access.ErrNotFound, access.DenyReasonNotOrgMember, func() error { _, err := f.list(t, p); return err })
 		f.refused(t, "read outside grant org", access.ErrNotFound, access.DenyReasonOrgBinding, func() error { return f.read(t, p, "x", "SELECT 1") })
 
-		f.table.grants[g.ID] = f.grant(kind)
+		f.table.put(f.grant(kind))
 		f.table.err = errors.New("grants unavailable")
 		each(f.table.err, "")
 		f.table.err = nil
@@ -481,7 +510,7 @@ func testDelegatedTokenScope(t *testing.T, f *delegationFixture) {
 
 	g := f.grant(access.CredentialOAuthToken)
 	g.Operations = []string{access.PermConnRead}
-	f.table.grants[g.ID] = g
+	f.table.put(g)
 	refreshed := f.delegate(t, access.CredentialOAuthToken, access.PermConnRead, access.PermConnDQL)
 	f.refused(t, "refreshed token", access.ErrForbidden, access.DenyReasonGrantOperation, func() error { return f.read(t, refreshed, "x", "SELECT 1") })
 	f.untouched(t)
@@ -600,7 +629,7 @@ func testDelegatedListBatches(t *testing.T, f *delegationFixture) {
 		name := fmt.Sprintf("extra-%d", i)
 		g.ConnectionIDs = append(g.ConnectionIDs, f.connection(t, name, []string{"Billing", "Support"}[i%2]))
 	}
-	f.table.grants[g.ID] = g
+	f.table.put(g)
 	if many := count(); many != few {
 		t.Errorf("list ran %d queries for 2 connections and %d for 22", few, many)
 	}

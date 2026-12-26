@@ -45,9 +45,9 @@ func (g *sharedGrants) GetGrant(ctx context.Context, id string) (access.Grant, b
 func (g *sharedGrants) change(id string, change func(*access.Grant)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	grant := g.table.grants[id]
+	grant := g.table.get(id)
 	change(&grant)
-	g.table.grants[id] = grant
+	g.table.put(grant)
 }
 
 type targetCredentials struct{ driver, dsn string }
