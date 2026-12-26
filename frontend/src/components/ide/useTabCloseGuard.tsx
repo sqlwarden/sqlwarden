@@ -23,7 +23,7 @@ type Question = {
  * another connection. When the last editor tab of a connection, in any pane or
  * window, leaves it, its transaction has no place left to commit or roll it
  * back, so the guard asks first, once per connection. It also asks before it
- * closes a tab whose running query cannot be cancelled without losing changes.
+ * closes a tab if cancelling its running query can cost uncommitted changes.
  *
  * `guardTabClose(tabIds, close)` calls `close` with the tabs that may close, or
  * not at all when none may: the tabs of a connection stay open when the user
@@ -84,7 +84,7 @@ export function useTabCloseGuard(orgSlug: string, workspaceId: number) {
     if (leaving.size > 0) leave([...leaving])
   }
 
-  /** Asks for each tab whose running query cannot be cancelled without losing
+  /** Asks for each tab where cancelling the running query can cost uncommitted
    *  changes, and keeps the tab if the user wants it to go on. The answer about
    *  the transaction can have made that question needless. */
   async function cancelQueries(leaving: Set<string>) {

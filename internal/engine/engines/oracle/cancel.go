@@ -20,7 +20,10 @@ import (
 	"github.com/sqlwarden/internal/engine/cancel"
 )
 
-var _ cancel.StatementCanceler = (*oracleDriver)(nil)
+var _ cancel.WaitingStatementCancelRisk = (*oracleDriver)(nil)
+
+// CanMissWaitingStatement implements [cancel.WaitingStatementCancelRisk].
+func (*oracleDriver) CanMissWaitingStatement() {}
 
 const (
 	// breakInterval is the pause before a break is repeated for a statement that

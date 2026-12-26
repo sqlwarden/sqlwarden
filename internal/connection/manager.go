@@ -50,9 +50,8 @@ type TransactionStatus struct {
 	// last commit/rollback, in execution order. In-memory only — never
 	// persisted or logged, since it may echo user-authored SQL.
 	Statements []string
-	// CancelDiscardsChanges reports that cancelling a statement would roll
-	// changes back: the driver cannot cancel a single statement, and the open
-	// transaction can hold changes that are not committed.
+	// CancelDiscardsChanges reports whether cancelling a statement can close
+	// the database session and roll back uncommitted changes.
 	CancelDiscardsChanges bool
 }
 
@@ -88,7 +87,7 @@ type Session struct {
 	txMode            TxMode
 	pendingStatements []string
 	// uncommitted reports that the open transaction can hold changes. It is
-	// maintained only for a driver without cancel.StatementCanceler.
+	// maintained only for drivers that need a warning before cancellation.
 	uncommitted  bool
 	savepointSeq int
 	// cursorsMu guards cursors separately from mu, so that a cursor can be
@@ -408,7 +407,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	err := run()
 	s.pendingStatements = append(s.pendingStatements, description)
 	if err == nil {
-		if !s.CancelsStatements() {
+		if _, canMiss := s.Conn.(cancel.WaitingStatementCancelRisk); !s.CancelsStatements() || canMiss {
 			s.noteChanges(s.kindOf(description))
 		}
 		return nil
@@ -564,7 +563,7 @@ func (s *Session) TransactionStatus() TransactionStatus {
 		PendingStatements: len(statements),
 		Statements:        statements,
 
-		CancelDiscardsChanges: open && s.uncommitted && !s.CancelsStatements(),
+		CancelDiscardsChanges: open && s.uncommitted,
 	}
 }
 
