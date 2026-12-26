@@ -22,6 +22,7 @@ export function UnitInputField<Unit extends string>({
   min = 0,
   max,
   label,
+  describedBy,
   error,
   onAmountChange,
   onUnitChange,
@@ -33,6 +34,7 @@ export function UnitInputField<Unit extends string>({
   min?: number
   max?: number
   label: string
+  describedBy?: string
   error?: boolean
   onAmountChange: (amount: number) => void
   onUnitChange: (unit: Unit) => void
@@ -48,6 +50,7 @@ export function UnitInputField<Unit extends string>({
         type="number"
         id={amountId}
         aria-label={label}
+        aria-describedby={describedBy}
         aria-invalid={error || undefined}
         min={min}
         max={max}
@@ -65,7 +68,12 @@ export function UnitInputField<Unit extends string>({
         onValueChange={(value) => onUnitChange(value as Unit)}
         disabled={disabled}
       >
-        <SelectTrigger id={unitId} aria-label={`${label} unit`} className="w-28">
+        <SelectTrigger
+          aria-describedby={describedBy}
+          id={unitId}
+          aria-label={`${label} unit`}
+          className="w-28"
+        >
           <SelectValue>{selectedLabel}</SelectValue>
         </SelectTrigger>
         <SelectContent>

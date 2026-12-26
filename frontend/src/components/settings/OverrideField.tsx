@@ -18,6 +18,7 @@ export function OverrideField({
   onReset,
   limitText,
   limitDescription,
+  note,
   error,
   children,
 }: {
@@ -28,6 +29,7 @@ export function OverrideField({
   onReset: () => void
   limitText: string
   limitDescription: string
+  note?: { id: string; text: string }
   error?: string
   children: React.ReactNode
 }) {
@@ -68,6 +70,7 @@ export function OverrideField({
             <TooltipContent>{limitDescription}</TooltipContent>
           </Tooltip>
         </div>
+        {note && <FieldDescription id={note.id}>{note.text}</FieldDescription>}
         <FieldError>{error}</FieldError>
       </div>
     </Field>

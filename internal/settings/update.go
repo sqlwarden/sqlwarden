@@ -591,30 +591,13 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOr
 	if err != nil {
 		return OrgUpdate{}, err
 	}
+	validateOrgOverrides(&v, in.applyTo(OrgOverrides{}), instance)
+	if v.HasErrors() {
+		return OrgUpdate{}, &ValidationError{Validator: v}
+	}
 	var previous Effective
 	stored, err := s.store.UpdateOrganizationRuntimeSettings(ctx, orgID, func(row database.OrganizationRuntimeSettings, _ bool) (database.OrganizationRuntimeSettings, error) {
-		overrides := OrgOverrides(row)
-		overrides.OrgID = orgID
-		applyPatch(&overrides.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
-		applyPatch(&overrides.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
-		applyPatch(&overrides.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
-		applyPatch(&overrides.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
-		applyPatch(&overrides.AgentMaxResultRows, in.AgentMaxResultRows)
-		applyPatch(&overrides.AgentMaxResultBytes, in.AgentMaxResultBytes)
-		applyPatch(&overrides.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
-		applyPatch(&overrides.QueryMaxResultRows, in.QueryMaxResultRows)
-		applyPatch(&overrides.QueryMaxResultBytes, in.QueryMaxResultBytes)
-		applyPatch(&overrides.ExportsSyncMaxBytes, in.ExportsSyncMaxBytes)
-		applyPatch(&overrides.ExportsBackgroundMaxBytes, in.ExportsBackgroundMaxBytes)
-		applyPatch(&overrides.FileRevisionsEnabled, in.FileRevisionsEnabled)
-		applyPatch(&overrides.FileRevisionsKeepLatest, in.FileRevisionsKeepLatest)
-		applyPatch(&overrides.QueryHistoryMode, in.QueryHistoryMode)
-		applyPatch(&overrides.QueryHistoryRetentionCount, in.QueryHistoryRetentionCount)
-		applyPatch(&overrides.QueryFavoritesMode, in.QueryFavoritesMode)
-		validateOrgOverrides(&v, overrides, instance)
-		if v.HasErrors() {
-			return database.OrganizationRuntimeSettings{}, &ValidationError{Validator: v}
-		}
+		overrides := in.applyTo(OrgOverrides(row))
 		previous = applyOrgOverrides(EffectiveFromInstance(instance), OrgOverrides(row))
 		return database.OrganizationRuntimeSettings(overrides), nil
 	})
@@ -635,6 +618,27 @@ func (s *Service) UpdateOrg(ctx context.Context, p access.Principal, in UpdateOr
 		}
 	}
 	return out, nil
+}
+
+func (in UpdateOrgInput) applyTo(overrides OrgOverrides) OrgOverrides {
+	overrides.OrgID = in.OrgID
+	applyPatch(&overrides.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
+	applyPatch(&overrides.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
+	applyPatch(&overrides.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
+	applyPatch(&overrides.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
+	applyPatch(&overrides.AgentMaxResultRows, in.AgentMaxResultRows)
+	applyPatch(&overrides.AgentMaxResultBytes, in.AgentMaxResultBytes)
+	applyPatch(&overrides.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
+	applyPatch(&overrides.QueryMaxResultRows, in.QueryMaxResultRows)
+	applyPatch(&overrides.QueryMaxResultBytes, in.QueryMaxResultBytes)
+	applyPatch(&overrides.ExportsSyncMaxBytes, in.ExportsSyncMaxBytes)
+	applyPatch(&overrides.ExportsBackgroundMaxBytes, in.ExportsBackgroundMaxBytes)
+	applyPatch(&overrides.FileRevisionsEnabled, in.FileRevisionsEnabled)
+	applyPatch(&overrides.FileRevisionsKeepLatest, in.FileRevisionsKeepLatest)
+	applyPatch(&overrides.QueryHistoryMode, in.QueryHistoryMode)
+	applyPatch(&overrides.QueryHistoryRetentionCount, in.QueryHistoryRetentionCount)
+	applyPatch(&overrides.QueryFavoritesMode, in.QueryFavoritesMode)
+	return overrides
 }
 
 func applyPatch[T any](dst **T, patch Patch[T]) {

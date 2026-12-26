@@ -139,6 +139,61 @@ describe('organization general settings runtime tab', () => {
     await waitFor(() => expect(capturedBody).toEqual({ query_max_result_rows: 500 }))
   })
 
+  it('saves history alone when saved row and byte limits exceed instance limits', async () => {
+    const current = organizationRuntimeSettingsFixture()
+    current.overrides.query_max_result_rows = 5000
+    current.overrides.query_max_result_bytes = 20 * 1024 * 1024
+    current.overrides.exports_background_max_bytes = 0
+    current.constraints.exports_background_max_bytes_max = 10_485_760
+    current.effective.exports_background_max_bytes = 10_485_760
+    current.overrides.query_favorites_mode = 'backend'
+    current.effective.query_favorites_mode = 'off'
+    current.overrides.query_history_retention_count = 800
+    let body: unknown
+    server.use(
+      runtimeSettingsHandler(current),
+      permissionsHandler(['org:read', 'org:write']),
+      http.patch('/api/v1/orgs/acme/runtime-settings', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json(current)
+      }),
+    )
+    const { user } = await renderRoute('/orgs/acme/settings/runtime')
+    const rows = await screen.findByRole('spinbutton', { name: 'Query row limit' })
+    expect(rows).toBeValid()
+    expect(rows).toHaveAccessibleDescription(
+      'Saved: 5,000 rows. The instance limit of 1,000 rows applies.',
+    )
+    expect(
+      screen.getByText('Saved: 20 MB. The instance limit of 10 MB applies.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Saved: Unlimited. The instance limit of 10 MB applies.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('combobox', { name: 'Query favorites mode' }),
+    ).toHaveAccessibleDescription('Saved: Server. Off for the whole instance.')
+    expect(
+      screen.getByText('Saved: 800 entries. The instance limit of 500 entries applies.'),
+    ).toBeInTheDocument()
+    const bytes = screen.getByRole('spinbutton', { name: 'Query byte limit' })
+    await user.clear(bytes)
+    await user.type(bytes, '15')
+    expect(bytes).toBeInvalid()
+    await user.clear(bytes)
+    await user.type(bytes, '20')
+    await user.clear(rows)
+    await user.type(rows, '4000')
+    expect(rows).toBeInvalid()
+    expect(screen.queryByText(/Saved: 5,000/)).not.toBeInTheDocument()
+    await user.clear(rows)
+    await user.type(rows, '5000')
+    await user.click(screen.getByRole('combobox', { name: 'Query history mode' }))
+    await user.click(await screen.findByRole('option', { name: 'Off' }))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(body).toEqual({ query_history_mode: 'off' }))
+  })
+
   it('uses null to return an existing override to inheritance', async () => {
     let capturedBody: OrganizationRuntimeSettingsPatch | undefined
     const base = organizationRuntimeSettingsFixture()
@@ -157,6 +212,7 @@ describe('organization general settings runtime tab', () => {
     const { user } = await renderRoute('/orgs/acme/settings/runtime')
 
     await screen.findByRole('spinbutton', { name: 'Query row limit' })
+    expect(screen.queryByText(/^Saved:/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Use instance setting' }))
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
@@ -184,7 +240,9 @@ describe('organization general settings runtime tab', () => {
 
     const fileRevisions = await screen.findByRole('checkbox', { name: 'File revisions enabled' })
     expect(fileRevisions).toHaveAttribute('aria-disabled', 'true')
+    expect(fileRevisions).toHaveAccessibleDescription('Saved: Enabled. Off for the whole instance.')
     await user.click(screen.getByRole('button', { name: 'Use instance setting' }))
+    expect(screen.queryByText(/^Saved:/)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => expect(capturedBody).toEqual({ file_revisions_enabled: null }))

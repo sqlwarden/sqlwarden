@@ -296,6 +296,34 @@ func TestAgentSessionSettings(t *testing.T) {
 	}
 }
 
+func TestOrganizationRuntimeSettingsPreserveRowsAcrossInstanceChanges(t *testing.T) {
+	t.Parallel()
+	app, org, _, token := setupWorkspaceOwner(t)
+	path := "/api/v1/orgs/" + org.Slug + "/runtime-settings"
+	rows := "query_max_result_rows"
+	request := func(method, url string, body map[string]any) map[string]any {
+		t.Helper()
+		res := send(t, newAuthRequest(t, method, url, body, token), app.routes())
+		assert.Equal(t, res.StatusCode, http.StatusOK)
+		return res.BodyFields
+	}
+	instance := "/api/v1/instance/settings"
+	request(http.MethodPatch, instance, map[string]any{rows: 10000})
+	request(http.MethodPatch, path, map[string]any{rows: 5000})
+	request(http.MethodPatch, instance, map[string]any{rows: 1000})
+	for _, view := range []map[string]any{
+		request(http.MethodGet, path, nil),
+		request(http.MethodPatch, path, map[string]any{"query_history_mode": "off"}),
+		request(http.MethodGet, path, nil),
+	} {
+		assert.Equal(t, view["overrides"].(map[string]any)[rows], any(float64(5000)))
+		assert.Equal(t, view["effective"].(map[string]any)[rows], any(float64(1000)))
+	}
+	request(http.MethodPatch, instance, map[string]any{rows: 10000})
+	view := request(http.MethodGet, path, nil)
+	assert.Equal(t, view["effective"].(map[string]any)[rows], any(float64(5000)))
+}
+
 func TestOrganizationRuntimeSettingsInheritanceAndClear(t *testing.T) {
 	t.Parallel()
 	app, org, _, token := setupWorkspaceOwner(t)

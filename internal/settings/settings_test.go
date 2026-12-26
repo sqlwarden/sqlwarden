@@ -3,6 +3,7 @@ package settings_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -579,6 +580,58 @@ func TestUpdateInstanceRejectsInvalidInput(t *testing.T) {
 	var verr *settings.ValidationError
 	if !errors.As(err, &verr) || verr.Validator.FieldErrors["file_revisions_enabled"] == "" {
 		t.Fatalf("file mode revisions error = %v", err)
+	}
+}
+
+func TestUpdateOrgPreservesOverridesAfterInstanceTightens(t *testing.T) {
+	for field := range reflect.TypeFor[settings.UpdateOrgInput]().Fields() {
+		if field.Name == "OrgID" {
+			continue
+		}
+		t.Run(field.Name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newFakeStore()
+			limit := reflect.ValueOf(&store.instance).Elem().FieldByName(field.Name)
+			saved := reflect.New(limit.Type())
+			switch limit.Kind() {
+			case reflect.Int, reflect.Int64:
+				limit.SetInt(1)
+				saved.Elem().SetInt(2)
+			case reflect.Bool:
+				limit.SetBool(false)
+				saved.Elem().SetBool(true)
+			case reflect.String:
+				limit.SetString(settings.HistoryModeOff)
+				saved.Elem().SetString(settings.HistoryModeBackend)
+			default:
+				t.Fatalf("missing tightening case for %s", field.Name)
+			}
+			row := database.OrganizationRuntimeSettings{OrgID: testOrg}
+			reflect.ValueOf(&row).Elem().FieldByName(field.Name).Set(saved)
+			store.orgs[testOrg] = row
+			svc := newService(store)
+			in := settings.UpdateOrgInput{OrgID: testOrg, QueryHistoryMode: set(settings.HistoryModeOff)}
+			if field.Name == "QueryHistoryMode" {
+				in = settings.UpdateOrgInput{OrgID: testOrg, QueryMaxResultRows: set(1)}
+			}
+			out, err := svc.UpdateOrg(ctx, account(writerID), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := reflect.ValueOf(store.orgs[testOrg]).FieldByName(field.Name); !reflect.DeepEqual(got.Interface(), saved.Interface()) {
+				t.Fatal("lost saved override")
+			}
+			if got := reflect.ValueOf(out.Effective).FieldByName(field.Name); got.Interface() != limit.Interface() {
+				t.Fatalf("effective = %v, want %v", got, limit)
+			}
+			resend := settings.UpdateOrgInput{OrgID: testOrg}
+			patch := reflect.ValueOf(&resend).Elem().FieldByName(field.Name)
+			patch.FieldByName("Set").SetBool(true)
+			patch.FieldByName("Value").Set(saved)
+			if _, err := svc.UpdateOrg(ctx, account(writerID), resend); !errors.Is(err, settings.ErrValidation) {
+				t.Fatalf("resubmitted override: %v, want ErrValidation", err)
+			}
+		})
 	}
 }
 
