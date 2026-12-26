@@ -60,7 +60,7 @@ func (d *oracleDriver) inspectCatalogObjects(ctx context.Context, refs []metadat
 		filter, args := oracleDict{}.objFilter(spec.owner, spec.name, batch, 1)
 		query := "SELECT " + spec.owner + ", " + spec.name + ", " + strings.Join(spec.columns, ", ") +
 			" FROM " + spec.from + " WHERE " + filter + " ORDER BY " + spec.owner + ", " + spec.name
-		rows, err := d.db.QueryContext(ctx, query, args...)
+		rows, err := d.catalog(ctx).QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("oracle: %s detail: %w", spec.kind, err)
 		}

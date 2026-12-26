@@ -162,7 +162,7 @@ func (c *blockingCursor) Close() error {
 	return nil
 }
 
-// uncancelableDriver has no cancel.StatementCanceler, like the Oracle driver.
+// uncancelableDriver has no cancel.StatementCanceler.
 type uncancelableDriver struct {
 	engine.Driver
 	cursor.QueryCursorDriver

@@ -37,6 +37,22 @@ var testSysDSN string
 // unquoted name to upper case, so every scope in these tests uses "WARDEN".
 const oracleITSchema = "WARDEN"
 
+// testTLSPort is the host port of the container's TLS listener.
+var testTLSPort string
+
+// enableTLS adds a TLS address to the listener with the certificate that the
+// image has for its own use.
+const enableTLS = `set -e
+test -f /opt/oracle/admin/FREE/xdb_wallet/cwallet.sso
+cd "$ORACLE_HOME/network/admin"
+sed -i '/PROTOCOL = TCP)/a\      (ADDRESS = (PROTOCOL = TCPS)(HOST=)(PORT = 2484))' listener.ora
+for f in sqlnet.ora listener.ora; do
+  printf '\nWALLET_LOCATION=(SOURCE=(METHOD=FILE)(METHOD_DATA=(DIRECTORY=/opt/oracle/admin/FREE/xdb_wallet)))\nSSL_CLIENT_AUTHENTICATION=FALSE\n' >> "$f"
+done
+lsnrctl stop
+lsnrctl start
+echo 'alter system register;' | sqlplus -s / as sysdba`
+
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 
@@ -51,7 +67,7 @@ func TestMain(m *testing.M) {
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
-			ExposedPorts: []string{"1521/tcp"},
+			ExposedPorts: []string{"1521/tcp", "2484/tcp"},
 			Env: map[string]string{
 				"ORACLE_PASSWORD":   sysPassword,
 				"APP_USER":          appUser,
@@ -80,6 +96,20 @@ func TestMain(m *testing.M) {
 		_ = container.Terminate(ctx)
 		os.Exit(1)
 	}
+
+	mappedTLS, err := container.MappedPort(ctx, "2484/tcp")
+	if err == nil {
+		var exit int
+		if exit, _, err = container.Exec(ctx, []string{"bash", "-c", enableTLS}); err == nil && exit != 0 {
+			err = fmt.Errorf("exit code %d", exit)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "enable TLS: %v\n", err)
+		_ = container.Terminate(ctx)
+		os.Exit(1)
+	}
+	testTLSPort = mappedTLS.Port()
 
 	testDSN = fmt.Sprintf("oracle://%s:%s@%s:%s/%s", appUser, appPassword, host, mapped.Port(), service)
 	testSysDSN = fmt.Sprintf("oracle://system:%s@%s:%s/%s", sysPassword, host, mapped.Port(), service)

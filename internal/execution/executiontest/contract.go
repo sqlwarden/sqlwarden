@@ -62,6 +62,13 @@ type Fixture struct {
 	// row locks.
 	LockingReads []string
 
+	// RootFolder is the navigator folder that lists at least one entry under the
+	// connection. Defaults to databases.
+	RootFolder string
+
+	// StreamHeader is the CSV header of SELECT id, name. Defaults to id,name.
+	StreamHeader string
+
 	// Explain shows the plan of a short read. Defaults to EXPLAIN SELECT 1.
 	Explain explain.Plan
 
@@ -109,6 +116,20 @@ func (fx Fixture) manyRows() string {
 	return defaultManyRows
 }
 
+func (fx Fixture) rootFolder() string {
+	if fx.RootFolder != "" {
+		return fx.RootFolder
+	}
+	return "databases"
+}
+
+func (fx Fixture) streamHeader() string {
+	if fx.StreamHeader != "" {
+		return fx.StreamHeader
+	}
+	return "id,name"
+}
+
 func (fx Fixture) explain() explain.Plan {
 	if fx.Explain.Statement != "" {
 		return fx.Explain
@@ -147,7 +168,7 @@ func RunRuntimeContract(t *testing.T, factory Factory, fx Fixture) {
 		})
 		t.Run("a cancelled locking read keeps the transaction", func(t *testing.T) { testCancelLockingRead(t, rt, fx) })
 	}
-	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx.isolated("meta")) })
+	t.Run("metadata survives a json round trip", func(t *testing.T) { testMetadata(t, rt, fx, fx.isolated("meta")) })
 	t.Run("foreign scope is indistinguishable from unknown id", func(t *testing.T) {
 		owner := fx.isolated("owner")
 		testScopeOpacity(t, rt, fx, owner, intruderOf(owner))
@@ -388,7 +409,7 @@ func testCursorPaging(t *testing.T, rt execution.Runtime, fx Fixture, scope exec
 	requireCode(t, err, execution.FailureCursorLost)
 }
 
-func testMetadata(t *testing.T, rt execution.Runtime, scope execution.Scope) {
+func testMetadata(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.Scope) {
 	ctx := context.Background()
 	id := open(t, rt, scope).ID
 
@@ -397,14 +418,14 @@ func testMetadata(t *testing.T, rt execution.Runtime, scope execution.Scope) {
 		t.Fatalf("Capabilities() = %+v, %v", caps, err)
 	}
 	roots, err := rt.LoadChildren(ctx, scope, id, execution.ChildrenRequest{
-		FolderKind: "databases",
+		FolderKind: fx.rootFolder(),
 		Parents:    []metadata.ScopePath{""},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(roots[""]) == 0 {
-		t.Fatalf("LoadChildren() = %+v, want at least one root database", roots)
+		t.Fatalf("LoadChildren() = %+v, want at least one root entry", roots)
 	}
 	for _, c := range roots[""] {
 		if c.Name == "" {
@@ -745,7 +766,7 @@ func testStream(t *testing.T, rt execution.Runtime, fx Fixture, scope execution.
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 || strings.TrimSpace(lines[0]) != "id,name" {
+	if len(lines) != 3 || strings.TrimSpace(lines[0]) != fx.streamHeader() {
 		t.Fatalf("Stream() wrote:\n%s\nwant a header and two rows", buf.String())
 	}
 	if res.Rows != 2 || res.Bytes != int64(buf.Len()) {
