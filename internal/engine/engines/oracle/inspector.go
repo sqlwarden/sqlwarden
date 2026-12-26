@@ -594,7 +594,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 	}
 
 	var ddl sql.NullString
-	if err := d.db.QueryRowContext(ctx,
+	if err := d.catalog(ctx).QueryRowContext(ctx,
 		`SELECT DBMS_METADATA.GET_DDL(:1, :2, :3) FROM DUAL`,
 		metadataType, name, owner).Scan(&ddl); err == nil && ddl.Valid {
 		if desc := oracleSourceDescriptor("DDL", ddl.String); desc != nil {
@@ -609,7 +609,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 		return nil, nil
 	}
 	var text sql.NullString
-	if err := d.db.QueryRowContext(ctx,
+	if err := d.catalog(ctx).QueryRowContext(ctx,
 		`SELECT text FROM all_views WHERE owner = :1 AND view_name = :2`,
 		owner, name).Scan(&text); err != nil {
 		return nil, nil
@@ -622,7 +622,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 func (d *oracleDriver) oracleStoredSource(ctx context.Context, owner, name string, types []string) *metadata.Descriptor {
 	var sections []string
 	for _, typ := range types {
-		rows, err := d.db.QueryContext(ctx,
+		rows, err := d.catalog(ctx).QueryContext(ctx,
 			`SELECT text FROM all_source WHERE owner = :1 AND name = :2 AND type = :3 ORDER BY line`,
 			owner, name, typ)
 		if err != nil {
@@ -664,7 +664,7 @@ func (d *oracleDriver) oracleConstraintDefinition(ctx context.Context, owner, na
 		rConName  sql.NullString
 		deleteRul sql.NullString
 	)
-	if err := d.db.QueryRowContext(ctx, `
+	if err := d.catalog(ctx).QueryRowContext(ctx, `
 SELECT constraint_type, table_name, search_condition_vc, r_owner, r_constraint_name, delete_rule
 FROM all_constraints
 WHERE owner = :1 AND constraint_name = :2`,
@@ -697,7 +697,7 @@ WHERE owner = :1 AND constraint_name = :2`,
 			return nil, nil
 		}
 		var refTable string
-		if err := d.db.QueryRowContext(ctx,
+		if err := d.catalog(ctx).QueryRowContext(ctx,
 			`SELECT table_name FROM all_constraints WHERE owner = :1 AND constraint_name = :2`,
 			rOwner.String, rConName.String).Scan(&refTable); err != nil {
 			return nil, nil
@@ -716,7 +716,7 @@ WHERE owner = :1 AND constraint_name = :2`,
 // oracleConsColumns returns the quoted column names of a constraint in key
 // position order.
 func (d *oracleDriver) oracleConsColumns(ctx context.Context, owner, name string) ([]string, error) {
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT column_name
 FROM all_cons_columns
 WHERE owner = :1 AND constraint_name = :2

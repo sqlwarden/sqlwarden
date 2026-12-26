@@ -35,9 +35,8 @@ type Driver struct {
 	netName string
 }
 
-// DB returns the underlying connection pool. Catalog/DDL introspection always
-// runs directly against it (never through an open transaction), so this is
-// the handle compatible engines pass into the exported catalog.go functions.
+// DB returns the underlying pool. Use Querier for catalog reads so a cancel
+// reaches the connection running the query.
 func (d *Driver) DB() *sql.DB {
 	return d.db
 }

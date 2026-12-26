@@ -49,7 +49,11 @@ func (d *driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 // unreachable in practice since Tree never lists those kinds.
 func (d *driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
 	if ref.Kind == "sequence" {
-		return mysql.ShowCreateDefinition(ctx, d.DB(), ref, "SHOW CREATE SEQUENCE ", "Definition")
+		q, err := d.Querier(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		return mysql.ShowCreateDefinition(ctx, q, ref, "SHOW CREATE SEQUENCE ", "Definition")
 	}
 	return d.Driver.InspectDefinition(ctx, ref)
 }

@@ -54,17 +54,21 @@ func (d *driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 // information_schema.check_constraints carries table_name, needed because CHECK
 // names are unique per table), and delegates every other kind to it unmodified.
 func (d *driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	switch ref.Kind {
 	case "sequence":
-		return mysql.ShowCreateDefinition(ctx, d.DB(), ref, "SHOW CREATE SEQUENCE ", "Definition")
+		return mysql.ShowCreateDefinition(ctx, q, ref, "SHOW CREATE SEQUENCE ", "Definition")
 	case "index":
-		def, err := mysql.IndexDefinition(ctx, d.DB(), ref, false)
+		def, err := mysql.IndexDefinition(ctx, q, ref, false)
 		if err != nil {
 			return nil, err
 		}
 		return mysql.SourceDescriptor("DDL", def), nil
 	case "constraint":
-		def, err := mysql.ConstraintDefinition(ctx, d.DB(), ref, true)
+		def, err := mysql.ConstraintDefinition(ctx, q, ref, true)
 		if err != nil {
 			return nil, err
 		}

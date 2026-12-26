@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
-	"github.com/sqlwarden/internal/schema"
 )
 
 const maxLookupObjects = 20
@@ -63,7 +61,7 @@ func (s *Service) authorizeSchemaLookup(ctx context.Context, p access.Principal,
 // The session is read-only, so it refuses every statement except metadata loading.
 // Engines without read-only support can open it, because that loading does not use
 // the target's read-only mode.
-func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, load func(ctx context.Context, live schema.Live) (int, error)) (err error) {
+func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, load func(ctx context.Context, lookup *schemaRequest) (int, error)) (err error) {
 	tree, ok := s.navigatorTree(req.conn.Driver)
 	if !ok {
 		return ErrSchemaNavigatorUnsupported
@@ -109,7 +107,10 @@ func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *
 	ctx, cancel = context.WithDeadline(ctx, lookup.end(start))
 	defer cancel()
 	ran = true
-	rows, err = load(ctx, execution.NewLive(s.deps.Runtime, sc, session.ID, tree))
+	agent := *req
+	agent.scope = sc
+	agent.session = &schemaSession{id: session.ID, caps: execution.SessionCapabilities{Schema: &tree}}
+	rows, err = load(ctx, &agent)
 	if err != nil {
 		attrs := append(logAttrs, "reason", agentActionReason(err))
 		s.deps.Logger.WarnContext(ctx, "schema lookup failed", append(attrs, s.failureAttrs(lookup.driver, err, start)...)...)
@@ -125,26 +126,17 @@ func (s *Service) delegatedSchemaObjects(ctx context.Context, p access.Principal
 	}
 	objects, err := s.schemaObjects(ctx, req, refs)
 	if errors.Is(err, ErrSchemaSessionRequired) {
-		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, live schema.Live) (int, error) {
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
 			nav, err := s.navigatorConnection(ctx, req.conn)
 			if err != nil {
 				return 0, err
 			}
-			objects, err = s.deps.Navigator.Objects(ctx, nav, live, refs)
+			objects, err = s.deps.Navigator.Objects(ctx, nav, s.sessionLive(lookup), refs)
 			return len(objects), err
 		})
 	}
 	if err != nil {
 		return nil, err
 	}
-	withoutSources(objects)
 	return objects, nil
-}
-
-// withoutSources removes the source text of objects, which a delegated principal
-// may not read. The descriptors are shared with the cache, so it copies them.
-func withoutSources(objects []metadata.Object) {
-	for i := range objects {
-		objects[i].Descriptors = slices.DeleteFunc(slices.Clone(objects[i].Descriptors), func(d metadata.Descriptor) bool { return d.Kind == "source" })
-	}
 }

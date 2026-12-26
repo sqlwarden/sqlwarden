@@ -50,9 +50,10 @@ func TestStatementCancelStopsCursorOnServer(t *testing.T) {
 func TestMetadataLoadsOnThePinnedConnection(t *testing.T) {
 	d := connect(t)
 	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "testdb"})
-	navExec(t, d, "CREATE TABLE testdb.pinned_t (id INT PRIMARY KEY, body JSON)", "CREATE SEQUENCE testdb.pinned_seq")
+	navExec(t, d, "CREATE TABLE testdb.pinned_t (id INT PRIMARY KEY, body JSON, INDEX pinned_ix (id))", "CREATE SEQUENCE testdb.pinned_seq")
 	t.Cleanup(func() { navExec(t, d, "DROP TABLE testdb.pinned_t", "DROP SEQUENCE testdb.pinned_seq") })
 	table := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "pinned_t"}
 	enginetest.RunPinnedMetadataContract(t, d, []metadata.ScopePath{"", scope, table.Path()},
-		[]metadata.ObjectRef{table, {Scope: scope, Kind: "sequence", Name: "pinned_seq"}})
+		[]metadata.ObjectRef{table, {Scope: scope, Kind: "sequence", Name: "pinned_seq"},
+			{Scope: scope, Kind: "index", Name: "pinned_ix"}, {Scope: scope, Kind: "constraint", Name: "PRIMARY"}})
 }

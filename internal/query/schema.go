@@ -246,9 +246,9 @@ func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaN
 	}
 	listing, err := s.deps.Navigator.Children(ctx, nav, tree, s.navigatorLive(req), parent, folder)
 	if p.Credential.Kind.Delegated() && errors.Is(err, schema.ErrSessionRequired) {
-		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, live schema.Live) (int, error) {
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
 			var err error
-			listing, err = s.deps.Navigator.LoadChildren(ctx, nav, tree, live, parent, folder)
+			listing, err = s.deps.Navigator.LoadChildren(ctx, nav, tree, s.sessionLive(lookup), parent, folder)
 			return len(listing.Items), err
 		})
 		if err != nil {
@@ -312,8 +312,7 @@ type SchemaObjectsInput struct {
 
 // SchemaObjects describes the referenced objects, from the cache or the
 // database session. A delegated principal gets what the cache lacks as in
-// SchemaNode. It can ask for 20 objects at most and gets no descriptor of kind
-// "source".
+// SchemaNode. It can ask for 20 objects at most.
 func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, in SchemaObjectsInput) ([]metadata.Object, error) {
 	start := time.Now()
 	ref := in.Ref
@@ -357,8 +356,10 @@ type ObjectDefinitionInput struct {
 }
 
 // ObjectDefinition loads an object's definition from the database session.
-// Definitions are never cached, so a session is required.
+// An account needs an open database session. Definitions are never cached, so
+// each delegated read opens its own agent session.
 func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in ObjectDefinitionInput) (*metadata.Descriptor, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	object := in.Object
@@ -366,6 +367,21 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err
+	}
+	if p.Credential.Kind.Delegated() {
+		var descriptor *metadata.Descriptor
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+			var err error
+			descriptor, err = s.deps.Runtime.InspectDefinition(ctx, lookup.scope, lookup.session.id, object)
+			if descriptor == nil || err != nil {
+				return 0, err
+			}
+			return 1, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return descriptor, nil
 	}
 	if err := s.resolveSession(ctx, req); err != nil {
 		return nil, err
@@ -384,7 +400,7 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 }
 
 // SchemaRelationshipsInput asks for the relationships in the scope Path. ID may
-// be empty, and the read is then served from the cache only.
+// be empty, and an account's read is then served from the cache only.
 type SchemaRelationshipsInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -394,6 +410,7 @@ type SchemaRelationshipsInput struct {
 // SchemaRelationships returns the relationship graph of one scope, from the
 // cache or the database session.
 func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, in SchemaRelationshipsInput) (*metadata.RelationshipGraph, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	path := in.Path
@@ -413,6 +430,20 @@ func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, i
 		return nil, err
 	}
 	graph, err := s.deps.Navigator.Relationships(ctx, nav, s.sessionLive(req), path)
+	if p.Credential.Kind.Delegated() && errors.Is(err, schema.ErrSessionRequired) {
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+			var err error
+			graph, err = s.deps.Navigator.Relationships(ctx, nav, s.sessionLive(lookup), path)
+			if err != nil {
+				return 0, err
+			}
+			return len(graph.Relationships), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return graph, nil
+	}
 	if err != nil {
 		return nil, s.schemaReadError(ctx, req, err)
 	}

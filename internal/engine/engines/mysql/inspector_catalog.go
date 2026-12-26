@@ -260,7 +260,7 @@ ORDER BY table_schema, table_name, partition_ordinal_position`
 // selects the information_schema.statistics EXPRESSION column, which exists on
 // MySQL 8 but not MariaDB; callers on an engine without it pass false and
 // forgo functional (expression) key parts.
-func IndexDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, functionalKeyParts bool) (string, error) {
+func IndexDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, functionalKeyParts bool) (string, error) {
 	schema := ref.Scope.Name("database")
 	exprCol := "NULL"
 	if functionalKeyParts {
@@ -352,7 +352,7 @@ ORDER BY table_name, seq_in_index`, schema, ref.Name, ref.Scope.Name("table"), r
 // schema) but not MySQL; callers on an engine without it pass false and take
 // the table from the joined table_constraints row, which is safe because
 // CHECK names are unique per schema there.
-func ConstraintDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, checkTableColumn bool) (string, error) {
+func ConstraintDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, checkTableColumn bool) (string, error) {
 	schema := ref.Scope.Name("database")
 	rows, err := db.QueryContext(ctx, `
 SELECT tc.table_name, tc.constraint_type,
@@ -500,7 +500,7 @@ func isFullyParenthesized(s string) bool {
 // named by (schema, name), keyed by the table that carries it. A non-empty
 // table narrows the lookup to that table. checkTableColumn is documented on
 // ConstraintDefinition.
-func mysqlCheckClauses(ctx context.Context, db *sql.DB, schema, name, table string, checkTableColumn bool) (map[string]string, error) {
+func mysqlCheckClauses(ctx context.Context, db metadata.Querier, schema, name, table string, checkTableColumn bool) (map[string]string, error) {
 	query := `
 SELECT tc.table_name, cc.check_clause
 FROM information_schema.check_constraints cc
