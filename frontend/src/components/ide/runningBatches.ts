@@ -46,10 +46,9 @@ export function loadingPages(
 }
 
 /**
- * Whether cancelling the tab's running query would cost the user uncommitted
+ * Whether cancelling the tab's running query can cost the user uncommitted
  * changes, so that SQLWarden must ask first. The server decides this for the
- * open transaction: it is true when the engine cannot cancel one statement and
- * therefore closes the database session.
+ * open transaction.
  *
  * False when a cancel was already requested, and while the query only waits for
  * a page of another result, because the server then ends just that wait.

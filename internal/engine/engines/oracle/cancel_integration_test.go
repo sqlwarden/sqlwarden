@@ -430,6 +430,9 @@ func (d pinningDriver) DB() *sql.DB { return d.db }
 // hit nothing that follows.
 func TestOracleCancelledExplainAnalyzeKeepsTheTransaction(t *testing.T) {
 	s := newCancelSession(t)
+	if status, err := s.rt.Status(context.Background(), cancelTestScope, s.id); err != nil || !status.CancelDiscardsChanges {
+		t.Fatalf("Status() error = %v, want a warning before cancelling", err)
+	}
 	plan, err := (&oracleDriver{}).Explain("INSERT INTO cancel_widgets "+busyQuery, explain.ModeAnalyze)
 	if err != nil {
 		t.Fatal(err)

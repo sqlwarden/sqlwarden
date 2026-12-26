@@ -183,15 +183,15 @@ describe('cancelling a query', () => {
   const noQuestion = () =>
     waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-  it('asks first when the cancel would cost uncommitted changes', async () => {
+  it('asks first when the cancel can cost uncommitted changes', async () => {
     const ui = setup(uncommitted)
     await ui.run()
     await ui.cancel()
 
     const question = await ui.question()
-    expect(question).toHaveAccessibleName('Cancel and roll back your changes?')
+    expect(question).toHaveAccessibleName('Cancel and risk your changes?')
     expect(question).toHaveAccessibleDescription(
-      'Cancelling on Oracle closes your database session and rolls back any uncommitted changes. The query keeps running until you decide.',
+      'Cancelling on Oracle can close your database session and roll back any uncommitted changes. The query keeps running until you decide.',
     )
     expect(within(question).getByRole('button', { name: 'Keep running' })).toHaveFocus()
     expect(cancels).toBe(0)
@@ -216,11 +216,28 @@ describe('cancelling a query', () => {
     expect(cancels).toBe(0)
   })
 
+  it('keeps the open transaction when Oracle stops only the statement after confirmation', async () => {
+    const ui = setup(uncommitted)
+    await ui.run()
+    await ui.cancel()
+    await ui.choose('Cancel query')
+    await waitFor(() => expect(cancels).toBe(1))
+    await ui.answer(0, cancelled('query_cancelled'))
+
+    expect(await screen.findByText('Query cancelled')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(ui.store.getState().sessions[7]).toBe('session-7')
+    expect(ui.store.getState().transactions[7]).toMatchObject({
+      open: true,
+      cancelDiscardsChanges: true,
+    })
+  })
+
   it('shows what ended, and does not run the next statement in auto-commit mode', async () => {
     const ui = setup(uncommitted)
     await ui.run()
     await ui.cancel()
-    await ui.choose('Cancel and roll back')
+    await ui.choose('Cancel query')
     await waitFor(() => expect(cancels).toBe(1))
     await ui.answer(0, sessionClosed())
 
@@ -328,7 +345,7 @@ describe('cancelling a query', () => {
     await ui.answer(1, HttpResponse.json(rows(uncommitted)))
     await waitFor(() => expect(queries).toHaveLength(3))
     expect(screen.getByRole('alertdialog')).toBeInTheDocument()
-    await ui.choose('Cancel and roll back')
+    await ui.choose('Cancel query')
     await waitFor(() => expect(cancels).toBe(1))
     await ui.answer(2, sessionClosed())
   })
@@ -337,7 +354,7 @@ describe('cancelling a query', () => {
     const ui = setup(uncommitted)
     await ui.run()
     await ui.cancel()
-    await ui.choose('Cancel and roll back')
+    await ui.choose('Cancel query')
     await waitFor(() => expect(cancels).toBe(1))
     server.use(
       http.get(`${oracle}/transaction`, () =>
@@ -377,7 +394,7 @@ describe('cancelling a query', () => {
       const ui = setup(uncommitted)
       await ui.run()
       await closeReport(ui)
-      await ui.choose('Cancel and roll back')
+      await ui.choose('Cancel query')
       await waitFor(() => expect(cancels).toBe(1))
       await ui.answer(0, sessionClosed())
 

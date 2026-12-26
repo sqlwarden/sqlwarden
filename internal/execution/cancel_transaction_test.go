@@ -144,8 +144,14 @@ func (keepingDriver) StatementContext(ctx context.Context) (context.Context, fun
 	return cancel.Passthrough(ctx)
 }
 
+type waitingDriver struct{ keepingDriver }
+
+// CanMissWaitingStatement implements [cancel.WaitingStatementCancelRisk].
+func (waitingDriver) CanMissWaitingStatement() {}
+
 func init() {
 	for id, newDriver := range map[engine.EngineID]func() engine.Driver{
+		"tx-waiting":   func() engine.Driver { return waitingDriver{keepingDriver{newTxDriver()}} },
 		"tx-no-cancel": func() engine.Driver { return newTxDriver() },
 		"tx-aborting":  func() engine.Driver { return abortingDriver{newTxDriver()} },
 		"tx-keeping":   func() engine.Driver { return keepingDriver{newTxDriver()} },
@@ -176,6 +182,8 @@ func openTxSession(t *testing.T, driver string, mode TxMode, statements ...strin
 	case *txDriver:
 		s.d = d
 	case abortingDriver:
+		s.d = d.txDriver
+	case waitingDriver:
 		s.d = d.txDriver
 	case keepingDriver:
 		s.d = d.txDriver
@@ -374,7 +382,11 @@ func TestStatusSaysWhenACancelWouldDiscardChanges(t *testing.T) {
 	require("a failed statement", status, false)
 
 	require("a change in auto-commit mode", openTxSession(t, "tx-no-cancel", TxModeAuto).exec(t, "UPDATE a"), false)
-	require("a change on an engine with the capability", openTxSession(t, "tx-keeping", TxModeManual).exec(t, "UPDATE a"), false)
+	for driver, want := range map[string]bool{"tx-keeping": false, "tx-waiting": true} {
+		session := openTxSession(t, driver, TxModeManual)
+		require("a read on "+driver, session.exec(t, "SELECT a"), false)
+		require("a change on "+driver, session.exec(t, "UPDATE a"), want)
+	}
 }
 
 // The statement can finish just before its cancel arrives. The cancel must then

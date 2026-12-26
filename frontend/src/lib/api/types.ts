@@ -146,7 +146,7 @@ export interface TransactionStatusResponse {
   statements: string[]
   /** Results that other work in their transaction stopped most recently. */
   stopped_cursors?: StoppedCursor[]
-  /** Set when cancelling a statement would close the database session and roll
+  /** Set when cancelling a statement can close the database session and roll
    *  back changes that are not committed. */
   cancel_discards_changes?: boolean
 }

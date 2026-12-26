@@ -1182,14 +1182,14 @@ carries them as `details.session_closed` and `details.transaction_rolled_back`,
 which are left out when false. An aborted request has no answer, so the editor
 then compares the transaction status with the one it knew.
 
-**The question before a cancel.** On an engine without the capability a cancel
-costs the user every uncommitted change, so the editor asks first.
+**The question before a cancel.** The editor asks first when cancelling can
+close the database session and roll back uncommitted changes.
 
-- The transaction status has `cancel_discards_changes`. It is true when the driver has no `cancel.StatementCanceler` and the open transaction can hold changes. `connection.Session` sets it after a successful statement that the engine's classifier does not report as `dql`. A failed statement changed nothing. DDL clears it on an engine that commits on DDL (`transaction.DDLCommitter`). An unknown statement counts as a change. The user is thus asked once too often rather than not at all, and the question does not name a number: `pending_statements` also counts reads.
-- Nobody is asked on an engine with the capability, although a cancel can cost the transaction there too when the target does not answer within 5 seconds. On Oracle this happens to every statement that waits longer, such as for a row lock.
+- The transaction status has `cancel_discards_changes`. It is true when the open transaction can hold changes and the driver either lacks `cancel.StatementCanceler` or implements `cancel.WaitingStatementCancelRisk`. `connection.Session` sets it after a successful statement that the engine's classifier does not report as `dql`. A failed statement changed nothing. DDL clears it on an engine that commits on DDL (`transaction.DDLCommitter`). An unknown statement counts as a change. The user is thus asked once too often rather than not at all, and the question does not name a number: `pending_statements` also counts reads.
+- Only Oracle implements `cancel.WaitingStatementCancelRisk`. It can miss an interrupt while waiting for a row lock. If Oracle does not answer within 5 seconds, the driver closes the connection and the transaction is lost. Other drivers with `cancel.StatementCanceler` do not prompt.
 - `useCancelQuestion` asks for the toolbar's Cancel, and `useTabCloseGuard` for a tab that closes with a running query. The query runs on meanwhile. When it ends first, the question closes and nothing is cancelled. A script counts as one query.
 - Nothing is asked for the Cancel of a commit or rollback, or while a statement only waits for another result, because those lose nothing. When the last tab of a connection closes, the question about the transaction comes first and usually makes this one needless.
-- Leaving the editor inside the app cannot ask, so such a query is not aborted there. A tab that another window closes stays open while its query would cost changes.
+- Leaving the editor inside the app cannot ask, so such a query is not aborted there. A tab that another window closes stays open while cancelling its query can cost changes.
 - A statement can finish just before its cancel arrives. `Runtime.Cancel` therefore keeps an idle session on every engine.
 
 **After the session closed.** The editor forgets the session but remembers that
