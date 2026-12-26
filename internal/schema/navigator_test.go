@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	metadata "github.com/sqlwarden/internal/engine/metadata"
 )
@@ -231,5 +232,55 @@ func TestChildrenCanceledWaiterDoesNotFailSharedLoad(t *testing.T) {
 	}
 	if got := cat.callLog(); !slices.Equal(got, []string{"databases:1"}) {
 		t.Fatalf("calls = %v", got)
+	}
+}
+
+func TestLoadChildrenIsNotShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := newFakeStore()
+		n := newTestNavigator(store)
+		conn := Connection{ID: 1, Persistent: true}
+		shared, own := newFakeCatalog(), newFakeCatalog()
+		shared.set("", "databases", metadata.Child{Kind: "database", Name: "shared"})
+		own.set("", "databases", metadata.Child{Kind: "database", Name: "own"})
+		shared.entered, shared.release = make(chan struct{}, 1), make(chan struct{})
+		joined := make(chan Listing, 1)
+		go func() {
+			listing, err := n.Children(t.Context(), conn, shared.Tree(), shared, "", "databases")
+			if err != nil {
+				t.Error(err)
+			}
+			joined <- listing
+		}()
+		<-shared.entered
+
+		listing, err := n.LoadChildren(t.Context(), conn, own.Tree(), own, "", "databases")
+		if err != nil || !slices.Equal(itemNames(listing), []string{"own"}) || listing.Source != SourceLive {
+			t.Fatalf("own load = %+v, %v", listing, err)
+		}
+		for _, reader := range []*Navigator{n, newTestNavigator(store)} {
+			if cached, err := reader.Children(t.Context(), conn, own.Tree(), nil, "", "databases"); err != nil || !slices.Equal(itemNames(cached), []string{"own"}) {
+				t.Errorf("cached = %+v, %v, want the listing of the own load", cached, err)
+			}
+		}
+		close(shared.release)
+		if got := itemNames(<-joined); !slices.Equal(got, []string{"shared"}) {
+			t.Errorf("shared load = %v", got)
+		}
+	})
+}
+
+func TestLoadChildrenFailureIsNotCached(t *testing.T) {
+	n := newTestNavigator(nil)
+	cat := newFakeCatalog()
+	cat.fail = context.Canceled
+	if _, err := n.LoadChildren(t.Context(), Connection{ID: 1}, cat.Tree(), cat, "", "databases"); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := n.Children(t.Context(), Connection{ID: 1}, cat.Tree(), nil, "", "databases"); !errors.Is(err, ErrSessionRequired) {
+		t.Errorf("cached err = %v, want ErrSessionRequired", err)
+	}
+	if _, err := n.LoadChildren(t.Context(), Connection{ID: 1}, cat.Tree(), cat, "", "nope"); !errors.Is(err, ErrUnknownFolder) {
+		t.Errorf("unknown folder err = %v", err)
 	}
 }

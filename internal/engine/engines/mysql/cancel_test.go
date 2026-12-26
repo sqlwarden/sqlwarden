@@ -11,6 +11,8 @@ import (
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/enginetest"
+	"github.com/sqlwarden/internal/engine/metadata"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -246,4 +248,22 @@ func TestGentleCancelKeepsTheConnectionWhenKillCannotBeSent(t *testing.T) {
 	if err := d.Commit(bg); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMetadataLoadsOnThePinnedConnection(t *testing.T) {
+	d := newConnectedDriver(t)
+	mustExecMySQL(t, d, "CREATE TABLE pinned_t (id INT PRIMARY KEY, label INT, INDEX pinned_ix (label))")
+	mustExecMySQL(t, d, "CREATE TRIGGER pinned_tr BEFORE INSERT ON pinned_t FOR EACH ROW SET NEW.label = 1")
+	mustExecMySQL(t, d, "CREATE PROCEDURE pinned_p() SELECT 1")
+	mustExecMySQL(t, d, "CREATE EVENT pinned_e ON SCHEDULE EVERY 1 DAY DO SELECT 1")
+	t.Cleanup(func() {
+		dropQuietlyMySQL(t, d, "DROP TABLE pinned_t", "DROP PROCEDURE pinned_p", "DROP EVENT pinned_e")
+	})
+	scope := mysqlTestScope()
+	var refs []metadata.ObjectRef
+	for kind, name := range map[string]string{"table": "pinned_t", "trigger": "pinned_tr", "procedure": "pinned_p", "event": "pinned_e", "index": "pinned_ix", "constraint": "PRIMARY"} {
+		refs = append(refs, metadata.ObjectRef{Scope: scope, Kind: kind, Name: name})
+	}
+	table := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "pinned_t"}
+	enginetest.RunPinnedMetadataContract(t, d, []metadata.ScopePath{"", scope, table.Path()}, refs)
 }

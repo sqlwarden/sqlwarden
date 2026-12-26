@@ -22,19 +22,23 @@ func (d *driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 		}
 	}
 
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	var out []metadata.Object
 	if len(otherRefs) > 0 {
 		objs, err := d.Driver.InspectObjects(ctx, otherRefs)
 		if err != nil {
 			return nil, err
 		}
-		if err := patchJSONColumns(ctx, d.DB(), otherRefs, objs); err != nil {
+		if err := patchJSONColumns(ctx, q, otherRefs, objs); err != nil {
 			return nil, err
 		}
 		out = append(out, objs...)
 	}
 	if len(seqRefs) > 0 {
-		objs, err := SequenceObjects(ctx, d.DB(), seqRefs)
+		objs, err := SequenceObjects(ctx, q, seqRefs)
 		if err != nil {
 			return nil, err
 		}

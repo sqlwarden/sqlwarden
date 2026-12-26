@@ -21,8 +21,9 @@
 //
 // catalog.go breaks object detail and DDL inspection into small, exported,
 // composable functions per object kind (RelationalObjects, RoutineObjects,
-// TriggerObjects, ShowCreateDefinition), each taking an explicit *sql.DB
-// (reached via Driver.DB()) rather than a Driver receiver. A compatible
+// TriggerObjects, ShowCreateDefinition), each taking an explicit handle rather
+// than a Driver receiver: object detail takes the one from Driver.Querier, which
+// a cancel can reach, and definitions take Driver.DB(). A compatible
 // engine's InspectObjects/InspectDefinition override composes only the
 // functions it wants and adds its own for anything genuinely different,
 // rather than re-implementing the whole method. A

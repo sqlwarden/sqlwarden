@@ -249,6 +249,27 @@ func (n *Navigator) Children(ctx context.Context, conn Connection, tree metadata
 	return n.present(conn, tree, listing), nil
 }
 
+// LoadChildren loads one folder of parent through live and caches the result for
+// every caller. Unlike Children it does not read the cache, and it neither joins the
+// load of another caller nor shares its own: the load ends with ctx, and nobody
+// else fails with it. A folder that tree does not define is ErrUnknownFolder.
+func (n *Navigator) LoadChildren(ctx context.Context, conn Connection, tree metadata.Tree, live Live, parent metadata.ScopePath, folderKind string) (Listing, error) {
+	folder, ok := tree.Folder(tree.NodeKindOf(parent), folderKind)
+	if !ok {
+		return Listing{}, ErrUnknownFolder
+	}
+	listings, err := n.load(ctx, live, tree.DatabaseOf(parent), folder, []metadata.ScopePath{parent})
+	if err != nil {
+		return Listing{}, err
+	}
+	if err := n.save(ctx, conn, listings); err != nil {
+		return Listing{}, err
+	}
+	listing := listings[0]
+	listing.Source = SourceLive
+	return n.present(conn, tree, listing), nil
+}
+
 // loadOrigin reports how cachedOrLoad obtained a listing: from the memory or
 // store cache, by starting a live load, or by joining one already running.
 type loadOrigin int

@@ -693,7 +693,9 @@ Inheritance is additive. Parent bindings can grant access to children. There are
 A principal with a personal access token or an OAuth access token is a delegated principal. The `Requirer` refuses it unless the service method first calls `Requirer.Delegate` for one delegated operation (`connections:read`, `schema:read`, or `queries:read`). Account and instance administrator actions always refuse it. `Delegate` loads the grant through `access.GrantStore` on every call and checks it against the credential: account, audience, client, expiry, revocation, operations, and any narrower token operations. It then binds the principal to the grant's organization and connections and narrows its `Ceiling`, so current RBAC, membership, and policy decorators still decide. A failed lookup is an error, never access.
 
 - `catalog.ListDelegatedConnections` lists the grant's connections that the account can still list, across workspaces, with workspace and environment names only.
-- Schema reads and completion answer from cached metadata. A database session that the request names is ignored, because it belongs to the account.
+- Schema reads and completion answer from cached metadata. A database session that the request names is ignored, because it belongs to the account. Only `query.SchemaNode` (one folder) and `query.SchemaObjects` (at most 20 objects) can load what the cache lacks, through a schema lookup.
+- A schema lookup needs `schema:read` only and never runs a statement of the agent. It opens an agent session of its own, authorizes again after the open, loads, and closes the session. The time limits are those of `RunDelegatedRead`. It does not count toward the actions per minute. The session is read-only, so it refuses everything except metadata loading. That loading does not use the target's read-only mode, so every engine with a navigator supports it.
+- `ObjectDefinition` stays unavailable to a delegated principal, and `SchemaObjects` removes descriptors of kind `source` from the cached and loaded objects it returns to one.
 - `query.AuthorizeDelegatedRead` authorizes one read statement and returns its owner, limits, and deadline. It runs nothing.
 - `query.RunDelegatedRead` authorizes a read by its connection id, runs it on a private database session, and authorizes it again after the session opened. The workspace comes from the grant's connection. It returns one page within the row and byte limits and no cursor or session id. The [agent action limits](configuration.md#agent-actions) apply from the start of the call. The read ends at the first of the action time limit, the end of the request context, the grant expiry, and the grant's duration. The token must be valid when the read starts, but its later expiry does not end the read. The second authorization skips only that expiry. A workspace has no duration setting. If the target has not confirmed a stop, including after a partial result, the read reports `ErrStopUnconfirmed` instead of returning rows. Driver cleanup can outlast the deadline. The byte limit covers the whole JSON result. A partial result reports the row or byte limit that stopped it.
 - `query.CancelDelegatedRead` stops a running read by request id, which the server issues. The account, grant, and client own the read, so any valid token of the same grant and client, such as a refreshed one, can cancel it. Running reads are kept in memory only.
@@ -701,11 +703,15 @@ A principal with a personal access token or an OAuth access token is a delegated
 
 The service that decides an agent action emits its audit event once, never the transport, engine, or store. Build each action in one small function and use `audit.Emit`. Record the stable action name, time, account, credential, client, grant, organization, resource type and ID, outcome, and stable failure reason. Use IDs, not names. Never include SQL, parameters, row values, tokens, secrets, or error text. Keep grant IDs and counts in metadata. The Enterprise chain hashes the whole event, so do not extend `audit.Event` or the audit table for these fields.
 
-After the second authorization, each statement handed to the runtime gets one `agent.action` event for the connection with operation `queries:read`. Write it after session cleanup even if the request ended. Log a failed write without changing the result. Success has no reason. Failure records zero rows and one of `failed`, `cancelled`, `timed_out`, `stop_unconfirmed`, `result_too_large`, or `read_only_violation`. An unconfirmed stop takes precedence over cancellation and timeout.
+After the second authorization, each statement handed to the runtime gets one `agent.action` event for the connection with operation `queries:read`. A schema lookup gets one with operation `schema:read`, and its rows are the items or objects it returned. Write it after session cleanup even if the request ended. Log a failed write without changing the result. Success has no reason. Failure records zero rows and one of `failed`, `cancelled`, `timed_out`, `stop_unconfirmed`, `result_too_large`, or `read_only_violation`. An unconfirmed stop takes precedence over cancellation and timeout.
 
 A refusal at either check gets only `access.denied`. For delegated principals this includes the credential's `grant_id` in metadata. A rate refusal logs only IDs without an event. A failed connect logs `connect_failed` without an event. Listing connections and reading cached schema produce no action event.
 
 An agent action takes one slot against all three [agent session limits](configuration.md#agent-sessions) before connecting. At a limit it waits up to three seconds, within its own deadline. Cancellation or revocation ends the wait. A timeout at the limit returns the retryable `execution.ErrAgentSessionLimit` and logs only IDs, without an audit event. A failed connect returns the slot when the connect ends. Otherwise the slot stays taken until the session closes, even if the caller left before the connect finished. A release wakes all waiters on that connection. They compete with new callers in no fixed order.
+
+Metadata loading in an agent session is a statement of that session: cancellation, the deadline, revocation, and the end of the session stop it, and the session keeps its slot until the target has stopped or the driver has returned. MySQL, MariaDB, and TiDB run the catalog queries on the connection that `KILL QUERY` can reach. Oracle cannot interrupt them, so the lookup returns `ErrStopUnconfirmed` and the session closes when the driver returns. The account's own sessions load metadata beside their statements, and disconnecting does not wait for it.
+
+One slot can hold more than one connection to the target. PostgreSQL needs one for each database, so a lookup holds one for the connected database and one for each other database that it names, up to 21 for 20 objects in 20 databases. MySQL uses a second connection while it sends `KILL QUERY`.
 
 After classification, `RunDelegatedRead` checks `query.read_only` before resolving credentials. It sets `OpenRequest.ReadOnly` to open a private database session that never shares an editor connection attempt or database session. The mode lasts until the session closes. The runtime refuses unsupported engines, statements without rows, structured DDL, exports, explain plans and manual commit mode with `execution.ErrReadOnlyUnsupported`. Schema inspection remains available outside this protection because SQLWarden writes the catalog queries.
 
@@ -1403,7 +1409,12 @@ The capability is reported as `schema.navigator`.
 - Listings are addressed by (parent path, folder kind). Lookup order is the
   process-local memory cache, then the persisted store, then a live load
   through the connection's session. Concurrent loads of the same listing are
-  coalesced.
+  coalesced, except those of schema lookups: `LoadChildren` neither joins nor
+  shares a load, so revoking a grant cannot fail an editor, and an agent does not
+  wait for one. The result is cached for everybody.
+- Everyone who may read a connection's schema shares its cache. That is safe
+  because every session of the connection signs in with the same stored database
+  login, so the target shows all of them the same metadata.
 - An uncached listing without a database session returns `ErrSessionRequired`,
   surfaced as HTTP 409 `session_required`. The navigator never opens a target
   connection on its own; the UI shows cached data and a connect call to action.
@@ -1430,7 +1441,8 @@ expands the tree. Persistence is governed by the organization
 `schema_snapshots_enabled` setting and the connection `schema_snapshot_policy`
 (`inherit|disabled`), which can only tighten the organization policy. When
 persistence is off, metadata lives only in the navigator memory cache while a
-database session exists, and disabling it deletes the connection's persisted
+database session exists, so each schema lookup connects again unless another
+session is open. Disabling it deletes the connection's persisted
 metadata immediately.
 
 ### Databases And Scopes

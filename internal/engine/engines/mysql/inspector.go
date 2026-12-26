@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/sqlwarden/internal/engine/metadata"
 	build "github.com/sqlwarden/internal/engine/metadata/build"
@@ -13,13 +14,23 @@ var _ metadata.DefinitionInspector = (*Driver)(nil)
 // RoutineObjects, TriggerObjects, and EventObjects from catalog.go. A compatible engine
 // overrides this method entirely to drop or add kinds.
 func (d *Driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	type loader = func(context.Context, metadata.Querier, []metadata.ObjectRef) ([]metadata.Object, error)
+	on := func(load loader) func(context.Context, *sql.DB, []metadata.ObjectRef) ([]metadata.Object, error) {
+		return func(ctx context.Context, _ *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+			return load(ctx, q, refs)
+		}
+	}
 	return build.ObjectsByKind(ctx, d.db, refs, []build.KindLoader{
-		{Kinds: []string{"table", "view"}, Load: RelationalObjects},
-		{Kinds: []string{"function", "procedure"}, Load: RoutineObjects},
-		{Kinds: []string{"trigger"}, Load: TriggerObjects},
-		{Kinds: []string{"event"}, Load: EventObjects},
-		{Kinds: []string{"index"}, Load: IndexObjects},
-		{Kinds: []string{"constraint"}, Load: ConstraintObjects},
+		{Kinds: []string{"table", "view"}, Load: on(RelationalObjects)},
+		{Kinds: []string{"function", "procedure"}, Load: on(RoutineObjects)},
+		{Kinds: []string{"trigger"}, Load: on(TriggerObjects)},
+		{Kinds: []string{"event"}, Load: on(EventObjects)},
+		{Kinds: []string{"index"}, Load: on(IndexObjects)},
+		{Kinds: []string{"constraint"}, Load: on(ConstraintObjects)},
 	})
 }
 

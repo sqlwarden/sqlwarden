@@ -96,7 +96,7 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 		if !isContextError(err) {
 			err = errors.Join(ctx.Err(), err)
 		}
-		if op == opQuery || op == opExecute || op == opFetch {
+		if op == opQuery || op == opExecute || op == opFetch || op == opMetadata {
 			kept := sess.CancelsStatements() || errors.Is(err, connection.ErrNotStarted)
 			if !kept {
 				r.manager.RemoveInBackground(sess.ID)

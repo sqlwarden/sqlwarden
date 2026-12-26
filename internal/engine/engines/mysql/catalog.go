@@ -26,7 +26,7 @@ func mysqlPairFilter(refs []metadata.ObjectRef) (string, []any) {
 
 // RelationalObjects fetches full column/PK/FK/index detail for tables and
 // views named in refs.
-func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func RelationalObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	refByName := make(map[string]metadata.ObjectRef, len(refs))
 	for _, ref := range refs {
 		refByName[ref.Scope.Name("database")+"\x00"+ref.Name] = ref
@@ -68,7 +68,7 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 // relationalQueries adds table and view detail to b, one catalog query at a
 // time. refFor maps a scanned schema and relation name to the requested ref.
 type relationalQueries struct {
-	db     *sql.DB
+	db     metadata.Querier
 	b      *build.RelationalBuilder
 	refFor func(schema, name string) metadata.ObjectRef
 	pairs  string
@@ -206,7 +206,7 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
 
 // attachMySQLTableAttributes populates each table object's engine, collation,
 // and estimated row count from information_schema.tables.
-func attachMySQLTableAttributes(ctx context.Context, db *sql.DB, objs []metadata.Object, pairs string, args []any) error {
+func attachMySQLTableAttributes(ctx context.Context, db metadata.Querier, objs []metadata.Object, pairs string, args []any) error {
 	q := `
 SELECT table_schema, table_name, engine, table_collation, table_rows
 FROM information_schema.tables
@@ -341,7 +341,7 @@ func mysqlQuoteIdent(s string) string {
 
 // RoutineObjects fetches signature detail for functions and procedures named
 // in refs.
-func RoutineObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func RoutineObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	kindOf := make(map[string]string, len(refs))
 	for _, ref := range refs {
 		kindOf[ref.Scope.Name("database")+"\x00"+ref.Name] = ref.Kind
@@ -392,7 +392,7 @@ ORDER BY routine_schema, routine_name`
 }
 
 // TriggerObjects fetches detail for triggers named in refs.
-func TriggerObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func TriggerObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT trigger_schema, trigger_name, action_timing, event_manipulation,

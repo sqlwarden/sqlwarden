@@ -37,11 +37,16 @@ func (d *Driver) CurrentScope(ctx context.Context) (metadata.ScopePath, error) {
 	return metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: database.String}), nil
 }
 
-// Querier returns the session pool for every database: MySQL catalog queries
-// qualify by schema name, so one pool serves all databases.
-func (d *Driver) Querier(context.Context, string) (metadata.Querier, error) {
+// Querier returns the same handle for every database, because MySQL catalog queries
+// qualify by schema name: the connection StatementContext pinned in ctx, so that
+// KILL QUERY reaches the query, or else the session pool. On the pinned connection
+// the rows of one query must be closed before the next query starts.
+func (d *Driver) Querier(ctx context.Context, _ string) (metadata.Querier, error) {
 	if d.db == nil {
 		return nil, errors.New("mysql: not connected")
+	}
+	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
+		return pinned, nil
 	}
 	return d.db, nil
 }
