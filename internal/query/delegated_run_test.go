@@ -1161,6 +1161,115 @@ func TestRefusedDelegatedReadDoesNotOpenTheTarget(t *testing.T) {
 	}
 }
 
+type agentActionRatePolicy struct{ Policy }
+
+func (p agentActionRatePolicy) ForWorkspace(_ context.Context, ws access.Workspace) (Policy, error) {
+	if ws.OwnerType == "org" && ws.OwnerID == testOrg {
+		p.AgentMaxActionsPerMinute = 3
+	}
+	return p.Policy, nil
+}
+
+func TestAgentActionRateDenials(t *testing.T) {
+	for _, name := range []string{"delete", "revoked", "unselected", "unknown", "expired"} {
+		t.Run(name, func(t *testing.T) {
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.svc.deps.Settings = agentActionRatePolicy{h.policy.policy}
+				denials := 0
+				writer := audit.WriterFunc(func(_ context.Context, e audit.Event) error {
+					if e.Action != audit.ActionAccessDenied || e.Metadata["grant_id"] != "g" {
+						t.Errorf("unexpected event: %+v", e)
+					}
+					denials++
+					return nil
+				})
+				h.svc.deps.Audit = writer
+				h.svc.deps.Requirer = access.NewRequirer(blockingDirectory{}, fakePolicy{}, access.WithGrants(h.grants), access.WithDenialRecorder(audit.NewDenialRecorder(writer, nil)))
+				in := delegatedRead("1")
+				g := h.grants["g"]
+				limit := 3
+				switch name {
+				case "delete":
+					in.SQL = "DELETE FROM orders"
+				case "unselected":
+					in.ConnectionID++
+				case "revoked":
+					now := time.Now()
+					g.RevokedAt = &now
+					h.grants["g"] = g
+				case "expired":
+					g.ExpiresAt = time.Now()
+					h.grants["g"] = g
+				case "unknown":
+					delete(h.grants, "g")
+					limit = 30
+				}
+				for i := range limit + 7 {
+					_, err := h.svc.RunDelegatedRead(t.Context(), delegatedPrincipal("g", "c"), in)
+					var rate *AgentActionRateError
+					if i < limit && !errors.Is(err, ErrForbidden) || i >= limit && (!errors.As(err, &rate) || rate.RetryAfter != time.Minute) {
+						t.Fatalf("call %d: %v, denials %d", i+1, err, denials)
+					}
+					if denials != min(i+1, limit) || h.target.connects != 0 {
+						t.Fatalf("call %d: denials %d, connects %d", i+1, denials, h.target.connects)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestAgentActionRateLastPlace(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.svc.deps.Settings = agentActionRatePolicy{h.policy.policy}
+		p := delegatedPrincipal("g", "c")
+		run := func(id string) error {
+			in := delegatedRead(id)
+			in.ConnectionID++
+			_, err := h.svc.RunDelegatedRead(t.Context(), p, in)
+			return err
+		}
+		for range 2 {
+			if err := run("1"); !errors.Is(err, ErrForbidden) {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan error, 2)
+		for _, id := range []string{"2", "3"} {
+			go func() { done <- run(id) }()
+		}
+		a, b := <-done, <-done
+		if errors.Is(b, ErrForbidden) {
+			a, b = b, a
+		}
+		var rate *AgentActionRateError
+		if !errors.Is(a, ErrForbidden) || !errors.As(b, &rate) {
+			t.Fatalf("last place: %v, %v", a, b)
+		}
+	})
+}
+
+func TestAgentActionRateMixed(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.policy.policy.AgentMaxActionsPerMinute = 3
+		h.policy.policy.AgentLimits.PerGrant = 1
+		release := make(chan struct{})
+		h.target.onQuery = func(context.Context) error { <-release; return nil }
+		p := delegatedPrincipal("g", "c")
+		first := h.start(t.Context(), p, delegatedRead("running"))
+		in := delegatedRead("write")
+		in.SQL = "DELETE FROM orders"
+		requireEnded(t, "write", h.start(t.Context(), p, in), ErrForbidden)
+		requireEnded(t, "busy", h.start(t.Context(), p, delegatedRead("busy")), execution.ErrAgentSessionLimit)
+		close(release)
+		requireEnded(t, "read", first, nil)
+		var rate *AgentActionRateError
+		if _, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("rate")); !errors.As(err, &rate) {
+			t.Fatalf("agent action after three attempts: %v", err)
+		}
+	})
+}
+
 func TestAgentActionRate(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		h.policy.policy.AgentMaxActionsPerMinute = 2

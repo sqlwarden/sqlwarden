@@ -234,7 +234,7 @@ An organization can lower a limit with `PATCH /api/v1/orgs/{slug}/runtime-settin
 
 The driver loads a row into memory before it can measure it. The result includes only whole rows. If the columns or the first row cannot fit, select fewer columns.
 
-Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Actions count after authorization and the engine check, even if no session is available or the action fails. Schema lookups do not count, but the time limit applies to them.
+Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Every agent action that requests a read counts once, even if it fails or is refused. At the limit, SQLWarden refuses the request before authorization without writing an audit event. Schema lookups do not count, but the time limit applies to them.
 
 ## Agent Sessions
 

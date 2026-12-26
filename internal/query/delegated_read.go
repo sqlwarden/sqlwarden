@@ -22,7 +22,6 @@ type AuthorizeDelegatedReadInput struct {
 // names the credential that asked for the read. The read must end at Deadline,
 // when the grant expires, and may take MaxDuration at most.
 type DelegatedRead struct {
-	rateLimit    int
 	driver       string
 	agentLimits  execution.AgentSessionLimits
 	Ref          access.ConnRef
@@ -90,7 +89,6 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		duration = min(duration, grant.MaxDuration)
 	}
 	return DelegatedRead{
-		rateLimit:    policy.AgentMaxActionsPerMinute,
 		driver:       conn.Driver,
 		agentLimits:  policy.AgentLimits,
 		Ref:          in.Ref,
