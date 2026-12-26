@@ -115,8 +115,8 @@ type TxStatus struct {
 	Open              bool
 	PendingStatements int
 	Statements        []string
-	// CancelDiscardsChanges reports whether cancelling a statement can close
-	// the database session and roll back uncommitted changes.
+	// CancelDiscardsChanges reports whether cancelling a statement can roll
+	// back uncommitted changes.
 	CancelDiscardsChanges bool
 }
 

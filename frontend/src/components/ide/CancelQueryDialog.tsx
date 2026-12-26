@@ -16,8 +16,8 @@ export type CancelQueryDialogProps = {
   onConfirm: () => void
 }
 
-/** Asks before a cancel that can close the database session and roll back
- *  uncommitted changes. The query runs on while the question is open. */
+/** Asks before a cancel that can roll back uncommitted changes. The
+ *  query runs on while the question is open. */
 export function CancelQueryDialog({ product, onKeepRunning, onConfirm }: CancelQueryDialogProps) {
   return (
     <AlertDialog
@@ -30,9 +30,8 @@ export function CancelQueryDialog({ product, onKeepRunning, onConfirm }: CancelQ
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel and risk your changes?</AlertDialogTitle>
           <AlertDialogDescription>
-            {product ? `Cancelling on ${product}` : 'Cancelling on this database'} can close your
-            database session and roll back any uncommitted changes. The query keeps running until
-            you decide.
+            {product ? `Cancelling on ${product}` : 'Cancelling on this database'} can roll back
+            your uncommitted changes. The query keeps running until you decide.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
