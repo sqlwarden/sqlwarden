@@ -88,6 +88,8 @@ func (q SQLReadOnly) prepare(ctx context.Context, query string) (*sql.Stmt, func
 	if err != nil {
 		return nil, nil, err
 	}
+	// SQLWarden runs SQL written by its users; open admits only a single read.
+	// codeql[go/sql-injection]
 	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
 		_ = rollback()
