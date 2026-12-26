@@ -1,0 +1,114 @@
+# What An Agent Can Still Change
+
+This file is the source for the user documentation about agent access and for the hints in the UI (SQLW-355). Agent access is not available yet.
+
+SQLWarden accepts only a single read for an agent action. It uses the database's read-only mode except on TiDB and SQL Server. On those two databases it checks the query and rolls back an ordinary transaction. Neither protection stops every change. For example, a view can call a function that changes data.
+
+## Use A Restricted Database Login
+
+This is the protection that counts. Give the connection a database login that can only read what the agent needs:
+
+- It can read only the tables and views that the agent needs.
+- It owns no tables, functions, or other objects.
+- It cannot run functions that change data.
+- It is not an administrator.
+
+For example, Maria's agent reports on orders. Its login can read `orders` and nothing else. If the agent calls a function that changes prices, the database refuses, whatever the function does.
+
+## By Database
+
+The list says what the read-only mode does not stop. The tested versions and the technical details are in the [table in the architecture document](sqlwarden-architecture.md#authorization-evaluation).
+
+| Database | What an agent may still do | How to prevent it |
+| --- | --- | --- |
+| PostgreSQL | End another user's database session, hold a lock that other programs wait for, or write to another database through `dblink`. | Do not make the login a superuser. Do not give it the right to end other sessions or to use `dblink`. Everyone can take advisory locks, so check whether your programs use them. |
+| MySQL | Hold a named lock that other programs wait for, or change a temporary table that already exists in its own session. | Do not let the login create temporary tables or run your functions. Everyone can take named locks, so check whether your programs use them. |
+| MariaDB | Hold a named lock that other programs wait for. | Everyone can take named locks, so check whether your programs use them. |
+| YugabyteDB | Change settings of its own session until the query ends. | Nothing to do. Other users do not notice it. |
+| CockroachDB | Change settings of its own session. | Nothing to do. Other users do not notice it. |
+| SQLite | Nothing that SQLWarden lets through. | Make the file read-only for SQLWarden if nobody has to change it. |
+| TiDB | Use up or skip sequence numbers through a view, or hold a named lock until the connection closes. | See below. |
+| SQL Server | Change data on a linked server through a view, or call an extended procedure through a function. | See below. |
+| Oracle | Change data through a function that saves its changes on its own, and use up numbers of a sequence. | See below. |
+
+Neon and Supabase are untested. Agent queries are not enabled on them.
+
+## TiDB
+
+SQLWarden refuses direct calls to `NEXTVAL`, `SETVAL` and `LASTVAL`. But if the view `action_numbers` calls `NEXTVAL`, reading it with `SELECT n FROM action_numbers` uses up a number. Rolling back does not give the number back.
+
+Do not let the login read views that change sequences. Check whether your programs wait for named locks. An agent can take one with `GET_LOCK` until SQLWarden closes the connection.
+
+## SQL Server
+
+SQLWarden refuses direct use of sequences and remote servers. But a view can send a query to a linked server. For example, `SELECT n FROM action_numbers` can use up a sequence number on that server. Rolling back the local transaction does not undo it.
+
+Give the login only `SELECT` on the tables and views the agent needs. Check what each view reads. Give the login no `UPDATE` permission on sequences. Make sure no linked server maps it to a remote login with more rights. Do not let it run extended procedures, even through a function.
+
+## Oracle
+
+### Functions That Save Their Changes On Their Own
+
+An Oracle function can be written so that it saves its changes at once, separately from the query that calls it. Oracle calls this an autonomous transaction. Programs often use it to write a log. The read-only mode does not stop it, and nothing undoes the change.
+
+For example, `sales.log_visit` adds a row to `visits` on its own. When an agent runs `SELECT sales.log_visit FROM dual`, the row is saved.
+
+An administrator finds these functions with:
+
+```sql
+SELECT DISTINCT owner, name, type
+FROM dba_source
+WHERE UPPER(text) LIKE '%AUTONOMOUS_TRANSACTION%'
+  AND owner IN (SELECT username FROM dba_users WHERE oracle_maintained = 'N')
+ORDER BY owner, name;
+```
+
+The search does not find code that was wrapped to hide its text. A function can also call a procedure from the list. Without administrator rights, sign in with the login of the agent and search what it can see. The list then also has packages of Oracle itself:
+
+```sql
+SELECT DISTINCT owner, name, type
+FROM all_source
+WHERE UPPER(text) LIKE '%AUTONOMOUS_TRANSACTION%'
+ORDER BY owner, name;
+```
+
+Then check who may run them. A right that is given to `PUBLIC` is given to every login. Here the login of the agent is `AGENT_READER`:
+
+```sql
+SELECT grantee, owner, table_name
+FROM dba_tab_privs
+WHERE privilege = 'EXECUTE'
+  AND grantee IN ('PUBLIC', 'AGENT_READER')
+  AND owner IN (SELECT username FROM dba_users WHERE oracle_maintained = 'N')
+ORDER BY owner, table_name;
+```
+
+If the login has roles, add their names to the list. Take a right away with:
+
+```sql
+REVOKE EXECUTE ON sales.log_visit FROM PUBLIC;
+```
+
+A view can call such a function for everyone who may read the view, also without the right to run the function. Find these views with the query below, and do not let the agent read them:
+
+```sql
+SELECT owner, name
+FROM dba_dependencies
+WHERE type = 'VIEW'
+  AND referenced_owner = 'SALES'
+  AND referenced_name = 'LOG_VISIT';
+```
+
+### Sequences
+
+A query can take the next number of a sequence, which leaves a gap. For example, the next order gets the number 1002 instead of 1001. Do not give the login any right on sequences.
+
+### A Login For An Agent
+
+```sql
+CREATE USER agent_reader IDENTIFIED BY "choose-a-password";
+GRANT CREATE SESSION TO agent_reader;
+GRANT READ ON sales.orders TO agent_reader;
+```
+
+`READ` is better than `SELECT` here, because it does not allow locking rows.

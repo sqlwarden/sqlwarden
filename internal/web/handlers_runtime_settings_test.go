@@ -265,6 +265,37 @@ func TestValidateInvariant(t *testing.T) {
 
 }
 
+func TestAgentSessionSettings(t *testing.T) {
+	app, org, _, token := setupWorkspaceOwner(t)
+	url := "/api/v1/orgs/" + org.Slug + "/runtime-settings"
+	const instance = "/api/v1/instance/settings"
+	tooLong := send(t, newAuthRequest(t, http.MethodPatch, instance, map[string]any{"agent_max_action_seconds": 9223372037}, token), app.routes())
+	assertValidationField(t, tooLong, "agent_max_action_seconds")
+	for key, initial := range map[string]int{
+		"agent_max_sessions_per_grant": 2, "agent_max_sessions_per_account": 4, "agent_max_sessions_per_connection": 20,
+		"agent_max_action_seconds": 15, "agent_max_result_rows": 500, "agent_max_result_bytes": 10485760, "agent_max_actions_per_minute": 30,
+	} {
+		res := send(t, newAuthRequest(t, http.MethodGet, url, nil, token), app.routes())
+		assert.Equal(t, res.BodyFields["constraints"].(map[string]any)[key+"_max"], any(float64(initial)))
+		for _, path := range []string{instance, url} {
+			res = send(t, newAuthRequest(t, http.MethodPatch, path, map[string]any{key: 0}, token), app.routes())
+			assertValidationField(t, res, key)
+		}
+		res = send(t, newAuthRequest(t, http.MethodPatch, url, map[string]any{key: initial + 1}, token), app.routes())
+		assertValidationField(t, res, key)
+		res = send(t, newAuthRequest(t, http.MethodPatch, url, map[string]any{key: initial}, token), app.routes())
+		assert.Equal(t, res.StatusCode, http.StatusOK)
+		res = send(t, newAuthRequest(t, http.MethodPatch, instance, map[string]any{key: 1}, token), app.routes())
+		assert.Equal(t, res.BodyFields[key], any(float64(1)))
+		res = send(t, newAuthRequest(t, http.MethodGet, url, nil, token), app.routes())
+		assert.Equal(t, res.BodyFields["effective"].(map[string]any)[key], any(float64(1)))
+		assert.Equal(t, res.BodyFields["overrides"].(map[string]any)[key], any(float64(initial)))
+		res = send(t, newAuthRequest(t, http.MethodPatch, url, map[string]any{key: nil}, token), app.routes())
+		assert.Nil(t, res.BodyFields["overrides"].(map[string]any)[key])
+		assert.Equal(t, res.BodyFields["effective"].(map[string]any)[key], any(float64(1)))
+	}
+}
+
 func TestOrganizationRuntimeSettingsInheritanceAndClear(t *testing.T) {
 	t.Parallel()
 	app, org, _, token := setupWorkspaceOwner(t)

@@ -11,7 +11,7 @@ import (
 )
 
 // EventObjects fetches schedule/status detail for events named in refs.
-func EventObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func EventObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT event_schema, event_name, event_type, interval_value, interval_field, status
@@ -47,7 +47,7 @@ WHERE (event_schema, event_name) IN (` + pairs + `)`
 // IndexObjects fetches column/uniqueness/table detail for indexes named in
 // refs. A name may span multiple tables (see ListDatabaseIndexes); every table's
 // instance is rendered as its own descriptor.
-func IndexObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func IndexObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT table_schema, index_name, table_name, non_unique, column_name, seq_in_index
@@ -114,7 +114,7 @@ ORDER BY table_schema, index_name, table_name, seq_in_index`
 // target (all_constraints.r_owner/r_constraint_name). Non-FK constraint
 // types (PRIMARY KEY, UNIQUE, CHECK) have no referenced target, so those
 // descriptors keep the plain Table/Type shape.
-func ConstraintObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func ConstraintObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT tc.table_schema, tc.constraint_name, tc.table_name, tc.constraint_type,
@@ -191,7 +191,7 @@ ORDER BY tc.table_schema, tc.constraint_name, tc.table_name, kcu.ordinal_positio
 // expression, row count) to every partitioned table object in objs, mirroring
 // Postgres's attachPostgresPartitions. Non-partitioned tables (a single NULL
 // PARTITION_NAME row per information_schema.PARTITIONS) are left unchanged.
-func attachMySQLPartitions(ctx context.Context, db *sql.DB, objs []metadata.Object) error {
+func attachMySQLPartitions(ctx context.Context, db metadata.Querier, objs []metadata.Object) error {
 	var tableRefs []metadata.ObjectRef
 	for _, obj := range objs {
 		if obj.Ref.Kind == "table" {
@@ -260,7 +260,7 @@ ORDER BY table_schema, table_name, partition_ordinal_position`
 // selects the information_schema.statistics EXPRESSION column, which exists on
 // MySQL 8 but not MariaDB; callers on an engine without it pass false and
 // forgo functional (expression) key parts.
-func IndexDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, functionalKeyParts bool) (string, error) {
+func IndexDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, functionalKeyParts bool) (string, error) {
 	schema := ref.Scope.Name("database")
 	exprCol := "NULL"
 	if functionalKeyParts {
@@ -352,7 +352,7 @@ ORDER BY table_name, seq_in_index`, schema, ref.Name, ref.Scope.Name("table"), r
 // schema) but not MySQL; callers on an engine without it pass false and take
 // the table from the joined table_constraints row, which is safe because
 // CHECK names are unique per schema there.
-func ConstraintDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, checkTableColumn bool) (string, error) {
+func ConstraintDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, checkTableColumn bool) (string, error) {
 	schema := ref.Scope.Name("database")
 	rows, err := db.QueryContext(ctx, `
 SELECT tc.table_name, tc.constraint_type,
@@ -500,7 +500,7 @@ func isFullyParenthesized(s string) bool {
 // named by (schema, name), keyed by the table that carries it. A non-empty
 // table narrows the lookup to that table. checkTableColumn is documented on
 // ConstraintDefinition.
-func mysqlCheckClauses(ctx context.Context, db *sql.DB, schema, name, table string, checkTableColumn bool) (map[string]string, error) {
+func mysqlCheckClauses(ctx context.Context, db metadata.Querier, schema, name, table string, checkTableColumn bool) (map[string]string, error) {
 	query := `
 SELECT tc.table_name, cc.check_clause
 FROM information_schema.check_constraints cc

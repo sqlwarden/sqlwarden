@@ -32,6 +32,14 @@ type StatementCanceler interface {
 	StatementContext(ctx context.Context) (stmtCtx context.Context, release func() (stopped bool))
 }
 
+// WaitingStatementCancelRisk marks a StatementCanceler whose interrupt can miss
+// a waiting statement and cost the connection and its open transaction.
+type WaitingStatementCancelRisk interface {
+	StatementCanceler
+	// CanMissWaitingStatement is a marker only and is never called.
+	CanMissWaitingStatement()
+}
+
 // Passthrough returns ctx unchanged and a release that always reports a
 // confirmed stop, for statements that cannot be interrupted or whose driver
 // returns only after the target has stopped them.

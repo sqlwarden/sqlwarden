@@ -21,8 +21,9 @@
 //
 // catalog.go breaks object detail and DDL inspection into small, exported,
 // composable functions per object kind (RelationalObjects, RoutineObjects,
-// TriggerObjects, ShowCreateDefinition), each taking an explicit *sql.DB
-// (reached via Driver.DB()) rather than a Driver receiver. A compatible
+// TriggerObjects, ShowCreateDefinition), each taking an explicit handle rather
+// than a Driver receiver. Both use the handle from Driver.Querier so that
+// a cancel can reach the query. A compatible
 // engine's InspectObjects/InspectDefinition override composes only the
 // functions it wants and adds its own for anything genuinely different,
 // rather than re-implementing the whole method. A
@@ -31,7 +32,11 @@
 //
 //	func (d *driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
 //		if ref.Kind == "sequence" {
-//			return mysql.ShowCreateDefinition(ctx, d.DB(), ref, "SHOW CREATE SEQUENCE ", "Definition")
+//			q, err := d.Querier(ctx, "")
+//			if err != nil {
+//				return nil, err
+//			}
+//			return mysql.ShowCreateDefinition(ctx, q, ref, "SHOW CREATE SEQUENCE ", "Definition")
 //		}
 //		return d.Driver.InspectDefinition(ctx, ref)
 //	}

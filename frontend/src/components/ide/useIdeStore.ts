@@ -400,8 +400,7 @@ export type TransactionState = {
   pendingStatements: number
   statements: string[]
   stoppedCursors?: StoppedCursor[]
-  /** Cancelling a statement would close the database session and roll back
-   *  uncommitted changes. */
+  /** Cancelling a statement can roll back uncommitted changes. */
   cancelDiscardsChanges?: boolean
 }
 

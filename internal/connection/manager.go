@@ -50,9 +50,8 @@ type TransactionStatus struct {
 	// last commit/rollback, in execution order. In-memory only — never
 	// persisted or logged, since it may echo user-authored SQL.
 	Statements []string
-	// CancelDiscardsChanges reports that cancelling a statement would roll
-	// changes back: the driver cannot cancel a single statement, and the open
-	// transaction can hold changes that are not committed.
+	// CancelDiscardsChanges reports whether cancelling a statement can roll
+	// back uncommitted changes.
 	CancelDiscardsChanges bool
 }
 
@@ -78,6 +77,7 @@ type Session struct {
 	WorkspaceID       string
 	GrantID           string
 	Driver            string                       // registered name of the engine the session was opened with
+	readOnly          bool                         // fixed at open, independent of GrantID
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
 	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
@@ -87,7 +87,7 @@ type Session struct {
 	txMode            TxMode
 	pendingStatements []string
 	// uncommitted reports that the open transaction can hold changes. It is
-	// maintained only for a driver without cancel.StatementCanceler.
+	// maintained only for drivers that need a warning before cancellation.
 	uncommitted  bool
 	savepointSeq int
 	// cursorsMu guards cursors separately from mu, so that a cursor can be
@@ -317,7 +317,21 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 	}
 }
 
-// runInTransaction lazily begins a transaction on the first statement after
+func (s *Session) readOnlyQueries() (engine.ReadOnlyQueries, error) {
+	driver, ok := s.Conn.(engine.ReadOnlyDriver)
+	if !ok {
+		return nil, engine.ErrReadOnlyUnsupported
+	}
+	return driver.ReadOnly()
+}
+
+func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
+	return s.runStatement(ctx, description, managed, nil, statement)
+}
+
+// runStatement refuses a read-only session unless the statement uses the
+// driver's protected runner, which owns its transaction. Otherwise it
+// lazily begins a transaction on the first statement after
 // a switch to manual commit mode (or after the last commit/rollback), wraps the
 // statement in a savepoint when the driver supports one, and records
 // description in pendingStatements. Must be called with s.mu held.
@@ -336,7 +350,10 @@ func (s *Session) beginStatement(ctx context.Context) (context.Context, func(err
 // with it or fail. What a stopped SELECT changed through a function is undone.
 // Callers must expect an open cursor to die when another statement runs in
 // manual commit mode, the same way cursors die on commit/rollback.
-func (s *Session) runInTransaction(ctx context.Context, description string, managed bool, statement func(ctx context.Context) error) error {
+func (s *Session) runStatement(ctx context.Context, description string, managed bool, protected engine.ReadOnlyQueries, statement func(ctx context.Context) error) error {
+	if s.readOnly && protected == nil {
+		return engine.ErrReadOnlyUnsupported
+	}
 	// The session or the request may have ended while it waited for the session
 	// lock.
 	if s.ending.Load() {
@@ -390,7 +407,7 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	err := run()
 	s.pendingStatements = append(s.pendingStatements, description)
 	if err == nil {
-		if !s.CancelsStatements() {
+		if _, canMiss := s.Conn.(cancel.WaitingStatementCancelRisk); !s.CancelsStatements() || canMiss {
 			s.noteChanges(s.kindOf(description))
 		}
 		return nil
@@ -446,12 +463,15 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 }
 
 // SetTransactionMode switches between auto-commit and manual commit mode.
-// Switching to manual commit mode always succeeds. Switching to auto while a
+// Read-only sessions refuse manual commit mode. Switching to auto while a
 // transaction is open returns ErrTransactionOpen; the caller must commit
 // or roll back first.
 func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readOnly && mode == TxModeManual {
+		return engine.ErrReadOnlyUnsupported
+	}
 	if mode == TxModeAuto {
 		if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
 			return ErrTransactionOpen
@@ -543,12 +563,15 @@ func (s *Session) TransactionStatus() TransactionStatus {
 		PendingStatements: len(statements),
 		Statements:        statements,
 
-		CancelDiscardsChanges: open && s.uncommitted && !s.CancelsStatements(),
+		CancelDiscardsChanges: open && s.uncommitted,
 	}
 }
 
 // Query executes a query on the session, serialized via the session mutex.
 func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.ResultSet, error) {
+	if s.readOnly {
+		return s.QueryWithOptions(ctx, sql, cursor.ScanOptions{}, args...)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
@@ -563,15 +586,25 @@ func (s *Session) Query(ctx context.Context, sql string, args ...any) (*result.R
 
 // QueryWithOptions runs a read query like Query and applies the row and cell
 // limits in opts when the driver supports them. Other drivers return the full
-// result.
+// result. A read-only query requires engine protection outside any manual transaction.
 func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
 	var rs *result.ResultSet
-	err := s.runInTransaction(ctx, sql, false, func(ctx context.Context) error {
+	var protected engine.ReadOnlyQueries
+	if s.readOnly {
+		var err error
+		protected, err = s.readOnlyQueries()
+		if err != nil {
+			return nil, err
+		}
+	}
+	err := s.runStatement(ctx, sql, false, protected, func(ctx context.Context) error {
 		var innerErr error
-		if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
+		if s.readOnly {
+			rs, innerErr = protected.QueryWithOptions(ctx, sql, opts, args...)
+		} else if driver, ok := s.Conn.(cursor.ResultLimitDriver); ok {
 			rs, innerErr = driver.QueryWithOptions(ctx, sql, opts, args...)
 		} else {
 			rs, innerErr = s.Conn.Query(ctx, sql, args...)
@@ -595,6 +628,36 @@ func (s *Session) Stream(ctx context.Context, description string, fn func(ctx co
 	})
 }
 
+// LoadMetadata runs load as one statement on the session: other statements and the
+// end of the session wait for it, and CancelStatement, the end of the session and
+// the end of ctx stop it. load may run several catalog queries but must finish each
+// before the next, because the driver can put them on one connection. It must not
+// change anything, because a read-only session runs it without target enforcement.
+// After an interrupt the error is set even if load succeeded.
+func (s *Session) LoadMetadata(ctx context.Context, load func(ctx context.Context) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touch()
+	if s.ending.Load() {
+		return ErrSessionClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !start(ctx, false) {
+		return ErrNotStarted
+	}
+	st := s.newStatement(ctx)
+	untrack := s.track(st)
+	err := load(st.stmtCtx)
+	untrack()
+	if err == nil {
+		// Some targets answer an interrupted query with a part of its rows.
+		err = context.Cause(st.ctx)
+	}
+	return st.end(err)
+}
+
 // RunPinned runs fn with a driver guaranteed to execute every statement fn
 // issues on the same physical connection — needed when a sequence of
 // statements depends on connection-scoped state set by an earlier statement
@@ -613,6 +676,9 @@ func (s *Session) Stream(ctx context.Context, description string, fn func(ctx co
 // it back afterward: the pinning exists for session-scoped toggles, not
 // data changes, so there is nothing to commit.
 func (s *Session) RunPinned(ctx context.Context, fn func(pinned engine.Driver) error) error {
+	if s.readOnly {
+		return engine.ErrReadOnlyUnsupported
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
@@ -750,12 +816,18 @@ func (s *Session) ExecuteWithOptions(ctx context.Context, sql string, opts curso
 	return rs, err
 }
 
+// ReadOnly reports whether the database session requires the engine's read-only protections.
+func (s *Session) ReadOnly() bool { return s.readOnly }
+
 // ApplyDDL applies a structured DDL operation while holding the same
 // session lock used by queries and executions.
 func (s *Session) ApplyDDL(ctx context.Context, request ddl.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.touch()
+	if s.readOnly {
+		return engine.ErrReadOnlyUnsupported
+	}
 	executor, ok := s.Conn.(ddl.Executor)
 	if !ok {
 		return ddl.ErrUnsupported
@@ -791,6 +863,7 @@ type Manager struct {
 	openings     map[*Opening]struct{}
 	attempts     map[*attempt]struct{}
 	attemptByKey map[string]*attempt
+	agents       map[string]*agentSessions // key: connection ID
 	// closing holds the sessions that are unlinked, or were never linked, but not
 	// closed yet.
 	closing           map[*closing]struct{}
@@ -822,6 +895,7 @@ func New(idleTimeout time.Duration) *Manager {
 	m := &Manager{
 		byKey:        make(map[string]*Session),
 		byID:         make(map[string]*Session),
+		agents:       make(map[string]*agentSessions),
 		openings:     make(map[*Opening]struct{}),
 		attempts:     make(map[*attempt]struct{}),
 		attemptByKey: make(map[string]*attempt),
@@ -863,6 +937,7 @@ func newSession(owner Owner, driver string, target Target) *Session {
 		GrantID:      owner.GrantID,
 		Driver:       driver,
 		private:      owner.Private,
+		readOnly:     owner.ReadOnly,
 		Conn:         target.Driver,
 		teardown:     target.Teardown,
 		txMode:       TxModeAuto,

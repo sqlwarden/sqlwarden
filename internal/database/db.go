@@ -28,7 +28,7 @@ const defaultTimeout = 3 * time.Second
 
 // CoreMigrationVersion is the latest ordered migration shipped by core.
 // Independently-versioned edition streams declare compatibility with it.
-const CoreMigrationVersion uint = 48
+const CoreMigrationVersion uint = 50
 
 // DB is the application database. It embeds bun.DB for queries and is safe for
 // concurrent use.

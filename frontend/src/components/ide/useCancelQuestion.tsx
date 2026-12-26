@@ -10,7 +10,7 @@ type Answer = 'cancel' | 'keep-running' | 'ended'
 type Question = { product?: string; answer: (answer: Answer) => void }
 
 /**
- * Asks before a cancel that would cost the user uncommitted changes. The
+ * Asks before a cancel that can cost the user uncommitted changes. The
  * question closes by itself when the query ends first. The caller renders
  * `cancelDialog`.
  */

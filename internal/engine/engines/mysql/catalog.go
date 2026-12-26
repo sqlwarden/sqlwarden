@@ -26,7 +26,7 @@ func mysqlPairFilter(refs []metadata.ObjectRef) (string, []any) {
 
 // RelationalObjects fetches full column/PK/FK/index detail for tables and
 // views named in refs.
-func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func RelationalObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	refByName := make(map[string]metadata.ObjectRef, len(refs))
 	for _, ref := range refs {
 		refByName[ref.Scope.Name("database")+"\x00"+ref.Name] = ref
@@ -55,8 +55,8 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 		return nil, err
 	}
 
-	out := b.Build()
-	if err := attachMySQLTableAttributes(ctx, db, out, pairs, args); err != nil {
+	out, err := attachMySQLTableAttributes(ctx, db, b.Build(), pairs, args)
+	if err != nil {
 		return nil, err
 	}
 	if err := attachMySQLPartitions(ctx, db, out); err != nil {
@@ -68,7 +68,7 @@ func RelationalObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRe
 // relationalQueries adds table and view detail to b, one catalog query at a
 // time. refFor maps a scanned schema and relation name to the requested ref.
 type relationalQueries struct {
-	db     *sql.DB
+	db     metadata.Querier
 	b      *build.RelationalBuilder
 	refFor func(schema, name string) metadata.ObjectRef
 	pairs  string
@@ -204,16 +204,17 @@ ORDER BY s.table_schema, s.table_name, s.index_name, s.seq_in_index`
 	return nil
 }
 
-// attachMySQLTableAttributes populates each table object's engine, collation,
-// and estimated row count from information_schema.tables.
-func attachMySQLTableAttributes(ctx context.Context, db *sql.DB, objs []metadata.Object, pairs string, args []any) error {
+// attachMySQLTableAttributes keeps visible tables and views and adds their
+// engine, collation and estimated row count.
+func attachMySQLTableAttributes(ctx context.Context, db metadata.Querier, objs []metadata.Object, pairs string, args []any) ([]metadata.Object, error) {
 	q := `
 SELECT table_schema, table_name, engine, table_collation, table_rows
 FROM information_schema.tables
-WHERE (table_schema, table_name) IN (` + pairs + `)`
+WHERE table_type IN ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW', 'SYSTEM VIEW')
+  AND (table_schema, table_name) IN (` + pairs + `)`
 	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return fmt.Errorf("mysql: table attributes: %w", err)
+		return nil, fmt.Errorf("mysql: table attributes: %w", err)
 	}
 	defer rows.Close()
 
@@ -228,7 +229,7 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		var engine, collation sql.NullString
 		var tableRows sql.NullInt64
 		if err := rows.Scan(&ns, &tbl, &engine, &collation, &tableRows); err != nil {
-			return fmt.Errorf("mysql: table attributes scan: %w", err)
+			return nil, fmt.Errorf("mysql: table attributes scan: %w", err)
 		}
 		m := meta{engine: engine.String, collation: collation.String}
 		if tableRows.Valid {
@@ -237,8 +238,9 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		byName[ns+"\x00"+tbl] = m
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("mysql: table attributes rows: %w", err)
+		return nil, fmt.Errorf("mysql: table attributes rows: %w", err)
 	}
+	visible := objs[:0]
 	for i := range objs {
 		m, ok := byName[objs[i].Ref.Scope.Name("database")+"\x00"+objs[i].Ref.Name]
 		if !ok {
@@ -247,8 +249,9 @@ WHERE (table_schema, table_name) IN (` + pairs + `)`
 		setObjectAttr(&objs[i], "engine", m.engine)
 		setObjectAttr(&objs[i], "collation", m.collation)
 		setObjectAttr(&objs[i], "row_estimate", m.rows)
+		visible = append(visible, objs[i])
 	}
-	return nil
+	return visible, nil
 }
 
 func setColumnAttr(c *metadata.Column, key, value string) {
@@ -291,7 +294,7 @@ func SourceDescriptor(title, body string) *metadata.Descriptor {
 // definition contract. A compatible engine (e.g. MariaDB adding
 // "SHOW CREATE SEQUENCE") calls this directly for its own kinds and delegates
 // everything else to d.Driver.InspectDefinition.
-func ShowCreateDefinition(ctx context.Context, db *sql.DB, ref metadata.ObjectRef, stmt, title string) (*metadata.Descriptor, error) {
+func ShowCreateDefinition(ctx context.Context, db metadata.Querier, ref metadata.ObjectRef, stmt, title string) (*metadata.Descriptor, error) {
 	// MySQL cannot bind identifiers; mysqlQuoteQualified escapes both components.
 	// codeql[go/sql-injection]
 	rows, err := db.QueryContext(ctx, stmt+mysqlQuoteQualified(ref.Scope.Name("database"), ref.Name))
@@ -341,7 +344,7 @@ func mysqlQuoteIdent(s string) string {
 
 // RoutineObjects fetches signature detail for functions and procedures named
 // in refs.
-func RoutineObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func RoutineObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	kindOf := make(map[string]string, len(refs))
 	for _, ref := range refs {
 		kindOf[ref.Scope.Name("database")+"\x00"+ref.Name] = ref.Kind
@@ -392,7 +395,7 @@ ORDER BY routine_schema, routine_name`
 }
 
 // TriggerObjects fetches detail for triggers named in refs.
-func TriggerObjects(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+func TriggerObjects(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	pairs, args := mysqlPairFilter(refs)
 	q := `
 SELECT trigger_schema, trigger_name, action_timing, event_manipulation,

@@ -54,6 +54,14 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 	overrides, effective, instance := view.Overrides, view.Effective, view.Instance
 	return map[string]any{
 		"overrides": map[string]any{
+			"agent_max_sessions_per_grant":      overrides.AgentMaxSessionsPerGrant,
+			"agent_max_sessions_per_account":    overrides.AgentMaxSessionsPerAccount,
+			"agent_max_sessions_per_connection": overrides.AgentMaxSessionsPerConnection,
+			"agent_max_action_seconds":          overrides.AgentMaxActionSeconds,
+			"agent_max_result_rows":             overrides.AgentMaxResultRows,
+			"agent_max_result_bytes":            overrides.AgentMaxResultBytes,
+			"agent_max_actions_per_minute":      overrides.AgentMaxActionsPerMinute,
+
 			"query_max_result_rows":         overrides.QueryMaxResultRows,
 			"query_max_result_bytes":        overrides.QueryMaxResultBytes,
 			"exports_sync_max_bytes":        overrides.ExportsSyncMaxBytes,
@@ -65,6 +73,14 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 			"query_favorites_mode":          overrides.QueryFavoritesMode,
 		},
 		"effective": map[string]any{
+			"agent_max_sessions_per_grant":      effective.AgentMaxSessionsPerGrant,
+			"agent_max_sessions_per_account":    effective.AgentMaxSessionsPerAccount,
+			"agent_max_sessions_per_connection": effective.AgentMaxSessionsPerConnection,
+			"agent_max_action_seconds":          effective.AgentMaxActionSeconds,
+			"agent_max_result_rows":             effective.AgentMaxResultRows,
+			"agent_max_result_bytes":            effective.AgentMaxResultBytes,
+			"agent_max_actions_per_minute":      effective.AgentMaxActionsPerMinute,
+
 			"query_max_result_rows":         effective.QueryMaxResultRows,
 			"query_max_result_bytes":        effective.QueryMaxResultBytes,
 			"exports_sync_max_bytes":        effective.ExportsSyncMaxBytes,
@@ -76,6 +92,14 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 			"query_favorites_mode":          effective.QueryFavoritesMode,
 		},
 		"constraints": map[string]any{
+			"agent_max_sessions_per_grant_max":      instance.AgentMaxSessionsPerGrant,
+			"agent_max_sessions_per_account_max":    instance.AgentMaxSessionsPerAccount,
+			"agent_max_sessions_per_connection_max": instance.AgentMaxSessionsPerConnection,
+			"agent_max_action_seconds_max":          instance.AgentMaxActionSeconds,
+			"agent_max_result_rows_max":             instance.AgentMaxResultRows,
+			"agent_max_result_bytes_max":            instance.AgentMaxResultBytes,
+			"agent_max_actions_per_minute_max":      instance.AgentMaxActionsPerMinute,
+
 			"query_max_result_rows_max":         instance.QueryMaxResultRows,
 			"query_max_result_bytes_max":        instance.QueryMaxResultBytes,
 			"exports_sync_max_bytes_max":        instance.ExportsSyncMaxBytes,
@@ -90,6 +114,14 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 // updateOrgRuntimeSettingsRequest mirrors settings.UpdateOrgInput field for
 // field so it converts directly; only the JSON names live here.
 type updateOrgRuntimeSettingsRequest struct {
+	AgentMaxSessionsPerGrant      settings.Patch[int]   `json:"agent_max_sessions_per_grant"`
+	AgentMaxSessionsPerAccount    settings.Patch[int]   `json:"agent_max_sessions_per_account"`
+	AgentMaxSessionsPerConnection settings.Patch[int]   `json:"agent_max_sessions_per_connection"`
+	AgentMaxActionSeconds         settings.Patch[int64] `json:"agent_max_action_seconds"`
+	AgentMaxResultRows            settings.Patch[int]   `json:"agent_max_result_rows"`
+	AgentMaxResultBytes           settings.Patch[int64] `json:"agent_max_result_bytes"`
+	AgentMaxActionsPerMinute      settings.Patch[int]   `json:"agent_max_actions_per_minute"`
+
 	QueryMaxResultRows         settings.Patch[int]    `json:"query_max_result_rows"`
 	QueryMaxResultBytes        settings.Patch[int64]  `json:"query_max_result_bytes"`
 	ExportsSyncMaxBytes        settings.Patch[int64]  `json:"exports_sync_max_bytes"`
@@ -112,8 +144,15 @@ func (app *application) updateOrganizationRuntimeSettings(w http.ResponseWriter,
 		return
 	}
 	updated, err := app.services.Settings.UpdateOrg(r.Context(), principal, settings.UpdateOrgInput{
-		OrgID:              contextGetPathIDs(r).OrgID,
-		QueryMaxResultRows: input.QueryMaxResultRows, QueryMaxResultBytes: input.QueryMaxResultBytes,
+		OrgID:                         contextGetPathIDs(r).OrgID,
+		AgentMaxSessionsPerGrant:      input.AgentMaxSessionsPerGrant,
+		AgentMaxSessionsPerAccount:    input.AgentMaxSessionsPerAccount,
+		AgentMaxSessionsPerConnection: input.AgentMaxSessionsPerConnection,
+		AgentMaxActionSeconds:         input.AgentMaxActionSeconds,
+		AgentMaxResultRows:            input.AgentMaxResultRows,
+		AgentMaxResultBytes:           input.AgentMaxResultBytes,
+		AgentMaxActionsPerMinute:      input.AgentMaxActionsPerMinute,
+		QueryMaxResultRows:            input.QueryMaxResultRows, QueryMaxResultBytes: input.QueryMaxResultBytes,
 		ExportsSyncMaxBytes: input.ExportsSyncMaxBytes, ExportsBackgroundMaxBytes: input.ExportsBackgroundMaxBytes,
 		FileRevisionsEnabled: input.FileRevisionsEnabled, FileRevisionsKeepLatest: input.FileRevisionsKeepLatest,
 		QueryHistoryMode: input.QueryHistoryMode, QueryHistoryRetentionCount: input.QueryHistoryRetentionCount,

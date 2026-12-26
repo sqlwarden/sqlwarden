@@ -1,13 +1,18 @@
 package mysql
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/enginetest"
+	"github.com/sqlwarden/internal/engine/metadata"
 )
 
 func TestStatementCancelKeepsTransaction(t *testing.T) {
@@ -53,6 +58,95 @@ func TestStatementCancelKeepsTransaction(t *testing.T) {
 	}
 	if err := d.Commit(bg); err != nil {
 		t.Fatalf("Commit after cancel: %v", err)
+	}
+}
+
+// delayedKill lets MySQL acknowledge the interrupt without stopping the
+// statement until the gate opens. The packet length must not change.
+type delayedKill struct {
+	net.Conn
+	gate <-chan struct{}
+}
+
+func (c delayedKill) Write(p []byte) (int, error) {
+	if i := bytes.Index(p, []byte("KILL QUERY ")); i >= 0 {
+		select {
+		case <-c.gate:
+		default:
+			p = bytes.Clone(p)
+			copy(p[i:], bytes.Repeat([]byte(" "), len(p)-i))
+			copy(p[i:], "DO 0")
+		}
+	}
+	return c.Conn.Write(p)
+}
+
+func TestSlowStopKeepsTransaction(t *testing.T) {
+	gate := make(chan struct{})
+	d := &Driver{}
+	ctx := t.Context()
+	err := d.Connect(ctx, engine.ConnectionConfig{DSN: testDSN, SSHDialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		return delayedKill{conn, gate}, err
+	}})
+	if err != nil {
+		t.Fatalf("connect: %T", err)
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.BeginTx(ctx); err != nil {
+		t.Fatalf("begin: %T", err)
+	}
+	defer func() { _ = d.Rollback(ctx) }()
+	if _, err := d.Execute(ctx, "CREATE TEMPORARY TABLE slow_stop (id INT)"); err != nil {
+		t.Fatalf("create temporary table: %T", err)
+	}
+	if _, err := d.Execute(ctx, "INSERT INTO slow_stop VALUES (1)"); err != nil {
+		t.Fatalf("insert: %T", err)
+	}
+	request, stop := context.WithCancel(ctx)
+	stmtCtx, release := d.StatementContext(request)
+	stop()
+	// The first interrupts reach an idle connection before the query starts.
+	time.Sleep(2 * time.Second)
+	timer := time.AfterFunc(7*time.Second, func() { close(gate) })
+	defer timer.Stop()
+	_, err = d.Query(stmtCtx, slowStatement)
+	if !release() || err == nil {
+		t.Fatal("expected a confirmed interruption")
+	}
+	select {
+	case <-gate:
+	default:
+		t.Fatal("gave up while the server was working")
+	}
+	rs, err := d.Query(ctx, "SELECT id FROM slow_stop")
+	if err != nil || len(rs.Rows) != 1 {
+		t.Fatal("lost the transaction during a slow stop")
+	}
+}
+
+func TestGentleCancelWaitsForPermissionOnIdleConnection(t *testing.T) {
+	d := newConnectedDriver(t)
+	until, abandon := context.WithCancel(t.Context())
+	defer abandon()
+	ctx, stop := context.WithCancelCause(t.Context())
+	stmtCtx, release := d.StatementContext(ctx)
+	stop(cancel.Gently(until, context.Canceled))
+	select {
+	case <-stmtCtx.Done():
+		release()
+		t.Fatal("gave up before the gentle cancel ended")
+	case <-time.After(7 * time.Second):
+	}
+	abandon()
+	select {
+	case <-stmtCtx.Done():
+	case <-time.After(8 * time.Second):
+		release()
+		t.Fatal("still waiting after permission to give up")
+	}
+	if release() {
+		t.Fatal("missing answer was reported as a confirmed stop")
 	}
 }
 
@@ -154,4 +248,22 @@ func TestGentleCancelKeepsTheConnectionWhenKillCannotBeSent(t *testing.T) {
 	if err := d.Commit(bg); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestMetadataLoadsOnThePinnedConnection(t *testing.T) {
+	d := newConnectedDriver(t)
+	mustExecMySQL(t, d, "CREATE TABLE pinned_t (id INT PRIMARY KEY, label INT, INDEX pinned_ix (label))")
+	mustExecMySQL(t, d, "CREATE TRIGGER pinned_tr BEFORE INSERT ON pinned_t FOR EACH ROW SET NEW.label = 1")
+	mustExecMySQL(t, d, "CREATE PROCEDURE pinned_p() SELECT 1")
+	mustExecMySQL(t, d, "CREATE EVENT pinned_e ON SCHEDULE EVERY 1 DAY DO SELECT 1")
+	t.Cleanup(func() {
+		dropQuietlyMySQL(t, d, "DROP TABLE pinned_t", "DROP PROCEDURE pinned_p", "DROP EVENT pinned_e")
+	})
+	scope := mysqlTestScope()
+	var refs []metadata.ObjectRef
+	for kind, name := range map[string]string{"table": "pinned_t", "trigger": "pinned_tr", "procedure": "pinned_p", "event": "pinned_e", "index": "pinned_ix", "constraint": "PRIMARY"} {
+		refs = append(refs, metadata.ObjectRef{Scope: scope, Kind: kind, Name: name})
+	}
+	table := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "pinned_t"}
+	enginetest.RunPinnedMetadataContract(t, d, []metadata.ScopePath{"", scope, table.Path()}, refs)
 }

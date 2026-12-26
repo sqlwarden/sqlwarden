@@ -25,7 +25,7 @@ ORDER BY c.table_name, c.constraint_name, cc.position`
 // InspectRelationshipsInScope implements [metadata.RelationshipInspector].
 func (d *oracleDriver) InspectRelationshipsInScope(ctx context.Context, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	owner := scope.Name("schema")
-	rows, err := d.db.QueryContext(ctx, oracleRelationshipsQuery, owner)
+	rows, err := d.catalog(ctx).QueryContext(ctx, oracleRelationshipsQuery, owner)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: relationships: %w", err)
 	}

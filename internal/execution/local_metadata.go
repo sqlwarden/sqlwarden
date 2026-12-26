@@ -4,10 +4,30 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/statement"
 )
+
+// loadMetadata runs load on the session. Under a grant it is a statement of the
+// session, so that the session keeps its slot until the target has stopped. An
+// account's editor session loads beside its statements and does not wait for them.
+func loadMetadata[T any](ctx context.Context, r *LocalRuntime, sess *connection.Session, load func(ctx context.Context) (T, error)) (T, error) {
+	if sess.GrantID == "" {
+		out, err := load(ctx)
+		return out, mapError(err, opMetadata)
+	}
+	out, err := connection.Detached(ctx, sess, func(ctx context.Context) (out T, err error) {
+		err = sess.LoadMetadata(ctx, func(ctx context.Context) error {
+			var err error
+			out, err = load(ctx)
+			return err
+		})
+		return out, err
+	})
+	return out, r.failed(ctx, sess, opMetadata, err)
+}
 
 // LoadChildren lists one folder for a batch of parents. The database-scoped
 // Querier it opens is used only inside this call and never leaves the runtime.
@@ -24,15 +44,13 @@ func (r *LocalRuntime) LoadChildren(ctx context.Context, scope Scope, id Session
 	if !ok || folder.List == nil {
 		return nil, ErrUnknownFolder
 	}
-	q, err := inspector.Querier(ctx, req.Database)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	children, err := folder.List(ctx, q, req.Parents)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return children, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) (map[metadata.ScopePath][]metadata.Child, error) {
+		q, err := inspector.Querier(ctx, req.Database)
+		if err != nil {
+			return nil, err
+		}
+		return folder.List(ctx, q, req.Parents)
+	})
 }
 
 // InspectObjects implements [Metadata]. It returns ErrSchemaUnsupported when
@@ -46,11 +64,9 @@ func (r *LocalRuntime) InspectObjects(ctx context.Context, scope Scope, id Sessi
 	if !ok {
 		return nil, ErrSchemaUnsupported
 	}
-	objects, err := inspector.InspectObjects(ctx, refs)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return objects, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) ([]metadata.Object, error) {
+		return inspector.InspectObjects(ctx, refs)
+	})
 }
 
 // InspectRelationships implements [Metadata]. It returns
@@ -64,11 +80,9 @@ func (r *LocalRuntime) InspectRelationships(ctx context.Context, scope Scope, id
 	if !ok {
 		return nil, ErrRelationshipsUnsupported
 	}
-	graph, err := inspector.InspectRelationshipsInScope(ctx, path)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return graph, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) (*metadata.RelationshipGraph, error) {
+		return inspector.InspectRelationshipsInScope(ctx, path)
+	})
 }
 
 // InspectDefinition implements [Metadata]. It returns ErrDefinitionUnsupported
@@ -82,11 +96,9 @@ func (r *LocalRuntime) InspectDefinition(ctx context.Context, scope Scope, id Se
 	if !ok {
 		return nil, ErrDefinitionUnsupported
 	}
-	desc, err := inspector.InspectDefinition(ctx, ref)
-	if err != nil {
-		return nil, mapError(err, opMetadata)
-	}
-	return desc, nil
+	return loadMetadata(ctx, r, sess, func(ctx context.Context) (*metadata.Descriptor, error) {
+		return inspector.InspectDefinition(ctx, ref)
+	})
 }
 
 // CurrentScope reports the session's current scope. Engines that cannot
@@ -143,6 +155,9 @@ func (r *LocalRuntime) ApplyDDL(ctx context.Context, scope Scope, id SessionID, 
 	sess, err := r.session(scope, id)
 	if err != nil {
 		return TxStatus{}, err
+	}
+	if sess.ReadOnly() {
+		return TxStatus{}, ErrReadOnlyUnsupported
 	}
 	executor, ok := sess.Conn.(ddl.Executor)
 	if !ok {

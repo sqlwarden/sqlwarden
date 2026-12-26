@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cancel"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
@@ -62,20 +63,28 @@ type CursorPage struct {
 // StartQueryCursor opens a cursor-backed query on the session and reads its
 // first page as one statement, so a failure or an interrupt in either undoes
 // the whole statement. Like Query it runs under the session mutex and through
-// runInTransaction. The handle is nil when the first page is the whole result.
+// runStatement. The handle is nil when the first page is the whole result.
 func (s *Session) StartQueryCursor(ctx context.Context, sql string, opts cursor.ScanOptions, args ...any) (*QueryCursorHandle, CursorPage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	cursorDriver, ok := s.Conn.(cursor.QueryCursorDriver)
-	if !ok {
+	var protected engine.ReadOnlyQueries
+	if s.readOnly {
+		var err error
+		protected, err = s.readOnlyQueries()
+		if err != nil {
+			return nil, CursorPage{}, err
+		}
+		cursorDriver = protected
+	} else if !ok {
 		return nil, CursorPage{}, ErrQueryCursorsUnsupported
 	}
 	defer s.touch()
 
 	var handle *QueryCursorHandle
 	var page CursorPage
-	err := s.runInTransaction(ctx, sql, true, func(ctx context.Context) error {
+	err := s.runStatement(ctx, sql, true, protected, func(ctx context.Context) error {
 		handle = &QueryCursorHandle{ID: newULID(), session: s, statement: s.newStatement(context.WithoutCancel(ctx)), sql: sql}
 		handle.abandoned, handle.abandon = context.WithCancel(context.Background())
 		var err error

@@ -1,0 +1,7 @@
+ALTER TABLE instance_settings DROP COLUMN agent_max_sessions_per_grant;
+ALTER TABLE instance_settings DROP COLUMN agent_max_sessions_per_account;
+ALTER TABLE instance_settings DROP COLUMN agent_max_sessions_per_connection;
+
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_sessions_per_grant;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_sessions_per_account;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_max_sessions_per_connection;

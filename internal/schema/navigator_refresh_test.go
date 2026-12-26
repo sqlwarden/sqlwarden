@@ -140,6 +140,10 @@ func TestRefreshLeafDeletesVanishedObjectSubtree(t *testing.T) {
 	cat.mu.Lock()
 	cat.calls = nil
 	cat.mu.Unlock()
+	ref := metadata.ObjectRef{Scope: schemaPathOf("app", "public"), Kind: "table", Name: "t2"}
+	if err := n.saveObjects(t.Context(), conn, []metadata.Object{{Ref: ref}}); err != nil {
+		t.Fatal(err)
+	}
 	cat.set(schemaPathOf("app", "public"), "tables", metadata.Child{Kind: "table", Name: "t1"})
 	n = newTestNavigator(store)
 
@@ -158,6 +162,9 @@ func TestRefreshLeafDeletesVanishedObjectSubtree(t *testing.T) {
 	}
 	if _, err := n.Children(context.Background(), conn, tree, nil, tablePathOf("app", "public", "t2"), "columns"); !errors.Is(err, ErrSessionRequired) {
 		t.Fatalf("vanished table subtree still in memory: %v", err)
+	}
+	if _, err := n.Objects(t.Context(), conn, nil, []metadata.ObjectRef{ref}); !errors.Is(err, ErrSessionRequired) {
+		t.Fatalf("vanished table detail still cached: %v", err)
 	}
 }
 

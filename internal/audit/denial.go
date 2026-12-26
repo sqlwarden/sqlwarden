@@ -57,5 +57,11 @@ func DenialEvent(d access.Denial) Event {
 	if d.Permission != "" {
 		event.Metadata = map[string]string{"permission": d.Permission}
 	}
+	if c := d.Principal.Credential; c.Kind.Delegated() {
+		if event.Metadata == nil {
+			event.Metadata = make(map[string]string)
+		}
+		event.Metadata["grant_id"] = c.GrantID
+	}
 	return event
 }

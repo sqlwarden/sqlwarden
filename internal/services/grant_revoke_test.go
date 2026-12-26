@@ -54,7 +54,7 @@ func grantSessions(t *testing.T) (rt *execution.LocalRuntime, open func() []stri
 	sessions := map[string]execution.SessionInfo{}
 	for _, grant := range []string{"", "g", "h"} {
 		scope := execution.Scope{OrgID: "1", WorkspaceID: "2", AccountID: "3", ConnectionID: "4", GrantID: grant}
-		info, err := rt.Open(t.Context(), execution.OpenRequest{Scope: scope})
+		info, err := rt.Open(t.Context(), execution.OpenRequest{Scope: scope, AgentLimits: execution.AgentSessionLimits{PerGrant: 2, PerAccount: 2, PerConnection: 20}})
 		mustFor(t)(err)
 		sessions[grant] = info
 	}
@@ -83,6 +83,11 @@ func TestGrantRevocationIsPendingWhileASessionCloses(t *testing.T) {
 		status := revocation.Revoke(t.Context(), revoker, nil, revocation.Grant("g"))
 		if want := (revocation.Status{Revoked: 1, Pending: true}); status != want || time.Since(start) != jobs.SessionRevokeSyncTimeout {
 			t.Fatalf("status = %+v after %v, want %+v after %v", status, time.Since(start), want, jobs.SessionRevokeSyncTimeout)
+		}
+		scope := execution.Scope{OrgID: "1", WorkspaceID: "2", AccountID: "3", ConnectionID: "4", GrantID: "h"}
+		_, err := rt.Open(t.Context(), execution.OpenRequest{Scope: scope, AgentLimits: execution.AgentSessionLimits{PerGrant: 2, PerAccount: 2, PerConnection: 20}})
+		if !errors.Is(err, execution.ErrAgentSessionLimit) {
+			t.Fatalf("open while revoked session closes = %v, want account limit", err)
 		}
 		if got := open(); !slices.Equal(got, []string{"", "h"}) {
 			t.Fatalf("usable sessions = %q, want those of the account and of h", got)

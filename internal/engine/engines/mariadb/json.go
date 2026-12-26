@@ -2,7 +2,6 @@ package mariadb
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -52,7 +51,7 @@ WHERE tc.constraint_type = 'CHECK'
 // column in objs from "longtext" to "json", so the schema browser shows what
 // the user declared rather than MariaDB's underlying storage
 // representation. refs must be the same table/view refs objs was built from.
-func patchJSONColumns(ctx context.Context, db *sql.DB, refs []metadata.ObjectRef, objs []metadata.Object) error {
+func patchJSONColumns(ctx context.Context, db metadata.Querier, refs []metadata.ObjectRef, objs []metadata.Object) error {
 	var relRefs []metadata.ObjectRef
 	for _, ref := range refs {
 		if ref.Kind == "table" || ref.Kind == "view" {

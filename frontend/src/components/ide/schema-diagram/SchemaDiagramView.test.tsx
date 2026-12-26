@@ -190,6 +190,26 @@ describe('SchemaDiagramView', () => {
     expect(await screen.findByText('No tables to diagram in this schema.')).toBeInTheDocument()
   })
 
+  it('distinguishes a missing table from a table without columns', async () => {
+    store.getState().setSession(7, 'session-7')
+    schemaHandlers()
+    const empty = { scope, kind: 'table', name: 'empty' }
+    const gone = { scope, kind: 'table', name: 'gone' }
+    server.use(
+      http.get('/api/v1/orgs/acme/workspaces/3/connections/7/schema/nodes', () =>
+        HttpResponse.json(tablesListing([empty, gone])),
+      ),
+      http.post('/api/v1/orgs/acme/workspaces/3/connections/7/schema/objects', () =>
+        HttpResponse.json({ objects: [{ ref: empty, relational: { columns: null } }] }),
+      ),
+    )
+    renderDiagram()
+    expect(
+      await screen.findByText('Object not found, or you do not have access to it.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('No columns')).toBeInTheDocument()
+  })
+
   it('refreshes the backing schema through the backend endpoint', async () => {
     store.getState().setSession(7, 'session-7')
     schemaHandlers()

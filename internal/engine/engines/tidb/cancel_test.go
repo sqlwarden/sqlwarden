@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/enginetest"
+	"github.com/sqlwarden/internal/engine/metadata"
 )
 
 // A killed SLEEP ends without an error on TiDB, so the test cancels a join.
@@ -46,4 +48,14 @@ func TestStatementCancelStopsCursorOnServer(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func TestMetadataLoadsOnThePinnedConnection(t *testing.T) {
+	d := connect(t)
+	scope := metadata.NewScopePath(metadata.ScopeSegment{Kind: "database", Name: "testdb"})
+	navExec(t, d, "CREATE TABLE testdb.pinned_t (id INT PRIMARY KEY, body JSON)", "CREATE SEQUENCE testdb.pinned_seq")
+	t.Cleanup(func() { navExec(t, d, "DROP TABLE testdb.pinned_t", "DROP SEQUENCE testdb.pinned_seq") })
+	table := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "pinned_t"}
+	enginetest.RunPinnedMetadataContract(t, d, []metadata.ScopePath{"", scope, table.Path()},
+		[]metadata.ObjectRef{table, {Scope: scope, Kind: "sequence", Name: "pinned_seq"}})
 }

@@ -63,7 +63,7 @@ func (d *oracleDriver) ApplyDDL(ctx context.Context, request ddl.Request) error 
 	// Identifiers are quoted, types are canonicalized from the capability
 	// grammar, and default expressions are parsed within a bounded expression.
 	// codeql[go/sql-injection]
-	if _, err := d.conn().ExecContext(ctx, statement); err != nil {
+	if _, err := d.conn(ctx).ExecContext(ctx, statement); err != nil {
 		return fmt.Errorf("oracle: apply DDL: %w", err)
 	}
 	return nil

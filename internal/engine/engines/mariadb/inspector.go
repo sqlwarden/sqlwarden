@@ -22,19 +22,23 @@ func (d *driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 		}
 	}
 
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	var out []metadata.Object
 	if len(otherRefs) > 0 {
 		objs, err := d.Driver.InspectObjects(ctx, otherRefs)
 		if err != nil {
 			return nil, err
 		}
-		if err := patchJSONColumns(ctx, d.DB(), otherRefs, objs); err != nil {
+		if err := patchJSONColumns(ctx, q, otherRefs, objs); err != nil {
 			return nil, err
 		}
 		out = append(out, objs...)
 	}
 	if len(seqRefs) > 0 {
-		objs, err := SequenceObjects(ctx, d.DB(), seqRefs)
+		objs, err := SequenceObjects(ctx, q, seqRefs)
 		if err != nil {
 			return nil, err
 		}
@@ -50,17 +54,21 @@ func (d *driver) InspectObjects(ctx context.Context, refs []metadata.ObjectRef) 
 // information_schema.check_constraints carries table_name, needed because CHECK
 // names are unique per table), and delegates every other kind to it unmodified.
 func (d *driver) InspectDefinition(ctx context.Context, ref metadata.ObjectRef) (*metadata.Descriptor, error) {
+	q, err := d.Querier(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	switch ref.Kind {
 	case "sequence":
-		return mysql.ShowCreateDefinition(ctx, d.DB(), ref, "SHOW CREATE SEQUENCE ", "Definition")
+		return mysql.ShowCreateDefinition(ctx, q, ref, "SHOW CREATE SEQUENCE ", "Definition")
 	case "index":
-		def, err := mysql.IndexDefinition(ctx, d.DB(), ref, false)
+		def, err := mysql.IndexDefinition(ctx, q, ref, false)
 		if err != nil {
 			return nil, err
 		}
 		return mysql.SourceDescriptor("DDL", def), nil
 	case "constraint":
-		def, err := mysql.ConstraintDefinition(ctx, d.DB(), ref, true)
+		def, err := mysql.ConstraintDefinition(ctx, q, ref, true)
 		if err != nil {
 			return nil, err
 		}

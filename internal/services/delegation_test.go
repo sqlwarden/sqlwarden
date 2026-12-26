@@ -64,6 +64,14 @@ func (v fixedVerifier) Verify(context.Context, string) (identity.VerifiedToken, 
 type browserRuntime struct {
 	execution.Runtime
 	calls, queries int
+	opens          []execution.OpenRequest
+}
+
+var errNoTarget = errors.New("no target database")
+
+func (r *browserRuntime) Open(_ context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
+	r.opens = append(r.opens, req)
+	return execution.SessionInfo{}, errNoTarget
 }
 
 // RevocationCount is a process-wide counter that Connect reads before it
@@ -253,8 +261,8 @@ func (f *delegationFixture) untouched(t *testing.T) {
 	t.Helper()
 	queued, err := f.deps.DB.NewSelect().Table("jobs").Count(t.Context())
 	mustFor(t)(err)
-	if f.runtime.calls != 0 || queued != 0 {
-		t.Errorf("runtime calls = %d, queued jobs = %d, want none", f.runtime.calls, queued)
+	if f.runtime.calls != 0 || len(f.runtime.opens) != 0 || queued != 0 {
+		t.Errorf("runtime calls = %d, opens = %d, queued jobs = %d, want none", f.runtime.calls, len(f.runtime.opens), queued)
 	}
 }
 
@@ -325,7 +333,7 @@ func testDelegatedAllowed(t *testing.T, f *delegationFixture) {
 				t.Fatalf("%s read %s: %v", kind, name, err)
 			}
 			if got.Ref != f.refs[name] || got.AccountID != f.alice || got.CredentialID != "credential" || got.GrantID != string(kind) ||
-				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != time.Minute || !got.Deadline.Equal(f.table.grants[string(kind)].ExpiresAt) {
+				got.Limits.MaxRows != 10 || got.Limits.MaxBytes <= 0 || got.MaxDuration != 15*time.Second || !got.Deadline.Equal(f.table.grants[string(kind)].ExpiresAt) {
 				t.Errorf("%s authorized read = %+v", kind, got)
 			}
 		}
@@ -472,11 +480,24 @@ func testDelegatedIgnoresBrowserSession(t *testing.T, f *delegationFixture) {
 		_, definition := f.svc.Query.ObjectDefinition(t.Context(), p, query.ObjectDefinitionInput{Ref: ref, ID: "browser", Object: object})
 		_, refresh := f.svc.Query.RefreshSchema(t.Context(), p, query.RefreshSchemaInput{Ref: ref, ID: "browser"})
 		_, objects := f.svc.Query.SchemaObjects(t.Context(), p, query.SchemaObjectsInput{Ref: ref, ID: "browser", Refs: []metadata.ObjectRef{object}})
-		for name, err := range map[string]error{"definition": definition, "refresh": refresh, "objects": objects} {
-			if !errors.Is(err, query.ErrSchemaSessionRequired) {
-				t.Errorf("%s %s: error = %v, want ErrSchemaSessionRequired", kind, name, err)
+		_, relationships := f.svc.Query.SchemaRelationships(t.Context(), p, query.SchemaRelationshipsInput{Ref: ref, ID: "browser"})
+		if !errors.Is(refresh, query.ErrSchemaSessionRequired) {
+			t.Errorf("%s refresh = %v, want ErrSchemaSessionRequired", kind, refresh)
+		}
+		for name, err := range map[string]error{"objects": objects, "definition": definition, "relationships": relationships} {
+			if !errors.Is(err, errNoTarget) {
+				t.Errorf("%s %s = %v, want errNoTarget", kind, name, err)
 			}
 		}
+		if len(f.runtime.opens) != 3 {
+			t.Fatalf("%s: %d opens, want one per lookup", kind, len(f.runtime.opens))
+		}
+		for _, open := range f.runtime.opens {
+			if open.Scope.GrantID != string(kind) || !open.Ephemeral || !open.ReadOnly || open.AgentLimits.PerGrant != 2 {
+				t.Errorf("%s session = %+v, want a read-only agent session", kind, open)
+			}
+		}
+		f.runtime.opens = nil
 	}
 	f.untouched(t)
 }

@@ -23,6 +23,7 @@ export interface ResolveInput {
  *  refetch is in flight; 403/410/501 collapse to the matching non-data state. */
 export function resolveObjectViewState({
   hasSession,
+  isLoading,
   error,
   hasData,
 }: ResolveInput): ObjectViewState {
@@ -37,5 +38,6 @@ export function resolveObjectViewState({
     }
     return { kind: 'error', message: errorMessage(error, 'Failed to load object details.') }
   }
-  return { kind: 'loading' }
+  if (isLoading) return { kind: 'loading' }
+  return { kind: 'error', message: 'Object not found, or you do not have access to it.' }
 }

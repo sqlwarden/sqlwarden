@@ -33,7 +33,7 @@ func (d *oracleDriver) attachOracleTableDetails(ctx context.Context, objects []m
 
 func (d *oracleDriver) attachOracleStorage(ctx context.Context, refs []metadata.ObjectRef, byName map[string]*metadata.Object) error {
 	filter, args := oracleDict{}.objFilter("owner", "table_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `SELECT owner, table_name, tablespace_name, partitioned, temporary, logging, compression
+	rows, err := d.catalog(ctx).QueryContext(ctx, `SELECT owner, table_name, tablespace_name, partitioned, temporary, logging, compression
 FROM all_tables WHERE `+filter, args...)
 	if err != nil {
 		return fmt.Errorf("oracle: table storage: %w", err)
@@ -67,7 +67,7 @@ FROM all_tables WHERE `+filter, args...)
 
 func (d *oracleDriver) attachOracleIdentityColumns(ctx context.Context, refs []metadata.ObjectRef, byName map[string]*metadata.Object) error {
 	filter, args := oracleDict{}.objFilter("owner", "table_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `SELECT owner, table_name, column_name, generation_type
+	rows, err := d.catalog(ctx).QueryContext(ctx, `SELECT owner, table_name, column_name, generation_type
 FROM all_tab_identity_cols WHERE `+filter, args...)
 	if err != nil {
 		return fmt.Errorf("oracle: identity columns: %w", err)
@@ -94,7 +94,7 @@ FROM all_tab_identity_cols WHERE `+filter, args...)
 
 func (d *oracleDriver) attachOraclePartitions(ctx context.Context, refs []metadata.ObjectRef, byName map[string]*metadata.Object) error {
 	partitionFilter, partitionArgs := oracleDict{}.objFilter("table_owner", "table_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `SELECT table_owner, table_name, partition_name, tablespace_name, num_rows, high_value
+	rows, err := d.catalog(ctx).QueryContext(ctx, `SELECT table_owner, table_name, partition_name, tablespace_name, num_rows, high_value
 FROM all_tab_partitions WHERE `+partitionFilter+` ORDER BY table_owner, table_name, partition_position`, partitionArgs...)
 	if err != nil {
 		return fmt.Errorf("oracle: table partitions: %w", err)

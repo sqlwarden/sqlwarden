@@ -106,9 +106,6 @@ func RelationalObjects(ctx context.Context, db metadata.Querier, refs []metadata
 	}
 
 	b := build.NewRelational()
-	for _, ref := range refs {
-		b.Ensure(ref)
-	}
 
 	values, args := sqlServerValuesFilter(refs)
 	queries := relationalQueries{db: db, b: b, refFor: refFor, values: values, args: args}
@@ -140,7 +137,7 @@ type relationalQueries struct {
 
 func (q relationalQueries) addColumns(ctx context.Context) error {
 	colQ := `
-SELECT s.name, o.name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable,
+SELECT f.schema_name, f.object_name, c.name, ty.name, c.max_length, c.precision, c.scale, c.is_nullable,
        c.column_id, dc.definition, c.is_identity, ic.seed_value, ic.increment_value, cc.definition
 FROM sys.columns c
 JOIN sys.objects o ON o.object_id = c.object_id
@@ -150,6 +147,7 @@ JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
 LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
+WHERE o.type IN ('U', 'V', 'ET')
 ORDER BY s.name, o.name, c.column_id`
 	rows, err := q.db.QueryContext(ctx, colQ, q.args...)
 	if err != nil {
@@ -195,7 +193,7 @@ ORDER BY s.name, o.name, c.column_id`
 
 func (q relationalQueries) addPrimaryKeys(ctx context.Context) error {
 	pkQ := `
-SELECT s.name, o.name, col.name
+SELECT f.schema_name, f.object_name, col.name
 FROM sys.key_constraints kc
 JOIN sys.objects o ON o.object_id = kc.parent_object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id
@@ -224,7 +222,7 @@ ORDER BY s.name, o.name, ic.key_ordinal`
 
 func (q relationalQueries) addForeignKeys(ctx context.Context) error {
 	fkQ := `
-SELECT s.name, o.name, fk.name, col.name, rs.name, ro.name, rcol.name
+SELECT f.schema_name, f.object_name, fk.name, col.name, rs.name, ro.name, rcol.name
 FROM sys.foreign_keys fk
 JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
 JOIN sys.objects o ON o.object_id = fk.parent_object_id
@@ -256,7 +254,7 @@ ORDER BY s.name, o.name, fk.name, fkc.constraint_column_id`
 
 func (q relationalQueries) addIndexes(ctx context.Context) error {
 	idxQ := `
-SELECT s.name, o.name, i.name, i.is_unique, col.name, ic.key_ordinal
+SELECT f.schema_name, f.object_name, i.name, i.is_unique, col.name, ic.key_ordinal
 FROM sys.indexes i
 JOIN sys.objects o ON o.object_id = i.object_id
 JOIN sys.schemas s ON s.schema_id = o.schema_id

@@ -48,8 +48,14 @@ func (navigatorDriver) Querier(context.Context, string) (metadata.Querier, error
 	return nil, nil
 }
 
-func (navigatorDriver) InspectObjects(context.Context, []metadata.ObjectRef) ([]metadata.Object, error) {
-	return nil, nil
+func (navigatorDriver) InspectObjects(_ context.Context, refs []metadata.ObjectRef) ([]metadata.Object, error) {
+	var objects []metadata.Object
+	for _, ref := range refs {
+		if ref.Kind == "table" && ref.Name == "t_"+ref.Scope.Name("schema") {
+			objects = append(objects, metadata.Object{Ref: ref, Relational: &metadata.RelationalDetail{}})
+		}
+	}
+	return objects, nil
 }
 
 func TestHarnessAcceptsValidEngine(t *testing.T) {

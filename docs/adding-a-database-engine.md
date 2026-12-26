@@ -295,6 +295,12 @@ the bastion. Host-key verification is mandatory (no default
   classify, DDL executor, transaction + savepoint, navigator loaders via
   `enginetest.RunNavigatorContract`, object inspection, relationships,
   EXPLAIN (plain and analyze).
+- For `query.read_only`, implement `engine.ReadOnlyDriver` on the registered
+  driver, not on a type that other engines embed. Run
+  `enginetest.RunReadOnlyContract` on a real target with a SELECT that calls a
+  writing function. Check that scripts cannot end the transaction, a cancel
+  stops the statement, and closing a cursor releases its connection. Add the
+  engine to `TestReadOnlyEngines` only after these checks pass.
 - If the engine advertises cursor support, add the heap-materialization guard
   test (fetching a small page from a large generated result must not grow Go
   heap proportionally) — required per the architecture doc.

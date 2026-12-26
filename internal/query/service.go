@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
@@ -55,6 +56,12 @@ type Store interface {
 
 // Policy is the effective runtime configuration for a workspace.
 type Policy struct {
+	AgentMaxDuration         time.Duration
+	AgentMaxRows             int
+	AgentMaxBytes            int64
+	AgentMaxActionsPerMinute int
+
+	AgentLimits      execution.AgentSessionLimits
 	HistoryMode      string
 	HistoryRetention int
 	FavoritesMode    string
@@ -103,7 +110,8 @@ type Deps struct {
 type Service struct {
 	deps Deps
 	// reads maps the readKey of each running delegated read to its cancel function.
-	reads sync.Map
+	reads   sync.Map
+	actions agentActionRate
 }
 
 // New returns a Service and fills in the optional dependencies that are nil.

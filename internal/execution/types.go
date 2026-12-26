@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -40,14 +41,22 @@ type Limits struct {
 	MaxBytes int64
 }
 
+// AgentSessionLimits bounds concurrent agent sessions on one connection.
+type AgentSessionLimits = connection.AgentSessionLimits
+
 // OpenRequest asks for a database session on the connection in Scope. An
 // Ephemeral session is private to the caller, who must close it.
 type OpenRequest struct {
 	Scope     Scope
 	Ephemeral bool
+	// ReadOnly requires the engine's read-only protections for every statement. It always
+	// opens a private database session that the caller must close.
+	ReadOnly bool
 	// Limits cap result size for statements run on the session; zero values
 	// leave the driver defaults.
 	Limits Limits
+	// AgentLimits must be positive when Scope names a grant.
+	AgentLimits AgentSessionLimits
 }
 
 // SessionInfo describes a database session. A nil TunnelHealthy means that the
@@ -106,9 +115,8 @@ type TxStatus struct {
 	Open              bool
 	PendingStatements int
 	Statements        []string
-	// CancelDiscardsChanges reports that a cancel would cost the user changes:
-	// the engine cannot cancel a single statement, so a cancel closes the
-	// session, and the open transaction can hold changes that are not committed.
+	// CancelDiscardsChanges reports whether cancelling a statement can roll
+	// back uncommitted changes.
 	CancelDiscardsChanges bool
 }
 

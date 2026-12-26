@@ -221,6 +221,31 @@ The same limits apply to HTTP query cursors. Direct `/query` responses are cappe
 
 For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
+## Agent Actions
+
+The instance administrator sets these positive limits with `PATCH /api/v1/instance/settings`:
+
+- `agent_max_action_seconds`: 15 seconds, including authorization and connecting.
+- `agent_max_result_rows`: 500 rows.
+- `agent_max_result_bytes`: 10485760 bytes (10 MiB) for the whole JSON result, including column names.
+- `agent_max_actions_per_minute`: 30 actions per grant across all its connections.
+
+An organization can lower a limit with `PATCH /api/v1/orgs/{slug}/runtime-settings` or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next action. The grant can lower the time, row and byte limits. The workspace's editor row and byte limits also apply if lower.
+
+The driver loads a row into memory before it can measure it. The result includes only whole rows. If the columns or the first row cannot fit, select fewer columns.
+
+Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Every agent action that requests a read counts once, even if it fails or is refused. At the limit, SQLWarden refuses the request before authorization without writing an audit event. Schema lookups do not count, but the time limit applies to them.
+
+## Agent Sessions
+
+Each API process counts agent sessions separately on each connection. The instance administrator sets these positive limits through the runtime settings API:
+
+- `agent_max_sessions_per_grant`: 2 by default.
+- `agent_max_sessions_per_account`: 4 across the account's grants by default.
+- `agent_max_sessions_per_connection`: 20 across all accounts by default.
+
+An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not. At a limit an agent action is refused at once and can be retried.
+
 ## Schema Snapshots
 
 Persistent schema snapshots are enabled by default per organization and can be

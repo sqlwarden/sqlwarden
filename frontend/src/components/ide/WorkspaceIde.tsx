@@ -128,7 +128,7 @@ export function WorkspaceIde({ orgSlug, workspaceId }: WorkspaceIdeProps) {
   )
 
   // Abort all in-flight queries when the editor unmounts (e.g. navigation away),
-  // except those whose cancel would cost uncommitted changes: nobody can be asked
+  // except those whose cancel can cost uncommitted changes: nobody can be asked
   // here, and the database session with its transaction stays open.
   useEffect(() => {
     return () => {

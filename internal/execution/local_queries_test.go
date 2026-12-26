@@ -11,8 +11,11 @@ import (
 
 	"github.com/sqlwarden/internal/connection"
 	"github.com/sqlwarden/internal/credentials"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/ddl"
+	"github.com/sqlwarden/internal/engine/explain"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution/resultstream"
 )
@@ -36,6 +39,178 @@ func requireFailure(t *testing.T, err error, code FailureCode) {
 	var f *Failure
 	if !errors.As(err, &f) || f.Code != code {
 		t.Fatalf("want failure %s, got %v", code, err)
+	}
+}
+
+func TestReadOnlyNeverFallsBack(t *testing.T) {
+	r, p := newTestRuntime(t, allowAll())
+	p.creds.DSN = t.TempDir() + "/target.db"
+	editor := seededSession(t, r)
+	info, err := r.Open(t.Context(), OpenRequest{Scope: baseScope, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const statement = "DELETE FROM t RETURNING id"
+	for _, stream := range []bool{false, true} {
+		_, err := r.Query(t.Context(), baseScope, QueryRequest{SessionID: info.ID, SQL: statement, UseCursor: stream})
+		if !errors.Is(err, ErrReadOnlyUnsupported) {
+			t.Fatalf("cursor=%t: %v", stream, err)
+		}
+	}
+	for _, rows := range []bool{false, true} {
+		_, err := r.Execute(t.Context(), baseScope, ExecuteRequest{SessionID: info.ID, SQL: statement, ReturnsRows: rows})
+		if !errors.Is(err, ErrReadOnlyUnsupported) {
+			t.Fatalf("returns rows=%t: %v", rows, err)
+		}
+	}
+	out, err := r.Query(t.Context(), baseScope, QueryRequest{SessionID: editor.ID, SQL: "SELECT id FROM t"})
+	if err != nil || len(out.Result.Rows) != 3 {
+		t.Fatal("unprotected statement reached the target")
+	}
+}
+
+// Only the protected entry points are implemented. A call to the embedded
+// driver's statement methods panics.
+type actionDriver struct {
+	engine.Driver
+	cursor.QueryCursorDriver
+	ddl.Executor
+}
+
+type connectGate struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (*actionDriver) Connect(ctx context.Context, _ engine.ConnectionConfig) error {
+	if gate, ok := ctx.Value(connectGate{}).(connectGate); ok {
+		close(gate.entered)
+		<-gate.release
+	}
+	return nil
+}
+func (*actionDriver) Close() error                              { return nil }
+func (*actionDriver) ReadOnly() (engine.ReadOnlyQueries, error) { return protectedAction{}, nil }
+
+type protectedAction struct{}
+
+func (protectedAction) QueryWithOptions(context.Context, string, cursor.ScanOptions, ...any) (*result.ResultSet, error) {
+	return nil, engine.ErrReadOnlyViolation
+}
+func (protectedAction) StartQuery(context.Context, cursor.QueryRequest) (cursor.QueryCursor, error) {
+	return nil, engine.ErrReadOnlyViolation
+}
+
+func init() {
+	engine.Register(engine.Registration{
+		ID: "action", DisplayName: "Action", Dialect: engine.DialectSQLite,
+		New: func() engine.Driver { return &actionDriver{} },
+	})
+}
+
+func TestReadOnlyOpenIsPrivate(t *testing.T) {
+	for _, firstReadOnly := range []bool{false, true} {
+		r, p := newTestRuntime(t, allowAll())
+		p.creds.Driver = "action"
+		gate := connectGate{make(chan struct{}), make(chan struct{})}
+		ctx := context.WithValue(t.Context(), connectGate{}, gate)
+		done := make(chan SessionInfo, 1)
+		go func() {
+			info, err := r.Open(ctx, OpenRequest{Scope: baseScope, ReadOnly: firstReadOnly})
+			if err != nil {
+				t.Errorf("first open: %v", err)
+			}
+			done <- info
+		}()
+		<-gate.entered
+		secondCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		second, err := r.Open(secondCtx, OpenRequest{Scope: baseScope, ReadOnly: !firstReadOnly})
+		cancel()
+		close(gate.release)
+		first := <-done
+		if err != nil || first.ID == second.ID || first.Reused || second.Reused {
+			t.Fatalf("overlapping opens shared a connect or failed: %v", err)
+		}
+		editor := first
+		if firstReadOnly {
+			editor = second
+		}
+		other, err := r.Open(t.Context(), OpenRequest{Scope: baseScope, ReadOnly: true})
+		if err != nil || other.Reused || other.ID == first.ID || other.ID == second.ID {
+			t.Fatalf("read-only open reused a session or failed: %v", err)
+		}
+		if again := mustOpen(t, r, baseScope); !again.Reused || again.ID != editor.ID {
+			t.Fatal("editor session was not retained")
+		}
+	}
+}
+
+func TestReadOnlySessionStatements(t *testing.T) {
+	r, p := newTestRuntime(t, allowAll())
+	p.creds.Driver = "action"
+	ctx := t.Context()
+	info, err := r.Open(ctx, OpenRequest{Scope: baseScope, ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := info.ID
+	s, err := r.session(baseScope, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		want error
+		run  func() error
+	}{
+		{"query", ErrReadOnlyViolation, func() error {
+			_, err := r.Query(ctx, baseScope, QueryRequest{SessionID: id})
+			return err
+		}},
+		{"cursor", ErrReadOnlyViolation, func() error {
+			_, err := r.Query(ctx, baseScope, QueryRequest{SessionID: id, UseCursor: true, RequireCursor: true})
+			return err
+		}},
+		{"execute returning rows", ErrReadOnlyViolation, func() error {
+			_, err := r.Execute(ctx, baseScope, ExecuteRequest{SessionID: id, ReturnsRows: true})
+			return err
+		}},
+		{"execute", ErrReadOnlyUnsupported, func() error {
+			_, err := r.Execute(ctx, baseScope, ExecuteRequest{SessionID: id})
+			return err
+		}},
+		{"DDL", ErrReadOnlyUnsupported, func() error {
+			_, err := r.ApplyDDL(ctx, baseScope, id, ddl.Request{})
+			return err
+		}},
+		{"stream", ErrReadOnlyUnsupported, func() error {
+			_, err := r.Stream(ctx, baseScope, id, StreamRequest{Format: "csv"}, &bytes.Buffer{})
+			return err
+		}},
+		{"query plan", ErrReadOnlyUnsupported, func() error {
+			_, err := r.Query(ctx, baseScope, QueryRequest{SessionID: id, Explain: &explain.Plan{}})
+			return err
+		}},
+		{"execute plan", ErrReadOnlyUnsupported, func() error {
+			_, err := r.Execute(ctx, baseScope, ExecuteRequest{SessionID: id, Explain: &explain.Plan{}})
+			return err
+		}},
+		{"manual commit mode", ErrReadOnlyUnsupported, func() error {
+			_, err := r.SetMode(ctx, baseScope, id, TxModeManual)
+			return err
+		}},
+		{"session query", ErrReadOnlyViolation, func() error { _, err := s.Query(ctx, ""); return err }},
+		{"session execute", ErrReadOnlyUnsupported, func() error { _, err := s.Execute(ctx, ""); return err }},
+		{"session DDL", ErrReadOnlyUnsupported, func() error { return s.ApplyDDL(ctx, ddl.Request{}) }},
+		{"pinned", ErrReadOnlyUnsupported, func() error {
+			return s.RunPinned(ctx, func(engine.Driver) error { panic("unprotected callback") })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.run(); !errors.Is(err, tc.want) {
+				t.Fatalf("error = %T, want %v", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -133,6 +308,31 @@ func TestCursorLostWhenSessionClosed(t *testing.T) {
 	}
 	_, err = r.Fetch(ctx, baseScope, FetchRequest{SessionID: info.ID, CursorID: first.CursorID})
 	requireFailure(t, err, FailureCursorLost)
+}
+
+func TestCursorLostAfterShutdown(t *testing.T) {
+	ctx := t.Context()
+	r, _ := newTestRuntime(t, allowAll())
+	info := seededSession(t, r)
+	first, err := r.Query(ctx, baseScope, QueryRequest{SessionID: info.ID, SQL: "select id from t", UseCursor: true, PageSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Shutdown()
+	_, err = r.Fetch(ctx, baseScope, FetchRequest{SessionID: info.ID, CursorID: first.CursorID})
+	requireFailure(t, err, FailureCursorLost)
+}
+
+func TestAgentActionMissingCursor(t *testing.T) {
+	r, _ := newTestRuntime(t, allowAll())
+	scope := baseScope
+	scope.GrantID = "g"
+	if err := r.CloseCursor(t.Context(), scope, "session", "missing"); !errors.Is(err, ErrStopUnconfirmed) {
+		t.Fatalf("missing cursor: got %v, want an unconfirmed stop", err)
+	}
+	if err := r.CloseCursor(t.Context(), scope, "session", ""); err != nil {
+		t.Fatalf("fully read result: %v", err)
+	}
 }
 
 func TestCursorForeignScope(t *testing.T) {

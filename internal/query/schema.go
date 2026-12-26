@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/ddl"
@@ -87,6 +88,7 @@ type schemaSession struct {
 // schemaRequest is an authorized schema read on one connection. session is
 // nil when the caller named no database session or one that is not open.
 type schemaRequest struct {
+	ref       access.ConnRef
 	conn      access.Connection
 	scope     execution.Scope
 	requested execution.SessionID
@@ -95,8 +97,8 @@ type schemaRequest struct {
 
 // authorizeSchema checks that the principal may use a database session on the
 // connection, which is also what reading its schema requires. A delegated
-// principal also needs access.OperationSchemaRead and reads cached metadata only: a
-// database session belongs to the account, so the one it names is not used.
+// principal also needs access.OperationSchemaRead. A database session belongs to
+// the account, so the one that a delegated principal names is not used.
 func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (*schemaRequest, error) {
 	p, err := s.deps.Requirer.Delegate(ctx, p, access.OperationSchemaRead)
 	if err != nil {
@@ -109,7 +111,7 @@ func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref a
 	if err != nil {
 		return nil, err
 	}
-	return &schemaRequest{conn: conn, scope: scope(p, ref), requested: id}, nil
+	return &schemaRequest{ref: ref, conn: conn, scope: scope(p, ref), requested: id}, nil
 }
 
 // resolveSession binds the named session when it is live in the caller's
@@ -206,7 +208,7 @@ func (s *Service) SchemaTree(ctx context.Context, p access.Principal, ref access
 }
 
 // SchemaNodeInput names a navigator folder of the node Parent. ID may be empty,
-// and the read is then served from the cache only.
+// and an account's read is then served from the cache only.
 type SchemaNodeInput struct {
 	Ref    access.ConnRef
 	ID     execution.SessionID
@@ -215,8 +217,10 @@ type SchemaNodeInput struct {
 }
 
 // SchemaNode lists one folder under parent, from the cache or the database
-// session.
+// session. A delegated principal uses the cache first, and then an agent session
+// that is opened for this one folder within the agent action time and closed again.
 func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaNodeInput) (Listing, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	parent := in.Parent
@@ -241,6 +245,17 @@ func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaN
 		return Listing{}, err
 	}
 	listing, err := s.deps.Navigator.Children(ctx, nav, tree, s.navigatorLive(req), parent, folder)
+	if p.Credential.Kind.Delegated() && errors.Is(err, schema.ErrSessionRequired) {
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+			var err error
+			listing, err = s.deps.Navigator.LoadChildren(ctx, nav, tree, s.sessionLive(lookup), parent, folder)
+			return len(listing.Items), err
+		})
+		if err != nil {
+			return Listing{}, err
+		}
+		return listing, nil
+	}
 	if err != nil {
 		return Listing{}, s.schemaReadError(ctx, req, err)
 	}
@@ -288,7 +303,7 @@ func (s *Service) RefreshSchema(ctx context.Context, p access.Principal, in Refr
 }
 
 // SchemaObjectsInput asks for the details of several objects. ID may be empty,
-// and the read is then served from the cache only.
+// and an account's read is then served from the cache only.
 type SchemaObjectsInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -296,8 +311,10 @@ type SchemaObjectsInput struct {
 }
 
 // SchemaObjects describes the referenced objects, from the cache or the
-// database session.
+// database session. A delegated principal gets what the cache lacks as in
+// SchemaNode. It can ask for 20 objects at most.
 func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, in SchemaObjectsInput) ([]metadata.Object, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	refs := in.Refs
@@ -306,7 +323,10 @@ func (s *Service) SchemaObjects(ctx context.Context, p access.Principal, in Sche
 	if err != nil {
 		return nil, err
 	}
-	return s.schemaObjects(ctx, req, refs)
+	if !p.Credential.Kind.Delegated() {
+		return s.schemaObjects(ctx, req, refs)
+	}
+	return s.delegatedSchemaObjects(ctx, p, req, refs, start)
 }
 
 func (s *Service) schemaObjects(ctx context.Context, req *schemaRequest, refs []metadata.ObjectRef) ([]metadata.Object, error) {
@@ -336,8 +356,10 @@ type ObjectDefinitionInput struct {
 }
 
 // ObjectDefinition loads an object's definition from the database session.
-// Definitions are never cached, so a session is required.
+// An account needs an open database session. Definitions are never cached, so
+// each delegated read opens its own agent session.
 func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in ObjectDefinitionInput) (*metadata.Descriptor, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	object := in.Object
@@ -345,6 +367,21 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 	req, err := s.authorizeSchema(ctx, p, ref, id)
 	if err != nil {
 		return nil, err
+	}
+	if p.Credential.Kind.Delegated() {
+		var descriptor *metadata.Descriptor
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+			var err error
+			descriptor, err = s.deps.Runtime.InspectDefinition(ctx, lookup.scope, lookup.session.id, object)
+			if descriptor == nil || err != nil {
+				return 0, err
+			}
+			return 1, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return descriptor, nil
 	}
 	if err := s.resolveSession(ctx, req); err != nil {
 		return nil, err
@@ -363,7 +400,7 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 }
 
 // SchemaRelationshipsInput asks for the relationships in the scope Path. ID may
-// be empty, and the read is then served from the cache only.
+// be empty, and an account's read is then served from the cache only.
 type SchemaRelationshipsInput struct {
 	Ref  access.ConnRef
 	ID   execution.SessionID
@@ -373,6 +410,7 @@ type SchemaRelationshipsInput struct {
 // SchemaRelationships returns the relationship graph of one scope, from the
 // cache or the database session.
 func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, in SchemaRelationshipsInput) (*metadata.RelationshipGraph, error) {
+	start := time.Now()
 	ref := in.Ref
 	id := in.ID
 	path := in.Path
@@ -392,6 +430,20 @@ func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, i
 		return nil, err
 	}
 	graph, err := s.deps.Navigator.Relationships(ctx, nav, s.sessionLive(req), path)
+	if p.Credential.Kind.Delegated() && errors.Is(err, schema.ErrSessionRequired) {
+		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+			var err error
+			graph, err = s.deps.Navigator.Relationships(ctx, nav, s.sessionLive(lookup), path)
+			if err != nil {
+				return 0, err
+			}
+			return len(graph.Relationships), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		return graph, nil
+	}
 	if err != nil {
 		return nil, s.schemaReadError(ctx, req, err)
 	}

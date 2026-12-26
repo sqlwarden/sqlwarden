@@ -40,12 +40,16 @@ func TestSettingsMutationsEmitAuditWithoutValues(t *testing.T) {
 	svc := newAuditedService(store, recorder)
 
 	if _, err := svc.UpdateInstance(ctx, instanceAdmin(adminID), settings.UpdateInstanceInput{
-		InstanceName: ptr("Renamed Instance"),
+		InstanceName:             ptr("Renamed Instance"),
+		AgentMaxSessionsPerGrant: ptr(3), AgentMaxSessionsPerAccount: ptr(5), AgentMaxSessionsPerConnection: ptr(21),
+		AgentMaxActionSeconds: ptr(int64(16)), AgentMaxResultRows: ptr(501), AgentMaxResultBytes: ptr(int64(1000)), AgentMaxActionsPerMinute: ptr(31),
 		SMTPPassword: set("smtp-secret-value"),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateOrg(ctx, account(writerID), updateOrgInputFor(testOrg, settings.UpdateOrgInput{
+		AgentMaxSessionsPerGrant: set(1), AgentMaxSessionsPerAccount: set(2), AgentMaxSessionsPerConnection: set(10),
+		AgentMaxActionSeconds: set(int64(5)), AgentMaxResultRows: set(100), AgentMaxResultBytes: set(int64(500)), AgentMaxActionsPerMinute: set(15),
 		QueryHistoryMode: set(settings.HistoryModeLocal),
 	})); err != nil {
 		t.Fatal(err)
@@ -62,8 +66,8 @@ func TestSettingsMutationsEmitAuditWithoutValues(t *testing.T) {
 		action, resourceID, changed string
 		orgScoped                   bool
 	}{
-		{settings.ActionInstanceSettingsUpdated, settings.InstanceKey, "instance_name,smtp_password", false},
-		{settings.ActionOrgSettingsUpdated, orgID, "query_history_mode", true},
+		{settings.ActionInstanceSettingsUpdated, settings.InstanceKey, "instance_name,agent_max_sessions_per_grant,agent_max_sessions_per_account,agent_max_sessions_per_connection,agent_max_action_seconds,agent_max_result_rows,agent_max_result_bytes,agent_max_actions_per_minute,smtp_password", false},
+		{settings.ActionOrgSettingsUpdated, orgID, "agent_max_sessions_per_grant,agent_max_sessions_per_account,agent_max_sessions_per_connection,agent_max_action_seconds,agent_max_result_rows,agent_max_result_bytes,agent_max_actions_per_minute,query_history_mode", true},
 		{settings.ActionOrgHistoryPurged, orgID, "", true},
 		{settings.ActionOrgFavoritesPurged, orgID, "", true},
 	}

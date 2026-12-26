@@ -92,6 +92,7 @@ func TestMariaDBNavigatorContract(t *testing.T) {
 	}
 	cases := []enginetest.NavigatorCase{
 		{NodeKind: "", Folder: "databases", Parents: []metadata.ScopePath{""}},
+		{NodeKind: "database", Folder: "tables", Parents: []metadata.ScopePath{navDB}},
 		{NodeKind: "database", Folder: "sequences", Parents: []metadata.ScopePath{navDB}},
 	}
 	for _, folder := range []string{"columns", "constraints", "foreign_keys", "references", "indexes"} {

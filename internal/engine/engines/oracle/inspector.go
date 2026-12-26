@@ -54,7 +54,7 @@ func (d *oracleDriver) objectDict(ctx context.Context, refs []metadata.ObjectRef
 		}
 	}
 	var login string
-	err := d.db.QueryRowContext(ctx, `SELECT USER FROM DUAL`).Scan(&login)
+	err := d.catalog(ctx).QueryRowContext(ctx, `SELECT USER FROM DUAL`).Scan(&login)
 	if err != nil || login == "" || login != owner {
 		return oracleDict{}
 	}
@@ -249,11 +249,8 @@ func (d *oracleDriver) inspectRelational(ctx context.Context, dict oracleDict, r
 	}
 
 	b := build.NewRelational()
-	for _, ref := range refs {
-		b.Ensure(ref)
-	}
 
-	queries := oracleRelationalQueries{db: d.db, b: b, dict: dict, refs: refs, ownerFor: ownerFor, refFor: refFor}
+	queries := oracleRelationalQueries{db: d.catalog(ctx), b: b, dict: dict, refs: refs, ownerFor: ownerFor, refFor: refFor}
 	if err := queries.addColumns(ctx); err != nil {
 		return nil, err
 	}
@@ -280,7 +277,7 @@ func (d *oracleDriver) inspectRelational(ctx context.Context, dict oracleDict, r
 // oracleRelationalQueries adds table and view detail to b, one catalog query at
 // a time.
 type oracleRelationalQueries struct {
-	db       *sql.DB
+	db       metadata.Querier
 	b        *build.RelationalBuilder
 	dict     oracleDict
 	refs     []metadata.ObjectRef
@@ -296,7 +293,7 @@ func (q oracleRelationalQueries) addColumns(ctx context.Context) error {
 
 // oracleColumns calls add for each column of refs in table and column order.
 // what names the relations in errors.
-func oracleColumns(ctx context.Context, db *sql.DB, dict oracleDict, refs []metadata.ObjectRef, what string, add func(owner, relation string, column metadata.Column)) error {
+func oracleColumns(ctx context.Context, db metadata.Querier, dict oracleDict, refs []metadata.ObjectRef, what string, add func(owner, relation string, column metadata.Column)) error {
 	filter, args := dict.objFilter("owner", "table_name", refs, 1)
 	rows, err := db.QueryContext(ctx, `
 SELECT `+dict.ownerCol("owner")+` AS owner, table_name, column_name, data_type, data_length, data_precision,
@@ -474,7 +471,7 @@ func (d *oracleDriver) attachOracleComments(ctx context.Context, objs []metadata
 func (d *oracleDriver) oracleTableComments(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]string, error) {
 	tabFilter, tabArgs := dict.objFilter("owner", "table_name", refs, 1)
 	tableComments := map[string]string{}
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT `+dict.ownerCol("owner")+` AS owner, table_name, comments
 FROM `+dict.view("all_tab_comments")+`
 WHERE `+tabFilter, tabArgs...)
@@ -504,7 +501,7 @@ type oracleColumnKey struct{ owner, tbl, col string }
 func (d *oracleDriver) oracleColumnComments(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[oracleColumnKey]string, error) {
 	colComments := map[oracleColumnKey]string{}
 	colFilter, colArgs := dict.objFilter("owner", "table_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT `+dict.ownerCol("owner")+` AS owner, table_name, column_name, comments
 FROM `+dict.view("all_col_comments")+`
 WHERE `+colFilter, colArgs...)
@@ -597,7 +594,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 	}
 
 	var ddl sql.NullString
-	if err := d.db.QueryRowContext(ctx,
+	if err := d.catalog(ctx).QueryRowContext(ctx,
 		`SELECT DBMS_METADATA.GET_DDL(:1, :2, :3) FROM DUAL`,
 		metadataType, name, owner).Scan(&ddl); err == nil && ddl.Valid {
 		if desc := oracleSourceDescriptor("DDL", ddl.String); desc != nil {
@@ -612,7 +609,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 		return nil, nil
 	}
 	var text sql.NullString
-	if err := d.db.QueryRowContext(ctx,
+	if err := d.catalog(ctx).QueryRowContext(ctx,
 		`SELECT text FROM all_views WHERE owner = :1 AND view_name = :2`,
 		owner, name).Scan(&text); err != nil {
 		return nil, nil
@@ -625,7 +622,7 @@ func (d *oracleDriver) oracleDefinition(ctx context.Context, kind, owner, name s
 func (d *oracleDriver) oracleStoredSource(ctx context.Context, owner, name string, types []string) *metadata.Descriptor {
 	var sections []string
 	for _, typ := range types {
-		rows, err := d.db.QueryContext(ctx,
+		rows, err := d.catalog(ctx).QueryContext(ctx,
 			`SELECT text FROM all_source WHERE owner = :1 AND name = :2 AND type = :3 ORDER BY line`,
 			owner, name, typ)
 		if err != nil {
@@ -667,7 +664,7 @@ func (d *oracleDriver) oracleConstraintDefinition(ctx context.Context, owner, na
 		rConName  sql.NullString
 		deleteRul sql.NullString
 	)
-	if err := d.db.QueryRowContext(ctx, `
+	if err := d.catalog(ctx).QueryRowContext(ctx, `
 SELECT constraint_type, table_name, search_condition_vc, r_owner, r_constraint_name, delete_rule
 FROM all_constraints
 WHERE owner = :1 AND constraint_name = :2`,
@@ -700,7 +697,7 @@ WHERE owner = :1 AND constraint_name = :2`,
 			return nil, nil
 		}
 		var refTable string
-		if err := d.db.QueryRowContext(ctx,
+		if err := d.catalog(ctx).QueryRowContext(ctx,
 			`SELECT table_name FROM all_constraints WHERE owner = :1 AND constraint_name = :2`,
 			rOwner.String, rConName.String).Scan(&refTable); err != nil {
 			return nil, nil
@@ -719,7 +716,7 @@ WHERE owner = :1 AND constraint_name = :2`,
 // oracleConsColumns returns the quoted column names of a constraint in key
 // position order.
 func (d *oracleDriver) oracleConsColumns(ctx context.Context, owner, name string) ([]string, error) {
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT column_name
 FROM all_cons_columns
 WHERE owner = :1 AND constraint_name = :2
@@ -747,7 +744,7 @@ func isOracleNotNullCondition(cond string) bool {
 
 func (d *oracleDriver) inspectMaterializedViews(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) ([]metadata.Object, error) {
 	columns := map[string][]metadata.Column{}
-	err := oracleColumns(ctx, d.db, dict, refs, "mview", func(owner, mv string, column metadata.Column) {
+	err := oracleColumns(ctx, d.catalog(ctx), dict, refs, "mview", func(owner, mv string, column metadata.Column) {
 		key := owner + "\x00" + mv
 		columns[key] = append(columns[key], column)
 	})
@@ -766,7 +763,11 @@ func (d *oracleDriver) inspectMaterializedViews(ctx context.Context, dict oracle
 		if cols := columns[owner+"\x00"+ref.Name]; len(cols) > 0 {
 			obj.Relational = &metadata.RelationalDetail{Columns: cols}
 		}
-		if body := definitions[owner+"\x00"+ref.Name]; body != "" {
+		body, ok := definitions[owner+"\x00"+ref.Name]
+		if !ok {
+			continue
+		}
+		if body != "" {
 			obj.Descriptors = append(obj.Descriptors, metadata.Descriptor{
 				Kind:   "source",
 				Title:  "Definition",
@@ -788,7 +789,7 @@ func (d *oracleDriver) oracleMaterializedViewQueries(ctx context.Context, dict o
 SELECT ` + dict.ownerCol("owner") + ` AS owner, mview_name, query
 FROM ` + dict.view("all_mviews") + `
 WHERE ` + defFilter
-	rows, err := d.db.QueryContext(ctx, defQ, defArgs...)
+	rows, err := d.catalog(ctx).QueryContext(ctx, defQ, defArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: mview query: %w", err)
 	}
@@ -801,9 +802,7 @@ WHERE ` + defFilter
 		if err := rows.Scan(&owner, &mv, &query); err != nil {
 			return nil, fmt.Errorf("oracle: mview query scan: %w", err)
 		}
-		if query.Valid && query.String != "" {
-			definitions[ownerFor(owner)+"\x00"+mv] = query.String
-		}
+		definitions[ownerFor(owner)+"\x00"+mv] = query.String
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("oracle: mview query rows: %w", err)
@@ -815,7 +814,7 @@ func (d *oracleDriver) inspectSequences(ctx context.Context, dict oracleDict, re
 	ownerFor := dict.ownerFor(refs)
 
 	seqFilter, seqArgs := dict.objFilter("sequence_owner", "sequence_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT `+dict.ownerCol("sequence_owner")+` AS sequence_owner, sequence_name, min_value, max_value, increment_by, cache_size, last_number
 FROM `+dict.view("all_sequences")+`
 WHERE `+seqFilter, seqArgs...)
@@ -899,7 +898,7 @@ func (d *oracleDriver) inspectRoutines(ctx context.Context, dict oracleDict, ref
 // its spec source.
 func (d *oracleDriver) oracleRoutineSources(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]*strings.Builder, error) {
 	srcFilter, srcArgs := dict.objFilter("owner", "name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT `+dict.ownerCol("owner")+` AS owner, name, type, text FROM `+dict.view("all_source")+`
 WHERE `+srcFilter+`
 ORDER BY name, type, line`, srcArgs...)
@@ -932,7 +931,7 @@ ORDER BY name, type, line`, srcArgs...)
 // oracleRoutineStatuses uses the same key as oracleRoutineSources.
 func (d *oracleDriver) oracleRoutineStatuses(ctx context.Context, dict oracleDict, refs []metadata.ObjectRef) (map[string]string, error) {
 	statusFilter, statusArgs := dict.objFilter("owner", "object_name", refs, 1)
-	rows, err := d.db.QueryContext(ctx, `
+	rows, err := d.catalog(ctx).QueryContext(ctx, `
 SELECT `+dict.ownerCol("owner")+` AS owner, object_name, object_type, status FROM `+dict.view("all_objects")+`
 WHERE `+statusFilter, statusArgs...)
 	if err != nil {

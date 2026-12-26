@@ -27,9 +27,9 @@ type Prober interface {
 
 // Sessions manages the lifetime of target database sessions.
 type Sessions interface {
-	// Open returns a database session for the scope, reusing the account's live
-	// one unless the request is ephemeral. It resolves credentials and checks the
-	// target policy every time. A revocation during the open that covers the
+	// Open reuses the account's database session unless the request is
+	// ephemeral, read-only, or scoped to a grant. It resolves credentials and
+	// checks the target policy every time. A revocation that covers the
 	// scope ends the session, and Open then returns ErrOpenRevoked.
 	Open(ctx context.Context, req OpenRequest) (SessionInfo, error)
 	// RevocationCount returns a number that changes with every revocation. A
@@ -57,8 +57,9 @@ type Queries interface {
 	Fetch(ctx context.Context, scope Scope, req FetchRequest) (QueryResult, error)
 	// CloseCursor releases a cursor early and stops its statement on the target
 	// when the engine can do that without losing data or the session. What a
-	// stopped read changed through a function is undone. Closing an unknown
-	// cursor is not an error. A cursor under a grant returns cleanup errors,
+	// stopped read changed through a function is undone. An empty cursor id is a
+	// no-op. An unknown cursor is a no-op except for an agent action, which
+	// returns ErrStopUnconfirmed. Agent actions also return cleanup errors,
 	// including ErrStopUnconfirmed when the statement may still be running.
 	CloseCursor(ctx context.Context, scope Scope, id SessionID, cursor CursorID) error
 	// Execute runs a statement that may change data. When ctx ends before the
@@ -80,6 +81,7 @@ type Transactions interface {
 	Status(ctx context.Context, scope Scope, id SessionID) (TxStatus, error)
 	// SetMode switches between auto-commit and manual commit mode. It returns
 	// ErrTransactionOpen when auto is requested while a transaction is open.
+	// Read-only sessions refuse manual commit mode with ErrReadOnlyUnsupported.
 	SetMode(ctx context.Context, scope Scope, id SessionID, mode TxMode) (TxStatus, error)
 	// Commit commits the open transaction, or returns ErrNoOpenTransaction. It
 	// returns ErrTransactionLost when the session is gone and ErrOutcomeUnknown

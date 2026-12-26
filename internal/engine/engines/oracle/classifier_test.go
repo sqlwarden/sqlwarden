@@ -29,6 +29,8 @@ func TestOracleClassify(t *testing.T) {
 		{"comment", "COMMENT ON TABLE t IS 'x'", classifier.KindDDL},
 		{"grant", "GRANT SELECT ON t TO hr", classifier.KindDDL},
 		{"anonymous block", "BEGIN NULL; END;", classifier.KindUnknown},
+		// Such a function can save changes of its own, also in read-only mode.
+		{"select with its own function", "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END; SELECT f FROM dual", classifier.KindUnknown},
 		{"syntax error", "SELECT FROM ( WHERE", classifier.KindUnknown},
 		{"dql then ddl", "SELECT 1 FROM dual;\nDROP TABLE t", classifier.KindDDL},
 		{"ddl then dml", "CREATE TABLE t (a NUMBER);\nINSERT INTO t VALUES (1)", classifier.KindUnknown},

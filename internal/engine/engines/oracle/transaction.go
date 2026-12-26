@@ -21,12 +21,24 @@ func (d *oracleDriver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("oracle: begin tx: %w", errAlreadyInTransaction)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	conn, err := d.db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("oracle: begin tx: %w", err)
 	}
-	d.currentTx = tx
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("oracle: begin tx: %w", err)
+	}
+	d.currentTx, d.txConn = tx, conn
 	return nil
+}
+
+// endTx forgets the finished transaction and returns its connection to the
+// pool.
+func (d *oracleDriver) endTx() {
+	_ = d.txConn.Close()
+	d.currentTx, d.txConn = nil, nil
 }
 
 // CommitsOnDDL implements [transaction.DDLCommitter].
@@ -38,7 +50,7 @@ func (d *oracleDriver) Commit(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	err := d.currentTx.Commit()
-	d.currentTx = nil
+	d.endTx()
 	if err != nil {
 		return fmt.Errorf("oracle: commit: %w", err)
 	}
@@ -51,7 +63,7 @@ func (d *oracleDriver) Rollback(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	err := d.currentTx.Rollback()
-	d.currentTx = nil
+	d.endTx()
 	if err != nil {
 		return fmt.Errorf("oracle: rollback: %w", err)
 	}
@@ -66,6 +78,8 @@ func (d *oracleDriver) Savepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
 	}
+	ctx, release := d.StatementContext(ctx)
+	defer release()
 	// name always comes from transaction.NewSavepointName, never user input.
 	// codeql[go/sql-injection]
 	if _, err := d.currentTx.ExecContext(ctx, "SAVEPOINT "+oracleQuoteIdent(name)); err != nil {
@@ -79,6 +93,8 @@ func (d *oracleDriver) RollbackToSavepoint(ctx context.Context, name string) err
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
 	}
+	ctx, release := d.StatementContext(ctx)
+	defer release()
 	// name always comes from transaction.NewSavepointName, never user input.
 	// codeql[go/sql-injection]
 	if _, err := d.currentTx.ExecContext(ctx, "ROLLBACK TO "+oracleQuoteIdent(name)); err != nil {

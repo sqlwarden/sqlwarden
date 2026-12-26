@@ -26,6 +26,11 @@ var (
 // Dialect implements [engine.Driver].
 func (d *driver) Dialect() engine.Dialect { return engine.DialectPostgres }
 
+// ReadOnly implements [engine.ReadOnlyDriver].
+func (d *driver) ReadOnly() (engine.ReadOnlyQueries, error) {
+	return postgres.ReadOnlyQueries(&d.Driver)
+}
+
 func init() {
 	engine.Register(engine.Registration{
 		ID:          "yugabyte",

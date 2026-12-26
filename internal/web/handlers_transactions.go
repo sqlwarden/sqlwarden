@@ -21,8 +21,8 @@ type transactionStatusView struct {
 	// StoppedCursors holds the result cursors that other work in their
 	// transaction stopped most recently.
 	StoppedCursors []stoppedCursorView `json:"stopped_cursors,omitempty"`
-	// CancelDiscardsChanges is set when cancelling a statement would close the
-	// database session and roll back changes that are not committed.
+	// CancelDiscardsChanges is set when cancelling a statement can roll back
+	// changes that are not committed.
 	CancelDiscardsChanges bool `json:"cancel_discards_changes,omitempty"`
 }
 
