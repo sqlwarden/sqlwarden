@@ -27,6 +27,9 @@ func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (cl
 	kind := classifier.KindUnknown
 	for i, stmt := range stmts {
 		sk := classifySQLiteStatement(stmt)
+		if _, plan := stmt.(*rqlitesql.ExplainStatement); req.AgentChange && (plan || sqliteScript(req.SQL)) {
+			sk = classifier.KindUnknown
+		}
 		if i == 0 {
 			kind = sk
 		} else {

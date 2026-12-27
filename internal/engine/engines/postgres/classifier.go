@@ -15,6 +15,16 @@ var _ classifier.Classifier = (*Driver)(nil)
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
 func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
+	return classifyPostgres(ctx, req, false)
+}
+
+// ClassifyBatchEntry admits only changes PostgreSQL runs in the caller's
+// transaction. Compatible engines embed Driver, not registeredDriver.
+func (*registeredDriver) ClassifyBatchEntry(ctx context.Context, sql string) (classifier.Result, error) {
+	return classifyPostgres(ctx, classifier.Request{SQL: sql, AgentChange: true}, true)
+}
+
+func classifyPostgres(ctx context.Context, req classifier.Request, batch bool) (classifier.Result, error) {
 	statements, _, err := parsePostgres(ctx, req.SQL)
 	if err != nil {
 		var syntaxErr *parser.SyntaxError
@@ -24,10 +34,13 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 		return classifier.Result{}, err
 	}
 
+	if batch && (len(statements) != 1 || !batchChange(statements[0].AST)) {
+		return classifier.Result{Kind: classifier.KindUnknown, Source: "omni", StatementCount: len(statements)}, nil
+	}
 	kind := classifier.KindUnknown
 	for i, statement := range statements {
 		statementKind := classifyPostgresNode(statement.AST)
-		if plan, ok := statement.AST.(*ast.ExplainStmt); ok && req.PlainExplainOnly && plan.Options != nil && len(plan.Options.Items) > 0 {
+		if plan, ok := statement.AST.(*ast.ExplainStmt); ok && (req.AgentChange || req.PlainExplainOnly && plan.Options != nil && len(plan.Options.Items) > 0) {
 			statementKind = classifier.KindUnknown
 		}
 		if i == 0 {
@@ -43,6 +56,26 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 		// The server refuses a script that is run for its rows.
 		ReturnsRows: len(statements) == 1 && isLockingRead(statements[0].AST),
 	}, nil
+}
+
+func batchChange(node ast.Node) bool {
+	switch n := node.(type) {
+	case *ast.InsertStmt:
+		return n.WithClause == nil
+	case *ast.UpdateStmt:
+		return n.WithClause == nil
+	case *ast.DeleteStmt:
+		return n.WithClause == nil
+	case *ast.CreateStmt:
+		return n.AccessMethod == "" && n.InhRelations == nil && n.Partspec == nil && n.Partbound == nil
+	case *ast.AlterTableStmt:
+		if n.ObjType != int(ast.OBJECT_TABLE) || n.Cmds == nil || n.Cmds.Len() != 1 {
+			return false
+		}
+		cmd, ok := n.Cmds.Items[0].(*ast.AlterTableCmd)
+		return ok && cmd.Subtype == int(ast.AT_AddColumn)
+	}
+	return false
 }
 
 // isLockingRead reports whether node is a SELECT that locks rows and does

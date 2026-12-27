@@ -35,6 +35,8 @@ type Request struct {
 	SQL string
 	// PlainExplainOnly classifies plans with execution or formatting options as unknown.
 	PlainExplainOnly bool
+	// AgentChange excludes plans and scripts from delegated changes.
+	AgentChange bool
 }
 
 // Result is the classification outcome. A multi-statement script reports a

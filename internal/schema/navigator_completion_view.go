@@ -17,6 +17,7 @@ import (
 // database session, when present, supplies the current scope that fills in the
 // levels the configured default scope leaves open.
 func (n *Navigator) CompletionView(ctx context.Context, conn Connection, tree metadata.Tree, live Live) (*metadata.CompletionView, error) {
+	mem := n.generation(conn.ID)
 	read := n.decoded.begin(conn.ID, n.now())
 	listings, err := n.cachedWithin(ctx, conn, "", read)
 	if err != nil {
@@ -26,7 +27,11 @@ func (n *Navigator) CompletionView(ctx context.Context, conn Connection, tree me
 	if err != nil {
 		return nil, err
 	}
-	read.commit()
+	n.mu.Lock()
+	if n.memory[conn.ID] == mem {
+		read.commit()
+	}
+	n.mu.Unlock()
 	keys := make([]listingKey, 0, len(listings))
 	for key := range listings {
 		keys = append(keys, key)

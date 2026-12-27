@@ -27,7 +27,7 @@ func (d *oracleDriver) Classify(ctx context.Context, req classifier.Request) (cl
 	kind := classifier.KindUnknown
 	for i, stmt := range statements {
 		statementKind := classifyOracleNode(stmt.AST)
-		if _, ok := stmt.AST.(*ast.ExplainPlanStmt); ok && req.PlainExplainOnly {
+		if _, ok := stmt.AST.(*ast.ExplainPlanStmt); ok && (req.PlainExplainOnly || req.AgentChange) {
 			statementKind = classifier.KindUnknown
 		}
 		if i == 0 {

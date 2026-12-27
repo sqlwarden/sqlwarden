@@ -243,6 +243,11 @@ func validateExecute(in ExecuteInput) error {
 // conn:execute covers every class, and a class the classifier cannot
 // determine requires it.
 func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, kind classifier.Kind) (string, error) {
+	required := permissionForKind(kind)
+	return required, s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, required)
+}
+
+func permissionForKind(kind classifier.Kind) string {
 	required := access.PermConnExecute
 	switch kind {
 	case classifier.KindDQL:
@@ -252,7 +257,7 @@ func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref ac
 	case classifier.KindDDL:
 		required = access.PermConnDDL
 	}
-	return required, s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, required)
+	return required
 }
 
 // emitExecuted records a statement that may have changed the target. The

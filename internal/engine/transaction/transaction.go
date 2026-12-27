@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/sqlwarden/internal/engine/classifier"
 )
 
 // ErrNoOpenTransaction is returned by Commit/Rollback/Savepoint operations
@@ -26,6 +28,15 @@ type Controller interface {
 	Rollback(ctx context.Context) error
 	// InTransaction reports whether a transaction is open.
 	InTransaction() bool
+}
+
+// AtomicBatch opts an engine into delegated batches for statement forms
+// whose local table and schema changes participate in the transaction.
+type AtomicBatch interface {
+	Controller
+	// ClassifyBatchEntry returns KindUnknown unless sql is a single change
+	// that the engine can roll back. It must not access the target.
+	ClassifyBatchEntry(ctx context.Context, sql string) (classifier.Result, error)
 }
 
 // SavepointController is implemented by drivers that additionally support

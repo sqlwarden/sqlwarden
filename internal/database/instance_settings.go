@@ -17,10 +17,10 @@ const (
 	DefaultAgentMaxSessionsPerGrant            = 2
 	DefaultAgentMaxSessionsPerAccount          = 4
 	DefaultAgentMaxSessionsPerConnection       = 20
-	DefaultAgentMaxActionSeconds               = 15
+	DefaultAgentMaxActionSeconds               = 60
 	DefaultAgentMaxResultRows                  = 500
 	DefaultAgentMaxResultBytes                 = 10485760
-	DefaultAgentMaxActionsPerMinute            = 30
+	DefaultAgentMaxActionsPerMinute            = 500
 	DefaultQueryMaxResultRows                  = 10000
 	DefaultQueryCursorPageSize                 = 200
 	DefaultQueryMaxResultBytes           int64 = 26214400

@@ -88,6 +88,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 }
 
 type agentAction struct {
+	change                            *agentChange
 	operation                         string
 	ref                               access.ConnRef
 	readOnly, metadataOnly, countRate bool
@@ -136,7 +137,7 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 			s.deps.Logger.WarnContext(cleanup, "agent session close failed", session.logAttrs...)
 		}
 		if ran {
-			s.emitAgentAction(cleanup, p, auth, action.operation, rows, truncated, err, time.Since(start))
+			s.emitAgentAction(cleanup, p, auth, action, rows, truncated, err, time.Since(start))
 		}
 	}()
 	// A revocation before Open found no session to end. Only this in-flight
@@ -149,6 +150,9 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	}
 	ctx, cancel = context.WithDeadline(ctx, auth.end(start))
 	defer cancel()
+	if action.change != nil && session.info.Driver != auth.driver {
+		return ErrUnsupportedChange
+	}
 	session.limits = auth.Limits
 	ran = true
 	rows, truncated, err = work(ctx, session)
@@ -224,14 +228,14 @@ func (s *Service) runAgentRead(ctx context.Context, agent agentSession, sql stri
 	return out.Result, nil
 }
 
-func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth agentAuthorization, operation string, rows int, truncated bool, actionErr error, duration time.Duration) {
+func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth agentAuthorization, action agentAction, rows int, truncated bool, actionErr error, duration time.Duration) {
 	outcome, reason := audit.OutcomeSuccess, ""
 	if actionErr != nil {
 		outcome = audit.OutcomeFailure
 		reason = agentActionReason(actionErr)
 		rows, truncated = 0, false
 	}
-	err := audit.Emit(ctx, s.deps.Audit, audit.Event{
+	event := audit.Event{
 		OrgID:          &auth.Ref.OrgID,
 		Actor:          audit.ActorFromPrincipal(p),
 		Action:         "agent.action",
@@ -240,7 +244,7 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth 
 		Outcome:        outcome,
 		DecisionReason: reason,
 		Metadata: audit.WithRequestMetadata(p, map[string]string{
-			"operation":    operation,
+			"operation":    action.operation,
 			"grant_id":     auth.GrantID,
 			"workspace_id": strconv.FormatInt(auth.Ref.WorkspaceID, 10),
 			"driver":       auth.driver,
@@ -248,8 +252,14 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth 
 			"rows":         strconv.Itoa(rows),
 			"truncated":    strconv.FormatBool(truncated),
 		}),
-	})
-	if err != nil {
+	}
+	if action.change != nil {
+		action.change.auditMetadata(event.Metadata)
+		if action.change.Outcome == "unknown" {
+			event.DecisionReason = "unknown"
+		}
+	}
+	if err := audit.Emit(ctx, s.deps.Audit, event); err != nil {
 		s.deps.Logger.WarnContext(ctx, "agent action audit event failed", slog.Int64("connection_id", auth.Ref.ConnectionID), slog.String("grant_id", auth.GrantID))
 	}
 }

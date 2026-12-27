@@ -23,9 +23,13 @@ func (d *sqliteDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
 	}}, nil
 }
 
+func sqliteScript(query string) bool {
+	return strings.Contains(strings.TrimSuffix(strings.TrimSpace(query), ";"), ";")
+}
+
 func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
 	// modernc prepares scripts too. A second statement could reset query_only.
-	if strings.Contains(strings.TrimSuffix(strings.TrimSpace(query), ";"), ";") {
+	if sqliteScript(query) {
 		return nil, nil, engine.ErrReadOnlyUnsupported
 	}
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)

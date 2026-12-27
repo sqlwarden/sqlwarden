@@ -28,7 +28,7 @@ const defaultTimeout = 3 * time.Second
 
 // CoreMigrationVersion is the latest ordered migration shipped by core.
 // Independently-versioned edition streams declare compatibility with it.
-const CoreMigrationVersion uint = 52
+const CoreMigrationVersion uint = 53
 
 // DB is the application database. It embeds bun.DB for queries and is safe for
 // concurrent use.
@@ -178,7 +178,20 @@ func (db *DB) MigrateStream(files fs.FS, postgresPath, sqlitePath, historyTable 
 		}
 	}()
 
+	// Migration 27 seeds the instance row and 50 fills both limits. Only
+	// databases that have not reached 50 cannot contain operator choices.
+	seedLimits := false
+	if historyTable == "schema_migrations" {
+		version, _, versionErr := migrator.Version()
+		if versionErr != nil && !errors.Is(versionErr, migrate.ErrNilVersion) {
+			return versionErr
+		}
+		seedLimits = version < 50
+	}
 	err = migrator.Up()
+	if err == nil && seedLimits {
+		_, err = db.Exec("UPDATE instance_settings SET agent_max_action_seconds = ?, agent_max_actions_per_minute = ?", DefaultAgentMaxActionSeconds, DefaultAgentMaxActionsPerMinute)
+	}
 	switch {
 	case errors.Is(err, migrate.ErrNoChange):
 		return nil
