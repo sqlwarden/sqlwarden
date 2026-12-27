@@ -33,6 +33,8 @@ type Classifier interface {
 // Request is the SQL to classify.
 type Request struct {
 	SQL string
+	// PlainExplainOnly classifies plans with execution or formatting options as unknown.
+	PlainExplainOnly bool
 }
 
 // Result is the classification outcome. A multi-statement script reports a

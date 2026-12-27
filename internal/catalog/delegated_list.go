@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
@@ -37,5 +38,15 @@ func (s *Service) ListDelegatedConnections(ctx context.Context, p access.Princip
 	if err != nil {
 		return nil, err
 	}
-	return access.FilterDiscovered(ctx, s.deps.Requirer, p, grant.OrgID, "org", "connection", access.ListableConnectionPermissions, labels, func(c database.ConnectionLabel) int64 { return c.ID }), nil
+	labels = access.FilterDiscovered(ctx, s.deps.Requirer, p, grant.OrgID, "org", "connection", access.ListableConnectionPermissions, labels, func(c database.ConnectionLabel) int64 { return c.ID })
+	permissions := grant.PermissionsFor(p, time.Now())
+	for i, c := range labels {
+		labels[i].Operations = []string{}
+		for _, permission := range permissions {
+			if s.deps.Requirer.Can(ctx, p, grant.OrgID, "org", "connection", c.ID, permission) {
+				labels[i].Operations = append(labels[i].Operations, permission)
+			}
+		}
+	}
+	return labels, nil
 }

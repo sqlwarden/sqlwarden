@@ -93,6 +93,7 @@ type schemaRequest struct {
 	scope     execution.Scope
 	requested execution.SessionID
 	session   *schemaSession
+	bounds    agentAuthorization
 }
 
 // authorizeSchema checks that the principal may use a database session on the
@@ -110,11 +111,23 @@ func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref a
 	if err != nil {
 		return nil, err
 	}
-	conn, _, err := s.runtimeConnection(ctx, p, ref)
+	grant, delegated := p.Grant()
+	resolve := delegated && ref.WorkspaceID == 0
+	if resolve {
+		ref, err = s.deps.Requirer.GrantedConnection(ctx, p, ref.ConnectionID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	conn, ws, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {
 		return nil, err
 	}
-	return &schemaRequest{ref: ref, conn: conn, scope: scope(p, ref), requested: id}, nil
+	req := &schemaRequest{ref: ref, conn: conn, scope: scope(p, ref), requested: id}
+	if resolve {
+		req.bounds, err = s.agentBounds(ctx, p, ref, conn, ws, grant, true)
+	}
+	return req, err
 }
 
 // resolveSession binds the named session when it is live in the caller's
@@ -247,7 +260,14 @@ func (s *Service) SchemaNode(ctx context.Context, p access.Principal, in SchemaN
 	if err != nil {
 		return Listing{}, err
 	}
+	return s.schemaFolder(ctx, p, req, start, nav, tree, parent, folder, true)
+}
+
+func (s *Service) schemaFolder(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, nav schema.Connection, tree metadata.Tree, parent metadata.ScopePath, folder string, load bool) (Listing, error) {
 	listing, err := s.deps.Navigator.Children(ctx, nav, tree, s.navigatorLive(req), parent, folder)
+	if !load && errors.Is(err, schema.ErrSessionRequired) {
+		return Listing{}, ErrSchemaSessionRequired
+	}
 	if p.Credential.Kind.Delegated() && errors.Is(err, schema.ErrSessionRequired) {
 		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
 			var err error
@@ -372,19 +392,7 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 		return nil, err
 	}
 	if p.Credential.Kind.Delegated() {
-		var descriptor *metadata.Descriptor
-		err = s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
-			var err error
-			descriptor, err = s.deps.Runtime.InspectDefinition(ctx, lookup.scope, lookup.session.id, object)
-			if descriptor == nil || err != nil {
-				return 0, err
-			}
-			return 1, nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		return descriptor, nil
+		return s.delegatedDefinition(ctx, p, req, start, object)
 	}
 	if err := s.resolveSession(ctx, req); err != nil {
 		return nil, err
@@ -398,6 +406,22 @@ func (s *Service) ObjectDefinition(ctx context.Context, p access.Principal, in O
 	descriptor, err := s.deps.Runtime.InspectDefinition(ctx, req.scope, req.session.id, object)
 	if err != nil {
 		return nil, s.schemaReadError(ctx, req, err)
+	}
+	return descriptor, nil
+}
+
+func (s *Service) delegatedDefinition(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, object metadata.ObjectRef) (*metadata.Descriptor, error) {
+	var descriptor *metadata.Descriptor
+	err := s.runSchemaLookup(ctx, p, req, start, func(ctx context.Context, lookup *schemaRequest) (int, error) {
+		var err error
+		descriptor, err = s.deps.Runtime.InspectDefinition(ctx, lookup.scope, lookup.session.id, object)
+		if descriptor == nil || err != nil {
+			return 0, err
+		}
+		return 1, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return descriptor, nil
 }
@@ -425,6 +449,10 @@ func (s *Service) SchemaRelationships(ctx context.Context, p access.Principal, i
 	if err := s.resolveSession(ctx, req); err != nil {
 		return nil, err
 	}
+	return s.schemaRelationships(ctx, p, req, start, path)
+}
+
+func (s *Service) schemaRelationships(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, path metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	if req.session != nil && !req.session.caps.Relationships {
 		return nil, execution.ErrRelationshipsUnsupported
 	}

@@ -33,7 +33,7 @@ func checkAgentAction(t *testing.T, dsn string) {
 	// The table-valued form of PRAGMA optimize can run ANALYZE from a SELECT.
 	// 0x10002 includes tables the current connection has not queried.
 	executiontest.RunAgentAction(t, db, executiontest.AgentAction{
-		Driver: "sqlite", DSN: dsn,
+		Plan: "EXPLAIN SELECT 1", Driver: "sqlite", DSN: dsn,
 		Read:    `SELECT 123, -4.25, TRUE, 'text', NULL, X'00FF', date('2025-01-02')`,
 		Disable: `SELECT * FROM pragma_query_only`,
 		Script:  "SELECT 1; PRAGMA query_only=OFF; INSERT INTO action_edits VALUES(2)",

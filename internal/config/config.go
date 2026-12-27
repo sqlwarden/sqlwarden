@@ -34,6 +34,9 @@ const DefaultSchemaRequestsPerMinute = 120
 // DefaultSchemaLiveLoadsPerMinute bounds schema loads that need a database session per grant.
 const DefaultSchemaLiveLoadsPerMinute = 30
 
+// DefaultSearchLiveLoads limits database loads for one table search.
+const DefaultSearchLiveLoads = 8
+
 // DefaultFilesActiveBackend is the backend ID used when file storage runs in
 // single-root file mode or no active backend is configured.
 const DefaultFilesActiveBackend = defaultFilesActiveBackend
@@ -110,6 +113,7 @@ type Config struct {
 	MCP struct {
 		SchemaRequestsPerMinute  int
 		SchemaLiveLoadsPerMinute int
+		SearchLiveLoads          int
 	}
 	// ProcessKinds selects the runtime responsibilities this process takes on.
 	ProcessKinds []string
@@ -187,6 +191,7 @@ func Default() Config {
 	cfg.HTTPPort = defaultHTTPPort
 	cfg.MCP.SchemaRequestsPerMinute = DefaultSchemaRequestsPerMinute
 	cfg.MCP.SchemaLiveLoadsPerMinute = DefaultSchemaLiveLoadsPerMinute
+	cfg.MCP.SearchLiveLoads = DefaultSearchLiveLoads
 	cfg.Profile = defaultProfile
 	cfg.License = defaultLicense
 	cfg.ProcessKinds = []string{ProcessKindAll}

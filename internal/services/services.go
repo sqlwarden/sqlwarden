@@ -293,6 +293,7 @@ func (g graph) newQuery() *query.Service {
 		Runtime:                  g.deps.Runtime,
 		SchemaStore:              g.deps.DB,
 		Navigator:                g.navigator,
+		SearchLiveLoads:          g.deps.Config.MCP.SearchLiveLoads,
 		SchemaRequestsPerMinute:  g.deps.Config.MCP.SchemaRequestsPerMinute,
 		SchemaLiveLoadsPerMinute: g.deps.Config.MCP.SchemaLiveLoadsPerMinute,
 		Audit:                    g.deps.Audit,

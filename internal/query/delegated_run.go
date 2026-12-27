@@ -15,6 +15,15 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+// ErrStopUnconfirmed means the database has not confirmed that a statement stopped.
+var ErrStopUnconfirmed = execution.ErrStopUnconfirmed
+
+// ErrAgentSessionLimit indicates that an agent session slot is not available.
+var ErrAgentSessionLimit = execution.ErrAgentSessionLimit
+
+// ErrReadOnlyUnsupported means the connection cannot run a delegated read.
+var ErrReadOnlyUnsupported = execution.ErrReadOnlyUnsupported
+
 // ErrDelegatedReadActive reports a delegated read whose request id its owner
 // already uses for a read that is still running.
 var ErrDelegatedReadActive = errors.New("query: a delegated read with this request id is still running")
@@ -22,11 +31,12 @@ var ErrDelegatedReadActive = errors.New("query: a delegated read with this reque
 // RunDelegatedReadInput is a read on a connection that the grant selects.
 // RequestID is an opaque value that the server issues to name the read among the
 // running ones of the same grant and client; it is not a request id of the client's
-// protocol.
+// protocol. A positive MaxRows narrows the effective row limit.
 type RunDelegatedReadInput struct {
 	RequestID    string
 	ConnectionID int64
 	SQL          string
+	MaxRows      int
 }
 
 // readKey names a running read. The request id alone never identifies one.
@@ -65,6 +75,9 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 	var rs *result.ResultSet
 	err := s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
 		var err error
+		if in.MaxRows > 0 {
+			session.limits.MaxRows = min(session.limits.MaxRows, in.MaxRows)
+		}
 		rs, err = s.runAgentRead(ctx, session, in.SQL, start)
 		if err != nil {
 			return 0, false, err

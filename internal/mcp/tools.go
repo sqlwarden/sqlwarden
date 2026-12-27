@@ -2,12 +2,17 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
+	"math"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/catalog"
+	"github.com/sqlwarden/internal/query"
 )
 
 // Tool registers a typed service call for requests with a matching permission.
@@ -30,6 +35,9 @@ func Define[In any](name, description string, permissions []string, readOnly, de
 			out, err := call(ctx, p, in)
 			if err != nil {
 				return failure(toolError(err)), nil, nil
+			}
+			if rows, ok := out.(*query.ResultSet); ok && rows.Truncated {
+				return &sdk.CallToolResult{Meta: sdk.Meta{"sqlwarden/next_step": "Add a filter for the row limit or select fewer columns for the byte limit."}}, out, nil
 			}
 			return nil, out, nil
 		})
@@ -58,8 +66,36 @@ func failure(message string) *sdk.CallToolResult {
 	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: message}}}
 }
 
+var errInvalidArguments = errors.New("invalid tool arguments")
+
 func toolError(err error) string {
+	var action *query.AgentActionRateError
+	var schema *query.AgentSchemaRateError
 	switch {
+	case errors.Is(err, query.ErrStopUnconfirmed):
+		return `{"code":"stop_unconfirmed","message":"The database did not confirm a stop."}`
+	case errors.As(err, &action):
+		return fmt.Sprintf(`{"code":"action_rate","retry_after_seconds":%.0f}`, math.Ceil(action.RetryAfter.Seconds()))
+	case errors.As(err, &schema):
+		code := "schema_request_rate"
+		if schema.Live {
+			code = "schema_live_rate"
+		}
+		return fmt.Sprintf(`{"code":"%s","retry_after_seconds":%.0f}`, code, math.Ceil(schema.RetryAfter.Seconds()))
+	case errors.Is(err, query.ErrReadRequired):
+		return `{"code":"read_required","message":"run_query only runs reads. Use the SQL editor for changes."}`
+	case errors.Is(err, query.ErrUnsupportedRead):
+		return `{"code":"unsupported_read","message":"Use one supported read. If you requested a plan, this connection does not support that EXPLAIN form."}`
+	case errors.Is(err, query.ErrAgentSessionLimit):
+		return `{"code":"agent_session_limit","message":"Wait for another agent action to finish, then retry."}`
+	case errors.Is(err, query.ErrReadOnlyUnsupported):
+		return `{"code":"read_unsupported","message":"This connection does not support agent reads."}`
+	case errors.Is(err, query.ErrRowTooLarge):
+		return `{"code":"result_too_large","rows_returned":0,"message":"Byte limit reached. Select fewer columns."}`
+	case errors.Is(err, query.ErrTableInput), errors.Is(err, errInvalidArguments):
+		return `{"code":"invalid_arguments","message":"Check the tool input schema."}`
+	case errors.Is(err, query.ErrSchemaNavigatorUnsupported), errors.Is(err, query.ErrSchemaUnsupported), errors.Is(err, query.ErrRelationshipsUnsupported), errors.Is(err, query.ErrDefinitionUnsupported):
+		return `{"code":"unsupported_schema","message":"The database does not support this schema lookup."}`
 	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
 		return `{"code":"not_available","message":"Check your grant and connection access."}`
 	case errors.Is(err, context.DeadlineExceeded):
@@ -71,23 +107,75 @@ func toolError(err error) string {
 	}
 }
 
+// ReadTools binds the read-only tools to the application's authorized services.
+func ReadTools(c *catalog.Service, q *query.Service) []Tool {
+	return []Tool{ListConnections(c.ListDelegatedConnections), findTables(q), describeTables(q), runQuery(q)}
+}
+
 // ListConnections exposes only labels selected by the authorized list service.
 func ListConnections(list func(context.Context, access.Principal) ([]catalog.ConnectionLabel, error)) Tool {
-	return Define("list_connections", "List accessible connections with their IDs, workspaces and environments.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
+	return Define("list_connections", "Choose a connection and check its permissions. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
 		labels, err := list(ctx, p)
 		if err != nil {
 			return nil, err
 		}
 		type connection struct {
-			ID          int64  `json:"id"`
-			Name        string `json:"name"`
-			Workspace   string `json:"workspace"`
-			Environment string `json:"environment"`
+			ID          int64    `json:"id"`
+			Name        string   `json:"name"`
+			Workspace   string   `json:"workspace"`
+			Environment string   `json:"environment"`
+			Driver      string   `json:"driver"`
+			Operations  []string `json:"operations"`
 		}
 		items := make([]connection, len(labels))
 		for i, label := range labels {
-			items[i] = connection{label.ID, label.Name, label.WorkspaceName, label.EnvironmentName}
+			items[i] = connection{label.ID, label.Name, label.WorkspaceName, label.EnvironmentName, label.Driver, label.Operations}
 		}
 		return map[string]any{"items": items}, nil
+	})
+}
+
+func findTables(s *query.Service) Tool {
+	type input struct {
+		ID   int64  `json:"connection_id"`
+		Name string `json:"name"`
+	}
+	return Define("find_tables", `Find tables and views by part of a name. Example: {"connection_id":1,"name":"invoice"}.`, access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
+		if in.ID <= 0 || strings.TrimSpace(in.Name) == "" {
+			return nil, errInvalidArguments
+		}
+		return s.FindTables(ctx, p, in.ID, in.Name)
+	})
+}
+
+func describeTables(s *query.Service) Tool {
+	type input struct {
+		ID     int64            `json:"connection_id"`
+		Refs   []query.TableRef `json:"refs"`
+		Source bool             `json:"source,omitempty"`
+	}
+	return Define("describe_tables", `Inspect up to 20 find_tables results before writing SQL. Example: {"connection_id":1,"refs":[{"scope":[{"kind":"schema","name":"public"}],"kind":"table","name":"orders"}],"source":true}.`, access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
+		if in.ID <= 0 || len(in.Refs) == 0 || len(in.Refs) > 20 {
+			return nil, errInvalidArguments
+		}
+		return s.DescribeTables(ctx, p, in.ID, in.Refs, in.Source)
+	})
+}
+
+func runQuery(s *query.Service) Tool {
+	type input struct {
+		ID      int64  `json:"connection_id"`
+		SQL     string `json:"sql"`
+		MaxRows *int   `json:"max_rows,omitempty"`
+	}
+	return Define("run_query", `Run one read or prefix it with plain EXPLAIN where supported. Example: {"connection_id":1,"sql":"EXPLAIN SELECT * FROM orders","max_rows":10}. If truncated, add a filter or select fewer columns.`, []string{access.PermConnDQL}, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
+		if in.ID <= 0 || strings.TrimSpace(in.SQL) == "" || in.MaxRows != nil && *in.MaxRows <= 0 {
+			return nil, errInvalidArguments
+		}
+		read := query.RunDelegatedReadInput{RequestID: rand.Text(), ConnectionID: in.ID, SQL: in.SQL}
+		if in.MaxRows != nil {
+			read.MaxRows = *in.MaxRows
+		}
+		return s.RunDelegatedRead(ctx, p, read)
 	})
 }

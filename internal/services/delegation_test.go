@@ -425,6 +425,13 @@ func testDelegatedMetadata(t *testing.T, f *delegationFixture) {
 			if got, err := f.list(t, p); err != nil || got == "" {
 				t.Errorf("%s/%v list = %q, %v", kind, pair, got, err)
 			}
+			labels, err := f.svc.Catalog.ListDelegatedConnections(t.Context(), p)
+			mustFor(t)(err)
+			for _, label := range labels {
+				if len(label.Operations) != 1 || label.Operations[0] != access.PermConnDQL {
+					t.Error("operation exceeded grant or token")
+				}
+			}
 			mustFor(t)(f.inspect(t, p, "v"))
 			mustFor(t)(f.read(t, p, "x", "SELECT 1"))
 		}

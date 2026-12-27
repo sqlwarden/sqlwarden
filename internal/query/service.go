@@ -99,6 +99,7 @@ type Deps struct {
 	Navigator                *schema.Navigator
 	SchemaRequestsPerMinute  int
 	SchemaLiveLoadsPerMinute int
+	SearchLiveLoads          int
 	// Engines defaults to EngineRegistry.
 	Engines SchemaEngines
 	// Completion defaults to a completion coordinator over the registered
@@ -121,6 +122,9 @@ type Service struct {
 
 // New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
+	if deps.SearchLiveLoads == 0 {
+		deps.SearchLiveLoads = config.DefaultSearchLiveLoads
+	}
 	if deps.SchemaRequestsPerMinute == 0 {
 		deps.SchemaRequestsPerMinute = config.DefaultSchemaRequestsPerMinute
 	}

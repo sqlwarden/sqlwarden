@@ -3,12 +3,19 @@ package query
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/execution"
 )
+
+// ErrReadRequired distinguishes a classified change from missing connection access.
+var ErrReadRequired = fmt.Errorf("read required: %w", ErrForbidden)
+
+// ErrUnsupportedRead refuses scripts and statements without a supported read classification.
+var ErrUnsupportedRead = fmt.Errorf("unsupported read: %w", ErrForbidden)
 
 // AuthorizeDelegatedReadInput is a statement a delegated principal asks to run.
 // Ref may name the connection only, and the grant then supplies the rest.
@@ -62,9 +69,12 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	if err := validateExecute(ExecuteInput{SQL: in.SQL}); err != nil {
 		return DelegatedRead{}, err
 	}
-	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL})
+	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL, PlainExplainOnly: true})
 	if err != nil {
 		return DelegatedRead{}, err
+	}
+	if classification.StatementCount != 1 {
+		classification.Kind = classifier.KindUnknown
 	}
 	if classification.Kind != classifier.KindDQL {
 		// The read ceiling denies every other class. Authorize it to record the denial.
@@ -72,7 +82,10 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, in.Ref, ws, conn, classification), "required_permission", required)...)
 		}
-		return DelegatedRead{}, ErrForbidden
+		if classification.Kind == classifier.KindDML || classification.Kind == classifier.KindDDL {
+			return DelegatedRead{}, ErrReadRequired
+		}
+		return DelegatedRead{}, ErrUnsupportedRead
 	}
 	return s.agentBounds(ctx, p, in.Ref, conn, ws, grant, false)
 }

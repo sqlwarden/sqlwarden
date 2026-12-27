@@ -39,6 +39,9 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 	kind := classifier.KindUnknown
 	for i, node := range tree.Items {
 		statementKind := classifyMySQLNode(node)
+		if plan, ok := node.(*ast.ExplainStmt); ok && req.PlainExplainOnly && (plan.Analyze || plan.Format != "" || plan.Extended || plan.Partitions) {
+			statementKind = classifier.KindUnknown
+		}
 		if i == 0 {
 			kind = statementKind
 		} else {

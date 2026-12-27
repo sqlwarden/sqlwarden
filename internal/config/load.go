@@ -217,6 +217,7 @@ func configFromViper(v *viper.Viper) Config {
 	cfg := Default()
 	cfg.BootstrapBaseURL = v.GetString("base_url")
 	cfg.HTTPPort = v.GetInt("http_port")
+	cfg.MCP.SearchLiveLoads = v.GetInt("mcp.search_live_loads")
 	cfg.MCP.SchemaRequestsPerMinute = v.GetInt("mcp.schema_requests_per_minute")
 	cfg.MCP.SchemaLiveLoadsPerMinute = v.GetInt("mcp.schema_live_loads_per_minute")
 	cfg.Profile = strings.TrimSpace(v.GetString("profile"))

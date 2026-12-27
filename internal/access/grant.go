@@ -150,10 +150,14 @@ func (r *Requirer) DelegatedPermissions(ctx context.Context, p Principal) ([]str
 	if err != nil {
 		return nil, err
 	}
-	now := r.now()
+	return g.PermissionsFor(p, r.now()), nil
+}
+
+// PermissionsFor returns the grant and token overlap before account checks.
+func (g Grant) PermissionsFor(p Principal, now time.Time) []string {
 	return slices.DeleteFunc(slices.Clone(ListableConnectionPermissions), func(permission string) bool {
 		return g.refusal(p, []string{permission}, now) != ""
-	}), nil
+	})
 }
 
 // Delegate limits a delegated principal to one permission on the grant's

@@ -39,7 +39,7 @@ func importViolations(rel, importPath string) []string {
 	command := strings.HasPrefix(rel, "cmd/")
 	if owner == "mcp" {
 		switch importPath {
-		case modulePrefix + "internal/access", modulePrefix + "internal/catalog", modulePrefix + "internal/identity",
+		case modulePrefix + "internal/access", modulePrefix + "internal/catalog", modulePrefix + "internal/query", modulePrefix + "internal/identity",
 			"github.com/modelcontextprotocol/go-sdk/mcp", "github.com/modelcontextprotocol/go-sdk/jsonrpc":
 		default:
 			if strings.Contains(strings.SplitN(importPath, "/", 2)[0], ".") || inTree(importPath, "database/sql") {

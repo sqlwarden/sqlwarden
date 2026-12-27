@@ -223,7 +223,7 @@ For DQL/select-style queries, the editor can request cursor-backed results throu
 
 ## MCP
 
-The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The only tool is `list_connections`. It lists connections, not their settings, and cannot run queries.
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The [read tools](agent-access.md#read-tools) list connections, search and describe tables, and run one read at a time.
 
 The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
 
@@ -299,8 +299,11 @@ These are positive integers in the bootstrap configuration. Restart the API proc
 | --- | --- | --- | --- | --- |
 | `mcp.schema_requests_per_minute` | `MCP_SCHEMA_REQUESTS_PER_MINUTE` | `--mcp-schema-requests-per-minute` | 120 | Each schema request, including cache hits and permission denials. |
 | `mcp.schema_live_loads_per_minute` | `MCP_SCHEMA_LIVE_LOADS_PER_MINUTE` | `--mcp-schema-live-loads-per-minute` | 30 | Each authorized load that needs an agent session: one folder, one batch of up to 20 objects, one definition or one relationship lookup. A failed connection still counts. |
+| `mcp.search_live_loads` | `MCP_SEARCH_LIVE_LOADS` | `--mcp-search-live-loads` | 8 | Database loads for one `find_tables` call. Cached folders are free. |
 
-Use a single serving API process. Each process keeps its own counts in memory. Each limit has a separate one-minute window per grant, starting with the first use. All connections share the grant's counts. Refreshing a token does not reset them.
+The CLI flag takes precedence over the environment variable, then the configuration file, then the default. Each search returns at most 20 matches, visits at most 3,000 entries and queues at most 3,000 folders. It reports partial coverage if a limit leaves work undone.
+
+Use a single serving API process. Each process keeps its own counts in memory. Each per-minute limit has a separate window per grant, starting with the first use. All connections share the grant's counts. Refreshing a token does not reset them.
 
 At the load limit, authorized requests can still read cached answers. At the request limit, even cache hits must wait. Neither refusal opens the target. The service reports how long to wait before retrying.
 

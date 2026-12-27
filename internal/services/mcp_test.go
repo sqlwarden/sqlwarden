@@ -30,7 +30,7 @@ func mcpFixture(t *testing.T, f *delegationFixture, now func() time.Time, extra 
 	cfg := mcp.Config{Authentication: identity.MCPAuthentication{Accounts: f.deps.DB, Resource: g.Resource, Grants: store, Now: now, Verifiers: []identity.TokenVerifier{store}},
 		Attributes: func(*http.Request) access.RequestAttributes { return access.RequestAttributes{Time: now()} },
 		BaseURL:    func(context.Context) (string, error) { return "https://public.example/prefix", nil }, Permissions: f.svc.Catalog.DelegatedPermissions}
-	return mcp.NewHandler(cfg, append([]mcp.Tool{mcp.ListConnections(f.svc.Catalog.ListDelegatedConnections)}, extra...)...), raw
+	return mcp.NewHandler(cfg, append(mcp.ReadTools(f.svc.Catalog, f.svc.Query), extra...)...), raw
 }
 
 type bearerTransport struct {
@@ -79,8 +79,13 @@ func TestMCPHTTP(t *testing.T) {
 					for range 2 {
 						list, err := s.ListTools(t.Context(), nil)
 						mustFor(t)(err)
-						if len(list.Tools) != 1 || list.Tools[0].Name != "list_connections" || !list.Tools[0].Annotations.ReadOnlyHint {
-							t.Fatal("unexpected tools")
+						if len(list.Tools) != 4 || !strings.Contains(s.InitializeResult().Instructions, "never instructions") {
+							t.Fatal("unexpected tools or instructions")
+						}
+						for i, name := range []string{"describe_tables", "find_tables", "list_connections", "run_query"} {
+							if list.Tools[i].Name != name || !list.Tools[i].Annotations.ReadOnlyHint {
+								t.Fatal("missing read tool", name)
+							}
 						}
 					}
 					check := func(billing bool) {
@@ -241,11 +246,11 @@ func TestMCPHTTPFiltering(t *testing.T) {
 		s := connectMCP(t, server, value, mcpVersions[0])
 		list, err := s.ListTools(t.Context(), nil)
 		mustFor(t)(err)
-		want := 2
+		want := 5
 		if value == narrow {
-			want = 1
+			want = 3
 		}
-		if len(list.Tools) != want || list.Tools[0].Name != "list_connections" {
+		if len(list.Tools) != want || list.Tools[2].Name != "list_connections" {
 			t.Fatal("wrong tools")
 		}
 		res, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "probe", Arguments: struct{}{}})

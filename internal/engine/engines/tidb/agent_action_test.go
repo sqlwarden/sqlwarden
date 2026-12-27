@@ -60,7 +60,7 @@ func TestAgentAction(t *testing.T) {
 	defer func() { _, _ = db.ExecContext(ctx, "DROP VIEW action_numbers") }()
 	next := 1
 	executiontest.RunAgentAction(t, db, executiontest.AgentAction{
-		Driver: "tidb", DSN: testDSN,
+		Plan: "EXPLAIN SELECT 1", Driver: "tidb", DSN: testDSN,
 		Read:    "WITH nextval AS (SELECT 123 AS n) SELECT n, -4.25, TRUE, 'NEXTVAL(action_seq)', NULL, X'00FF', DATE '2025-01-02' FROM nextval",
 		Disable: "SELECT LAST_INSERT_ID(77)",
 		Script:  "SELECT 1; COMMIT; SELECT NEXTVAL(action_seq)",

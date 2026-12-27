@@ -27,6 +27,9 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 	kind := classifier.KindUnknown
 	for i, statement := range statements {
 		statementKind := classifyPostgresNode(statement.AST)
+		if plan, ok := statement.AST.(*ast.ExplainStmt); ok && req.PlainExplainOnly && plan.Options != nil && len(plan.Options.Items) > 0 {
+			statementKind = classifier.KindUnknown
+		}
 		if i == 0 {
 			kind = statementKind
 		} else {

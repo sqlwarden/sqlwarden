@@ -332,6 +332,7 @@ func TestSchemaLookupPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	database, public := path("database", "target"), path("database", "target", "schema", "public")
 	testSchemaRates(t, targetCredentials{"postgres", dsn}, "pgx", public)
+	t.Run("MCP", func(t *testing.T) { testMCPReads(t, newTargetFixture(t, newTestDeps(t), dsn), "postgres") })
 	t.Run("browse", func(t *testing.T) {
 		f := newTargetFixture(t, newTestDeps(t), dsn)
 		f.requireLookups(t, public, lookupFolder{database, "schemas", "public"}, lookupFolder{public, "tables", "edits"})
@@ -433,6 +434,11 @@ func TestSchemaLookupMySQL(t *testing.T) {
 	target := targetCredentials{"mysql", dsn}
 	database := path("database", "target")
 	testSchemaRates(t, target, "mysql", database)
+	t.Run("MCP", func(t *testing.T) {
+		f := newActionFixture(t, postgresDeps(t)(t), target, "mysql")
+		f.useDriver(t, "mysql")
+		testMCPReads(t, f, "mysql")
+	})
 	t.Run("browse", func(t *testing.T) {
 		f := newActionFixture(t, newTestDeps(t), target, "mysql")
 		f.useDriver(t, "mysql")

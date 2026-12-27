@@ -105,7 +105,7 @@ func (d *blockingDriver) Classify(context.Context, classifier.Request) (classifi
 	if d.target.onClassify != nil {
 		d.target.onClassify()
 	}
-	return classifier.Result{Kind: classifier.KindDQL}, nil
+	return classifier.Result{Kind: classifier.KindDQL, StatementCount: 1}, nil
 }
 
 var triggerRef = metadata.ObjectRef{Scope: mainScope, Kind: "trigger", Name: "audit"}
