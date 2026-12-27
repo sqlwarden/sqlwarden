@@ -78,6 +78,22 @@ func (r *Requirer) loadGrant(ctx context.Context, p Principal) (Grant, error) {
 	return grant, nil
 }
 
+// DelegatedPermissions lists the grant and token overlap for discovery only.
+// It checks no account permissions, records no denials and propagates store errors.
+func (r *Requirer) DelegatedPermissions(ctx context.Context, p Principal) ([]string, error) {
+	if !p.Credential.Kind.Delegated() {
+		return nil, nil
+	}
+	g, err := r.loadGrant(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	now := r.now()
+	return slices.DeleteFunc(slices.Clone(ListableConnectionPermissions), func(permission string) bool {
+		return g.refusal(p, []string{permission}, now) != ""
+	}), nil
+}
+
 // Delegate limits a delegated principal to one permission on the grant's
 // connections for this call. It leaves other principals unchanged. Grant
 // refusals are recorded and return ErrForbidden; lookup errors propagate.

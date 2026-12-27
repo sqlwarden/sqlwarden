@@ -85,7 +85,7 @@ sqlwarden/
 └── internal/                         # Go packages, see "Go Packages" below
 ```
 
-`cmd/sqlwarden` should remain thin. New reusable HTTP behavior belongs in `internal/web`, not in `cmd/sqlwarden`, so future `cmd/desktop` can embed or start the same web application.
+`cmd/sqlwarden` should remain thin. Reusable HTTP behavior belongs in `internal/web`, except for the MCP transport in `internal/mcp`. Only `internal/app` imports that transport and supplies its handler to `internal/web`.
 
 `internal/app` is the composition root. Only `cmd/*` imports it.
 
@@ -172,6 +172,7 @@ A "Capability" is something an engine can support. Engines implement most of the
 | `internal/identity` | Service for accounts, sign-in, first-run setup, and instance administration; builds the principal. |
 | `internal/jobs` | Job queue, runner, scheduler, and the service for a user's own jobs. |
 | `internal/keyrotation` | Service that re-encrypts stored secrets and files with the primary key. |
+| `internal/mcp` | Stateless Streamable HTTP transport for MCP. It authenticates, decodes, calls services and encodes results. |
 | `internal/orgs` | Service for organizations, members, teams, and invitations. |
 | `internal/pagination` | The page type of list responses. |
 | `internal/password` | Hashes and checks account passwords. |
@@ -398,7 +399,7 @@ Instance administration and first-run setup also live in `identity.Service`:
 Request authentication:
 
 - `authenticateV1` runs the `identity.Chain`. The session authenticator verifies the JWT and, when session revocation is on, loads the sign-in session row. It produces an `access.Principal` with the subject, credential kind, method, assurance, and session ID, and stores it on the request context.
-- `identity.Chain.ForMCP` builds a separate chain with the same posture providers and request policies, but no browser authenticators or instance administrator lookup. It checks the verified token against the configured resource, grant binding, expiry and active account. The principal carries the credential reference, grant ID, resource, client ID, expiry and any narrower permissions. Only tests wire the personal access token verifier and grant store. There is no MCP route.
+- `identity.Chain.ForMCP` builds a separate chain with the same posture providers and request policies, but no browser authenticators or instance administrator lookup. It checks the verified token against the configured resource, grant binding, expiry and active account. The principal carries the credential reference, grant ID, resource, client ID, expiry and any narrower permissions. Only tests wire the personal access token verifier and grant store. The `/mcp` route runs this chain without verifiers, so all credentials fail.
 - The personal access token audience is `urn:sqlwarden:mcp:` followed by an instance ID generated once by the application database migration. A base URL change moves the endpoint without invalidating tokens. Independent installations have different audiences. A database copy carries the same identity.
 - Personal access tokens start with `sqlw_pat_`, followed by 48 random hexadecimal characters and an eight-character CRC-32 checksum of those characters. The prefix supports scanning and the checksum catches typos before lookup. The application database stores a SHA-256 digest and a short suffix, not the token. The token takes its expiry and permissions from its grant. Verification reads current state on each request. A failed last-use update does not deny access.
 - The browser chain sets `Principal.InstanceAdmin` from a stored instance administrator lookup for account subjects, overwriting whatever an authenticator claimed. A lookup failure fails authentication and is never cached. The lookup is cached per account for 15 seconds; `AddInstanceAdmin` and `RemoveInstanceAdmin` publish the account id on `invalidate.TopicInstanceAdmin` after the change commits, so the TTL only bounds a lost message or another process. Services trust this flag and do not query instance administrator state again.
@@ -691,6 +692,8 @@ Inheritance is additive. Parent bindings can grant access to children. There are
 - An organization member without the permission, or outside the workspace, gets `ErrForbidden` (403).
 - The effective permission is the RBAC grant intersected with the principal's `Ceiling` and `OrgBinding`. A nil ceiling imposes no limit and an empty one admits nothing, so a credential never exceeds its subject. The `PolicyEvaluator` signature stays RBAC-only, and edition decorators still only deny.
 - Every denial the Requirer decides, except through `Can`, is reported to its `access.DenialRecorder`. `services.Build` wires `audit.DenialRecorder`, which writes an `access.denied` audit event with outcome `denied`, the stable reason code (`not_org_member`, `subject_kind_not_allowed`, `org_binding_mismatch`, `not_workspace_member`, `credential_ceiling`, `missing_permission`, `operation_not_delegated`, `credential_expired`, `grant_invalid`, `grant_revoked`, `grant_expired`, `grant_operation`, `grant_resource`), and the permission in metadata. Recording is best-effort; a write failure is logged and never changes the decision.
+
+The [MCP transport](configuration.md#mcp) builds a separate tool list per request from the permissions the grant and token share. This is not an account authorization check. Each tool definition supplies a name, description, typed input, alternative permissions, read-only and destructive hints, and a service call. The only tool, `list_connections`, calls `catalog.Service.ListDelegatedConnections`. It returns IDs and connection, workspace and environment names, not connection settings.
 
 A principal with a personal access token or an OAuth access token is a delegated principal. The `Requirer` refuses it unless the service method first calls `Requirer.Delegate` for one permission or `Requirer.DelegateMetadata` for listing or schema access. Account and instance administrator actions always refuse it. Both methods load the grant through `access.GrantStore` on every call and check the account, audience, client, expiry, revocation, grant permissions and any narrower token permissions. They bind the principal to the grant's organization and connections and narrow its `Ceiling` for that call. Membership and policy decorators still apply. A failed lookup is an error, never access.
 

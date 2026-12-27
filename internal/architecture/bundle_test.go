@@ -31,6 +31,7 @@ var webDependencyFields = map[string]struct{ typ, reason string }{
 	"Services":              {"*services.Services", "the transport bundle; TestWebServiceBundleHoldsOnlyServicesAndPorts pins its fields"},
 	"AccessLogsEnabled":     {"func() bool", "read-only view of the access log switch the instance settings applier owns"},
 	"Edition":               {"EditionCapabilities", "edition name and feature descriptors for the capabilities endpoint"},
+	"MCPHandler":            {"func(identity.Chain, func(*http.Request) access.RequestAttributes) http.Handler", "builds the independent MCP handler with the same policies and request attributes"},
 	"EditionHandler":        {"http.Handler", "edition routes mounted under /ee; edition handlers authorize through their own services"},
 	"Authenticators":        {"[]identity.Authenticator", "edition authenticators appended to the request authentication chain"},
 	"DecorateAuthenticator": {"func(identity.Authenticator) identity.Authenticator", "edition wrapper around the session authenticator"},

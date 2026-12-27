@@ -20,8 +20,10 @@ import (
 	"github.com/sqlwarden/internal/edition"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/jobs"
 	"github.com/sqlwarden/internal/keyrotation"
+	"github.com/sqlwarden/internal/mcp"
 	"github.com/sqlwarden/internal/platform/encrypt"
 	"github.com/sqlwarden/internal/platform/invalidate"
 	"github.com/sqlwarden/internal/profile"
@@ -379,6 +381,7 @@ func (b *builder) buildWeb() (http.Handler, error) {
 		AccessLogsEnabled:     b.app.infra.AccessLogs.Enabled,
 		Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: features},
 		EditionHandler:        b.composition.Handler(),
+		MCPHandler:            b.buildMCP,
 		Authenticators:        b.composition.Authenticators(),
 		DecorateAuthenticator: b.composition.Authenticator,
 		RequestPolicies:       b.composition.RequestPolicies(),
@@ -391,6 +394,17 @@ func (b *builder) buildWeb() (http.Handler, error) {
 	}
 	b.app.resources.push("web", func(context.Context) error { webApp.Close(); return nil })
 	return webApp.Handler(), nil
+}
+
+func (b *builder) buildMCP(chain identity.Chain, attributes func(*http.Request) access.RequestAttributes) http.Handler {
+	svc := b.app.services
+	return mcp.NewHandler(mcp.Config{
+		Chain: chain, Attributes: attributes, Permissions: svc.Catalog.DelegatedPermissions,
+		BaseURL: func(ctx context.Context) (string, error) {
+			in, err := svc.Settings.Instance(ctx)
+			return in.BaseURL, err
+		},
+	}, mcp.ListConnections(svc.Catalog.ListDelegatedConnections))
 }
 
 // RotateEncryptionKeys re-encrypts application-encrypted data with the

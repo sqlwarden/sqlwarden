@@ -28,6 +28,9 @@ func (app *application) routes() http.Handler {
 	mux.With(app.noStoreCache).Get("/api/setup/status", app.setupStatus)
 
 	mux.Route("/api/v1", app.apiRoutes)
+	if app.mcpHandler != nil {
+		mux.With(app.noStoreCache).Handle("/mcp", app.mcpHandler)
+	}
 
 	staticFS, err := fs.Sub(assets.EmbeddedFiles, "static")
 	if err != nil {

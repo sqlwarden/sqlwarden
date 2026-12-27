@@ -221,6 +221,14 @@ The same limits apply to HTTP query cursors. Direct `/query` responses are cappe
 
 For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
+## MCP
+
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. It is disabled for every organization. There is no setting to enable it. Every request gets 401 with a Bearer challenge. Browser sign-ins and cookies do not work here.
+
+The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
+
+To stop a call in either version, abort the original HTTP request. A separate 2025-11-25 `notifications/cancelled` message does not stop it. Cancellation does not undo completed work.
+
 ## Agent Actions
 
 The instance administrator sets these positive limits with `PATCH /api/v1/instance/settings`:

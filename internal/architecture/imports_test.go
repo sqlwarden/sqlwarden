@@ -37,6 +37,19 @@ func importViolations(rel, importPath string) []string {
 
 	owner := internalOwner(rel)
 	command := strings.HasPrefix(rel, "cmd/")
+	if owner == "mcp" {
+		switch importPath {
+		case modulePrefix + "internal/access", modulePrefix + "internal/catalog", modulePrefix + "internal/identity",
+			"github.com/modelcontextprotocol/go-sdk/mcp", "github.com/modelcontextprotocol/go-sdk/jsonrpc":
+		default:
+			if strings.Contains(strings.SplitN(importPath, "/", 2)[0], ".") || inTree(importPath, "database/sql") {
+				reject("MCP transport may import only its services, identity, access and the MCP SDK")
+			}
+		}
+	}
+	if inTree(importPath, modulePrefix+"internal/mcp") && owner != "app" && owner != "mcp" {
+		reject("only the composition root may import the MCP transport")
+	}
 	if (command || owner == "app" || owner == "web") && (strings.HasPrefix(importPath, "k8s.io/") || strings.HasPrefix(importPath, "sigs.k8s.io/")) {
 		reject("process topology belongs in deployment manifests, not in Kubernetes API calls")
 	}
@@ -152,6 +165,14 @@ func importSamples() []importSample {
 		{"internal/edition/community/community.go", "ee", "enterprise implementation"},
 		{"cmd/sqlwarden/main.go", "ee/assets", "enterprise implementation"},
 		{"internal/web/app.go", "internal/app", "composition root"},
+		{"internal/mcp/http.go", "internal/web", "MCP transport"},
+		{"internal/mcp/http.go", "internal/database", "MCP transport"},
+		{"internal/mcp/http.go", "internal/credentials", "MCP transport"},
+		{"internal/mcp/http.go", "internal/engine", "MCP transport"},
+		{"internal/mcp/http.go", "internal/execution", "MCP transport"},
+		{"internal/mcp/http.go", "internal/connection", "MCP transport"},
+		{"internal/catalog/delegated_list.go", "internal/mcp", "MCP transport"},
+		{"internal/app/build.go", "internal/mcp", ""},
 		{"ee/enterprise.go", "internal/app", "composition root"},
 		{"internal/execution/local.go", "internal/web/response", "HTTP transport"},
 		{"internal/database/orgs.go", "internal/web/request", "HTTP transport"},

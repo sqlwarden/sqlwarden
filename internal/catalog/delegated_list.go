@@ -7,6 +7,15 @@ import (
 	"github.com/sqlwarden/internal/database"
 )
 
+// ConnectionLabel identifies a listed connection without its configuration.
+type ConnectionLabel = database.ConnectionLabel
+
+// DelegatedPermissions lists the caller's grant and token overlap for discovery,
+// not authorization. It propagates grant store errors.
+func (s *Service) DelegatedPermissions(ctx context.Context, p access.Principal) ([]string, error) {
+	return s.deps.Requirer.DelegatedPermissions(ctx, p)
+}
+
 // ListDelegatedConnections returns the connections that a delegated principal's
 // grant selects and that its account can still list, across workspaces. The
 // organization and the connections come from the grant. A principal without

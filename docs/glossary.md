@@ -69,6 +69,8 @@ SQLWarden does not offer clients, grants, or personal access tokens yet. These d
 
 | Term | Definition | Example |
 | --- | --- | --- |
+| **Model Context Protocol (MCP)** (not available yet) | A protocol a client uses to find and call tools. | An agent asks SQLWarden which tools it can use. |
+| **Tool** (not available yet) | An operation a client can request through MCP. | The `list_connections` tool lists the connections the account and grant allow. |
 | **Client** (not available yet) | A program that asks to use SQLWarden for an account. | A reporting tool is a client. |
 | **Grant** (not available yet) | One account's approval for one client, limited to selected connections and permissions. A grant uses the same permission names as a role. | Ana lets the reporting tool read from Acme. Removing that grant does not remove the client. |
 | **Personal access token** (not available yet) | A credential an account creates so its own scripts can call SQLWarden. | Ana's nightly script sends her token to SQLWarden. |

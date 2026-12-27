@@ -75,6 +75,24 @@ func TestDelegateRefusesWithOneReason(t *testing.T) {
 	}
 }
 
+func TestDelegatedPermissions(t *testing.T) {
+	r, rec, _ := newRecordingRequirer()
+	r.clock = func() time.Time { return grantNow }
+	p, g := delegatedFixture()
+	g.Operations = []string{PermConnExecute}
+	p.Credential.Operations = []string{PermConnDQL, PermConnRead}
+	WithGrants(fakeGrants{grant: g, found: true})(r)
+	got, err := r.DelegatedPermissions(t.Context(), p)
+	if err != nil || !slices.Equal(got, []string{PermConnDQL}) {
+		t.Fatal(got, err)
+	}
+	p.Credential.ExpiresAt = grantNow
+	got, err = r.DelegatedPermissions(t.Context(), p)
+	if err != nil || len(got) != 0 || len(rec.denials) != 0 {
+		t.Fatal("discovery authorized or recorded an expired credential")
+	}
+}
+
 func TestDelegateNarrowsThePrincipal(t *testing.T) {
 	r, rec, policy := newRecordingRequirer()
 	policy.grants[grantKey(reqAccount, reqOrg, "org", "connection", reqConn+1, PermConnRead)] = true

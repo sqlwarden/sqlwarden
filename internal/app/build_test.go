@@ -12,9 +12,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/assert"
+	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/config"
+	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/identity"
+	"github.com/sqlwarden/internal/token"
 )
 
 func testConfig(t *testing.T) config.Config {
@@ -137,6 +144,73 @@ func TestBuildClosesDatabaseWhenWebConstructionFails(t *testing.T) {
 	if want := []string{"execution", "database"}; !slices.Equal(closed, want) {
 		t.Fatalf("closed resources = %v, want %v", closed, want)
 	}
+}
+
+func TestMCPDisabled(t *testing.T) {
+	var logs bytes.Buffer
+	cfg := testConfig(t)
+	built, err := Build(t.Context(), Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Edition: testEdition()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = built.Close(context.Background()) })
+	db, err := database.New(cfg.DB.Driver, cfg.DB.DSN, discardLogger())
+	assert.Nil(t, err)
+	defer assert.Close(t, db)
+	raw := storedMCPToken(t, built, db)
+	for _, method := range []string{"GET", "POST", "DELETE", "OPTIONS", "HEAD", "PUT", "PATCH", "QUERY", "TRACE", "CONNECT"} {
+		req := httptest.NewRequest(method, "/mcp", strings.NewReader(`{"params":"sensitive-row"}`))
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		built.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") != "Bearer" || !strings.Contains(rec.Body.String(), `"code":"invalid_authentication_token"`) {
+			t.Errorf("%s /mcp: status %d, want bearer rejection", method, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), `"reason":"credential_unrecognized"`) {
+			t.Fatal("a token verifier is active")
+		}
+		out := logs.String() + rec.Body.String()
+		if strings.Contains(out, raw) || strings.Contains(out, token.Hash(raw)) || strings.Contains(out, "sensitive-row") {
+			t.Fatal("request leaked")
+		}
+	}
+}
+
+func storedMCPToken(t *testing.T, built *Application, db *database.DB) string {
+	t.Helper()
+	ctx := t.Context()
+	setup, err := built.services.Identity.Setup(ctx, identity.SetupInput{Name: "Alice", Email: "alice@example.org", Password: "test-password", OrganizationName: "Example"}, access.RequestAttributes{})
+	assert.Nil(t, err)
+	p := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: setup.Account.ID}}
+	ws, err := built.services.Catalog.CreateWorkspace(ctx, p, catalog.CreateWorkspaceInput{OrgID: setup.Org.ID, Name: "Billing"})
+	assert.Nil(t, err)
+	conn, err := db.InsertConnection(ctx, ws.ID, nil, "Reports", "postgres", "open")
+	assert.Nil(t, err)
+	resource, err := db.MCPResource(ctx)
+	assert.Nil(t, err)
+	now := time.Now().UTC()
+	raw := identity.GeneratePersonalAccessToken()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal("could not seed PAT fixture")
+		}
+	}
+	exec(`INSERT INTO access_grants (id,account_id,org_id,resource,created_at,expires_at)
+ VALUES ('grant',?,?,?,?,?)`, setup.Account.ID, setup.Org.ID, resource, now, now.Add(time.Hour))
+	exec("INSERT INTO grant_selections VALUES ('grant','connection',?)", conn.ID)
+	exec("INSERT INTO grant_permissions VALUES ('grant',?)", access.PermConnRead)
+	exec(`INSERT INTO personal_access_tokens (id,grant_id,label,token_hash,suffix,created_at)
+ VALUES ('script','grant','reports',?,?,?)`, token.Hash(raw), raw[len(raw)-4:], now)
+	store := identity.PersonalAccessTokens{DB: db, Now: time.Now}
+	chain := identity.Chain{}.ForMCP(identity.MCPAuthentication{
+		Resource: resource, Accounts: db, Grants: store, Now: store.Now, Verifiers: []identity.TokenVerifier{store},
+	})
+	verified, err := chain.Authenticate(t.Context(), identity.Presented{Authorization: "Bearer " + raw})
+	if err != nil || verified.Principal.Credential.Kind != access.CredentialAPIKey || verified.Principal.Subject.ID != setup.Account.ID {
+		t.Fatal("fixture PAT did not authenticate")
+	}
+	return raw
 }
 
 func TestHealthRoutesOnAllProcess(t *testing.T) {

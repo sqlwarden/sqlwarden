@@ -58,7 +58,7 @@ Today a request authenticates only with `Authorization: Bearer <access token>`. 
 
 **Deferred, not approved:** the proposal for public routes is to support that and nothing else. It has no effect while no route is public.
 
-- `access.CredentialAPIKey`, `CredentialOAuthToken`, and `CredentialSCIMToken` are declared kinds. No authenticator in this repository accepts them.
+- `access.CredentialAPIKey`, `CredentialOAuthToken`, and `CredentialSCIMToken` are declared kinds. No production route accepts them.
 - The `refresh_token` cookie is scoped to `/api/v1/auth` and belongs to the browser sign-in protocol. It is not an API credential.
 - The proposal also keeps future OAuth and MCP tokens from giving general REST access: an MCP token would be rejected on `/api/v1` unless a later decision says otherwise.
 
@@ -73,7 +73,7 @@ Each route has exactly one class.
 | candidate | Listed for a later decision on public routes. No support promise |
 | internal | Used by the web app for account, administration, and resource management. No support promise |
 | ide | Used by the SQL editor: database sessions, schema, files, jobs, history. No support promise |
-| protocol | Setup, sign-in, and invitation flows. Not REST resources |
+| protocol | Setup, sign-in, invitation flows and MCP. Not REST resources |
 | alias | A second path to a handler that another route already serves |
 | probe | Health probe that the deployment calls. Not REST |
 | static | The embedded web app |
@@ -139,11 +139,21 @@ Base path: none (full paths).
 |---|---|---|---|---|---|---|---|
 | GET | `/livez` | probe | `internal/app/processkinds.go` | Helm liveness probe | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestHealthRoutesOnAllProcess` |
 | GET | `/readyz` | probe | `internal/app/processkinds.go` | Helm startup and readiness probes | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestReadyzReportsStartState` |
+| POST | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| GET | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| DELETE | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| HEAD | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| OPTIONS | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| PATCH | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| PUT | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| QUERY | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| TRACE | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| CONNECT | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
 | GET | `/*` | static | `internal/web/routes.go` | Browsers | None | Static file, or `index.html` for an unknown path | None in `internal/web` |
 
 - Health probes are an operational contract with the deployment, not REST, and use plain text.
 - `/api/v1/ee/{module}/...` exists only when an enterprise module contributes a route, and requires a bearer token. No module does today: the only module, `audit`, contributes migrations and an audit decorator. The mount is therefore absent in both builds. Each module must document its own contract.
-- `/mcp` is a proposed protocol endpoint, separate from REST. It is not registered. Until it exists, `GET /mcp` returns the web app's `index.html` with status 200, so a client cannot use that status to detect MCP support. The same applies to any unknown `GET` path outside `/api/v1`.
+- `/mcp` authenticates before method selection. Only POST carries MCP messages. [MCP is disabled](configuration.md#mcp); no credential is accepted.
 
 ## Route Inventory
 

@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+func TestReleaseIncludesMCPLicenses(t *testing.T) {
+	const license = "internal/mcp/LICENSE.dependencies"
+	root := repoRoot(t)
+	archive, err := os.ReadFile(filepath.Join(root, ".goreleaser.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files, _ := strings.Cut(string(archive), "    files:\n")
+	if !strings.Contains(files, "- src: "+license+"\n") {
+		t.Error("release archives omit MCP licenses")
+	}
+	docker, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := string(docker)
+	if !strings.Contains(image[strings.LastIndex(image, "\nFROM ")+1:], "COPY "+license+" /app/LICENSE.dependencies\n") {
+		t.Error("final image omits MCP licenses")
+	}
+}
+
 // TestReleaseBuildsExcludeEngineOnboarding keeps the keyword classifier, which
 // decides permissions by guessing, out of every published binary.
 func TestReleaseBuildsExcludeEngineOnboarding(t *testing.T) {

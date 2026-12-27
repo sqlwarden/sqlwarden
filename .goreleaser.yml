@@ -42,6 +42,8 @@ archives:
     files:
       - README.md
       - LICENSE*
+      - src: internal/mcp/LICENSE.dependencies
+        strip_parent: true
 
 checksum:
   name_template: 'checksums.txt'
