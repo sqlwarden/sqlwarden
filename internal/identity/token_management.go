@@ -119,8 +119,11 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, p access.Princi
 	return CreatedPersonalAccessToken{ID: id, Token: raw}, nil
 }
 
+// TokenHistory exposes token metadata without the secret, digest or suffix.
+type TokenHistory = database.TokenHistory
+
 // ListPersonalAccessTokens returns the signed-in account's history without secrets or digests.
-func (s *Service) ListPersonalAccessTokens(ctx context.Context, p access.Principal) ([]database.TokenHistory, error) {
+func (s *Service) ListPersonalAccessTokens(ctx context.Context, p access.Principal) ([]TokenHistory, error) {
 	if err := s.tokenOwner(ctx, p); err != nil {
 		return nil, err
 	}
@@ -128,7 +131,7 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, p access.Princip
 }
 
 // OrganizationTokens returns all owners' token history to a holder of org:write.
-func (s *Service) OrganizationTokens(ctx context.Context, p access.Principal, orgID int64) ([]database.TokenHistory, error) {
+func (s *Service) OrganizationTokens(ctx context.Context, p access.Principal, orgID int64) ([]TokenHistory, error) {
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
 		return nil, err
 	}

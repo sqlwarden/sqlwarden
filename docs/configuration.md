@@ -223,11 +223,58 @@ For DQL/select-style queries, the editor can request cursor-backed results throu
 
 ## MCP
 
-The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. The organization controls and token management are not available through the web app or management API yet. Browser sign-ins and cookies do not work here.
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The only tool is `list_connections`. It lists connections, not their settings, and cannot run queries.
 
 The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
 
 To stop a call in either version, abort the original HTTP request. A separate 2025-11-25 `notifications/cancelled` message does not stop it. Cancellation does not undo completed work.
+
+### Enable MCP and try a personal access token
+
+Use one serving API process. Jobs can run separately. Only the API process that owns a database session can confirm it stopped. A retry in a jobs process cannot confirm this, and cancellation does not reach other API replicas.
+
+The [internal management routes](api-support.md#current-account) require a sign-in access token, not a personal access token or a refresh cookie. The organization routes below require `org:write`, including for reads. The example uses one account with that permission and `conn:read` on the selected connection. Change the URL, organization slug, organization ID and connection ID to match your installation. Use Bash, curl and jq on a trusted machine. Do not enable tracing, verbose HTTP output or request logging.
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  base=https://sql.example.com
+  org=acme
+  org_id=12
+  connection_id=34
+  read -rp 'Email: ' email
+  read -rsp 'Password: ' password; echo
+  access=$(printf '%s' "$password" | jq -Rs --arg email "$email" '{email:$email,password:.}' |
+    curl -qfsS --json @- "$base/api/v1/auth/login" | jq -er .access_token)
+  unset password
+  api() {
+    printf 'Authorization: Bearer %s\n' "$access" |
+      curl -qfsS -H @- "$base/api/v1/$1" "${@:2}"
+  }
+  api "orgs/$org/mcp-settings"
+  api "orgs/$org/mcp-settings" -X PATCH --json '{"enabled":true}'
+  input=$(jq -n --argjson org "$org_id" --argjson conn "$connection_id" \
+    '{label:"Reports",org_id:$org,connection_ids:[$conn],permissions:["conn:read"],lifetime_days:1}')
+  created=$(api account/tokens --json "$input")
+  id=$(printf '%s' "$created" | jq -er .id)
+  pat=$(printf '%s' "$created" | jq -er .token)
+  unset created
+  trap 'api "account/tokens/$id" -X DELETE' EXIT
+  api account/tokens | jq '.items[] | {id,state}'
+  api "orgs/$org/tokens" | jq '.items[] | {id,account_id,state}'
+  printf 'Authorization: Bearer %s\n' "$pat" |
+    curl -qfsS -H @- -H 'Accept: application/json, text/event-stream' \
+      -H 'MCP-Protocol-Version: 2025-11-25' "$base/mcp" \
+      --json '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}}'
+)
+```
+
+The subshell revokes the token on exit. MCP stays enabled. If cleanup fails, list tokens again and revoke by ID. An administrator can use `DELETE /api/v1/orgs/{org_slug}/tokens/{token_id}` for any token in that organization. Revocation is permanent. Creation returns the secret once. Lists include expired and revoked tokens, never the secret, digest or suffix. An account can have 50 active tokens across organizations. At that limit, creation returns 409.
+
+`PATCH` accepts any subset of `enabled`, `read_only` and `max_lifetime_days`. The first two default to false. The maximum is 1–366 days, initially 366. A token defaults to 30 days. The maximum applies to the original lifetime, not the time left. Turning MCP off blocks creation and use and stops agent sessions. The read-only cap permits metadata and reads and stops change-capable agent sessions. Removing a restriction restores access only for otherwise valid tokens. It does not restart stopped work.
+
+A 202 with `session_revocation.status` set to `pending` means the change is saved but cleanup is not confirmed. Repeat the restriction or revocation to check again. A completed update returns 200 with the saved controls. A completed revocation returns 204.
 
 ## Agent Actions
 

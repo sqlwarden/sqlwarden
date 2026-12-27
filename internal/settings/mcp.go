@@ -26,14 +26,20 @@ type MCPChanges struct {
 	MaxLifetimeDays   *int
 }
 
+// MCPUpdate pairs the committed controls with the result of session cleanup.
+type MCPUpdate struct {
+	Policy     access.MCPPolicy
+	Revocation revocation.Status
+}
+
 // UpdateMCPPolicy requires org:write. It commits the controls before stopping
 // affected agent sessions and reports pending when cleanup is not confirmed.
-func (s *Service) UpdateMCPPolicy(ctx context.Context, p access.Principal, orgID int64, in MCPChanges) (revocation.Status, error) {
-	status, changed, err := s.applyMCPPolicy(ctx, p, orgID, in)
+func (s *Service) UpdateMCPPolicy(ctx context.Context, p access.Principal, orgID int64, in MCPChanges) (MCPUpdate, error) {
+	result, changed, err := s.applyMCPPolicy(ctx, p, orgID, in)
 	if err == nil && len(changed) > 0 {
 		s.emitMCPPolicy(ctx, p, orgID, changed)
 	}
-	return status, err
+	return result, err
 }
 
 // A relaxation must not admit sessions that an earlier restriction is about
@@ -59,14 +65,14 @@ func (s *Service) lockMCPUpdate(ctx context.Context, orgID int64) (func(), error
 	}
 }
 
-func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID int64, in MCPChanges) (revocation.Status, []string, error) {
+func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID int64, in MCPChanges) (MCPUpdate, []string, error) {
 	unlock, err := s.lockMCPUpdate(ctx, orgID)
 	if err != nil {
-		return revocation.Status{}, nil, err
+		return MCPUpdate{}, nil, err
 	}
 	defer unlock()
 	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
-		return revocation.Status{}, nil, err
+		return MCPUpdate{}, nil, err
 	}
 	var v validator.Validator
 	v.Check(in.Enabled != nil || in.ReadOnly != nil || in.MaxLifetimeDays != nil, "At least one setting is required.")
@@ -74,8 +80,9 @@ func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID 
 		v.Check(*days >= 1 && *days <= access.MaxGrantLifetimeDays, "Choose 1 to 366 days.")
 	}
 	if v.HasErrors() {
-		return revocation.Status{}, nil, &ValidationError{Validator: v}
+		return MCPUpdate{}, nil, &ValidationError{Validator: v}
 	}
+	var result MCPUpdate
 	var changed []string
 	err = s.store.UpdateMCPPolicy(ctx, orgID, func(m access.MCPPolicy) access.MCPPolicy {
 		if in.Enabled != nil && *in.Enabled != m.Enabled {
@@ -90,18 +97,18 @@ func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID 
 			m.MaxLifetimeDays = *in.MaxLifetimeDays
 			changed = append(changed, "mcp_max_lifetime_days")
 		}
+		result.Policy = m
 		return m
 	})
 	if err != nil {
-		return revocation.Status{}, nil, err
+		return MCPUpdate{}, nil, err
 	}
-	var status revocation.Status
 	// Repeating a restriction also waits for sessions still closing on a prior attempt.
 	disable := in.Enabled != nil && !*in.Enabled
 	if disable || (in.ReadOnly != nil && *in.ReadOnly) {
-		status = s.stopAgents(ctx, strconv.FormatInt(orgID, 10), !disable)
+		result.Revocation = s.stopAgents(ctx, strconv.FormatInt(orgID, 10), !disable)
 	}
-	return status, changed, nil
+	return result, changed, nil
 }
 
 func (s *Service) emitMCPPolicy(ctx context.Context, p access.Principal, orgID int64, changed []string) {

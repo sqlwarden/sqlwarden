@@ -28,7 +28,7 @@ func TestMCPPolicyStopsActions(t *testing.T) {
 	restrict := func(in settings.MCPChanges) {
 		status, err := s.UpdateMCPPolicy(ctx, owner, f.orgA, in)
 		must(err)
-		if status != (revocation.Status{Revoked: 1}) {
+		if status.Revocation != (revocation.Status{Revoked: 1}) {
 			t.Fatal(status)
 		}
 	}
@@ -124,7 +124,7 @@ func TestMCPPolicyCommittedBeforeCleanup(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		done <- status
+		done <- status.Revocation
 	}()
 	select {
 	case <-gate.entered:

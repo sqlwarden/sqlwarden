@@ -215,6 +215,9 @@ func testMCPActivation(t *testing.T, built *Application, raw string, owner acces
 		if got.IsError || len(got.Content) != 1 || !strings.Contains(got.Content[0].(*sdk.TextContent).Text, "Reports") {
 			t.Fatal("missing connection")
 		}
+		if version == "2025-11-25" {
+			testManagementCredentials(t, built, raw)
+		}
 		set(false)
 		if _, err := session.ListTools(ctx, nil); err == nil {
 			t.Fatal("listed while off")
@@ -224,6 +227,86 @@ func testMCPActivation(t *testing.T, built *Application, raw string, owner acces
 		}
 		_ = session.Close()
 	}
+}
+
+func testManagementCredentials(t *testing.T, built *Application, raw string) {
+	issued, err := built.services.Identity.Login(t.Context(), identity.LoginInput{Email: "alice@example.org", Password: "test-password"}, access.RequestAttributes{})
+	assert.Nil(t, err)
+	request := func(method, path, bearer string, cookie bool, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(`{"enabled":true}`))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie {
+			req.AddCookie(&http.Cookie{Name: "refresh_token", Value: issued.RefreshToken})
+		}
+		rec := httptest.NewRecorder()
+		built.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec.Body.Bytes()
+	}
+	const account = "/api/v1/account/tokens"
+	const org = "/api/v1/orgs/example"
+	history := request("GET", account, issued.AccessToken, false, 200)
+	request("POST", "/mcp", issued.AccessToken, false, 401)
+	request("POST", "/mcp", "", true, 401)
+	for _, route := range []struct{ method, path string }{
+		{"GET", account}, {"POST", account}, {"DELETE", account + "/script"},
+		{"GET", org + "/tokens"}, {"DELETE", org + "/tokens/script"},
+		{"GET", org + "/mcp-settings"}, {"PATCH", org + "/mcp-settings"},
+	} {
+		request(route.method, route.path, raw, false, 401)
+		request(route.method, route.path, "", true, 401)
+	}
+	testIssuedToken(t, built.Handler(), issued.AccessToken, history)
+}
+
+func testIssuedToken(t *testing.T, h http.Handler, browser string, history []byte) {
+	var list struct{ Items []map[string]any }
+	assert.Nil(t, json.Unmarshal(history, &list))
+	if len(list.Items) != 1 {
+		t.Fatal("missing seeded token")
+	}
+	item := list.Items[0]
+	body, err := json.Marshal(map[string]any{"org_id": item["org_id"], "connection_ids": item["connection_ids"], "permissions": item["permissions"], "label": "nightly"})
+	assert.Nil(t, err)
+	send := func(method, path, bearer, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec.Body.Bytes()
+	}
+	const tokens = "/api/v1/account/tokens"
+	var created struct{ ID, Token string }
+	assert.Nil(t, json.Unmarshal(send("POST", tokens, browser, string(body), 201), &created))
+	call := func(want int) {
+		t.Helper()
+		data := send("POST", "/mcp", created.Token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}}`, want)
+		if want == 200 && !bytes.Contains(data, []byte("Reports")) {
+			t.Fatal("missing connection")
+		}
+	}
+	call(200)
+	for _, policy := range []string{`{"enabled":false}`, `{"max_lifetime_days":1}`} {
+		const path = "/api/v1/orgs/example/mcp-settings"
+		send("PATCH", path, browser, policy, 200)
+		call(401)
+		send("PATCH", path, browser, `{"enabled":true,"max_lifetime_days":366}`, 200)
+		call(200)
+	}
+	send("DELETE", tokens+"/"+created.ID, browser, "", 204)
+	call(401)
 }
 
 func storedMCPToken(t *testing.T, built *Application, db *database.DB) (string, access.Principal, int64) {
