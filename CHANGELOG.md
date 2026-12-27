@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.10.1](https://github.com/sqlwarden/sqlwarden/compare/v0.10.0...v0.10.1) (2026-12-27)
+
+
+### Features
+
+* **access:** enforce scoped delegation grants (SQLW-320) ([c548254](https://github.com/sqlwarden/sqlwarden/commit/c5482541c711f34f943c69c8dd73c15ed6da9e30))
+* **connection:** cap concurrent agent sessions per connection (SQLW-337) ([ac86bd4](https://github.com/sqlwarden/sqlwarden/commit/ac86bd458e120ed809587400202e2b49672671d6))
+* **connection:** refuse agent actions at once at a session limit (SQLW-337) ([792af61](https://github.com/sqlwarden/sqlwarden/commit/792af61afb57b2c41ed1188783925227ec34b775))
+* **engine:** enable agent actions on TiDB and SQL Server (SQLW-341) ([b3b4f85](https://github.com/sqlwarden/sqlwarden/commit/b3b4f855b45abb85dc249bcd42cc66010d4e756d))
+* **engine:** enable read-only agent actions on CockroachDB (SQLW-341) ([9c7e1fd](https://github.com/sqlwarden/sqlwarden/commit/9c7e1fd05cae2f4281493dafeb600347c1942c5e))
+* **engine:** enforce read-only agent actions on MariaDB, YugabyteDB and SQLite (SQLW-341) ([bb4a639](https://github.com/sqlwarden/sqlwarden/commit/bb4a639a2dcd6cff2e8839048345a008a532d75f))
+* **engine:** enforce read-only transactions for delegated actions (SQLW-336) ([2dd1d33](https://github.com/sqlwarden/sqlwarden/commit/2dd1d330f94550d4cc0852d52575c0a248aea653))
+* **execution:** enforce read-only mode for the database session (SQLW-336) ([1d30f0b](https://github.com/sqlwarden/sqlwarden/commit/1d30f0bc7a437627ac4d08c68b47cb1b31f158a3))
+* **identity:** authenticate scoped credentials separately (SQLW-319) ([735c29f](https://github.com/sqlwarden/sqlwarden/commit/735c29f4e66a07a5d7cc9dcd21fde57ccd75d4aa))
+* **oracle:** stop statements on the server and enable read-only agent actions (SQLW-341) ([7e0f3aa](https://github.com/sqlwarden/sqlwarden/commit/7e0f3aa788e5c48c05658255fd677c79b0214f24))
+* **query:** audit agent actions and attribute denials to grants (SQLW-338) ([8d726a8](https://github.com/sqlwarden/sqlwarden/commit/8d726a823978743cba7adfe9fc41d7115901aa18))
+* **query:** bound agent action time, results and rate (SQLW-342) ([28842da](https://github.com/sqlwarden/sqlwarden/commit/28842da13312a3a4786463551cf17eb8638e28ee))
+* **query:** isolate and bound delegated database reads (SQLW-321) ([0d9487a](https://github.com/sqlwarden/sqlwarden/commit/0d9487ac062a65a04c362655bea4c629f9518cd4))
+* **query:** let agents look up missing schema (SQLW-345) ([0c3bc98](https://github.com/sqlwarden/sqlwarden/commit/0c3bc983399e58cfa57bc630c165281ff1e91302))
+* **query:** let agents read schema sources and relationships (SQLW-354) ([3b3a7da](https://github.com/sqlwarden/sqlwarden/commit/3b3a7daa9980320b87e341adc1d4dc2a734124af))
+
+
+### Bug Fixes
+
+* **catalog:** count private work when changing a connection target (SQLW-323) ([28a2c27](https://github.com/sqlwarden/sqlwarden/commit/28a2c27ba01c89213807ecfa0df4df7dc0517f20))
+* **connection:** bound private database session cleanup (SQLW-324) ([74dfc11](https://github.com/sqlwarden/sqlwarden/commit/74dfc11ac33e7937d93a362a0e818493a03b43da))
+* **connection:** isolate closing limits by session kind (SQLW-330) ([98f3686](https://github.com/sqlwarden/sqlwarden/commit/98f36867f758177072c89d3501164c92ce4dd1ae))
+* **connection:** track cleanup of late database sessions (SQLW-325) ([0fbf8bd](https://github.com/sqlwarden/sqlwarden/commit/0fbf8bde46bc3565f757b249e01fc29768c02167))
+* **connection:** track explain setup through cancellation (SQLW-356) ([9e198ea](https://github.com/sqlwarden/sqlwarden/commit/9e198ea084fbb2d3beb037a219fb6147c9c9bd36))
+* **engine:** omit missing and hidden relations from inspection (SQLW-353) ([b249491](https://github.com/sqlwarden/sqlwarden/commit/b249491afc3c8683ae044fb6c04269fc414f6dcb))
+* **engine:** return non-finite floats as text (SQLW-351) ([4c3f5e3](https://github.com/sqlwarden/sqlwarden/commit/4c3f5e3e9704829af291768fdccef922cbf82745))
+* **execution:** preserve agent action stop outcomes across shutdown (SQLW-331) ([056080c](https://github.com/sqlwarden/sqlwarden/commit/056080ca037e14c6cede54f8a4a2a9a0f5b14904))
+* **execution:** warn before cancelling with uncommitted Oracle changes (SQLW-341) ([bc32e2b](https://github.com/sqlwarden/sqlwarden/commit/bc32e2b3a085e91414d286bf2b83d2e4092cea1a))
+* **ide:** say what a cancel on Oracle can really cost (SQLW-341) ([6f5b4e9](https://github.com/sqlwarden/sqlwarden/commit/6f5b4e9a7411b7859bd05b2e3343c548be4084f9))
+* **mysql:** bound cancellation on frozen connections (SQLW-349) ([aef7bc3](https://github.com/sqlwarden/sqlwarden/commit/aef7bc3183b9e837bb9f6c7ab0e9c6e395fb73a4))
+* **query:** count refused agent actions before authorization (SQLW-352) ([7a0f815](https://github.com/sqlwarden/sqlwarden/commit/7a0f815863cddef17d3d574529dcf4722ef23aa7))
+* **query:** keep delegated reads running across token refresh (SQLW-329) ([161ad58](https://github.com/sqlwarden/sqlwarden/commit/161ad58b8e7e4b25adb46b1701db0610b3c9bf60))
+* **query:** preserve delegated read stop outcomes after revocation (SQLW-327) ([5ac8ed9](https://github.com/sqlwarden/sqlwarden/commit/5ac8ed9c6bcad99966c893ef1635b33852619cdd))
+* **settings:** validate only submitted organization overrides (SQLW-350) ([0970a32](https://github.com/sqlwarden/sqlwarden/commit/0970a32c39200093bb41de64ac6788e43dce0d0a))
+* **sqlserver:** honor current limits for buffered queries (SQLW-326) ([ed411c0](https://github.com/sqlwarden/sqlwarden/commit/ed411c0575ed2be34556424932cdb8c5064bb683))
+
 ## [0.10.0](https://github.com/sqlwarden/sqlwarden/compare/v0.9.6...v0.10.0) (2026-12-24)
 
 
