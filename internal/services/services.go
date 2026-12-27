@@ -251,6 +251,7 @@ func (g graph) newIdentity() *identity.Service {
 		FirstRun:    firstRunStore{db: g.deps.DB, enforcer: g.deps.Enforcer},
 		Requirer:    g.requirer,
 		Tokens:      accessTokenPolicy{settings: g.settings},
+		Revoker:     g.revoker,
 		Secret:      g.deps.Config.JWT.SecretKey,
 		Cache:       g.deps.Enforcer,
 		Invalidator: g.deps.Invalidator,

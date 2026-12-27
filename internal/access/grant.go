@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -27,6 +28,38 @@ type Grant struct {
 	MaxRows     int
 	MaxBytes    int64
 	MaxDuration time.Duration
+}
+
+// AuthorizeGrant checks the account's current access to every connection and
+// permission in a validated selection. It hides unlisted connections as missing.
+func (r *Requirer) AuthorizeGrant(ctx context.Context, p Principal, orgID int64, connectionIDs []int64, permissions []string) error {
+	ctx = BeginOperation(ctx)
+	if _, err := r.Org(ctx, p, orgID); err != nil {
+		return err
+	}
+	for _, id := range connectionIDs {
+		c, found, err := r.dir.GetConnection(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("connection %d: %w", id, ErrNotFound)
+		}
+		ref := ConnRef{OrgID: orgID, WorkspaceID: c.WorkspaceID, ConnectionID: id}
+		_, ws, err := r.Connection(ctx, p, ref, ListableConnectionPermissions...)
+		if err != nil {
+			if errors.Is(err, ErrForbidden) {
+				err = ErrNotFound
+			}
+			return fmt.Errorf("connection %d: %w", id, err)
+		}
+		for _, perm := range permissions {
+			if err := r.Authorize(ctx, p, orgID, ws.OwnerType, "connection", id, perm); err != nil {
+				return fmt.Errorf("connection %d permission %s: %w", id, perm, err)
+			}
+		}
+	}
+	return nil
 }
 
 // GrantStore reads the current state of grants.

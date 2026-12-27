@@ -4,12 +4,22 @@ import (
 	"context"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/pagination"
 )
 
 // Store is the persistence port of the identity service.
 type Store interface {
+	// MCPResource returns the instance audience.
+	MCPResource(context.Context) (string, error)
+	// InsertPersonalAccessToken saves a token and its grant atomically under the account limit.
+	InsertPersonalAccessToken(ctx context.Context, g access.Grant, id, label, hash, suffix string, now time.Time) error
+	// ListPersonalAccessTokens returns only the account's token history.
+	ListPersonalAccessTokens(ctx context.Context, accountID int64, now time.Time) ([]database.TokenHistory, error)
+	// RevokePersonalAccessToken marks an owned grant revoked and reports whether it changed.
+	RevokePersonalAccessToken(ctx context.Context, accountID int64, id string, now time.Time) (access.Grant, bool, error)
+
 	// HasAnyInstanceAdmin reports whether the instance is set up.
 	HasAnyInstanceAdmin(ctx context.Context) (bool, error)
 	// ListInstanceAdminsPage returns a page of instance administrators with their
