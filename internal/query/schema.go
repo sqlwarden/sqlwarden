@@ -100,12 +100,15 @@ type schemaRequest struct {
 // principal also needs a shared listable permission. A database session belongs to
 // the account, so the one that a delegated principal names is not used.
 func (s *Service) authorizeSchema(ctx context.Context, p access.Principal, ref access.ConnRef, id execution.SessionID) (*schemaRequest, error) {
+	if p.Credential.Kind.Delegated() {
+		if err := s.takeSchemaSlot(ctx, p, ref.ConnectionID, false); err != nil {
+			return nil, err
+		}
+		id = ""
+	}
 	p, err := s.deps.Requirer.DelegateMetadata(ctx, p)
 	if err != nil {
 		return nil, err
-	}
-	if p.Credential.Kind.Delegated() {
-		id = ""
 	}
 	conn, _, err := s.runtimeConnection(ctx, p, ref)
 	if err != nil {

@@ -29,6 +29,12 @@ func Validate(cfg Config) error {
 	if err := validateMigrationPolicy(cfg); err != nil {
 		return err
 	}
+	if cfg.MCP.SchemaRequestsPerMinute <= 0 {
+		return fmt.Errorf("mcp.schema_requests_per_minute must be greater than zero")
+	}
+	if cfg.MCP.SchemaLiveLoadsPerMinute <= 0 {
+		return fmt.Errorf("mcp.schema_live_loads_per_minute must be greater than zero")
+	}
 	if cfg.ShutdownTimeout <= 0 {
 		return fmt.Errorf("shutdown_timeout must be greater than zero")
 	}

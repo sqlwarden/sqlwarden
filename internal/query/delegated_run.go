@@ -159,6 +159,11 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 		slog.String("operation", action.operation),
 		slog.Int64("connection_id", auth.Ref.ConnectionID), slog.String("grant_id", auth.GrantID), slog.String("credential_id", auth.CredentialID),
 	}
+	if action.metadataOnly {
+		if err := s.takeSchemaSlot(ctx, p, auth.Ref.ConnectionID, true); err != nil {
+			return agentSession{}, err
+		}
+	}
 	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: action.readOnly, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {

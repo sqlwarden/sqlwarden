@@ -28,6 +28,12 @@ const (
 	defaultLicense              = ""
 )
 
+// DefaultSchemaRequestsPerMinute bounds all schema requests per grant.
+const DefaultSchemaRequestsPerMinute = 120
+
+// DefaultSchemaLiveLoadsPerMinute bounds schema loads that need a database session per grant.
+const DefaultSchemaLiveLoadsPerMinute = 30
+
 // DefaultFilesActiveBackend is the backend ID used when file storage runs in
 // single-root file mode or no active backend is configured.
 const DefaultFilesActiveBackend = defaultFilesActiveBackend
@@ -100,6 +106,10 @@ type Config struct {
 		// TrustedProxies lists CIDRs or IPs whose X-Forwarded-For header is
 		// believed when resolving the client IP.
 		TrustedProxies []string
+	}
+	MCP struct {
+		SchemaRequestsPerMinute  int
+		SchemaLiveLoadsPerMinute int
 	}
 	// ProcessKinds selects the runtime responsibilities this process takes on.
 	ProcessKinds []string
@@ -175,6 +185,8 @@ func Default() Config {
 	cfg := Config{}
 	cfg.BootstrapBaseURL = defaultBaseURL
 	cfg.HTTPPort = defaultHTTPPort
+	cfg.MCP.SchemaRequestsPerMinute = DefaultSchemaRequestsPerMinute
+	cfg.MCP.SchemaLiveLoadsPerMinute = DefaultSchemaLiveLoadsPerMinute
 	cfg.Profile = defaultProfile
 	cfg.License = defaultLicense
 	cfg.ProcessKinds = []string{ProcessKindAll}

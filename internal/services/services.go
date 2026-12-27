@@ -287,14 +287,16 @@ func (g graph) newFiles() *files.Service {
 
 func (g graph) newQuery() *query.Service {
 	return query.New(query.Deps{
-		Store:       g.deps.DB,
-		Settings:    queryPolicies{settings: g.settings},
-		Requirer:    g.requirer,
-		Runtime:     g.deps.Runtime,
-		SchemaStore: g.deps.DB,
-		Navigator:   g.navigator,
-		Audit:       g.deps.Audit,
-		Logger:      g.deps.Logger,
+		Store:                    g.deps.DB,
+		Settings:                 queryPolicies{settings: g.settings},
+		Requirer:                 g.requirer,
+		Runtime:                  g.deps.Runtime,
+		SchemaStore:              g.deps.DB,
+		Navigator:                g.navigator,
+		SchemaRequestsPerMinute:  g.deps.Config.MCP.SchemaRequestsPerMinute,
+		SchemaLiveLoadsPerMinute: g.deps.Config.MCP.SchemaLiveLoadsPerMinute,
+		Audit:                    g.deps.Audit,
+		Logger:                   g.deps.Logger,
 	})
 }
 

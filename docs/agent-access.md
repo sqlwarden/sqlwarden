@@ -15,6 +15,10 @@ This is the protection that counts. Give the connection a database login that ca
 
 For example, Maria's agent reports on orders. Its login can read `orders` and nothing else. If the agent calls a function that changes prices, the database refuses, whatever the function does.
 
+## Schema Lookups
+
+An agent can ask about the schema without running a query of its own. By default, each grant allows 120 schema requests per minute. Up to 30 loads per minute can open an agent session. If the agent reaches the second limit, it can still read cached answers until it reaches the first. SQLWarden checks permissions even for cached answers. See [agent schema limits](configuration.md#agent-schema-lookups).
+
 ## By Database
 
 The list says what the read-only mode does not stop. The tested versions and the technical details are in the [table in the architecture document](sqlwarden-architecture.md#authorization-evaluation).

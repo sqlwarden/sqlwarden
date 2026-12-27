@@ -281,9 +281,57 @@ func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Con
 	}
 }
 
+func testSchemaRates(t *testing.T, target targetCredentials, driver string, scope metadata.ScopePath) {
+	for _, appDB := range []string{"sqlite", "postgres"} {
+		t.Run("rates/"+appDB, func(t *testing.T) {
+			var deps Deps
+			if appDB == "postgres" {
+				deps = postgresDeps(t)(t)
+			} else {
+				deps = newTestDeps(t)
+			}
+			deps.Config.MCP.SchemaRequestsPerMinute = 4
+			deps.Config.MCP.SchemaLiveLoadsPerMinute = 1
+			f := newActionFixture(t, deps, target, driver)
+			f.useDriver(t, target.driver)
+			p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
+			ctx := t.Context()
+			obj := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "edits"}
+			cached := func() error {
+				objects, err := f.describe(ctx, p, obj)
+				if err == nil && len(objects) != 1 {
+					t.Fatalf("got %d objects", len(objects))
+				}
+				return err
+			}
+			must := mustFor(t)
+			_, err := f.list(t, p)
+			must(err)
+			must(cached())
+			p.Credential.ID = "refreshed"
+			var rate *query.AgentSchemaRateError
+			_, err = f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["v"], Object: obj})
+			if !errors.As(err, &rate) || !rate.Live || rate.RetryAfter <= 0 {
+				t.Fatalf("another connection: %v", err)
+			}
+			must(cached())
+			must(f.inspect(t, p, "x"))
+			if err := cached(); !errors.As(err, &rate) || rate.Live || rate.RetryAfter <= 0 {
+				t.Fatalf("cache at request limit: %v", err)
+			}
+			events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
+			must(err)
+			if len(events) != 1 || events[0].Action != "agent.action" {
+				t.Fatalf("want one action, got %+v", events)
+			}
+		})
+	}
+}
+
 func TestSchemaLookupPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	database, public := path("database", "target"), path("database", "target", "schema", "public")
+	testSchemaRates(t, targetCredentials{"postgres", dsn}, "pgx", public)
 	t.Run("browse", func(t *testing.T) {
 		f := newTargetFixture(t, newTestDeps(t), dsn)
 		f.requireLookups(t, public, lookupFolder{database, "schemas", "public"}, lookupFolder{public, "tables", "edits"})
@@ -384,6 +432,7 @@ func TestSchemaLookupMySQL(t *testing.T) {
 	mustFor(t)(err)
 	target := targetCredentials{"mysql", dsn}
 	database := path("database", "target")
+	testSchemaRates(t, target, "mysql", database)
 	t.Run("browse", func(t *testing.T) {
 		f := newActionFixture(t, newTestDeps(t), target, "mysql")
 		f.useDriver(t, "mysql")

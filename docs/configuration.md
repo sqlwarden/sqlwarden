@@ -291,6 +291,19 @@ The driver loads a row into memory before it can measure it. The result includes
 
 Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Every agent action that requests a read counts once, even if it fails or is refused. At the limit, SQLWarden refuses the request before authorization without writing an audit event. Schema lookups do not count, but the time limit applies to them.
 
+## Agent Schema Lookups
+
+These are positive integers in the bootstrap configuration. Restart the API process to change them. They are separate from the agent action limit and have no organization overrides.
+
+| Key | Environment | CLI flag | Default | What counts |
+| --- | --- | --- | --- | --- |
+| `mcp.schema_requests_per_minute` | `MCP_SCHEMA_REQUESTS_PER_MINUTE` | `--mcp-schema-requests-per-minute` | 120 | Each schema request, including cache hits and permission denials. |
+| `mcp.schema_live_loads_per_minute` | `MCP_SCHEMA_LIVE_LOADS_PER_MINUTE` | `--mcp-schema-live-loads-per-minute` | 30 | Each authorized load that needs an agent session: one folder, one batch of up to 20 objects, one definition or one relationship lookup. A failed connection still counts. |
+
+Use a single serving API process. Each process keeps its own counts in memory. Each limit has a separate one-minute window per grant, starting with the first use. All connections share the grant's counts. Refreshing a token does not reset them.
+
+At the load limit, authorized requests can still read cached answers. At the request limit, even cache hits must wait. Neither refusal opens the target. The service reports how long to wait before retrying.
+
 ## Agent Sessions
 
 Each API process counts agent sessions separately on each connection. The instance administrator sets these positive limits through the runtime settings API:
