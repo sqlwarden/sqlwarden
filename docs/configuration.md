@@ -187,7 +187,7 @@ At startup, the server checks this database for rows that reference a missing re
 
 At startup, the server also names custom roles that include "Delete organization" or "Transfer ownership", which only the built-in Owner role can have. See [Custom Roles With Owner Permissions](upgrading.md#custom-roles-with-owner-permissions).
 
-Use PostgreSQL for larger deployments, environments with multiple server replicas, or environments where operational policy requires a managed database.
+Use PostgreSQL for larger deployments, separate API and jobs processes, or environments where operational policy requires a managed database. Run only one serving API process per instance, including during upgrades. A second API process cannot stop actions running in the first.
 
 ## Secrets And Sessions
 
@@ -223,7 +223,7 @@ For DQL/select-style queries, the editor can request cursor-backed results throu
 
 ## MCP
 
-The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. It is disabled for every organization. There is no setting to enable it. Every request gets 401 with a Bearer challenge. Browser sign-ins and cookies do not work here.
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. The organization controls and token management are not available through the web app or management API yet. Browser sign-ins and cookies do not work here.
 
 The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
 

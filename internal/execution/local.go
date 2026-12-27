@@ -366,6 +366,11 @@ func (r *LocalRuntime) RevokeOrgAccount(ctx context.Context, orgID, accountID st
 	return revoked(r.manager.RemoveForOrgAccount(ctx, orgID, accountID))
 }
 
+// RevokeAgents implements [Runtime].
+func (r *LocalRuntime) RevokeAgents(ctx context.Context, orgID string, changesOnly bool) (int, error) {
+	return revoked(r.manager.RemoveAgents(ctx, orgID, changesOnly))
+}
+
 // RevokeGrant implements [Revoker].
 func (r *LocalRuntime) RevokeGrant(ctx context.Context, grantID string) (int, error) {
 	if err := ctx.Err(); err != nil {

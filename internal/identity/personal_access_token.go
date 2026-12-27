@@ -83,5 +83,11 @@ func (s PersonalAccessTokens) LookupGrant(ctx context.Context, id string) (Grant
 	if err != nil || !found {
 		return GrantBinding{}, false, err
 	}
+	if g.RevokedAt != nil || !s.Now().Before(g.ExpiresAt) {
+		return GrantBinding{}, false, nil
+	}
+	if reason := g.Policy.Refusal(g.CreatedAt, g.ExpiresAt); reason != "" {
+		return GrantBinding{}, false, &CredentialError{Reason: reason, AccountID: g.AccountID}
+	}
 	return GrantBinding{AccountID: g.AccountID, Resource: g.Resource, ClientID: g.ClientID}, true, nil
 }

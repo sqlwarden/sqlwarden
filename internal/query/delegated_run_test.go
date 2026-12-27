@@ -245,6 +245,7 @@ func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 		currentTarget = h.target
 		for _, id := range []string{"g", "h"} {
 			h.grants[id] = access.Grant{
+				CreatedAt: time.Now().Add(-time.Hour), Policy: access.MCPPolicy{Enabled: true, MaxLifetimeDays: 366},
 				ID: id, AccountID: dqlUser, Resource: "mcp", OrgID: testOrg, ConnectionIDs: []int64{testConn},
 				Operations: []string{access.PermConnDQL}, ExpiresAt: time.Now().Add(2 * time.Hour),
 			}
@@ -639,6 +640,8 @@ func TestDelegatedReadChecksTheGrantAgainAfterItsTokenExpired(t *testing.T) {
 		"revoked":             func(g *access.Grant) { now := time.Now(); g.RevokedAt = &now },
 		"expired":             func(g *access.Grant) { g.ExpiresAt = time.Now() },
 		"narrowed operations": func(g *access.Grant) { g.Operations = []string{access.PermConnRead} },
+		"MCP disabled":        func(g *access.Grant) { g.Policy.Enabled = false },
+		"lifetime reduced":    func(g *access.Grant) { g.CreatedAt = time.Now().Add(-24 * time.Hour); g.Policy.MaxLifetimeDays = 1 },
 		"other connections":   func(g *access.Grant) { g.ConnectionIDs = []int64{testConn + 1} },
 		"account lost access": nil,
 	} {

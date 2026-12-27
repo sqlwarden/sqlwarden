@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/uptrace/bun"
 )
 
@@ -337,18 +338,8 @@ func (db *DB) UpsertOrganizationRuntimeSettings(ctx context.Context, settings Or
 // current carries only OrgID. An error from fn rolls back and is returned as
 // is.
 func (db *DB) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(current OrganizationRuntimeSettings, found bool) (OrganizationRuntimeSettings, error)) (OrganizationRuntimeSettings, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	lock, err := db.writeLock()
-	if err != nil {
-		return OrganizationRuntimeSettings{}, err
-	}
 	var stored OrganizationRuntimeSettings
-	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := lock.OrgSettings(ctx, tx, orgID); err != nil {
-			return err
-		}
+	err := db.withOrgSettings(ctx, orgID, func(ctx context.Context, tx bun.Tx) error {
 		current, found, err := getOrganizationRuntimeSettings(ctx, tx, orgID)
 		if err != nil {
 			return err
@@ -365,6 +356,64 @@ func (db *DB) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64
 		return OrganizationRuntimeSettings{}, err
 	}
 	return stored, nil
+}
+
+func (db *DB) withOrgSettings(ctx context.Context, orgID int64, fn func(context.Context, bun.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	lock, err := db.writeLock()
+	if err != nil {
+		return err
+	}
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lock.OrgSettings(ctx, tx, orgID); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// MCPPolicy returns the organization's current policy, including defaults when no overrides exist.
+func (db *DB) MCPPolicy(ctx context.Context, orgID int64) (access.MCPPolicy, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	return mcpPolicy(ctx, db, orgID)
+}
+
+func mcpPolicy(ctx context.Context, db bun.IDB, orgID int64) (access.MCPPolicy, error) {
+	var p access.MCPPolicy
+	err := db.QueryRowContext(ctx, `
+        SELECT mcp_enabled, mcp_read_only, mcp_max_lifetime_days
+        FROM organization_runtime_settings WHERE org_id = ?`, orgID).
+		Scan(&p.Enabled, &p.ReadOnly, &p.MaxLifetimeDays)
+	if errors.Is(err, sql.ErrNoRows) {
+		return access.MCPPolicy{MaxLifetimeDays: access.MaxGrantLifetimeDays}, nil
+	}
+	return p, err
+}
+
+// UpdateMCPPolicy applies change under the organization's settings lock without
+// changing other overrides. An unchanged policy performs no write.
+func (db *DB) UpdateMCPPolicy(ctx context.Context, orgID int64, change func(access.MCPPolicy) access.MCPPolicy) error {
+	return db.withOrgSettings(ctx, orgID, func(ctx context.Context, tx bun.Tx) error {
+		current, err := mcpPolicy(ctx, tx, orgID)
+		if err != nil {
+			return err
+		}
+		next := change(current)
+		if next == current {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `
+            INSERT INTO organization_runtime_settings (org_id, mcp_enabled, mcp_read_only, mcp_max_lifetime_days)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (org_id) DO UPDATE SET
+                mcp_enabled = EXCLUDED.mcp_enabled,
+                mcp_read_only = EXCLUDED.mcp_read_only,
+                mcp_max_lifetime_days = EXCLUDED.mcp_max_lifetime_days,
+                updated_at = CURRENT_TIMESTAMP`, orgID, next.Enabled, next.ReadOnly, next.MaxLifetimeDays)
+		return err
+	})
 }
 
 func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, settings OrganizationRuntimeSettings) (OrganizationRuntimeSettings, error) {

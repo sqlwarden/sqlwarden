@@ -128,15 +128,16 @@ func (d *deniedEvents) Write(_ context.Context, e audit.Event) error {
 // read v in a second workspace through a team. Each credential kind has a grant
 // for x and v. Bob owns organization B with z.
 type delegationFixture struct {
-	svc         *Services
-	requirer    *access.Requirer
-	deps        Deps
-	runtime     *browserRuntime
-	denied      *deniedEvents
-	table       *grantTable
-	orgA, orgB  int64
-	alice, team int64
-	refs        map[string]access.ConnRef
+	svc            *Services
+	requirer       *access.Requirer
+	deps           Deps
+	runtime        *browserRuntime
+	denied         *deniedEvents
+	table          *grantTable
+	orgA, orgB     int64
+	ownerA, ownerB int64
+	alice, team    int64
+	refs           map[string]access.ConnRef
 }
 
 func newDelegationFixture(t *testing.T, deps Deps) *delegationFixture {
@@ -159,6 +160,8 @@ func newDelegationFixture(t *testing.T, deps Deps) *delegationFixture {
 	orgA, ownerA := seedOwnedOrg(t, f.svc, deps, "org-a")
 	orgB, ownerB := seedOwnedOrg(t, f.svc, deps, "org-b")
 	f.orgA, f.orgB = orgA.ID, orgB.ID
+	f.ownerA, f.ownerB = ownerA.ID, ownerB.ID
+	f.table.exec("INSERT INTO organization_runtime_settings (org_id,mcp_enabled) VALUES (?,TRUE),(?,TRUE)", f.orgA, f.orgB)
 	f.alice = seedBenchMember(t, deps, f.orgA, "alice").Subject.ID
 	must(deps.DB.InsertInstanceAdmin(t.Context(), f.alice))
 	billing := f.workspace(t, f.orgA, ownerA.ID, "Billing")

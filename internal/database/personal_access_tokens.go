@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -14,7 +15,8 @@ import (
 var ErrTokenLimit = errors.New("account has 50 active personal access tokens")
 
 // InsertPersonalAccessToken saves the grant and token together or returns
-// ErrTokenLimit without writing either when the account is at its limit.
+// ErrTokenLimit at the account limit or access.ErrForbidden when the organization
+// refuses issuance. Failures leave neither row behind.
 func (db *DB) InsertPersonalAccessToken(ctx context.Context, g access.Grant, id, label, hash, suffix string, now time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
@@ -23,6 +25,16 @@ func (db *DB) InsertPersonalAccessToken(ctx context.Context, g access.Grant, id,
 		return err
 	}
 	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lock.OrgSettings(ctx, tx, g.OrgID); err != nil {
+			return err
+		}
+		policy, err := mcpPolicy(ctx, tx, g.OrgID)
+		if err != nil {
+			return err
+		}
+		if reason := policy.Refusal(now, g.ExpiresAt); reason != "" {
+			return fmt.Errorf("%s: %w", reason, access.ErrForbidden)
+		}
 		if err := lock.AccountTokens(ctx, tx, g.AccountID); err != nil {
 			return err
 		}
@@ -69,7 +81,7 @@ func insertTokenGrant(ctx context.Context, tx bun.Tx, g access.Grant, now time.T
 // TokenHistory contains only owner-visible details, including expired and revoked tokens.
 type TokenHistory struct {
 	ID, Label             string
-	OrgID                 int64
+	OrgID, AccountID      int64
 	CreatedAt, ExpiresAt  time.Time
 	LastUsedAt, RevokedAt *time.Time
 	ConnectionIDs         []int64  `bun:"-"`
@@ -79,6 +91,15 @@ type TokenHistory struct {
 
 // ListPersonalAccessTokens returns the account's history, newest first, at now.
 func (db *DB) ListPersonalAccessTokens(ctx context.Context, accountID int64, now time.Time) ([]TokenHistory, error) {
+	return db.tokenHistory(ctx, "g.account_id = ?", accountID, now)
+}
+
+// OrganizationTokens lists only the organization's token history, newest first.
+func (db *DB) OrganizationTokens(ctx context.Context, orgID int64, now time.Time) ([]TokenHistory, error) {
+	return db.tokenHistory(ctx, "g.org_id = ?", orgID, now)
+}
+
+func (db *DB) tokenHistory(ctx context.Context, scope string, scopeID int64, now time.Time) ([]TokenHistory, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 	var rows []struct {
@@ -87,8 +108,8 @@ func (db *DB) ListPersonalAccessTokens(ctx context.Context, accountID int64, now
 	}
 	err := db.NewSelect().TableExpr("personal_access_tokens AS t").
 		Join("JOIN access_grants AS g ON g.id = t.grant_id").
-		ColumnExpr("t.id, t.label, t.grant_id, t.created_at, t.last_used_at, g.org_id, g.expires_at, g.revoked_at").
-		Where("g.account_id = ?", accountID).
+		ColumnExpr("t.id, t.label, t.grant_id, t.created_at, t.last_used_at, g.org_id, g.account_id, g.expires_at, g.revoked_at").
+		Where(scope, scopeID).
 		Order("t.created_at DESC", "t.id DESC").
 		Scan(ctx, &rows)
 	if err != nil {
@@ -116,7 +137,7 @@ func (db *DB) ListPersonalAccessTokens(ctx context.Context, accountID int64, now
 	err = db.NewSelect().TableExpr("grant_selections AS s").
 		Join("JOIN access_grants AS g ON g.id = s.grant_id").
 		ColumnExpr("s.grant_id, s.resource_id").
-		Where("g.account_id = ? AND s.kind = 'connection'", accountID).
+		Where(scope, scopeID).Where("s.kind = 'connection'").
 		Order("s.resource_id").
 		Scan(ctx, &selections)
 	if err != nil {
@@ -131,7 +152,7 @@ func (db *DB) ListPersonalAccessTokens(ctx context.Context, accountID int64, now
 	err = db.NewSelect().TableExpr("grant_permissions AS p").
 		Join("JOIN access_grants AS g ON g.id = p.grant_id").
 		ColumnExpr("p.grant_id, p.permission").
-		Where("g.account_id = ?", accountID).
+		Where(scope, scopeID).
 		Order("p.permission").
 		Scan(ctx, &perms)
 	if err != nil {
@@ -148,14 +169,21 @@ func (db *DB) ListPersonalAccessTokens(ctx context.Context, accountID int64, now
 // RevokePersonalAccessToken returns the owned grant and whether this call revoked it.
 // A missing token or a different owner returns access.ErrNotFound.
 func (db *DB) RevokePersonalAccessToken(ctx context.Context, accountID int64, id string, now time.Time) (access.Grant, bool, error) {
+	return db.revokeToken(ctx, "g.account_id = ?", accountID, id, now)
+}
+
+// RevokeOrganizationToken revokes the grant only when it belongs to orgID,
+// otherwise returning access.ErrNotFound. It reports whether the grant changed.
+func (db *DB) RevokeOrganizationToken(ctx context.Context, orgID int64, id string, now time.Time) (access.Grant, bool, error) {
+	return db.revokeToken(ctx, "g.org_id = ?", orgID, id, now)
+}
+
+func (db *DB) revokeToken(ctx context.Context, scope string, scopeID int64, id string, now time.Time) (access.Grant, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 	var g access.Grant
-	err := db.QueryRowContext(ctx, `SELECT g.id, g.org_id
- FROM access_grants g
- JOIN personal_access_tokens t ON t.grant_id = g.id
- WHERE g.account_id = ? AND t.id = ?`, accountID, id).
-		Scan(&g.ID, &g.OrgID)
+	err := db.NewSelect().TableExpr("access_grants AS g").Join("JOIN personal_access_tokens AS t ON t.grant_id = g.id").
+		ColumnExpr("g.id, g.org_id, g.account_id").Where(scope, scopeID).Where("t.id = ?", id).Scan(ctx, &g.ID, &g.OrgID, &g.AccountID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, false, access.ErrNotFound
 	}
@@ -163,6 +191,6 @@ func (db *DB) RevokePersonalAccessToken(ctx context.Context, accountID int64, id
 		return g, false, err
 	}
 	changed, err := updatedOne(db.ExecContext(ctx, `UPDATE access_grants SET revoked_at = ?
- WHERE id = ? AND account_id = ? AND revoked_at IS NULL`, now, g.ID, accountID))
+ WHERE id = ? AND account_id = ? AND org_id = ? AND revoked_at IS NULL`, now, g.ID, g.AccountID, g.OrgID))
 	return g, changed, err
 }

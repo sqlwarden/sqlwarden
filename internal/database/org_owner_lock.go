@@ -249,8 +249,10 @@ func (sqliteWriteLock) ConnectionRow(context.Context, bun.Tx, int64) error {
 }
 
 // OrgSettings implements [WriteLock].
-func (sqliteWriteLock) OrgSettings(context.Context, bun.Tx, int64) error {
-	return nil
+func (sqliteWriteLock) OrgSettings(ctx context.Context, tx bun.Tx, _ int64) error {
+	// Reserve the writer before reading overrides, even when no settings row exists.
+	_, err := tx.ExecContext(ctx, "UPDATE organizations SET id = id WHERE 0")
+	return err
 }
 
 // OrgMember implements [WriteLock].

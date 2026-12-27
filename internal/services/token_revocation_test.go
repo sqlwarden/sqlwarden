@@ -147,7 +147,7 @@ func TestPersonalAccessTokenStopsOnlyOwnedActions(t *testing.T) {
 	}
 }
 
-func openTokenTransaction(t *testing.T, f *targetFixture, p access.Principal) {
+func openTokenTransaction(t *testing.T, f *targetFixture, p access.Principal) execution.SessionInfo {
 	ctx, must := t.Context(), mustFor(t)
 	ref := f.refs["x"]
 	sc := execution.Scope{OrgID: fmt.Sprint(ref.OrgID), ConnectionID: fmt.Sprint(ref.ConnectionID), WorkspaceID: fmt.Sprint(ref.WorkspaceID), AccountID: fmt.Sprint(f.alice), GrantID: p.Credential.GrantID}
@@ -160,4 +160,5 @@ func openTokenTransaction(t *testing.T, f *targetFixture, p access.Principal) {
 	if !out.Transaction.Open || out.Transaction.PendingStatements != 1 {
 		t.Fatal("missing unsaved change")
 	}
+	return session
 }

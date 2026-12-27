@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // ErrUnavailable is wrapped when the stored instance settings cannot be read
@@ -54,6 +56,10 @@ type Effective struct {
 
 // Store is the metadata the settings service reads and writes.
 type Store interface {
+	// MCPPolicy reads current organization limits without caching.
+	MCPPolicy(ctx context.Context, orgID int64) (access.MCPPolicy, error)
+	// UpdateMCPPolicy serializes changes with other updates and token creation.
+	UpdateMCPPolicy(ctx context.Context, orgID int64, change func(access.MCPPolicy) access.MCPPolicy) error
 	// GetInstanceSettings returns the stored settings, or false when none have
 	// been saved.
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
@@ -94,9 +100,11 @@ const InstanceKey = "instance"
 
 // Deps are the ports of a Service.
 type Deps struct {
-	Store    Store
-	Requirer *access.Requirer
-	Sealer   Sealer
+	// StopAgents ends the organization's agent sessions after a restriction commits.
+	StopAgents func(ctx context.Context, orgID string, changesOnly bool) revocation.Status
+	Store      Store
+	Requirer   *access.Requirer
+	Sealer     Sealer
 	// FileStorageMode is the configured workspace file storage mode. File
 	// revisions cannot be enabled in file mode.
 	FileStorageMode string
@@ -111,6 +119,8 @@ type Deps struct {
 
 // Service reads and updates instance and organization runtime settings.
 type Service struct {
+	mcpUpdates      sync.Map // organization ID to completion channel
+	stopAgents      func(context.Context, string, bool) revocation.Status
 	store           Store
 	requirer        *access.Requirer
 	sealer          Sealer
@@ -127,6 +137,7 @@ func New(deps Deps) *Service {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
+		stopAgents:      deps.StopAgents,
 		store:           deps.Store,
 		requirer:        deps.Requirer,
 		sealer:          deps.Sealer,

@@ -15,6 +15,10 @@ type Store interface {
 	MCPResource(context.Context) (string, error)
 	// InsertPersonalAccessToken saves a token and its grant atomically under the account limit.
 	InsertPersonalAccessToken(ctx context.Context, g access.Grant, id, label, hash, suffix string, now time.Time) error
+	// OrganizationTokens returns the history of all owners in one organization.
+	OrganizationTokens(ctx context.Context, orgID int64, now time.Time) ([]database.TokenHistory, error)
+	// RevokeOrganizationToken marks a grant in orgID revoked and reports whether it changed.
+	RevokeOrganizationToken(ctx context.Context, orgID int64, id string, now time.Time) (access.Grant, bool, error)
 	// ListPersonalAccessTokens returns only the account's token history.
 	ListPersonalAccessTokens(ctx context.Context, accountID int64, now time.Time) ([]database.TokenHistory, error)
 	// RevokePersonalAccessToken marks an owned grant revoked and reports whether it changed.

@@ -25,11 +25,14 @@ func (db *DB) GetGrant(ctx context.Context, id string) (access.Grant, bool, erro
 	defer cancel()
 	var grant access.Grant
 	err := db.QueryRowContext(ctx, `
-		SELECT id, account_id, org_id, resource, client_id, expires_at, revoked_at,
-		       max_rows, max_bytes, max_duration_ns
-		FROM access_grants WHERE id = ?`, id).Scan(
+		SELECT g.id, g.account_id, g.org_id, g.resource, g.client_id, g.expires_at, g.revoked_at,
+		       g.max_rows, g.max_bytes, g.max_duration_ns, g.created_at,
+		       COALESCE(s.mcp_enabled, FALSE), COALESCE(s.mcp_read_only, FALSE), COALESCE(s.mcp_max_lifetime_days, ?)
+		FROM access_grants g LEFT JOIN organization_runtime_settings s ON s.org_id = g.org_id
+		WHERE g.id = ?`, access.MaxGrantLifetimeDays, id).Scan(
 		&grant.ID, &grant.AccountID, &grant.OrgID, &grant.Resource, &grant.ClientID,
-		&grant.ExpiresAt, &grant.RevokedAt, &grant.MaxRows, &grant.MaxBytes, &grant.MaxDuration)
+		&grant.ExpiresAt, &grant.RevokedAt, &grant.MaxRows, &grant.MaxBytes, &grant.MaxDuration,
+		&grant.CreatedAt, &grant.Policy.Enabled, &grant.Policy.ReadOnly, &grant.Policy.MaxLifetimeDays)
 	if errors.Is(err, sql.ErrNoRows) {
 		return access.Grant{}, false, nil
 	}

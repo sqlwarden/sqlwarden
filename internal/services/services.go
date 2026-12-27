@@ -222,12 +222,21 @@ type graph struct {
 func newGraph(deps Deps) graph {
 	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
 		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)),
-		access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
+		access.WithGrants(deps.DB), access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
 	jobStore := jobs.NewStore(deps.DB)
 	return graph{
 		deps:     deps,
 		requirer: requirer,
 		settings: settings.New(settings.Deps{
+			StopAgents: func(ctx context.Context, orgID string, changesOnly bool) revocation.Status {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobs.SessionRevokeSyncTimeout)
+				defer cancel()
+				n, err := deps.Runtime.RevokeAgents(ctx, orgID, changesOnly)
+				if err != nil {
+					deps.Logger.WarnContext(ctx, "agent cleanup pending", "org_id", orgID, "changes_only", changesOnly)
+				}
+				return revocation.Status{Revoked: n, Pending: err != nil}
+			},
 			Store:           deps.DB,
 			Requirer:        requirer,
 			Sealer:          deps.Keyring,

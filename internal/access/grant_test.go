@@ -24,8 +24,22 @@ func delegatedFixture() (Principal, Grant) {
 	p := accountPrincipal(reqAccount)
 	p.Credential = CredentialInfo{Kind: CredentialOAuthToken, ID: "token", GrantID: "g", ClientID: "client", Resource: "mcp", ExpiresAt: grantNow.Add(time.Minute)}
 	return p, Grant{
+		CreatedAt: grantNow.Add(-time.Hour), Policy: MCPPolicy{Enabled: true, MaxLifetimeDays: 366},
 		ID: "g", AccountID: reqAccount, Resource: "mcp", ClientID: "client", OrgID: reqOrg, ConnectionIDs: []int64{reqConn},
 		Operations: []string{PermConnRead, PermConnDQL}, ExpiresAt: grantNow.Add(time.Minute),
+	}
+}
+
+func TestMCPPolicyLifetime(t *testing.T) {
+	policy := MCPPolicy{Enabled: true, MaxLifetimeDays: 90}
+	end := grantNow.Add(90 * 24 * time.Hour)
+	if reason := policy.Refusal(grantNow, end); reason != "" {
+		t.Fatal(reason)
+	}
+	for _, expiry := range []time.Time{{}, grantNow, end.Add(time.Nanosecond)} {
+		if reason := policy.Refusal(grantNow, expiry); reason != DenyReasonGrantLifetime {
+			t.Fatal(reason)
+		}
 	}
 }
 
@@ -85,6 +99,13 @@ func TestDelegatedPermissions(t *testing.T) {
 	got, err := r.DelegatedPermissions(t.Context(), p)
 	if err != nil || !slices.Equal(got, []string{PermConnDQL}) {
 		t.Fatal(got, err)
+	}
+	g.Policy.ReadOnly = true
+	p.Credential.Operations = nil
+	WithGrants(fakeGrants{grant: g, found: true})(r)
+	scoped, err := r.DelegateMetadata(t.Context(), p)
+	if err != nil || !scoped.Ceiling.Allows(PermConnDQL) || scoped.Ceiling.Allows(PermConnDML) {
+		t.Fatal("metadata ceiling ignores cap", err)
 	}
 	p.Credential.ExpiresAt = grantNow
 	got, err = r.DelegatedPermissions(t.Context(), p)

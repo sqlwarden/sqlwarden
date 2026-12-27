@@ -56,7 +56,7 @@ func (in CreatePersonalAccessTokenInput) lifetime() (time.Duration, error) {
 	if strings.TrimSpace(in.Label) == "" || utf8.RuneCountInString(in.Label) > 40 {
 		fields["label"] = "Enter a label of 1 to 40 characters."
 	}
-	if days < 1 || days > 366 {
+	if days < 1 || days > access.MaxGrantLifetimeDays {
 		fields["lifetime_days"] = "Choose 1 to 366 days."
 	}
 	if in.OrgID <= 0 {
@@ -125,6 +125,36 @@ func (s *Service) ListPersonalAccessTokens(ctx context.Context, p access.Princip
 		return nil, err
 	}
 	return s.store.ListPersonalAccessTokens(ctx, p.Subject.ID, s.now().UTC())
+}
+
+// OrganizationTokens returns all owners' token history to a holder of org:write.
+func (s *Service) OrganizationTokens(ctx context.Context, p access.Principal, orgID int64) ([]database.TokenHistory, error) {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
+		return nil, err
+	}
+	return s.store.OrganizationTokens(ctx, orgID, s.now().UTC())
+}
+
+// RevokeOrganizationToken requires org:write. It saves revocation before stopping
+// the grant's sessions and retries cleanup without duplicating the event.
+func (s *Service) RevokeOrganizationToken(ctx context.Context, p access.Principal, orgID int64, id string) (revocation.Status, error) {
+	if _, err := s.requirer.OrgPermission(ctx, p, orgID, access.PermOrgWrite); err != nil {
+		return revocation.Status{}, err
+	}
+	now := s.now().UTC()
+	g, changed, err := s.store.RevokeOrganizationToken(ctx, orgID, id, now)
+	if err != nil {
+		return revocation.Status{}, err
+	}
+	status := revocation.Revoke(ctx, s.revoker, s.logger, revocation.Grant(g.ID))
+	if changed {
+		s.emitAdminRevoked(ctx, p, g, id, now)
+	}
+	return status, nil
+}
+
+func (s *Service) emitAdminRevoked(ctx context.Context, p access.Principal, g access.Grant, id string, now time.Time) {
+	s.emitTokenEvent(ctx, p, g, id, now, "personal_access_token.admin_revoked", map[string]string{"owner_id": strconv.FormatInt(g.AccountID, 10)})
 }
 
 // RevokePersonalAccessToken durably revokes an owned grant before stopping its

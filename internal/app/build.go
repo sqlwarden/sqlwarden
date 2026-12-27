@@ -178,7 +178,7 @@ func (b *builder) build(ctx context.Context) error {
 	if b.command != CommandServe {
 		return nil
 	}
-	return b.buildProcessKinds()
+	return b.buildProcessKinds(ctx)
 }
 
 func (b *builder) openDatabase() error {
@@ -320,7 +320,7 @@ func (b *builder) buildServices(ctx context.Context) error {
 	return nil
 }
 
-func (b *builder) buildProcessKinds() error {
+func (b *builder) buildProcessKinds(ctx context.Context) error {
 	svc, infra := b.app.services, b.app.infra
 	// Every serving process builds the registry, so a duplicate edition job
 	// fails startup whichever process kinds are selected.
@@ -332,7 +332,7 @@ func (b *builder) buildProcessKinds() error {
 	serveAPI, runJobs := selectKinds(b.cfg)
 	var api http.Handler
 	if serveAPI {
-		if api, err = b.buildWeb(); err != nil {
+		if api, err = b.buildWeb(ctx); err != nil {
 			return err
 		}
 	}
@@ -361,7 +361,13 @@ func (b *builder) buildProcessKinds() error {
 	return nil
 }
 
-func (b *builder) buildWeb() (http.Handler, error) {
+func (b *builder) buildWeb(ctx context.Context) (http.Handler, error) {
+	resource, err := b.db.MCPResource(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load MCP audience: %w", err)
+	}
+	store := identity.PersonalAccessTokens{DB: b.db, Now: time.Now}
+	auth := identity.MCPAuthentication{Resource: resource, Accounts: b.db, Grants: store, Now: store.Now, Verifiers: []identity.TokenVerifier{store}}
 	trustedProxies, err := config.ParseTrustedProxies(b.cfg.Server.TrustedProxies)
 	if err != nil {
 		return nil, err
@@ -375,13 +381,15 @@ func (b *builder) buildWeb() (http.Handler, error) {
 		})
 	}
 	webApp, err := web.NewApplication(web.Dependencies{
-		Config:                b.cfg,
-		Logger:                b.logger,
-		Services:              b.app.services,
-		AccessLogsEnabled:     b.app.infra.AccessLogs.Enabled,
-		Edition:               web.EditionCapabilities{Name: capabilities.Edition, Features: features},
-		EditionHandler:        b.composition.Handler(),
-		MCPHandler:            b.buildMCP,
+		Config:            b.cfg,
+		Logger:            b.logger,
+		Services:          b.app.services,
+		AccessLogsEnabled: b.app.infra.AccessLogs.Enabled,
+		Edition:           web.EditionCapabilities{Name: capabilities.Edition, Features: features},
+		EditionHandler:    b.composition.Handler(),
+		MCPHandler: func(chain identity.Chain, attributes func(*http.Request) access.RequestAttributes) http.Handler {
+			return b.buildMCP(auth, chain, attributes)
+		},
 		Authenticators:        b.composition.Authenticators(),
 		DecorateAuthenticator: b.composition.Authenticator,
 		RequestPolicies:       b.composition.RequestPolicies(),
@@ -396,10 +404,10 @@ func (b *builder) buildWeb() (http.Handler, error) {
 	return webApp.Handler(), nil
 }
 
-func (b *builder) buildMCP(chain identity.Chain, attributes func(*http.Request) access.RequestAttributes) http.Handler {
+func (b *builder) buildMCP(auth identity.MCPAuthentication, chain identity.Chain, attributes func(*http.Request) access.RequestAttributes) http.Handler {
 	svc := b.app.services
 	return mcp.NewHandler(mcp.Config{
-		Chain: chain, Attributes: attributes, Permissions: svc.Catalog.DelegatedPermissions,
+		Authentication: auth, Chain: chain, Attributes: attributes, Permissions: svc.Catalog.DelegatedPermissions,
 		BaseURL: func(ctx context.Context) (string, error) {
 			in, err := svc.Settings.Instance(ctx)
 			return in.BaseURL, err

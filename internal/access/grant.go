@@ -8,6 +8,33 @@ import (
 	"time"
 )
 
+// MaxGrantLifetimeDays bounds the original lifetime even without a lower organization limit.
+const MaxGrantLifetimeDays = 366
+
+// MCPPolicy limits grants in one organization. A missing policy permits no access.
+type MCPPolicy struct {
+	Enabled         bool
+	ReadOnly        bool
+	MaxLifetimeDays int
+}
+
+// Refusal returns the stable reason the organization refuses a grant of this
+// original lifetime, or an empty string if it can be issued or used.
+func (m MCPPolicy) Refusal(created, expires time.Time) string {
+	if !m.Enabled {
+		return DenyReasonMCPDisabled
+	}
+	if created.IsZero() || !expires.After(created) || m.MaxLifetimeDays < 1 || m.MaxLifetimeDays > MaxGrantLifetimeDays ||
+		expires.Sub(created) > time.Duration(m.MaxLifetimeDays)*24*time.Hour {
+		return DenyReasonGrantLifetime
+	}
+	return ""
+}
+
+func (m MCPPolicy) allows(permission string) bool {
+	return !m.ReadOnly || permission == PermConnRead || permission == PermConnDQL
+}
+
 // Grant is an account's approval for a personal access token or an OAuth client
 // to act for it. It only narrows what the account may do now. Operations are connection
 // permissions and apply to all ConnectionIDs, which belong to one organization.
@@ -21,6 +48,8 @@ type Grant struct {
 	OrgID         int64
 	ConnectionIDs []int64
 	Operations    []string
+	CreatedAt     time.Time
+	Policy        MCPPolicy
 	ExpiresAt     time.Time
 	RevokedAt     *time.Time
 	// Positive limits only lower the limits in effect. Zero adds no limit of its
@@ -156,7 +185,7 @@ func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []stri
 	p.grant = &grant
 	p.OrgBinding = &grant.OrgID
 	p.Ceiling = &ScopeSet{Permissions: slices.DeleteFunc(slices.Clone(permissions), func(permission string) bool {
-		return !p.Ceiling.Allows(permission)
+		return !grant.Policy.allows(permission) || !p.Ceiling.Allows(permission)
 	})}
 	return p, nil
 }
@@ -194,11 +223,15 @@ func (g Grant) refusal(p Principal, permissions []string, now time.Time) string 
 		return DenyReasonGrantRevoked
 	case !now.Before(g.ExpiresAt):
 		return DenyReasonGrantExpired
-	case !slices.ContainsFunc(permissions, func(permission string) bool {
-		grant := ScopeSet{Permissions: g.Operations}
-		token := ScopeSet{Permissions: c.Operations}
-		return grant.Allows(permission) && (c.Operations == nil || token.Allows(permission))
-	}):
+	}
+	if reason := g.Policy.Refusal(g.CreatedAt, g.ExpiresAt); reason != "" {
+		return reason
+	}
+	grant := ScopeSet{Permissions: g.Operations}
+	token := ScopeSet{Permissions: c.Operations}
+	if !slices.ContainsFunc(permissions, func(permission string) bool {
+		return g.Policy.allows(permission) && grant.Allows(permission) && (c.Operations == nil || token.Allows(permission))
+	}) {
 		return DenyReasonGrantOperation
 	}
 	return ""
