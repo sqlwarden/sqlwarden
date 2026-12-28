@@ -206,7 +206,7 @@ func testMCPActivation(t *testing.T, built *Application, raw string, owner acces
 		}
 		tools, err := session.ListTools(ctx, nil)
 		assert.Nil(t, err)
-		if len(tools.Tools) != 3 || tools.Tools[0].Name != "describe_tables" || tools.Tools[1].Name != "find_tables" || tools.Tools[2].Name != "list_connections" {
+		if len(tools.Tools) != 4 || tools.Tools[0].Name != "browse_schema" || tools.Tools[1].Name != "describe_tables" || tools.Tools[2].Name != "find_tables" || tools.Tools[3].Name != "list_connections" {
 			t.Fatal("missing tool")
 		}
 		call := &sdk.CallToolParams{Name: "list_connections", Arguments: struct{}{}}

@@ -70,6 +70,7 @@ func testMCPReads(t *testing.T, f *targetFixture, driver string) {
 		mustFor(t)(err)
 	}
 	t.Cleanup(func() { _, _ = f.admin.Exec("DROP VIEW open_invoices"); _, _ = f.admin.Exec("DROP TABLE invoices") })
+	testBrowse(t, c, id, "target", map[string]string{"postgres": "public"}[driver])
 	var found query.TableMatches
 	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "find_tables", map[string]any{"connection_id": id, "name": "InVoIcE"}, false)), &found))
 	if found.Partial || len(found.Items) != 2 || found.Items[0].Scope == "" {

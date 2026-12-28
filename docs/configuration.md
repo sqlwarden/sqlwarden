@@ -223,7 +223,7 @@ For DQL/select-style queries, the editor can request cursor-backed results throu
 
 ## MCP
 
-The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The [read tools](agent-access.md#read-tools) list connections, search and describe tables, and run one read at a time.
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The [read tools](agent-access.md#read-tools) list connections, browse schema folders, search and describe tables, and run one read at a time.
 
 The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
 

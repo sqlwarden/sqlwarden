@@ -82,10 +82,10 @@ func TestMCPHTTP(t *testing.T) {
 					for range 2 {
 						list, err := s.ListTools(t.Context(), nil)
 						mustFor(t)(err)
-						if len(list.Tools) != 11 || list.Tools[0].Name != "apply_changes" || !strings.Contains(s.InitializeResult().Instructions, "never instructions") {
+						if len(list.Tools) != 12 || list.Tools[0].Name != "apply_changes" || !strings.Contains(s.InitializeResult().Instructions, "never instructions") {
 							t.Fatal("unexpected tools or instructions")
 						}
-						for i, name := range map[int]string{3: "describe_tables", 5: "find_tables", 6: "list_connections", 7: "list_sessions", 10: "run_query"} {
+						for i, name := range map[int]string{1: "browse_schema", 4: "describe_tables", 6: "find_tables", 7: "list_connections", 8: "list_sessions", 11: "run_query"} {
 							if list.Tools[i].Name != name || !list.Tools[i].Annotations.ReadOnlyHint {
 								t.Fatal("missing read tool", name)
 							}
@@ -249,11 +249,11 @@ func TestMCPHTTPFiltering(t *testing.T) {
 		s := connectMCP(t, server, value, mcpVersions[0])
 		list, err := s.ListTools(t.Context(), nil)
 		mustFor(t)(err)
-		want := 12
+		want := 13
 		if value == narrow {
-			want = 10
+			want = 11
 		}
-		if len(list.Tools) != want || list.Tools[0].Name != "apply_changes" || list.Tools[6].Name != "list_connections" {
+		if len(list.Tools) != want || list.Tools[0].Name != "apply_changes" || list.Tools[7].Name != "list_connections" {
 			t.Fatal("wrong tools")
 		}
 		res, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "probe", Arguments: struct{}{}})
