@@ -51,6 +51,9 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
 		if tool.Name == "execute_in_session" && (!strings.Contains(tool.Description, "conn:dml") || !strings.Contains(tool.Description, "conn:dql") || !strings.Contains(tool.Description, "restricted target login")) {
 			t.Fatal("missing writable SELECT warning")
 		}
+		if tool.Name == "commit" && (!strings.Contains(tool.Description, "close_session") || !strings.Contains(tool.Description, "Never retry an unknown outcome")) {
+			t.Fatal("missing session cleanup or unknown outcome guidance for commit")
+		}
 		if tool.Name == "apply_changes" || tool.Name == "execute_in_session" {
 			a := tool.Annotations
 			if a == nil || a.ReadOnlyHint || a.IdempotentHint || a.DestructiveHint == nil || !*a.DestructiveHint {

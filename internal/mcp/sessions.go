@@ -36,7 +36,7 @@ func sessionTools(q *query.Service) []Tool {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "list_sessions"})
 		}),
 	}
-	for name, desc := range map[string]string{"commit": "Commit the transaction and keep the session. Never retry an unknown outcome.", "rollback": "Roll back the transaction and keep the session." + rollback, "close_session": "Close the session and roll back any open transaction." + rollback} {
+	for name, desc := range map[string]string{"commit": "Commit the transaction. Never retry an unknown outcome. The database session stays open. Call close_session when you finish using it.", "rollback": "Roll back the transaction and keep the session." + rollback, "close_session": "Close the session and roll back any open transaction." + rollback} {
 		tools = append(tools, Define(name, desc, permissions, false, true, func(ctx context.Context, p access.Principal, in id) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: name, ID: in.ID})
 		}))
