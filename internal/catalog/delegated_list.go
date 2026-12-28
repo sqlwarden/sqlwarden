@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -23,17 +25,39 @@ func (s *Service) DelegatedPermissions(ctx context.Context, p access.Principal) 
 // a grant or a shared listable permission gets ErrForbidden.
 func (s *Service) ListDelegatedConnections(ctx context.Context, p access.Principal) ([]database.ConnectionLabel, error) {
 	ctx = access.BeginOperation(ctx)
-	p, err := s.deps.Requirer.DelegateMetadata(ctx, p)
+	p, grant, err := s.deps.Requirer.DelegateConnectionList(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	grant, ok := p.Grant()
-	if !ok {
-		return nil, ErrForbidden
+	return s.delegatedLabels(ctx, p, grant)
+}
+
+// HasDelegatedConnectionOperation reports whether a visible connection allows
+// any requested operation. It is for discovery only and records no denials.
+func (s *Service) HasDelegatedConnectionOperation(ctx context.Context, p access.Principal, permissions []string) (bool, error) {
+	ctx = access.BeginOperation(ctx)
+	p, grant, err := s.deps.Requirer.DiscoverConnectionList(ctx, p)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
+		return false, nil
 	}
-	if _, err := s.deps.Requirer.Org(ctx, p, grant.OrgID); err != nil {
-		return nil, err
+	if err != nil {
+		return false, err
 	}
+	labels, err := s.delegatedLabels(ctx, p, grant)
+	if err != nil {
+		return false, err
+	}
+	for _, label := range labels {
+		for _, permission := range permissions {
+			if slices.Contains(label.Operations, permission) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) delegatedLabels(ctx context.Context, p access.Principal, grant access.Grant) ([]database.ConnectionLabel, error) {
 	labels, err := s.deps.Workspaces.ListConnectionLabels(ctx, grant.OrgID, grant.ConnectionIDs)
 	if err != nil {
 		return nil, err

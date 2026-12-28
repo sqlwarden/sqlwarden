@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -33,6 +34,9 @@ func Define[In any](name, description string, permissions []string, readOnly, de
 			stop := context.AfterFunc(request, cancel)
 			defer stop()
 			out, err := call(ctx, p, in)
+			if change, ok := out.(query.ChangeResult); ok && err != nil {
+				return failure(changeError(change, err)), nil, nil
+			}
 			if err != nil {
 				return failure(toolError(err)), nil, nil
 			}
@@ -69,13 +73,10 @@ func failure(message string) *sdk.CallToolResult {
 var errInvalidArguments = errors.New("invalid tool arguments")
 
 func toolError(err error) string {
-	var action *query.AgentActionRateError
 	var schema *query.AgentSchemaRateError
 	switch {
 	case errors.Is(err, query.ErrStopUnconfirmed):
 		return `{"code":"stop_unconfirmed","message":"The database did not confirm a stop."}`
-	case errors.As(err, &action):
-		return fmt.Sprintf(`{"code":"action_rate","retry_after_seconds":%.0f}`, math.Ceil(action.RetryAfter.Seconds()))
 	case errors.As(err, &schema):
 		code := "schema_request_rate"
 		if schema.Live {
@@ -86,8 +87,6 @@ func toolError(err error) string {
 		return `{"code":"read_required","message":"run_query only runs reads. Use the SQL editor for changes."}`
 	case errors.Is(err, query.ErrUnsupportedRead):
 		return `{"code":"unsupported_read","message":"Use one supported read. If you requested a plan, this connection does not support that EXPLAIN form."}`
-	case errors.Is(err, query.ErrAgentSessionLimit):
-		return `{"code":"agent_session_limit","message":"Wait for another agent action to finish, then retry."}`
 	case errors.Is(err, query.ErrReadOnlyUnsupported):
 		return `{"code":"read_unsupported","message":"This connection does not support agent reads."}`
 	case errors.Is(err, query.ErrRowTooLarge):
@@ -96,20 +95,45 @@ func toolError(err error) string {
 		return `{"code":"invalid_arguments","message":"Check the tool input schema."}`
 	case errors.Is(err, query.ErrSchemaNavigatorUnsupported), errors.Is(err, query.ErrSchemaUnsupported), errors.Is(err, query.ErrRelationshipsUnsupported), errors.Is(err, query.ErrDefinitionUnsupported):
 		return `{"code":"unsupported_schema","message":"The database does not support this schema lookup."}`
-	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
-		return `{"code":"not_available","message":"Check your grant and connection access."}`
-	case errors.Is(err, context.DeadlineExceeded):
-		return `{"code":"timed_out","message":"Try a smaller request."}`
-	case errors.Is(err, context.Canceled):
-		return `{"code":"cancelled","message":"The call was cancelled."}`
 	default:
-		return `{"code":"failed","message":"Try again later."}`
+		return actionError(err).encode()
 	}
 }
 
-// ReadTools binds the read-only tools to the application's authorized services.
-func ReadTools(c *catalog.Service, q *query.Service) []Tool {
-	return []Tool{ListConnections(c.ListDelegatedConnections), findTables(q), describeTables(q), runQuery(q)}
+type actionProblem struct {
+	Code            string `json:"code"`
+	Message         string `json:"message,omitempty"`
+	RetryAfter      int    `json:"retry_after_seconds,omitempty"`
+	Outcome         string `json:"outcome,omitempty"`
+	FailedStatement int    `json:"failed_statement,omitempty"`
+}
+
+func (p actionProblem) encode() string {
+	body, _ := json.Marshal(p)
+	return string(body)
+}
+
+func actionError(err error) actionProblem {
+	var rate *query.AgentActionRateError
+	switch {
+	case errors.As(err, &rate):
+		return actionProblem{Code: "action_rate", RetryAfter: int(math.Ceil(rate.RetryAfter.Seconds()))}
+	case errors.Is(err, query.ErrAgentSessionLimit):
+		return actionProblem{Code: "agent_session_limit", Message: "Wait for another agent action to finish, then retry."}
+	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
+		return actionProblem{Code: "not_available", Message: "Check your grant and connection access."}
+	case errors.Is(err, context.DeadlineExceeded):
+		return actionProblem{Code: "timed_out", Message: "Try a smaller request."}
+	case errors.Is(err, context.Canceled):
+		return actionProblem{Code: "cancelled", Message: "The call was cancelled."}
+	default:
+		return actionProblem{Code: "failed", Message: "Try again later."}
+	}
+}
+
+// Tools binds MCP calls to the application's authorized services.
+func Tools(c *catalog.Service, q *query.Service) []Tool {
+	return []Tool{ListConnections(c.ListDelegatedConnections), findTables(q), describeTables(q), runQuery(q), applyChanges(c, q)}
 }
 
 // ListConnections exposes only labels selected by the authorized list service.

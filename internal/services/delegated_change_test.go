@@ -118,6 +118,9 @@ func TestDelegatedChangesPostgres(t *testing.T) {
 			f.checkChanges(t)
 			f.checkBatch(t)
 			f.checkChangeCache(t)
+			for _, version := range mcpVersions {
+				t.Run(version, func(t *testing.T) { checkMCPPostgres(t, newTargetFixture(t, newDeps(t), dsn), version) })
+			}
 			t.Run("inflight DDL", func(t *testing.T) { newTargetFixture(t, newDeps(t), dsn).checkInflightDDL(t) })
 		})
 	}
@@ -141,6 +144,13 @@ func TestDelegatedChangesMySQL(t *testing.T) {
 			must(err)
 			f.checkMyISAM(t)
 			f.checkChanges(t)
+			for _, version := range mcpVersions {
+				t.Run(version, func(t *testing.T) {
+					f := newActionFixture(t, newDeps(t), targetCredentials{"mysql", dsn}, "mysql")
+					f.useDriver(t, "mysql")
+					checkMCPMySQL(t, f, version)
+				})
+			}
 		})
 	}
 }

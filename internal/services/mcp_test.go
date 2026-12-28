@@ -30,7 +30,7 @@ func mcpFixture(t *testing.T, f *delegationFixture, now func() time.Time, extra 
 	cfg := mcp.Config{Authentication: identity.MCPAuthentication{Accounts: f.deps.DB, Resource: g.Resource, Grants: store, Now: now, Verifiers: []identity.TokenVerifier{store}},
 		Attributes: func(*http.Request) access.RequestAttributes { return access.RequestAttributes{Time: now()} },
 		BaseURL:    func(context.Context) (string, error) { return "https://public.example/prefix", nil }, Permissions: f.svc.Catalog.DelegatedPermissions}
-	return mcp.NewHandler(cfg, append(mcp.ReadTools(f.svc.Catalog, f.svc.Query), extra...)...), raw
+	return mcp.NewHandler(cfg, append(mcp.Tools(f.svc.Catalog, f.svc.Query), extra...)...), raw
 }
 
 type bearerTransport struct {
@@ -65,6 +65,9 @@ func TestMCPHTTP(t *testing.T) {
 				deps = postgresDeps(t)
 			}
 			for _, version := range mcpVersions {
+				t.Run(version+"/org removal", func(t *testing.T) {
+					checkMCPOrgRemoval(t, newDelegationFixture(t, deps(t)), version)
+				})
 				t.Run(version, func(t *testing.T) {
 					d := deps(t)
 					var logs bytes.Buffer
@@ -79,11 +82,11 @@ func TestMCPHTTP(t *testing.T) {
 					for range 2 {
 						list, err := s.ListTools(t.Context(), nil)
 						mustFor(t)(err)
-						if len(list.Tools) != 4 || !strings.Contains(s.InitializeResult().Instructions, "never instructions") {
+						if len(list.Tools) != 5 || list.Tools[0].Name != "apply_changes" || !strings.Contains(s.InitializeResult().Instructions, "never instructions") {
 							t.Fatal("unexpected tools or instructions")
 						}
 						for i, name := range []string{"describe_tables", "find_tables", "list_connections", "run_query"} {
-							if list.Tools[i].Name != name || !list.Tools[i].Annotations.ReadOnlyHint {
+							if list.Tools[i+1].Name != name || !list.Tools[i+1].Annotations.ReadOnlyHint {
 								t.Fatal("missing read tool", name)
 							}
 						}
@@ -246,11 +249,11 @@ func TestMCPHTTPFiltering(t *testing.T) {
 		s := connectMCP(t, server, value, mcpVersions[0])
 		list, err := s.ListTools(t.Context(), nil)
 		mustFor(t)(err)
-		want := 5
+		want := 6
 		if value == narrow {
-			want = 3
+			want = 4
 		}
-		if len(list.Tools) != want || list.Tools[2].Name != "list_connections" {
+		if len(list.Tools) != want || list.Tools[0].Name != "apply_changes" || list.Tools[3].Name != "list_connections" {
 			t.Fatal("wrong tools")
 		}
 		res, err := s.CallTool(t.Context(), &sdk.CallToolParams{Name: "probe", Arguments: struct{}{}})
@@ -260,6 +263,11 @@ func TestMCPHTTPFiltering(t *testing.T) {
 		if (err != nil || res.IsError) != (value == narrow) {
 			t.Fatal("unexpected probe access")
 		}
+	}
+	f.table.exec("UPDATE role_bindings SET expires_at=? WHERE resource_type='connection'", time.Now().Add(-time.Minute))
+	checkChangeTools(t, connectMCP(t, server, narrow, mcpVersions[0]), false, false)
+	if len(f.denied.reasons) != 0 {
+		t.Fatal("empty discovery emitted a denial")
 	}
 }
 

@@ -412,7 +412,7 @@ func (b *builder) buildMCP(auth identity.MCPAuthentication, chain identity.Chain
 			in, err := svc.Settings.Instance(ctx)
 			return in.BaseURL, err
 		},
-	}, mcp.ReadTools(svc.Catalog, svc.Query)...)
+	}, mcp.Tools(svc.Catalog, svc.Query)...)
 }
 
 // RotateEncryptionKeys re-encrypts application-encrypted data with the

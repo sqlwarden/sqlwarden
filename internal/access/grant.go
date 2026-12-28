@@ -175,6 +175,31 @@ func (r *Requirer) DelegateMetadata(ctx context.Context, p Principal) (Principal
 	return r.delegate(ctx, p, ListableConnectionPermissions)
 }
 
+// DelegateConnectionList checks the metadata grant and membership in its
+// organization. It returns the scoped principal and grant for list filtering.
+func (r *Requirer) DelegateConnectionList(ctx context.Context, p Principal) (Principal, Grant, error) {
+	p, err := r.DelegateMetadata(ctx, p)
+	if err != nil {
+		return Principal{}, Grant{}, err
+	}
+	grant, ok := p.Grant()
+	if !ok {
+		return Principal{}, Grant{}, ErrForbidden
+	}
+	if _, err := r.Org(ctx, p, grant.OrgID); err != nil {
+		return Principal{}, Grant{}, err
+	}
+	return p, grant, nil
+}
+
+// DiscoverConnectionList applies the same gate as DelegateConnectionList for
+// optional tool discovery, without recording a denial for an unrequested action.
+func (r *Requirer) DiscoverConnectionList(ctx context.Context, p Principal) (Principal, Grant, error) {
+	discovery := *r
+	discovery.denials = nil
+	return discovery.DelegateConnectionList(ctx, p)
+}
+
 func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []string) (Principal, error) {
 	if !p.Credential.Kind.Delegated() {
 		return p, nil
