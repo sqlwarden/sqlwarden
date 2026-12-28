@@ -30,6 +30,17 @@ type Controller interface {
 	InTransaction() bool
 }
 
+// Interactive pins a connection and admits single statements under the requested commit mode.
+type Interactive interface {
+	SavepointController
+	// PinAgent reserves a single physical connection until driver close.
+	PinAgent(context.Context) error
+	// ReleaseLocks clears session locks after a protected read or fails closed.
+	ReleaseLocks(context.Context) error
+	// ClassifySession rejects unsupported forms for the given manual commit flag.
+	ClassifySession(context.Context, string, bool) (classifier.Result, error)
+}
+
 // AtomicBatch opts an engine into delegated batches for statement forms
 // whose local table and schema changes participate in the transaction.
 type AtomicBatch interface {

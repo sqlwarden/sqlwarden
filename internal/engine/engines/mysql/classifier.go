@@ -17,6 +17,33 @@ var _ classifier.Classifier = (*Driver)(nil)
 // as SQL: /*! in MySQL and MariaDB, /*M! in MariaDB, and /*T! in TiDB.
 var executableComment = regexp.MustCompile(`/\*[MT]?!`)
 
+// ClassifySession admits only reads and changes supported in this commit mode.
+func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+	if err != nil || cl.StatementCount != 1 {
+		return classifier.Result{}, err
+	}
+	tree, _, err := parseMySQL(ctx, sql)
+	if err != nil {
+		return classifier.Result{}, err
+	}
+	switch tree.Items[0].(type) {
+	case *ast.SelectStmt:
+		if cl.Kind == classifier.KindDQL {
+			return cl, nil
+		}
+	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt:
+		if cl.Kind == classifier.KindDML {
+			return cl, nil
+		}
+	case *ast.CreateTableStmt, *ast.AlterTableStmt, *ast.DropTableStmt:
+		if !manual && cl.Kind == classifier.KindDDL {
+			return cl, nil
+		}
+	}
+	return classifier.Result{Kind: classifier.KindUnknown}, nil
+}
+
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
 //

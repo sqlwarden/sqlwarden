@@ -319,6 +319,13 @@ Each API process counts agent sessions separately on each connection. The instan
 
 An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not. At a limit an agent action is refused at once and can be retried.
 
+Reusable sessions count even while idle. Use `list_sessions` and `close_session` to release a slot. The same settings endpoints accept two positive idle limits. Organizations can only lower them or inherit them:
+
+- `agent_transaction_idle_seconds`: 120 by default. Roll back the transaction but keep the session.
+- `agent_session_idle_seconds`: 600 by default. Close the session and roll back pending work.
+
+Idle time starts when an action finishes. Listing sessions does not refresh it. Changes to idle limits apply at the next session check.
+
 ## Schema Snapshots
 
 Persistent schema snapshots are enabled by default per organization and can be

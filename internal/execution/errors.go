@@ -111,12 +111,14 @@ func (e *CursorStoppedError) Is(target error) bool { return target == ErrCursorL
 // the account must wait for a database session of the same kind (editor, export, or
 // grant) on the connection to finish closing before opening another one.
 var (
-	ErrSessionNotFound          = errors.New("execution session not found")
-	ErrOpenRevoked              = errors.New("execution session was ended while it was being opened")
-	ErrStillClosing             = errors.New("execution sessions are still closing")
-	ErrTooManyClosing           = errors.New("too many execution sessions are still closing")
-	ErrCursorLost               = errors.New("execution cursor is no longer available")
-	ErrTransactionLost          = errors.New("execution transaction is no longer available")
+	ErrSessionNotFound = errors.New("execution session not found")
+	ErrOpenRevoked     = errors.New("execution session was ended while it was being opened")
+	ErrStillClosing    = errors.New("execution sessions are still closing")
+	ErrTooManyClosing  = errors.New("too many execution sessions are still closing")
+	ErrCursorLost      = errors.New("execution cursor is no longer available")
+	ErrTransactionLost = errors.New("execution transaction is no longer available")
+	// ErrAgentRolledBack reports a confirmed full rollback after failed savepoint recovery.
+	ErrAgentRolledBack          = errors.New("agent transaction rolled back")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")
 	ErrStopUnconfirmed          = errors.New("execution stop is not confirmed by the target")
 	ErrNotStarted               = errors.New("execution was cancelled before it started")

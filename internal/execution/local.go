@@ -11,6 +11,7 @@ import (
 	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/metadata"
+	"github.com/sqlwarden/internal/engine/transaction"
 )
 
 const connectTimeout = 10 * time.Second
@@ -169,6 +170,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		WorkspaceID:  scope.WorkspaceID,
 		GrantID:      scope.GrantID,
 		AgentLimits:  req.AgentLimits,
+		AgentEnded:   req.AgentEnded,
 		ReadOnly:     req.ReadOnly,
 		Private:      req.Ephemeral || scope.GrantID != "",
 	})
@@ -193,7 +195,16 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	}
 
 	sess, created, err := opening.Session(ctx, creds.Driver, func(ctx context.Context) (connection.Target, error) {
-		return r.connect(ctx, creds, req.Limits)
+		target, err := r.connect(ctx, creds, req.Limits)
+		if err == nil && req.AgentEnded != nil {
+			driver, ok := target.Driver.(transaction.Interactive)
+			if !ok || driver.PinAgent(ctx) != nil {
+				_ = target.Driver.Close()
+				target.Teardown()
+				return connection.Target{}, ErrReadOnlyUnsupported
+			}
+		}
+		return target, err
 	})
 	if errors.Is(err, connection.ErrOpeningRevoked) {
 		r.logger.InfoContext(ctx, "database session ended while it was being opened",
@@ -303,6 +314,7 @@ func (r *LocalRuntime) List(ctx context.Context, filter SessionFilter) ([]Sessio
 				WorkspaceID:  ref.WorkspaceID,
 				AccountID:    ref.AccountID,
 				ConnectionID: ref.ConnectionID,
+				GrantID:      ref.GrantID,
 			},
 			Driver:        ref.Driver,
 			TunnelHealthy: ref.TunnelHealthy,

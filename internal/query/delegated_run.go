@@ -88,6 +88,9 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 }
 
 type agentAction struct {
+	existing                          *agentSession
+	ended                             func(bool, bool, string)
+	reason                            string
 	change                            *agentChange
 	operation                         string
 	ref                               access.ConnRef
@@ -125,6 +128,13 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	}
 	ctx, cancel := context.WithDeadline(ctx, auth.end(start))
 	defer cancel()
+	if action.existing != nil {
+		session := *action.existing
+		session.limits = auth.Limits
+		rows, truncated, err := work(ctx, session)
+		s.emitAgentAction(context.WithoutCancel(ctx), p, auth, action, rows, truncated, err, time.Since(start))
+		return err
+	}
 	session, err := s.openAgentSession(ctx, p, action, auth)
 	if err != nil {
 		return err
@@ -132,11 +142,14 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	var rows int
 	var truncated, ran bool
 	defer func() {
+		if action.ended != nil && err == nil {
+			return
+		}
 		cleanup := context.WithoutCancel(ctx)
 		if closeErr := s.deps.Runtime.Close(cleanup, session.scope, session.info.ID); closeErr != nil {
 			s.deps.Logger.WarnContext(cleanup, "agent session close failed", session.logAttrs...)
 		}
-		if ran {
+		if ran && action.ended == nil {
 			s.emitAgentAction(cleanup, p, auth, action, rows, truncated, err, time.Since(start))
 		}
 	}()
@@ -150,7 +163,7 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	}
 	ctx, cancel = context.WithDeadline(ctx, auth.end(start))
 	defer cancel()
-	if action.change != nil && session.info.Driver != auth.driver {
+	if (action.change != nil || action.ended != nil) && session.info.Driver != auth.driver {
 		return ErrUnsupportedChange
 	}
 	session.limits = auth.Limits
@@ -181,7 +194,7 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 			return agentSession{}, err
 		}
 	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: action.readOnly, Limits: auth.Limits, AgentLimits: auth.agentLimits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, ReadOnly: action.readOnly, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)
@@ -252,6 +265,12 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth 
 			"rows":         strconv.Itoa(rows),
 			"truncated":    strconv.FormatBool(truncated),
 		}),
+	}
+	if action.reason != "" {
+		event.Metadata["reason"] = action.reason
+	}
+	if errors.Is(actionErr, execution.ErrOutcomeUnknown) {
+		event.DecisionReason = "unknown"
 	}
 	if action.change != nil {
 		action.change.auditMetadata(event.Metadata)

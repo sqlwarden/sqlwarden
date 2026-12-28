@@ -91,6 +91,12 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, connection.ErrAgentUncertain) {
+		return ErrOutcomeUnknown
+	}
+	if errors.Is(err, connection.ErrAgentRolledBack) {
+		return ErrAgentRolledBack
+	}
 	closed := false
 	if isContextError(err) || ctx.Err() != nil {
 		if !isContextError(err) {

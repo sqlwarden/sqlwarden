@@ -58,6 +58,8 @@ type Store interface {
 // Policy is the effective runtime configuration for a workspace.
 type Policy struct {
 	AgentMaxDuration         time.Duration
+	AgentSessionIdle         time.Duration
+	AgentTransactionIdle     time.Duration
 	AgentMaxRows             int
 	AgentMaxBytes            int64
 	AgentMaxActionsPerMinute int
@@ -115,6 +117,8 @@ type Service struct {
 	deps Deps
 	// reads maps the readKey of each running delegated read to its cancel function.
 	reads           sync.Map
+	agents          sync.Map
+	idleNotices     idleNotices
 	actions         grantRate
 	schemaRequests  grantRate
 	schemaLiveLoads grantRate

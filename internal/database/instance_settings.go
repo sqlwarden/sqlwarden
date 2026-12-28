@@ -18,6 +18,8 @@ const (
 	DefaultAgentMaxSessionsPerAccount          = 4
 	DefaultAgentMaxSessionsPerConnection       = 20
 	DefaultAgentMaxActionSeconds               = 60
+	DefaultAgentSessionIdleSeconds             = 600
+	DefaultAgentTransactionIdleSeconds         = 120
 	DefaultAgentMaxResultRows                  = 500
 	DefaultAgentMaxResultBytes                 = 10485760
 	DefaultAgentMaxActionsPerMinute            = 500
@@ -50,6 +52,8 @@ type InstanceSettings struct {
 	AgentMaxSessionsPerAccount    int       `bun:",notnull" json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection int       `bun:",notnull" json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         int64     `bun:",notnull" json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       int64     `bun:",notnull" json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   int64     `bun:",notnull" json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            int       `bun:",notnull" json:"agent_max_result_rows"`
 	AgentMaxResultBytes           int64     `bun:",notnull" json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      int       `bun:",notnull" json:"agent_max_actions_per_minute"`
@@ -95,6 +99,8 @@ type OrganizationRuntimeSettings struct {
 	AgentMaxSessionsPerAccount    *int   `json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection *int   `json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         *int64 `json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       *int64 `json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   *int64 `json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            *int   `json:"agent_max_result_rows"`
 	AgentMaxResultBytes           *int64 `json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      *int   `json:"agent_max_actions_per_minute"`
@@ -124,6 +130,8 @@ func DefaultInstanceSettings() InstanceSettings {
 		AgentMaxSessionsPerAccount:    DefaultAgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: DefaultAgentMaxSessionsPerConnection,
 		AgentMaxActionSeconds:         DefaultAgentMaxActionSeconds,
+		AgentSessionIdleSeconds:       DefaultAgentSessionIdleSeconds,
+		AgentTransactionIdleSeconds:   DefaultAgentTransactionIdleSeconds,
 		AgentMaxResultRows:            DefaultAgentMaxResultRows,
 		AgentMaxResultBytes:           DefaultAgentMaxResultBytes,
 		AgentMaxActionsPerMinute:      DefaultAgentMaxActionsPerMinute,
@@ -232,6 +240,8 @@ func upsertInstanceSettings(ctx context.Context, idb bun.IDB, settings InstanceS
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_session_idle_seconds = EXCLUDED.agent_session_idle_seconds").
+		Set("agent_transaction_idle_seconds = EXCLUDED.agent_transaction_idle_seconds").
 		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
 		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
 		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").
@@ -426,6 +436,8 @@ func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, setting
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_session_idle_seconds = EXCLUDED.agent_session_idle_seconds").
+		Set("agent_transaction_idle_seconds = EXCLUDED.agent_transaction_idle_seconds").
 		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
 		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
 		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").

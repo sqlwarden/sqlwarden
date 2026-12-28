@@ -230,6 +230,8 @@ type updateInstanceSettingsRequest struct {
 	AgentMaxSessionsPerAccount    *int                   `json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection *int                   `json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         *int64                 `json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       *int64                 `json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   *int64                 `json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            *int                   `json:"agent_max_result_rows"`
 	AgentMaxResultBytes           *int64                 `json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      *int                   `json:"agent_max_actions_per_minute"`
@@ -299,6 +301,8 @@ func instanceSettingsResponse(in settings.Instance) map[string]any {
 		"agent_max_sessions_per_account":    in.AgentMaxSessionsPerAccount,
 		"agent_max_sessions_per_connection": in.AgentMaxSessionsPerConnection,
 		"agent_max_action_seconds":          in.AgentMaxActionSeconds,
+		"agent_session_idle_seconds":        in.AgentSessionIdleSeconds,
+		"agent_transaction_idle_seconds":    in.AgentTransactionIdleSeconds,
 		"agent_max_result_rows":             in.AgentMaxResultRows,
 		"agent_max_result_bytes":            in.AgentMaxResultBytes,
 		"agent_max_actions_per_minute":      in.AgentMaxActionsPerMinute,

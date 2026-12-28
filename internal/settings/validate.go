@@ -120,6 +120,12 @@ func validateAgentSessionLimits(in Instance) error {
 	if in.AgentMaxActionSeconds <= 0 || in.AgentMaxActionSeconds > MaxDurationSeconds {
 		return fmt.Errorf("validate runtime settings: agent_max_action_seconds is outside the supported range")
 	}
+	if in.AgentSessionIdleSeconds <= 0 || in.AgentSessionIdleSeconds > MaxDurationSeconds {
+		return fmt.Errorf("validate runtime settings: agent_session_idle_seconds is outside the supported range")
+	}
+	if in.AgentTransactionIdleSeconds <= 0 || in.AgentTransactionIdleSeconds > MaxDurationSeconds {
+		return fmt.Errorf("validate runtime settings: agent_transaction_idle_seconds is outside the supported range")
+	}
 	if in.AgentMaxResultRows <= 0 {
 		return fmt.Errorf("validate runtime settings: agent_max_result_rows must be greater than 0")
 	}
@@ -150,6 +156,14 @@ func validateOrgOverrides(v *validator.Validator, o OrgOverrides, in Instance) {
 	if o.AgentMaxActionSeconds != nil {
 		v.CheckField(*o.AgentMaxActionSeconds > 0 && *o.AgentMaxActionSeconds <= in.AgentMaxActionSeconds,
 			"agent_max_action_seconds", "Time limit for an agent action must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentSessionIdleSeconds != nil {
+		v.CheckField(*o.AgentSessionIdleSeconds > 0 && *o.AgentSessionIdleSeconds <= in.AgentSessionIdleSeconds,
+			"agent_session_idle_seconds", "Time limit for an idle agent session must be greater than 0 and no greater than the instance limit.")
+	}
+	if o.AgentTransactionIdleSeconds != nil {
+		v.CheckField(*o.AgentTransactionIdleSeconds > 0 && *o.AgentTransactionIdleSeconds <= in.AgentTransactionIdleSeconds,
+			"agent_transaction_idle_seconds", "Time limit for an idle agent transaction must be greater than 0 and no greater than the instance limit.")
 	}
 	if o.AgentMaxResultRows != nil {
 		v.CheckField(*o.AgentMaxResultRows > 0 && *o.AgentMaxResultRows <= in.AgentMaxResultRows,

@@ -41,10 +41,17 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
 	if read {
 		want = append(want, "run_query")
 	}
+	if read || change {
+		want = append(want, "close_session", "commit", "execute_in_session", "list_sessions", "open_session", "rollback")
+		slices.Sort(want)
+	}
 	var names []string
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
-		if tool.Name == "apply_changes" {
+		if tool.Name == "execute_in_session" && (!strings.Contains(tool.Description, "conn:dml") || !strings.Contains(tool.Description, "conn:dql") || !strings.Contains(tool.Description, "restricted target login")) {
+			t.Fatal("missing writable SELECT warning")
+		}
+		if tool.Name == "apply_changes" || tool.Name == "execute_in_session" {
 			a := tool.Annotations
 			if a == nil || a.ReadOnlyHint || a.IdempotentHint || a.DestructiveHint == nil || !*a.DestructiveHint {
 				t.Fatal("missing destructive change annotations")

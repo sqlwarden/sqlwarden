@@ -461,6 +461,8 @@ func (q queryPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (q
 		CursorPageSize:   e.QueryCursorPageSize,
 
 		AgentMaxDuration:         time.Duration(e.AgentMaxActionSeconds) * time.Second,
+		AgentSessionIdle:         time.Duration(e.AgentSessionIdleSeconds) * time.Second,
+		AgentTransactionIdle:     time.Duration(e.AgentTransactionIdleSeconds) * time.Second,
 		AgentMaxRows:             e.AgentMaxResultRows,
 		AgentMaxBytes:            e.AgentMaxResultBytes,
 		AgentMaxActionsPerMinute: e.AgentMaxActionsPerMinute,

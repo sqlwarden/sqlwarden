@@ -21,6 +21,7 @@ import (
 // the live connection through DB(), never through the field directly.
 type Driver struct {
 	db           *sql.DB
+	pinned       *sql.Conn
 	currentTx    *sql.Tx
 	kill         statementKill
 	connIDs      connIDs
@@ -117,6 +118,9 @@ func (d *Driver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
 	}
+	if d.pinned != nil {
+		return d.pinned
+	}
 	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
 		return pinned
 	}
@@ -210,6 +214,9 @@ func (d *Driver) Ping(ctx context.Context) error {
 // Close implements [engine.Driver]. It also releases the TLS and dialer
 // registrations of the connection.
 func (d *Driver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	defer d.releaseRegistrations()
 	return d.db.Close()
 }

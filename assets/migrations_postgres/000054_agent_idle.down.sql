@@ -1,0 +1,4 @@
+ALTER TABLE instance_settings DROP COLUMN agent_session_idle_seconds;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_session_idle_seconds;
+ALTER TABLE instance_settings DROP COLUMN agent_transaction_idle_seconds;
+ALTER TABLE organization_runtime_settings DROP COLUMN agent_transaction_idle_seconds;

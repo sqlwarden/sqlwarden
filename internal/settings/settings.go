@@ -37,6 +37,8 @@ type Effective struct {
 	AgentMaxSessionsPerAccount    int
 	AgentMaxSessionsPerConnection int
 	AgentMaxActionSeconds         int64
+	AgentSessionIdleSeconds       int64
+	AgentTransactionIdleSeconds   int64
 	AgentMaxResultRows            int
 	AgentMaxResultBytes           int64
 	AgentMaxActionsPerMinute      int
@@ -231,6 +233,8 @@ func EffectiveFromInstance(in Instance) Effective {
 		AgentMaxSessionsPerAccount:    in.AgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: in.AgentMaxSessionsPerConnection,
 		AgentMaxActionSeconds:         in.AgentMaxActionSeconds,
+		AgentSessionIdleSeconds:       in.AgentSessionIdleSeconds,
+		AgentTransactionIdleSeconds:   in.AgentTransactionIdleSeconds,
 		AgentMaxResultRows:            in.AgentMaxResultRows,
 		AgentMaxResultBytes:           in.AgentMaxResultBytes,
 		AgentMaxActionsPerMinute:      in.AgentMaxActionsPerMinute,
@@ -265,6 +269,12 @@ func applyOrgOverrides(effective Effective, overrides OrgOverrides) Effective {
 	}
 	if v := overrides.AgentMaxActionSeconds; v != nil && *v > 0 && *v < effective.AgentMaxActionSeconds {
 		effective.AgentMaxActionSeconds = *v
+	}
+	if v := overrides.AgentSessionIdleSeconds; v != nil && *v > 0 && *v < effective.AgentSessionIdleSeconds {
+		effective.AgentSessionIdleSeconds = *v
+	}
+	if v := overrides.AgentTransactionIdleSeconds; v != nil && *v > 0 && *v < effective.AgentTransactionIdleSeconds {
+		effective.AgentTransactionIdleSeconds = *v
 	}
 	if v := overrides.AgentMaxResultRows; v != nil && *v > 0 && *v < effective.AgentMaxResultRows {
 		effective.AgentMaxResultRows = *v

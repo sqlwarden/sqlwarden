@@ -1,0 +1,326 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/transaction"
+	"github.com/sqlwarden/internal/execution"
+)
+
+// AgentRequest selects one session action. Only open accepts a connection and access mode.
+type AgentRequest struct {
+	Operation, ID, Access, Mode, SQL string
+	ConnectionID                     int64
+	ConfirmUnsafe                    bool
+}
+
+// AgentStatus omits pending SQL and identifies only a session of the caller.
+type AgentStatus struct {
+	ID           string `json:"session_id"`
+	ConnectionID int64  `json:"connection_id"`
+	Access       string `json:"access"`
+	Mode         string `json:"mode"`
+	Open         bool   `json:"open"`
+	Pending      int    `json:"pending_statements"`
+	Age          int64  `json:"age_seconds"`
+	Idle         int64  `json:"idle_seconds"`
+	Busy         bool   `json:"busy,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// AgentResult carries a safe snapshot even when a statement fails.
+type AgentResult struct {
+	*AgentStatus
+	Result   *ResultSet     `json:"result,omitempty"`
+	Rows     *int64         `json:"rows_affected,omitempty"`
+	Outcome  string         `json:"outcome,omitempty"`
+	Sessions *[]AgentStatus `json:"sessions,omitempty"`
+}
+
+// ErrAgentIdle reports a transaction the target rolled back after inactivity.
+var ErrAgentIdle = errors.New("idle transaction rolled back")
+
+// ErrAgentBusy refuses overlapping actions without waiting.
+var ErrAgentBusy = errors.New("agent session busy")
+
+// ErrAgentSelect identifies an owner's missing writable-read authority.
+var ErrAgentSelect = errors.New("writable read requires conn:dql and conn:dml")
+
+// ErrAgentUnknown means the target did not confirm the outcome.
+var ErrAgentUnknown = execution.ErrOutcomeUnknown
+
+// The runtime owns the connection. Only the action holding the lock changes pending permissions.
+type interactive struct {
+	sync.Mutex
+	agentSession
+	owner          access.Principal
+	auth           agentAuthorization
+	idleAuth       agentAuthorization
+	status         AgentStatus
+	snapshot       atomic.Pointer[AgentStatus]
+	pending        []string
+	created, last  time.Time
+	active, closed atomic.Bool
+	timer          atomic.Pointer[time.Timer]
+	reason         atomic.Pointer[string]
+	done           chan struct{}
+	outcome        string
+}
+
+func (a *interactive) view(now time.Time) *AgentStatus {
+	v := a.status
+	v.Age = int64(now.Sub(a.created).Seconds())
+	v.Idle = int64(now.Sub(a.last).Seconds())
+	return &v
+}
+
+// AgentSession authorizes and performs one action under the caller's grant and client.
+func (s *Service) AgentSession(ctx context.Context, p access.Principal, in AgentRequest) (AgentResult, error) {
+	if !p.Credential.Kind.Delegated() {
+		return AgentResult{}, ErrForbidden
+	}
+	if in.Operation == "open_session" {
+		return s.openInteractive(ctx, p, in)
+	}
+	if in.Operation == "list_sessions" {
+		return s.listInteractive(ctx, p)
+	}
+	start := time.Now()
+	if err := s.takeAgentAction(ctx, p, 0); err != nil {
+		return AgentResult{}, err
+	}
+	if _, err := s.deps.Requirer.DelegateMetadata(ctx, p); err != nil {
+		if errors.Is(err, ErrForbidden) {
+			return AgentResult{}, ErrNotFound
+		}
+		return AgentResult{}, err
+	}
+	key := readKeyOf(p, in.ID)
+	value, ok := s.agents.Load(key)
+	if !ok {
+		return s.idleResult(ctx, p, key)
+	}
+	a := value.(*interactive)
+	if !a.TryLock() {
+		if _, _, err := s.authorizeInteractive(ctx, p, a.auth.Ref, a, AgentRequest{Operation: "list_sessions"}); err != nil {
+			return AgentResult{}, ErrNotFound
+		}
+		return AgentResult{}, ErrAgentBusy
+	}
+	defer a.Unlock()
+	if a.closed.Load() || a.expire(s, time.Now()) {
+		return s.idleResult(ctx, p, key)
+	}
+	return s.sessionAction(ctx, p, a, in, start)
+}
+
+func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *interactive, in AgentRequest, start time.Time) (AgentResult, error) {
+	out := AgentResult{}
+	action := agentAction{operation: "queries:" + in.Operation, existing: &a.agentSession, ref: a.auth.Ref}
+	var permissions []string
+	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+		if in.Operation == "execute_in_session" && len(a.pending) > 0 {
+			if err := a.checkAccess(ctx, s); err != nil {
+				return agentAuthorization{}, err
+			}
+		}
+		auth, used, err := s.authorizeInteractive(ctx, p, ref, a, in)
+		permissions = used
+		if err == nil {
+			a.idleAuth = auth
+			if a.closed.Load() || a.expire(s, time.Now()) {
+				return agentAuthorization{}, ErrNotFound
+			}
+		}
+		return auth, err
+	}
+	err := s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
+		defer func() {
+			a.last = time.Now()
+			a.publish()
+			if !a.closed.Load() {
+				a.schedule(s)
+			}
+		}()
+		err := a.perform(ctx, s, session, in, permissions, &out)
+		if out.Result != nil {
+			return out.Result.RowsReturned, out.Result.Truncated, err
+		}
+		if out.Rows != nil {
+			return int(*out.Rows), false, err
+		}
+		return 0, false, err
+	})
+	if errors.Is(err, ErrForbidden) || errors.Is(err, ErrAgentSelect) || errors.Is(err, ErrNotFound) {
+		_ = a.checkAccess(ctx, s)
+		if a.closed.Load() {
+			return s.idleResult(ctx, p, readKeyOf(p, in.ID))
+		}
+	}
+	out.AgentStatus = a.view(time.Now())
+	if out.Reason == "transaction_idle_timeout" {
+		if err != nil && !errors.Is(err, ErrAgentIdle) {
+			out.Reason = ""
+		} else if out.Open {
+			a.status.Reason = ""
+			a.publish()
+		}
+	}
+	var target *execution.TargetError
+	if errors.As(err, &target) {
+		return out, ErrChangeFailed
+	}
+	return out, err
+}
+
+func (s *Service) openInteractive(ctx context.Context, p access.Principal, in AgentRequest) (AgentResult, error) {
+	if in.Mode == "" {
+		in.Mode = "auto"
+	}
+	read := in.Access == "read_only"
+	if (!read && in.Access != "read_write") || (in.Mode != "auto" && (read || in.Mode != "manual")) || in.ConnectionID <= 0 {
+		return AgentResult{}, ErrUnsupportedChange
+	}
+	a := &interactive{owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
+	action := agentAction{operation: "sessions:open", readOnly: read, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
+	action.ended = func(rollback, unknown bool, reason string) { a.ended(s, rollback, unknown, reason) }
+	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+		auth, _, err := s.authorizeInteractive(ctx, p, ref, a, in)
+		if err == nil {
+			a.auth = auth
+		}
+		return auth, err
+	}
+	var out AgentResult
+	err := s.runAgentAction(ctx, p, action, time.Now(), func(ctx context.Context, session agentSession) (int, bool, error) {
+		if in.Mode == "manual" {
+			if _, err := s.deps.Runtime.SetMode(ctx, session.scope, session.info.ID, execution.TxModeManual); err != nil {
+				return 0, false, err
+			}
+		}
+		a.Lock()
+		defer a.Unlock()
+		a.agentSession = session
+		a.idleAuth = a.auth
+		a.created = time.Now()
+		a.last = a.created
+		a.status.ID = string(session.info.ID)
+		key := readKeyOf(p, a.status.ID)
+		a.active.Store(true)
+		a.publish()
+		s.agents.Store(key, a)
+		if a.closed.Load() {
+			s.agents.Delete(key)
+			return 0, false, ErrNotFound
+		}
+		out.AgentStatus = a.view(a.created)
+		a.schedule(s)
+		return 0, false, nil
+	})
+	if errors.Is(err, ErrAgentSessionLimit) {
+		out, _ = s.listInteractive(ctx, p)
+	}
+	return out, err
+}
+
+func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, ref access.ConnRef, a *interactive, in AgentRequest) (agentAuthorization, []string, error) {
+	ctx = access.BeginOperation(ctx)
+	var none agentAuthorization
+	actor, err := s.deps.Requirer.DelegateMetadata(ctx, p)
+	if err != nil {
+		return none, nil, err
+	}
+	grant, ok := actor.Grant()
+	if !ok {
+		return none, nil, ErrForbidden
+	}
+	if ref.WorkspaceID == 0 {
+		ref, err = s.deps.Requirer.GrantedConnection(ctx, actor, ref.ConnectionID)
+		if err != nil {
+			return none, nil, err
+		}
+	}
+	conn, ws, err := s.deps.Requirer.ResolveConnection(ctx, actor, ref)
+	if err != nil {
+		return none, nil, err
+	}
+	driver, ok := s.deps.Analyzers.Classifier(conn.Driver).(transaction.Interactive)
+	if !ok || a.info.Driver != "" && a.info.Driver != conn.Driver {
+		return none, nil, ErrUnsupportedChange
+	}
+	required, err := a.required(ctx, driver, in)
+	if err != nil {
+		return none, nil, err
+	}
+	if len(required) == 0 {
+		required = []string{access.PermConnDQL}
+		if a.status.Access == "read_write" {
+			required[0] = access.PermConnDML
+			if slices.Contains(grant.PermissionsFor(p, time.Now()), access.PermConnDDL) && s.deps.Requirer.Can(ctx, actor, ref.OrgID, ws.OwnerType, "connection", conn.ID, access.PermConnDDL) {
+				required[0] = access.PermConnDDL
+			}
+		}
+	}
+	auth, err := s.agentBounds(ctx, actor, ref, conn, ws, grant, false)
+	if err != nil {
+		return none, nil, err
+	}
+	ctx = access.BeginOperation(ctx)
+	for _, perm := range required {
+		scoped, err := s.deps.Requirer.Delegate(ctx, p, perm)
+		if err == nil {
+			err = s.deps.Requirer.Authorize(ctx, scoped, ref.OrgID, ws.OwnerType, "connection", conn.ID, perm)
+		}
+		if err != nil {
+			if in.Operation == "execute_in_session" && len(required) == 2 && errors.Is(err, ErrForbidden) {
+				return none, nil, ErrAgentSelect
+			}
+			return none, nil, err
+		}
+	}
+	if in.Operation == "execute_in_session" && required[0] == access.PermConnDML && !in.ConfirmUnsafe {
+		if err := s.refuseUnsafe(ctx, conn.Driver, in.SQL, a.logAttrs); err != nil {
+			return none, nil, err
+		}
+	}
+	return auth, required, nil
+}
+
+func (a *interactive) required(ctx context.Context, d transaction.Interactive, in AgentRequest) ([]string, error) {
+	switch in.Operation {
+	case "commit":
+		return a.pending, nil
+	case "open_session", "rollback", "close_session", "list_sessions":
+		return nil, nil
+	case "execute_in_session":
+		if strings.Contains(strings.TrimSuffix(strings.TrimSpace(in.SQL), ";"), ";") {
+			return nil, ErrUnsupportedChange
+		}
+		cl, err := d.ClassifySession(ctx, in.SQL, a.status.Mode == "manual")
+		if err != nil || cl.StatementCount != 1 || cl.ReturnsRows {
+			return nil, ErrUnsupportedChange
+		}
+		if a.status.Access == "read_only" && cl.Kind != classifier.KindDQL {
+			return nil, ErrReadRequired
+		}
+		switch cl.Kind {
+		case classifier.KindDQL:
+			if a.status.Access == "read_write" {
+				return []string{access.PermConnDQL, access.PermConnDML}, nil
+			}
+		case classifier.KindDML, classifier.KindDDL:
+		default:
+			return nil, ErrUnsupportedChange
+		}
+		return []string{permissionForKind(cl.Kind)}, nil
+	}
+	return nil, ErrValidation
+}

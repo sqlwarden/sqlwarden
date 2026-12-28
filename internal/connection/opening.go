@@ -22,8 +22,8 @@ var (
 )
 
 // Owner says for whom a session is opened and on which connection. A private
-// session is never shared: it is not returned to or listed for anyone, and is
-// reachable only by its ID. GrantID is empty for a session that the
+// session is never pooled. Workspace listings include reusable agent sessions
+// but not private sessions for one action. GrantID is empty for a session that the
 // account opens for itself.
 type Owner struct {
 	AccountID    string
@@ -35,6 +35,7 @@ type Owner struct {
 	// ReadOnly requires a private session with the engine's read-only protections.
 	ReadOnly    bool
 	AgentLimits AgentSessionLimits
+	AgentEnded  func(rollback, unknown bool, reason string)
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }

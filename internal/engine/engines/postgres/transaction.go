@@ -8,6 +8,22 @@ import (
 	"github.com/sqlwarden/internal/engine/transaction"
 )
 
+// PinAgent implements [transaction.Interactive].
+func (d *registeredDriver) PinAgent(ctx context.Context) error {
+	c, err := d.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	d.pinned = c
+	return nil
+}
+
+// ReleaseLocks implements [transaction.Interactive].
+func (d *registeredDriver) ReleaseLocks(ctx context.Context) error {
+	_, err := d.pinned.ExecContext(ctx, "SELECT pg_catalog.pg_advisory_unlock_all()")
+	return err
+}
+
 var errAlreadyInTransaction = errors.New("transaction already open")
 
 var _ transaction.SavepointController = (*Driver)(nil)
@@ -18,7 +34,11 @@ func (d *Driver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("postgres: begin tx: %w", errAlreadyInTransaction)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	begin := d.db.BeginTx
+	if d.pinned != nil {
+		begin = d.pinned.BeginTx
+	}
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("postgres: begin tx: %w", err)
 	}

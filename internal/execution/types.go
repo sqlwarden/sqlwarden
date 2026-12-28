@@ -41,6 +41,9 @@ type Limits struct {
 	MaxBytes int64
 }
 
+// ReapInterval is the runtime's interval for checking idle sessions.
+const ReapInterval = connection.ReapInterval
+
 // AgentSessionLimits bounds concurrent agent sessions on one connection.
 type AgentSessionLimits = connection.AgentSessionLimits
 
@@ -57,6 +60,8 @@ type OpenRequest struct {
 	Limits Limits
 	// AgentLimits must be positive when Scope names a grant.
 	AgentLimits AgentSessionLimits
+	// AgentEnded requests a pinned session and receives its automatic rollback and cleanup uncertainty at close.
+	AgentEnded func(rollback, unknown bool, reason string)
 }
 
 // SessionInfo describes a database session. A nil TunnelHealthy means that the

@@ -34,6 +34,9 @@ func Define[In any](name, description string, permissions []string, readOnly, de
 			stop := context.AfterFunc(request, cancel)
 			defer stop()
 			out, err := call(ctx, p, in)
+			if session, ok := out.(query.AgentResult); ok && err != nil {
+				return failure(sessionError(session, err)), nil, nil
+			}
 			if change, ok := out.(query.ChangeResult); ok && err != nil {
 				return failure(changeError(change, err)), nil, nil
 			}
@@ -133,7 +136,7 @@ func actionError(err error) actionProblem {
 
 // Tools binds MCP calls to the application's authorized services.
 func Tools(c *catalog.Service, q *query.Service) []Tool {
-	return []Tool{ListConnections(c.ListDelegatedConnections), findTables(q), describeTables(q), runQuery(q), applyChanges(c, q)}
+	return append([]Tool{ListConnections(c.ListDelegatedConnections), findTables(q), describeTables(q), runQuery(q), applyChanges(c, q)}, sessionTools(q)...)
 }
 
 // ListConnections exposes only labels selected by the authorized list service.

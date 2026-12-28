@@ -12,6 +12,32 @@ import (
 
 var _ classifier.Classifier = (*Driver)(nil)
 
+// ClassifySession admits only reads and changes supported in this commit mode.
+func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+	if err != nil || cl.StatementCount != 1 {
+		return classifier.Result{}, err
+	}
+	statements, _, err := parsePostgres(ctx, sql)
+	if err != nil {
+		return classifier.Result{}, err
+	}
+	node := statements[0].AST
+	if _, ok := node.(*ast.SelectStmt); ok && cl.Kind == classifier.KindDQL {
+		return cl, nil
+	}
+	if batchChange(node) {
+		return cl, nil
+	}
+	if !manual {
+		switch node.(type) {
+		case *ast.CreateStmt, *ast.AlterTableStmt, *ast.DropStmt:
+			return cl, nil
+		}
+	}
+	return classifier.Result{Kind: classifier.KindUnknown}, nil
+}
+
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
 func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {

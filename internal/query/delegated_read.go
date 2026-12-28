@@ -38,6 +38,9 @@ type DelegatedRead struct {
 	Limits       execution.Limits
 	MaxDuration  time.Duration
 	Deadline     time.Time
+
+	sessionIdle     time.Duration
+	transactionIdle time.Duration
 }
 
 type agentAuthorization = DelegatedRead
@@ -121,5 +124,6 @@ func (s *Service) agentBounds(ctx context.Context, p access.Principal, ref acces
 		Ref: ref, driver: conn.Driver, agentLimits: policy.AgentLimits,
 		AccountID: p.Subject.ID, CredentialID: p.Credential.ID, GrantID: grant.ID,
 		Limits: lim, MaxDuration: duration, Deadline: grant.ExpiresAt,
+		sessionIdle: policy.AgentSessionIdle, transactionIdle: policy.AgentTransactionIdle,
 	}, nil
 }

@@ -21,7 +21,11 @@ func ReadOnlyQueries(d *Driver) (engine.ReadOnlyQueries, error) {
 	if d.InTransaction() {
 		return nil, engine.ErrReadOnlyTransactionOpen
 	}
-	return engine.SQLReadOnly{Classifier: d, BeginTx: d.db.BeginTx, IsViolation: func(err error) bool {
+	begin := d.db.BeginTx
+	if d.pinned != nil {
+		begin = d.pinned.BeginTx
+	}
+	return engine.SQLReadOnly{Classifier: d, BeginTx: begin, IsViolation: func(err error) bool {
 		code, _ := d.ErrorCode(err)
 		return code == "25006"
 	}}, nil

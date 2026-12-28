@@ -347,6 +347,8 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: users and teams:
 
 ### Workspace sessions, jobs, history and favorites
 
+The browser session list and revoke routes include reusable agent sessions. Workspace members can list and end their own sessions. Listing other accounts' sessions requires `policy:read`; ending them requires `policy:modify`. A personal access token cannot use these routes. See `TestWorkspaceAgentSessions`.
+
 Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: sessions, history, favorites: `query.Service`; jobs: `jobs.Service`. Authentication: Bearer + org membership.
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |

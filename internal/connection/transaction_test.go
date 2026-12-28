@@ -108,6 +108,48 @@ func newTxSession(t *testing.T) (*Session, *mockTxDriver) {
 	return &Session{ID: "s1", AccountID: "a1", ConnectionID: "c1", Conn: d}, d
 }
 
+func TestAgentCloseRequiresRollbackConfirmation(t *testing.T) {
+	s, driver := newTxSession(t)
+	s.GrantID = "grant"
+	s.agentEnded = func(bool, bool, string) {}
+	if err := s.SetTransactionMode(t.Context(), TxModeManual); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute(t.Context(), "INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	driver.failNextRollback = true
+	if err := s.close(); err == nil {
+		t.Fatal("agent session close reported success after the target failed to confirm rollback")
+	}
+}
+
+func TestAgentSavepointCleanup(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		s, d := newTxSession(t)
+		s.GrantID = "grant"
+		s.agentEnded = func(bool, bool, string) {}
+		if err := s.SetTransactionMode(t.Context(), TxModeManual); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Execute(t.Context(), "INSERT INTO t VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+		d.failNextExec, d.failNextSavepointRollback, d.failNextRollback = true, true, failed
+		_, err := s.Execute(t.Context(), "INSERT INTO t VALUES (2)")
+		want := ErrAgentRolledBack
+		if failed {
+			want = ErrAgentUncertain
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("statement returned %v, want %v", err, want)
+		}
+		if err := s.close(); errors.Is(err, ErrAgentUncertain) != failed {
+			t.Fatalf("cleanup: %v", err)
+		}
+	}
+}
+
 func TestSetTransactionMode_ManualThenAuto(t *testing.T) {
 	s, _ := newTxSession(t)
 	ctx := context.Background()

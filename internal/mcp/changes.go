@@ -55,7 +55,14 @@ func changeDiscovery(c *catalog.Service, p access.Principal, permissions []strin
 				return result, nil
 			}
 			list := result.(*sdk.ListToolsResult)
-			list.Tools = slices.DeleteFunc(list.Tools, func(tool *sdk.Tool) bool { return tool.Name == applyName })
+			reads := slices.ContainsFunc(list.Tools, func(t *sdk.Tool) bool { return t.Name == "run_query" })
+			list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
+				switch t.Name {
+				case "open_session", "commit", "rollback", "execute_in_session", "list_sessions", "close_session":
+					return !reads
+				}
+				return t.Name == applyName
+			})
 			return list, nil
 		}
 	}
