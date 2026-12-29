@@ -47,21 +47,30 @@ func changeDiscovery(c *catalog.Service, p access.Principal, permissions []strin
 			if method != "tools/list" || err != nil {
 				return result, err
 			}
-			visible, err := c.HasDelegatedConnectionOperation(ctx, p, permissions)
+			labels, err := c.DiscoverDelegatedConnections(ctx, p)
 			if err != nil {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Could not list tools."}
 			}
-			if visible {
+			var visible, analyze bool
+			for _, label := range labels {
+				visible = visible || slices.ContainsFunc(permissions, func(perm string) bool { return slices.Contains(label.Operations, perm) })
+				analyze = analyze || query.DelegatedCapabilities(label.Driver, label.Operations).AnalyzeQuery
+			}
+			if visible && analyze {
 				return result, nil
 			}
 			list := result.(*sdk.ListToolsResult)
 			reads := slices.ContainsFunc(list.Tools, func(t *sdk.Tool) bool { return t.Name == "run_query" })
 			list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
 				switch t.Name {
+				case analyzeName:
+					return !analyze
+				case applyName:
+					return !visible
 				case "open_session", "commit", "rollback", "execute_in_session", "list_sessions", "close_session":
-					return !reads
+					return !reads && !visible
 				}
-				return t.Name == applyName
+				return false
 			})
 			return list, nil
 		}

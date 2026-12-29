@@ -131,6 +131,16 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 	}
 	start := time.Now()
 
+	if req.Analyze {
+		plan, err := connection.Detached(ctx, sess, func(ctx context.Context) (engine.ActualPlan, error) {
+			return sess.Analyze(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits))
+		})
+		if err != nil {
+			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
+		}
+		plan.DurationMS = time.Since(start).Milliseconds()
+		return QueryResult{ActualPlan: plan, Exhausted: true}, nil
+	}
 	if req.PlainPlan {
 		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
 			return sess.QueryPlainPlan(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits))

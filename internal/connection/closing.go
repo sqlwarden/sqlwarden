@@ -239,9 +239,11 @@ func (m *Manager) RemoveForGrant(ctx context.Context, grantID string) (int, erro
 }
 
 // RemoveAgents stops grant-owned sessions and openings in orgID. With changesOnly,
-// protected reads and schema lookups continue.
+// protected reads and schema lookups continue, but actual plans stop.
 func (m *Manager) RemoveAgents(ctx context.Context, orgID string, changesOnly bool) (int, error) {
-	return m.removeWhere(ctx, "policy_changed", func(o Owner) bool { return o.OrgID == orgID && o.GrantID != "" && (!changesOnly || !o.ReadOnly) })
+	return m.removeWhere(ctx, "policy_changed", func(o Owner) bool {
+		return o.OrgID == orgID && o.GrantID != "" && (!changesOnly || !o.ReadOnly || o.Analyze)
+	})
 }
 
 // removeWhere unlinks every matching session, stops every matching opening, and

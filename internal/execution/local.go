@@ -172,6 +172,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		AgentLimits:  req.AgentLimits,
 		AgentEnded:   req.AgentEnded,
 		ReadOnly:     req.ReadOnly,
+		Analyze:      req.Analyze,
 		Private:      req.Ephemeral || scope.GrantID != "",
 	})
 	defer opening.End()

@@ -16,8 +16,8 @@ import (
 	"github.com/sqlwarden/internal/mcp"
 )
 
-var postgresModes = []string{"single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "atomic_batch_eligible", "read_only_session", "write_transaction", "transactional_ddl"}
-var mysqlModes = []string{"single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "write_transaction"}
+var postgresModes = []string{"analyze_query", "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "atomic_batch_eligible", "read_only_session", "write_transaction", "transactional_ddl"}
+var mysqlModes = []string{"analyze_query", "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "write_transaction"}
 
 func checkModes(t *testing.T, c *sdk.ClientSession, id int64, enabled ...string) {
 	t.Helper()
@@ -101,7 +101,7 @@ func TestMCPCapabilitiesRestricted(t *testing.T) {
 			checkModes(t, c, id, "single_read", "plain_explain", "read_only_session")
 			checkHiddenApply(t, c, id)
 		} else {
-			checkModes(t, c, id, "single_read", "plain_explain", "read_only_session", "auto_commit_dml", "may_require_confirmation", "atomic_batch_eligible", "write_transaction")
+			checkModes(t, c, id, "single_read", "plain_explain", "read_only_session", "auto_commit_dml", "may_require_confirmation", "atomic_batch_eligible", "write_transaction", "analyze_query")
 			if len(f.denied.reasons) != 0 {
 				t.Fatal("listing recorded a denial")
 			}

@@ -76,6 +76,7 @@ func TestAgentPolicyWhileOpening(t *testing.T) {
 		m := New(time.Hour)
 		defer m.Close()
 		owner := agentOwner
+		owner.AgentLimits.PerGrant = 3
 		owner.ReadOnly = false
 		writeGate, readGate := newGatedOpen(), newGatedOpen()
 		defer close(writeGate.release)
@@ -83,10 +84,18 @@ func TestAgentPolicyWhileOpening(t *testing.T) {
 		change := openInBackground(t.Context(), m, owner, writeGate.open)
 		owner.ReadOnly = true
 		read := openInBackground(t.Context(), m, owner, readGate.open)
+		owner.Analyze = true
+		analysisGate := newGatedOpen()
+		defer close(analysisGate.release)
+		analysis := openInBackground(t.Context(), m, owner, analysisGate.open)
+		<-analysisGate.started
 		<-writeGate.started
 		<-readGate.started
 		if _, err := m.RemoveAgents(t.Context(), owner.OrgID, true); err != nil {
 			t.Fatal(err)
+		}
+		if r := <-analysis; !errors.Is(r.err, ErrOpeningRevoked) {
+			t.Fatal(r.err)
 		}
 		if r := <-change; !errors.Is(r.err, ErrOpeningRevoked) {
 			t.Fatal(r.err)

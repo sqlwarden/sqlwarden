@@ -144,7 +144,7 @@ type Revoker interface {
 // individual operation, never the lifetime of a session or cursor.
 type Runtime interface {
 	// RevokeAgents stops sessions and openings in one organization, excluding
-	// read-only sessions when changesOnly is true. ErrStillClosing means cleanup continues.
+	// sessions that need only read access when changesOnly is true. ErrStillClosing means cleanup continues.
 	RevokeAgents(ctx context.Context, orgID string, changesOnly bool) (int, error)
 	Sessions
 	Queries

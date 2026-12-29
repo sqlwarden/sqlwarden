@@ -2,6 +2,7 @@ package execution
 
 import (
 	"github.com/sqlwarden/internal/connection"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -55,6 +56,8 @@ type OpenRequest struct {
 	// ReadOnly requires the engine's read-only protections for every statement. It always
 	// opens a private database session that the caller must close.
 	ReadOnly bool
+	// Analyze subjects a protected session to change-policy revocation.
+	Analyze bool
 	// Limits cap result size for statements run on the session; zero values
 	// leave the driver defaults.
 	Limits Limits
@@ -141,6 +144,8 @@ type QueryRequest struct {
 	Explain       *explain.Plan
 	// PlainPlan requires a protected estimated plan on a read-only session.
 	PlainPlan bool
+	// Analyze requires a protected actual plan and cannot return a row set.
+	Analyze bool
 }
 
 // FetchRequest asks for the next page of a cursor.
@@ -156,6 +161,7 @@ type FetchRequest struct {
 // QueryResult is one page of a result. CursorID is empty when nothing is left
 // to fetch.
 type QueryResult struct {
+	ActualPlan  engine.ActualPlan
 	Result      *result.ResultSet
 	CursorID    CursorID
 	Exhausted   bool

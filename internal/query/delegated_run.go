@@ -93,6 +93,7 @@ type agentAction struct {
 	ended                             func(bool, bool, string)
 	reason                            string
 	change                            *agentChange
+	analyze                           bool
 	operation                         string
 	ref                               access.ConnRef
 	readOnly, metadataOnly, countRate bool
@@ -156,6 +157,7 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	}()
 	// A revocation before Open found no session to end. Only this in-flight
 	// recheck uses the action deadline instead of token expiry.
+	initialDriver := auth.driver
 	admitted := p
 	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
 	auth, err = action.authorize(ctx, admitted, auth.Ref)
@@ -164,13 +166,26 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	}
 	ctx, cancel = context.WithDeadline(ctx, auth.end(start))
 	defer cancel()
-	if (action.change != nil || action.ended != nil) && session.info.Driver != auth.driver {
-		return ErrUnsupportedChange
+	if err := action.checkDriver(ctx, initialDriver, auth.driver, session.info.Driver); err != nil {
+		return err
 	}
 	session.limits = auth.Limits
 	ran = true
 	rows, truncated, err = work(ctx, session)
 	return err
+}
+
+func (a agentAction) checkDriver(ctx context.Context, initial, current, opened string) error {
+	if (a.change != nil || a.ended != nil) && opened != current {
+		return ErrUnsupportedChange
+	}
+	if a.analyze {
+		if opened != current || initial != current {
+			return ErrAnalyzeUnavailable
+		}
+		return ctx.Err()
+	}
+	return nil
 }
 
 func (s *Service) openAgentSession(ctx context.Context, p access.Principal, action agentAction, auth agentAuthorization) (agentSession, error) {
@@ -195,7 +210,7 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 			return agentSession{}, err
 		}
 	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, ReadOnly: action.readOnly, Limits: auth.Limits, AgentLimits: auth.agentLimits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)
@@ -267,6 +282,9 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth 
 			"truncated":    strconv.FormatBool(truncated),
 		}),
 	}
+	if action.analyze {
+		event.Metadata["mode"] = "analyze"
+	}
 	if action.reason != "" {
 		event.Metadata["reason"] = action.reason
 	}
@@ -292,6 +310,8 @@ func agentActionReason(err error) string {
 		return "timed_out"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case errors.Is(err, ErrAnalyzeUnavailable):
+		return "analyze_unavailable"
 	case errors.Is(err, ErrRowTooLarge):
 		return "result_too_large"
 	case errors.Is(err, execution.ErrReadOnlyViolation):

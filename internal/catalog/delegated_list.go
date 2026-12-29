@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
@@ -32,29 +31,18 @@ func (s *Service) ListDelegatedConnections(ctx context.Context, p access.Princip
 	return s.delegatedLabels(ctx, p, grant)
 }
 
-// HasDelegatedConnectionOperation reports whether a visible connection allows
-// any requested operation. It is for discovery only and records no denials.
-func (s *Service) HasDelegatedConnectionOperation(ctx context.Context, p access.Principal, permissions []string) (bool, error) {
+// DiscoverDelegatedConnections returns effective labels for tool discovery only.
+// Missing access returns an empty list and does not record a denial.
+func (s *Service) DiscoverDelegatedConnections(ctx context.Context, p access.Principal) ([]ConnectionLabel, error) {
 	ctx = access.BeginOperation(ctx)
 	p, grant, err := s.deps.Requirer.DiscoverConnectionList(ctx, p)
 	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrForbidden) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	labels, err := s.delegatedLabels(ctx, p, grant)
-	if err != nil {
-		return false, err
-	}
-	for _, label := range labels {
-		for _, permission := range permissions {
-			if slices.Contains(label.Operations, permission) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+	return s.delegatedLabels(ctx, p, grant)
 }
 
 func (s *Service) delegatedLabels(ctx context.Context, p access.Principal, grant access.Grant) ([]database.ConnectionLabel, error) {

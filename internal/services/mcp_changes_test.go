@@ -41,6 +41,9 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
 	if read {
 		want = append(want, "run_query")
 	}
+	if read && change {
+		want = append(want, "analyze_query")
+	}
 	if read || change {
 		want = append(want, "close_session", "commit", "execute_in_session", "list_sessions", "open_session", "rollback")
 		slices.Sort(want)
@@ -54,7 +57,7 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
 		if tool.Name == "commit" && (!strings.Contains(tool.Description, "close_session") || !strings.Contains(tool.Description, "Never retry an unknown outcome")) {
 			t.Fatal("missing session cleanup or unknown outcome guidance for commit")
 		}
-		if tool.Name == "apply_changes" || tool.Name == "execute_in_session" {
+		if tool.Name == "analyze_query" || tool.Name == "apply_changes" || tool.Name == "execute_in_session" {
 			a := tool.Annotations
 			if a == nil || a.ReadOnlyHint || a.IdempotentHint || a.DestructiveHint == nil || !*a.DestructiveHint {
 				t.Fatal("missing destructive change annotations")

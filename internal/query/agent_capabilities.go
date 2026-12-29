@@ -11,6 +11,7 @@ import (
 
 // AgentCapabilities describes candidate modes, not authorization or rollback guarantees.
 type AgentCapabilities struct {
+	AnalyzeQuery           bool `json:"analyze_query"`
 	SingleRead             bool `json:"single_read"`
 	PlainExplain           bool `json:"plain_explain"`
 	AutoCommitDML          bool `json:"auto_commit_dml"`
@@ -38,6 +39,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 		return AgentCapabilities{}
 	}
 	forms := agent.AgentStatements()
+	_, actual := c.(engine.ActualPlanner)
 	_, planner := c.(engine.ReadOnlyPlanner)
 	read := forms.Read && slices.Contains(operations, access.PermConnDQL)
 	dml := forms.DML && slices.Contains(operations, access.PermConnDML)
@@ -46,6 +48,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 	_, session := c.(transaction.Interactive)
 	_, schema := c.(transaction.TransactionalDDL)
 	return AgentCapabilities{
+		AnalyzeQuery:           actual && read && dml,
 		SingleRead:             read,
 		PlainExplain:           read && (forms.PlainExplain || planner),
 		AutoCommitDML:          dml,

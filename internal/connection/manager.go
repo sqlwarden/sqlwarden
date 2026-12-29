@@ -76,8 +76,9 @@ type Session struct {
 	OrgID             string
 	WorkspaceID       string
 	GrantID           string
-	Driver            string                       // registered name of the engine the session was opened with
-	readOnly          bool                         // fixed at open, independent of GrantID
+	Driver            string // registered name of the engine the session was opened with
+	readOnly          bool   // fixed at open, independent of GrantID
+	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
 	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
@@ -1011,6 +1012,7 @@ func newSession(owner Owner, driver string, target Target) *Session {
 		Driver:       driver,
 		private:      owner.Private,
 		readOnly:     owner.ReadOnly,
+		analyze:      owner.Analyze,
 		Conn:         target.Driver,
 		teardown:     target.Teardown,
 		txMode:       TxModeAuto,

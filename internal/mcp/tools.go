@@ -86,6 +86,8 @@ func toolError(err error) string {
 			code = "schema_live_rate"
 		}
 		return fmt.Sprintf(`{"code":"%s","retry_after_seconds":%.0f}`, code, math.Ceil(schema.RetryAfter.Seconds()))
+	case errors.Is(err, query.ErrAnalyzeUnavailable):
+		return `{"code":"analyze_unavailable","message":"No actual plan available. Use one supported bare SELECT. Do not retry automatically."}`
 	case errors.Is(err, query.ErrReadRequired):
 		return `{"code":"read_required","message":"run_query only runs reads. Use the SQL editor for changes."}`
 	case errors.Is(err, query.ErrUnsupportedRead):
@@ -138,7 +140,7 @@ func actionError(err error) actionProblem {
 
 // Tools binds MCP calls to the application's authorized services.
 func Tools(c *catalog.Service, q *query.Service) []Tool {
-	return append([]Tool{ListConnections(c.ListDelegatedConnections), browseSchema(q), findTables(q), describeTables(q), runQuery(q), applyChanges(c, q)}, sessionTools(q)...)
+	return append([]Tool{ListConnections(c.ListDelegatedConnections), browseSchema(q), findTables(q), describeTables(q), runQuery(q), analyzeQuery(q), applyChanges(c, q)}, sessionTools(q)...)
 }
 
 // ListConnections adds planning hints only to labels selected by the authorized list service.
