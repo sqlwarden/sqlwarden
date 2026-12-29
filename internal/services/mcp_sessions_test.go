@@ -27,7 +27,8 @@ func testSessionTargets(t *testing.T, deps func(*testing.T) Deps) {
 			t.Run(version, func(t *testing.T) {
 				f := newTargetFixture(t, deps(t), dsn)
 				c := sessionClient(t, f, version)
-				checkManualSession(t, f, c, "DROP TABLE edits")
+				checkModes(t, c, f.refs["x"].ConnectionID, postgresModes...)
+				checkManualSession(t, f, c, "DROP TABLE edits", true)
 				_, err := f.admin.ExecContext(t.Context(), `CREATE OR REPLACE FUNCTION write_edit() RETURNS int LANGUAGE plpgsql AS $$ BEGIN INSERT INTO edits VALUES (4); RETURN 1; END $$`)
 				mustFor(t)(err)
 				checkProtectedSession(t, f, c, "SELECT pg_backend_pid()", "SELECT set_config('default_transaction_read_only','off',false)", "SELECT pg_advisory_lock(789)", "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=789")
@@ -47,7 +48,8 @@ func testSessionTargets(t *testing.T, deps func(*testing.T) Deps) {
 				_, err := f.admin.ExecContext(t.Context(), "ALTER TABLE edits ENGINE=InnoDB")
 				mustFor(t)(err)
 				c := sessionClient(t, f, version)
-				checkManualSession(t, f, c, "ALTER TABLE edits ADD COLUMN extra int")
+				checkModes(t, c, f.refs["x"].ConnectionID, mysqlModes...)
+				checkManualSession(t, f, c, "ALTER TABLE edits ADD COLUMN extra int", false)
 				checkIndirectWrite(t, f, c)
 				_, err = f.admin.ExecContext(t.Context(), `DROP FUNCTION IF EXISTS allow_changes; DROP FUNCTION IF EXISTS write_edit; CREATE FUNCTION allow_changes() RETURNS int BEGIN SET SESSION transaction_read_only=OFF; RETURN 1; END; CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(4); RETURN 1; END`)
 				mustFor(t)(err)
@@ -181,7 +183,7 @@ func checkSessionDeadlines(t *testing.T, f *targetFixture, c *sdk.ClientSession,
 	}
 }
 
-func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, ddl string) {
+func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, ddl string, transactionalDDL bool) {
 	body := callRead(t, c, "open_session", map[string]any{"connection_id": f.refs["x"].ConnectionID, "access": "read_write", "commit_mode": "manual"}, false)
 	var opened struct {
 		ID string `json:"session_id"`
@@ -223,6 +225,12 @@ func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, dd
 		if got := f.count(t, "SELECT COUNT(*) FROM edits WHERE id=2"); (end == "commit" && got != 1) || (end == "rollback" && got != 0) {
 			t.Fatalf("%s: observer saw %d edits", end, got)
 		}
+	}
+	if transactionalDDL {
+		exec("CREATE TABLE pending_edits (id int)", false)
+		exec("INSERT INTO pending_edits VALUES (1)", false)
+		callRead(t, c, "rollback", session, false)
+		exec("SELECT * FROM pending_edits", true)
 	}
 	exec("INSERT INTO edits VALUES (9)", false)
 	if !strings.Contains(callRead(t, c, "close_session", session, false), "rolled_back") {

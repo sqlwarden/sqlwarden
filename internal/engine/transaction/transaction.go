@@ -41,6 +41,14 @@ type Interactive interface {
 	ClassifySession(context.Context, string, bool) (classifier.Result, error)
 }
 
+// TransactionalDDL marks interactive engines that admit some schema changes
+// in manual commit mode. ClassifySession decides each statement.
+type TransactionalDDL interface {
+	Interactive
+	// TransactionalDDL does nothing; it marks the driver.
+	TransactionalDDL()
+}
+
 // AtomicBatch opts an engine into delegated batches for statement forms
 // whose local table and schema changes participate in the transaction.
 type AtomicBatch interface {

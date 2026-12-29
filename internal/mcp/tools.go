@@ -141,24 +141,29 @@ func Tools(c *catalog.Service, q *query.Service) []Tool {
 	return append([]Tool{ListConnections(c.ListDelegatedConnections), browseSchema(q), findTables(q), describeTables(q), runQuery(q), applyChanges(c, q)}, sessionTools(q)...)
 }
 
-// ListConnections exposes only labels selected by the authorized list service.
+// ListConnections adds planning hints only to labels selected by the authorized list service.
 func ListConnections(list func(context.Context, access.Principal) ([]catalog.ConnectionLabel, error)) Tool {
-	return Define("list_connections", "Choose a connection and check its permissions. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
+	return Define("list_connections", "Choose a connection. Capabilities guide planning only. Each call rechecks access and statements. Atomic batches require rollback checks and never fall back to separate changes. Sessions accept one statement per call. Rollback cannot undo external or nontransactional effects. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
 		labels, err := list(ctx, p)
 		if err != nil {
 			return nil, err
 		}
 		type connection struct {
-			ID          int64    `json:"id"`
-			Name        string   `json:"name"`
-			Workspace   string   `json:"workspace"`
-			Environment string   `json:"environment"`
-			Driver      string   `json:"driver"`
-			Operations  []string `json:"operations"`
+			ID           int64                   `json:"id"`
+			Name         string                  `json:"name"`
+			Workspace    string                  `json:"workspace"`
+			Environment  string                  `json:"environment"`
+			Driver       string                  `json:"driver"`
+			Operations   []string                `json:"operations"`
+			Capabilities query.AgentCapabilities `json:"capabilities"`
 		}
 		items := make([]connection, len(labels))
 		for i, label := range labels {
-			items[i] = connection{label.ID, label.Name, label.WorkspaceName, label.EnvironmentName, label.Driver, label.Operations}
+			items[i] = connection{
+				ID: label.ID, Name: label.Name, Workspace: label.WorkspaceName, Environment: label.EnvironmentName,
+				Driver: label.Driver, Operations: label.Operations,
+				Capabilities: query.DelegatedCapabilities(label.Driver, label.Operations),
+			}
 		}
 		return map[string]any{"items": items}, nil
 	})

@@ -10,7 +10,12 @@ import (
 	"github.com/sqlwarden/internal/engine/parser"
 )
 
-var _ classifier.Classifier = (*sqliteDriver)(nil)
+var _ classifier.AgentClassifier = (*sqliteDriver)(nil)
+
+// AgentStatements implements [classifier.AgentClassifier].
+func (*sqliteDriver) AgentStatements() classifier.AgentStatements {
+	return classifier.AgentStatements{Read: true, PlainExplain: true, DML: true, DDL: true}
+}
 
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission. Delegated requests

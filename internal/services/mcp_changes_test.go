@@ -114,12 +114,14 @@ func checkMCPChangeAccess(t *testing.T, f *targetFixture, server *httptest.Serve
 		checkChangeTools(t, narrow, permission == access.PermConnDQL, permission == access.PermConnDML || permission == access.PermConnDDL)
 		switch permission {
 		case access.PermConnDML:
+			checkModes(t, narrow, id, "auto_commit_dml", "may_require_confirmation", "atomic_batch_eligible", "write_transaction")
 			checkApply(t, narrow, create, "not_started", "not_available", 0)
 			checkApply(t, narrow, insert, "applied", "", 0, 1)
 			f.table.exec("DELETE FROM grant_selections WHERE grant_id=? AND resource_id=?", g.ID, id)
 			checkChangeTools(t, narrow, false, false)
 			checkApply(t, narrow, insert, "not_started", "not_available", 0)
 		case access.PermConnDDL:
+			checkModes(t, narrow, id, "auto_commit_ddl", "atomic_batch_eligible", "write_transaction", "transactional_ddl")
 			checkApply(t, narrow, insert, "not_started", "not_available", 0)
 			checkApply(t, narrow, create, "applied", "", 0, 0)
 		default:
@@ -130,6 +132,7 @@ func checkMCPChangeAccess(t *testing.T, f *targetFixture, server *httptest.Serve
 	checkApply(t, c, changeArgs(f.refs["z"].ConnectionID, false, "DELETE FROM edits"), "not_started", "not_available", 0)
 	f.table.exec("UPDATE organization_runtime_settings SET mcp_read_only=TRUE WHERE org_id=?", f.orgA)
 	checkChangeTools(t, c, true, false)
+	checkModes(t, c, id, "single_read", "plain_explain", "read_only_session")
 	checkHiddenApply(t, c, id)
 	f.table.exec("UPDATE organization_runtime_settings SET mcp_read_only=FALSE WHERE org_id=?", f.orgA)
 	checkChangeTools(t, c, true, true)
@@ -184,6 +187,7 @@ func checkMCPPostgres(t *testing.T, f *targetFixture, version string) {
 	if scans.count.Load() != 1 {
 		t.Fatal("expected one effective connection list")
 	}
+	checkModes(t, c, id, postgresModes...)
 	batch := []string{"CREATE TABLE batch_edits (id int)", "INSERT INTO edits VALUES (2)", "DELETE FROM edits"}
 	checkApply(t, c, changeArgs(id, false, batch...), "not_started", "confirmation_required", 3)
 	if f.count(t, "SELECT count(*) FROM edits") != 1 {
@@ -233,6 +237,7 @@ func checkMCPMySQL(t *testing.T, f *targetFixture, version string) {
 	t.Cleanup(server.Close)
 	c := connectMCP(t, server, raw, version)
 	id := f.refs["x"].ConnectionID
+	checkModes(t, c, id, mysqlModes...)
 	checkApply(t, c, changeArgs(id, false, "INSERT INTO partial_edits VALUES (1)", "INSERT INTO partial_edits VALUES (2)"), "not_started", "unsupported_change", 0)
 	if f.count(t, "SELECT count(*) FROM partial_edits") != 0 {
 		t.Fatal("unsupported batch started")

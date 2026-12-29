@@ -10,7 +10,15 @@ import (
 	"github.com/sqlwarden/internal/engine/parser"
 )
 
-var _ classifier.Classifier = (*Driver)(nil)
+var _ classifier.AgentClassifier = (*Driver)(nil)
+
+// AgentStatements implements [classifier.AgentClassifier].
+func (*Driver) AgentStatements() classifier.AgentStatements {
+	return classifier.AgentStatements{Read: true, PlainExplain: true, DML: true, DDL: true}
+}
+
+// TransactionalDDL marks the table changes admitted by ClassifySession in manual commit mode.
+func (*registeredDriver) TransactionalDDL() {}
 
 // ClassifySession admits only reads and changes supported in this commit mode.
 func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {

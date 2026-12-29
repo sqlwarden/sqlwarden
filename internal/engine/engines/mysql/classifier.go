@@ -11,7 +11,12 @@ import (
 	"github.com/sqlwarden/internal/engine/parser"
 )
 
-var _ classifier.Classifier = (*Driver)(nil)
+var _ classifier.AgentClassifier = (*Driver)(nil)
+
+// AgentStatements implements [classifier.AgentClassifier].
+func (*Driver) AgentStatements() classifier.AgentStatements {
+	return classifier.AgentStatements{Read: true, PlainExplain: true, DML: true, DDL: true}
+}
 
 // executableComment matches the start of a comment whose text some servers run
 // as SQL: /*! in MySQL and MariaDB, /*M! in MariaDB, and /*T! in TiDB.

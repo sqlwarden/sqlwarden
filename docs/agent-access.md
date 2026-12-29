@@ -19,6 +19,13 @@ For example, Maria's agent reports on orders. Its login can read `orders` and no
 
 Use `list_connections` to choose a connection. Each item shows the database type (`driver`), workspace, environment and connection permissions that the account, grant, token and organization policy share. It does not show connection settings.
 
+Use each item's `capabilities` to choose a tool. Listing does not connect to the database. A true value is not approval: SQLWarden checks access and statements again on each call.
+
+- `single_read` and `plain_explain`: `run_query` accepts one classified read or its non-executing plan, respectively.
+- `auto_commit_dml` and `auto_commit_ddl`: `apply_changes` accepts one supported data or schema change, respectively. When `may_require_confirmation` is true, an unfiltered update or delete needs confirmation.
+- `atomic_batch_eligible`: `apply_changes` can consider a batch. Each entry must pass the rollback checks. SQLWarden never falls back to separate changes.
+- `read_only_session` and `write_transaction`: reuse a database session for protected reads or for changes in manual commit mode, one statement per call. `transactional_ddl` means some schema changes are allowed in that transaction. Rollback cannot undo external or nontransactional effects.
+
 If you do not know a name, call `browse_schema` with just `connection_id` for the root folders. Set `folder` to one of those names to list its children. To see a child's folders, append its `{"kind":…, "name":…}` to its `scope` array and send that scope without `folder`. Folder choices come from the engine and do not check whether an object exists. Pass table or view items directly to `describe_tables` as `refs`.
 
 A page contains at most 20 items and 64 KiB of JSON. If `partial` is true, repeat the same request with `offset` set to `next_offset` when present. The reasons are `item_limit`, `byte_limit`, or `item_too_large` (one omitted reference; the next offset skips it). Pages follow navigator order, not a snapshot. A cache miss can load the entire selected folder from the database. An engine without a navigator returns `unsupported_schema`.
