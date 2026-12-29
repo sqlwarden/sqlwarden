@@ -13,8 +13,12 @@ import (
 var _ classifier.Classifier = (*sqliteDriver)(nil)
 
 // Classify implements [classifier.Classifier]. SQL that does not parse is
-// KindUnknown, which needs the broad execute permission.
+// KindUnknown, which needs the broad execute permission. Delegated requests
+// with a NUL byte are KindUnknown without parsing.
 func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
+	if (req.PlainExplainOnly || req.AgentChange) && sqliteHasNUL(req.SQL) {
+		return classifier.Result{Kind: classifier.KindUnknown, Source: "rqlite"}, nil
+	}
 	stmts, _, err := parseSQLite(ctx, req.SQL)
 	if err != nil {
 		var se *parser.SyntaxError

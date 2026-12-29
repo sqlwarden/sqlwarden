@@ -27,9 +27,15 @@ func sqliteScript(query string) bool {
 	return strings.Contains(strings.TrimSuffix(strings.TrimSpace(query), ";"), ";")
 }
 
+// sqliteHasNUL reports a NUL byte. SQLite stops reading SQL there, but rqlite/sql
+// reads on, so a classification would not describe what SQLite runs.
+func sqliteHasNUL(query string) bool {
+	return strings.Contains(query, "\x00")
+}
+
 func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
 	// modernc prepares scripts too. A second statement could reset query_only.
-	if sqliteScript(query) {
+	if sqliteScript(query) || sqliteHasNUL(query) {
 		return nil, nil, engine.ErrReadOnlyUnsupported
 	}
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
