@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/settings"
+
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/testcontainers/testcontainers-go"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
@@ -149,6 +151,36 @@ func checkAutoSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	callRead(t, c, "close_session", map[string]any{"session_id": opened.ID}, false)
 }
 
+func checkSessionDeadlines(t *testing.T, f *targetFixture, c *sdk.ClientSession, id string) {
+	list := func() (time.Time, time.Time) {
+		t.Helper()
+		var out struct {
+			Sessions []struct {
+				ID       string    `json:"session_id"`
+				Close    time.Time `json:"session_idle_deadline_at"`
+				Rollback time.Time `json:"transaction_idle_deadline_at"`
+			} `json:"sessions"`
+		}
+		mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "list_sessions", map[string]any{}, false)), &out))
+		if len(out.Sessions) != 1 || out.Sessions[0].ID != id {
+			t.Fatalf("unexpected sessions: %+v", out)
+		}
+		v := out.Sessions[0]
+		return v.Close, v.Rollback
+	}
+	closeAt, rollbackAt := list()
+	_, err := f.svc.Settings.UpdateOrg(t.Context(), accountPrincipal(f.ownerA), settings.UpdateOrgInput{
+		OrgID:                       f.orgA,
+		AgentSessionIdleSeconds:     settings.Patch[int64]{Set: true, Value: new(int64(300))},
+		AgentTransactionIdleSeconds: settings.Patch[int64]{Set: true, Value: new(int64(90))},
+	})
+	mustFor(t)(err)
+	closeAfter, rollbackAfter := list()
+	if closeAfter.Location() != time.UTC || rollbackAfter.Location() != time.UTC || closeAt.Sub(closeAfter) != 300*time.Second || rollbackAt.Sub(rollbackAfter) != 30*time.Second || closeAfter.Sub(rollbackAfter) != 210*time.Second {
+		t.Fatalf("idle deadlines before and after organization override: %v %v -> %v %v", closeAt, rollbackAt, closeAfter, rollbackAfter)
+	}
+}
+
 func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, ddl string) {
 	body := callRead(t, c, "open_session", map[string]any{"connection_id": f.refs["x"].ConnectionID, "access": "read_write", "commit_mode": "manual"}, false)
 	var opened struct {
@@ -164,6 +196,9 @@ func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, dd
 	}
 	for _, end := range []string{"rollback", "commit"} {
 		exec("INSERT INTO edits VALUES (91427)", false)
+		if end == "rollback" {
+			checkSessionDeadlines(t, f, c, opened.ID)
+		}
 		if !strings.Contains(exec("SELECT id FROM edits", false), "91427") {
 			t.Fatal("missing pending edit")
 		}

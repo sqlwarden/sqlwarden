@@ -32,7 +32,7 @@ func sessionTools(q *query.Service) []Tool {
 		Define("execute_in_session", `Run exactly one statement, never a batch or transaction command. A rollback confirms only the database transaction, not nontransactional or external effects. Set confirm_unsafe only for intended unfiltered updates or deletes. Manual commit mode refuses MySQL DDL and allows only supported PostgreSQL DDL. DML alone cannot run SELECT. Writable SELECT needs both conn:dql and conn:dml. Permissions cover statements, not every effect: functions or triggers can change data or schema even without visible function calls. Use a restricted target login.`, permissions, false, true, func(ctx context.Context, p access.Principal, in statement) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "execute_in_session", ID: in.ID, SQL: in.SQL, ConfirmUnsafe: in.Confirm})
 		}),
-		Define("list_sessions", "List your own database sessions under this grant and client.", permissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
+		Define("list_sessions", "List your own database sessions under this grant and client. If inactivity continues, session_idle_deadline_at is when the session is due to close and roll back pending work. transaction_idle_deadline_at appears only for an earlier rollback. Both are UTC and omitted while busy. A longer limit does not extend a deadline due at the next cleanup check. Access revocation or expiry can end the session sooner. Listing does not reset idle time.", permissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "list_sessions"})
 		}),
 	}

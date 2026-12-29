@@ -24,16 +24,18 @@ type AgentRequest struct {
 
 // AgentStatus omits pending SQL and identifies only a session of the caller.
 type AgentStatus struct {
-	ID           string `json:"session_id"`
-	ConnectionID int64  `json:"connection_id"`
-	Access       string `json:"access"`
-	Mode         string `json:"mode"`
-	Open         bool   `json:"open"`
-	Pending      int    `json:"pending_statements"`
-	Age          int64  `json:"age_seconds"`
-	Idle         int64  `json:"idle_seconds"`
-	Busy         bool   `json:"busy,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	ID                        string    `json:"session_id"`
+	ConnectionID              int64     `json:"connection_id"`
+	Access                    string    `json:"access"`
+	Mode                      string    `json:"mode"`
+	Open                      bool      `json:"open"`
+	Pending                   int       `json:"pending_statements"`
+	Age                       int64     `json:"age_seconds"`
+	Idle                      int64     `json:"idle_seconds"`
+	Busy                      bool      `json:"busy,omitempty"`
+	Reason                    string    `json:"reason,omitempty"`
+	SessionIdleDeadlineAt     time.Time `json:"session_idle_deadline_at,omitzero"`
+	TransactionIdleDeadlineAt time.Time `json:"transaction_idle_deadline_at,omitzero"`
 }
 
 // AgentResult carries a safe snapshot even when a statement fails.
@@ -68,6 +70,7 @@ type interactive struct {
 	snapshot       atomic.Pointer[AgentStatus]
 	pending        []string
 	created, last  time.Time
+	nextCheck      time.Time
 	active, closed atomic.Bool
 	timer          atomic.Pointer[time.Timer]
 	reason         atomic.Pointer[string]
@@ -91,7 +94,7 @@ func (s *Service) AgentSession(ctx context.Context, p access.Principal, in Agent
 		return s.openInteractive(ctx, p, in)
 	}
 	if in.Operation == "list_sessions" {
-		return s.listInteractive(ctx, p)
+		return s.listInteractive(ctx, p, true)
 	}
 	start := time.Now()
 	if err := s.takeAgentAction(ctx, p, 0); err != nil {
@@ -226,7 +229,7 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 		return 0, false, nil
 	})
 	if errors.Is(err, ErrAgentSessionLimit) {
-		out, _ = s.listInteractive(ctx, p)
+		out, _ = s.listInteractive(ctx, p, false)
 	}
 	return out, err
 }

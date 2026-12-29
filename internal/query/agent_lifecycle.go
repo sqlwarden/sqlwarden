@@ -11,7 +11,7 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
-func (s *Service) listInteractive(ctx context.Context, p access.Principal) (AgentResult, error) {
+func (s *Service) listInteractive(ctx context.Context, p access.Principal, includeDeadlines bool) (AgentResult, error) {
 	if _, _, err := s.deps.Requirer.DelegateConnectionList(ctx, p); err != nil {
 		return AgentResult{}, err
 	}
@@ -22,19 +22,64 @@ func (s *Service) listInteractive(ctx context.Context, p access.Principal) (Agen
 			return true
 		}
 		a := state.(*interactive)
-		if _, _, err := s.authorizeInteractive(ctx, p, a.auth.Ref, a, AgentRequest{Operation: "list_sessions"}); err != nil || a.closed.Load() {
+		auth, _, err := s.authorizeInteractive(ctx, p, a.auth.Ref, a, AgentRequest{Operation: "list_sessions"})
+		if err != nil {
 			return true
 		}
-		v := a.publishedStatus()
-		if a.TryLock() {
-			a.Unlock()
-		} else {
-			v.Busy = true
+		if v, ok := a.listedStatus(auth, includeDeadlines); ok && !a.closed.Load() {
+			items = append(items, v)
 		}
-		items = append(items, v)
 		return true
 	})
 	return AgentResult{Sessions: &items}, nil
+}
+
+func (a *interactive) listedStatus(auth agentAuthorization, includeDeadlines bool) (AgentStatus, bool) {
+	if !a.TryLock() {
+		v := a.publishedStatus()
+		v.Busy = true
+		return v, time.Now().Before(auth.Deadline)
+	}
+	defer a.Unlock()
+	now := time.Now()
+	current := a.listingDeadlines(auth, now)
+	if current.closeDue(now) {
+		return AgentStatus{}, false
+	}
+	v := a.view(now)
+	if includeDeadlines {
+		v.SessionIdleDeadlineAt = current.closeAt.UTC()
+		if now.Before(current.rollbackAt) {
+			v.TransactionIdleDeadlineAt = current.rollbackAt.UTC()
+		}
+	}
+	return *v, true
+}
+
+// Cleanup expires the prior limits before it refreshes policy. A longer
+// limit can take effect only if a scheduled check precedes that expiry.
+// Apply the caps to a copy so listing neither refreshes nor rearms cleanup.
+func (a *interactive) listingDeadlines(auth agentAuthorization, now time.Time) idleDeadlines {
+	check := a.nextCheck
+	if check.Before(now) {
+		check = now
+	}
+	prior := a.idleDeadlines(a.idleAuth)
+	if !check.Before(prior.closeAt) {
+		auth.sessionIdle = min(auth.sessionIdle, a.idleAuth.sessionIdle)
+	}
+	if prior.rollbackDue(check) {
+		auth.transactionIdle = min(auth.transactionIdle, a.idleAuth.transactionIdle)
+	}
+	if prior.grantExpiry.Before(auth.Deadline) {
+		auth.Deadline = prior.grantExpiry
+	}
+	current := a.idleDeadlines(auth)
+	if prior.closeDue(check) {
+		// The scheduled check will close before it can adopt a new rollback deadline.
+		current.rollbackAt = time.Time{}
+	}
+	return current
 }
 
 func (a *interactive) publishedStatus() AgentStatus {
@@ -257,9 +302,29 @@ func (a *interactive) auditRollback(s *Service, reason string, unknown bool) {
 	s.emitAgentAction(context.Background(), a.owner, a.auth, agentAction{operation: "queries:rollback", reason: reason}, 0, false, err, 0)
 }
 
+type idleDeadlines struct {
+	closeAt, rollbackAt, grantExpiry time.Time
+}
+
+func (a *interactive) idleDeadlines(auth agentAuthorization) idleDeadlines {
+	d := idleDeadlines{closeAt: a.last.Add(auth.sessionIdle), grantExpiry: auth.Deadline}
+	if rollback := a.last.Add(auth.transactionIdle); a.status.Open && rollback.Before(d.closeAt) {
+		d.rollbackAt = rollback
+	}
+	return d
+}
+
+func (d idleDeadlines) closeDue(now time.Time) bool {
+	return !now.Before(d.grantExpiry) || !now.Before(d.closeAt)
+}
+
+func (d idleDeadlines) rollbackDue(now time.Time) bool {
+	return !d.rollbackAt.IsZero() && !now.Before(d.rollbackAt)
+}
+
 func (a *interactive) expire(s *Service, now time.Time) bool {
-	idle := now.Sub(a.last)
-	if !now.Before(a.idleAuth.Deadline) || idle >= a.idleAuth.sessionIdle {
+	d := a.idleDeadlines(a.idleAuth)
+	if d.closeDue(now) {
 		reason := "idle_timeout"
 		if !now.Before(a.idleAuth.Deadline) {
 			reason = "grant_expired"
@@ -268,7 +333,7 @@ func (a *interactive) expire(s *Service, now time.Time) bool {
 		a.clear()
 		return true
 	}
-	if a.status.Open && idle >= a.idleAuth.transactionIdle {
+	if d.rollbackDue(now) {
 		_, err := s.deps.Runtime.Rollback(context.Background(), a.scope, a.info.ID)
 		a.clear()
 		a.status.Reason = "transaction_idle_timeout"
@@ -286,17 +351,20 @@ func (a *interactive) expire(s *Service, now time.Time) bool {
 }
 
 func (a *interactive) schedule(s *Service) {
-	end := a.last.Add(a.idleAuth.sessionIdle)
-	if a.status.Open && a.last.Add(a.idleAuth.transactionIdle).Before(end) {
-		end = a.last.Add(a.idleAuth.transactionIdle)
+	d := a.idleDeadlines(a.idleAuth)
+	end := d.closeAt
+	if !d.rollbackAt.IsZero() {
+		end = d.rollbackAt
 	}
-	if a.idleAuth.Deadline.Before(end) {
-		end = a.idleAuth.Deadline
+	if d.grantExpiry.Before(end) {
+		end = d.grantExpiry
 	}
-	wait := time.Until(end)
+	now := time.Now()
+	wait := end.Sub(now)
 	if a.active.Load() {
 		wait = min(wait, execution.ReapInterval)
 	}
+	a.nextCheck = now.Add(wait)
 	timer := time.AfterFunc(wait, func() {
 		a.Lock()
 		defer a.Unlock()
