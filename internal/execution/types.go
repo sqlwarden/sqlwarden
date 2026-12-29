@@ -139,6 +139,8 @@ type QueryRequest struct {
 	RequireCursor bool
 	PageSize      int
 	Explain       *explain.Plan
+	// PlainPlan requires a protected estimated plan on a read-only session.
+	PlainPlan bool
 }
 
 // FetchRequest asks for the next page of a cursor.

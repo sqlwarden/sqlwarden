@@ -64,7 +64,7 @@ func TestMCPCapabilities(t *testing.T) {
 		modes  []string
 	}{
 		{"postgres", postgresModes}, {"mysql", mysqlModes}, {"neon", nil}, {"supabase", nil}, {"missing", nil},
-		{"sqlite", plans}, {"cockroachdb", plans}, {"yugabyte", plans}, {"mariadb", plans}, {"tidb", plans}, {"oracle", single}, {"sqlserver", single},
+		{"sqlite", plans}, {"cockroachdb", plans}, {"yugabyte", plans}, {"mariadb", plans}, {"tidb", plans}, {"oracle", single}, {"sqlserver", plans},
 	} {
 		f.table.exec("UPDATE connections SET driver=? WHERE id=?", tc.driver, id)
 		checkModes(t, c, id, tc.modes...)

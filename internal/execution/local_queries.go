@@ -131,6 +131,18 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 	}
 	start := time.Now()
 
+	if req.PlainPlan {
+		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
+			return sess.QueryPlainPlan(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits))
+		})
+		if err != nil {
+			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
+		}
+		rs.DurationMs = time.Since(start).Milliseconds()
+		rs.Exhausted = new(!rs.Truncated)
+		return QueryResult{Result: rs, Exhausted: *rs.Exhausted, Transaction: status}, nil
+	}
+
 	if req.Explain != nil {
 		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
 			return sess.ExecuteExplainPlan(ctx, *req.Explain, scanOptions(req.Limits.MaxRows, req.Limits))

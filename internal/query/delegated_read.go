@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/execution"
 )
@@ -20,8 +21,9 @@ var ErrUnsupportedRead = fmt.Errorf("unsupported read: %w", ErrForbidden)
 // AuthorizeDelegatedReadInput is a statement a delegated principal asks to run.
 // Ref may name the connection only, and the grant then supplies the rest.
 type AuthorizeDelegatedReadInput struct {
-	Ref access.ConnRef
-	SQL string
+	Ref       access.ConnRef
+	SQL       string
+	PlainPlan bool
 }
 
 // DelegatedRead is an authorized read with its owner and bounds. AccountID and
@@ -72,7 +74,8 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 	if err := validateExecute(ExecuteInput{SQL: in.SQL}); err != nil {
 		return DelegatedRead{}, err
 	}
-	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL, PlainExplainOnly: true})
+	analyzer := s.deps.Analyzers.Classifier(conn.Driver)
+	classification, err := analyzer.Classify(ctx, classifier.Request{SQL: in.SQL, PlainExplainOnly: true})
 	if err != nil {
 		return DelegatedRead{}, err
 	}
@@ -89,6 +92,12 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 			return DelegatedRead{}, ErrReadRequired
 		}
 		return DelegatedRead{}, ErrUnsupportedRead
+	}
+	if in.PlainPlan {
+		planner, ok := analyzer.(engine.ReadOnlyPlanner)
+		if !ok || planner.CheckPlainPlan(ctx, in.SQL) != nil {
+			return DelegatedRead{}, ErrUnsupportedRead
+		}
 	}
 	return s.agentBounds(ctx, p, in.Ref, conn, ws, grant, false)
 }

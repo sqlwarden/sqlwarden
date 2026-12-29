@@ -35,6 +35,38 @@ func TestAgentPlans(t *testing.T) {
 	}
 }
 
+func TestMCPPlainPlanRefusals(t *testing.T) {
+	f := newDelegationFixture(t, newTestDeps(t))
+	h, raw := mcpFixture(t, f, time.Now)
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+	c := connectMCP(t, server, raw, mcpVersions[0])
+	id := f.refs["x"].ConnectionID
+	for _, driver := range []string{"oracle", "sqlite", "sqlserver"} {
+		f.table.exec("UPDATE connections SET driver=? WHERE id=?", driver, id)
+		args := map[string]any{"connection_id": id, "sql": "SELECT 1", "explain": "plain"}
+		if driver != "sqlserver" {
+			if !strings.Contains(callRead(t, c, "run_query", args, true), "unsupported_read") {
+				t.Errorf("%s: missing unsupported plan", driver)
+			}
+			continue
+		}
+		for _, mode := range []any{"", "analyze", "ANALYZE", "unknown", nil} {
+			args["explain"] = mode
+			res, err := c.CallTool(t.Context(), &sdk.CallToolParams{Name: "run_query", Arguments: args})
+			if err == nil && !res.IsError {
+				t.Errorf("accepted mode %v", mode)
+			}
+		}
+		args["explain"] = "plain"
+		for _, stmt := range []string{"SELECT 1; SELECT 2", "SELECT * INTO copy FROM edits", "SELECT * FROM edits WITH (UPDLOCK)", "SELECT NEXT VALUE FOR seq", "SELECT * FROM remote.db.dbo.edits", "SELECT * FROM OPENQUERY(other,'SELECT 1')", "SET SHOWPLAN_XML ON", "BEGIN TRANSACTION", "EXEC sp_who", "EXPLAIN SELECT 1", "EXPLAIN ANALYZE SELECT 1", "DELETE FROM edits", "UPDATE edits SET id=1", "CREATE TABLE t(id int)", "nonsense"} {
+			args["sql"] = stmt
+			callRead(t, c, "run_query", args, true)
+		}
+	}
+	f.untouched(t)
+}
+
 func mcpReadClient(t *testing.T, f *targetFixture) *sdk.ClientSession {
 	h, raw := mcpFixture(t, f.delegationFixture, time.Now)
 	server := httptest.NewServer(h)

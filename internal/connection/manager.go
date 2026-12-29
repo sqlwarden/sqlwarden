@@ -644,6 +644,35 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 	return rs, err
 }
 
+// QueryPlainPlan runs a protected estimate on a read-only session. It never
+// submits a query through the editor plan or ordinary read paths.
+func (s *Session) QueryPlainPlan(ctx context.Context, query string, opts cursor.ScanOptions) (*result.ResultSet, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touch()
+	planner, ok := s.Conn.(engine.ReadOnlyPlanner)
+	if !s.readOnly || !ok {
+		return nil, engine.ErrReadOnlyUnsupported
+	}
+	protected, err := planner.ReadOnly()
+	if err != nil {
+		return nil, err
+	}
+	var rs *result.ResultSet
+	err = s.runStatement(ctx, "estimated plan", false, protected, func(ctx context.Context) error {
+		var inner error
+		rs, inner = planner.QueryPlainPlan(ctx, query, opts)
+		return inner
+	})
+	if errors.Is(err, engine.ErrPlanStopUnconfirmed) {
+		return nil, errors.Join(ErrStopUnconfirmed, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rs, nil
+}
+
 // Stream runs fn as one statement on the session: it holds the session mutex
 // for fn's whole duration, so other statements, commit and rollback wait for
 // it; it can be stopped by CancelStatement; and in manual commit mode it runs

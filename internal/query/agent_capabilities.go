@@ -38,6 +38,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 		return AgentCapabilities{}
 	}
 	forms := agent.AgentStatements()
+	_, planner := c.(engine.ReadOnlyPlanner)
 	read := forms.Read && slices.Contains(operations, access.PermConnDQL)
 	dml := forms.DML && slices.Contains(operations, access.PermConnDML)
 	ddl := forms.DDL && slices.Contains(operations, access.PermConnDDL)
@@ -46,7 +47,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 	_, schema := c.(transaction.TransactionalDDL)
 	return AgentCapabilities{
 		SingleRead:             read,
-		PlainExplain:           read && forms.PlainExplain,
+		PlainExplain:           read && (forms.PlainExplain || planner),
 		AutoCommitDML:          dml,
 		AutoCommitDDL:          ddl,
 		MayRequireConfirmation: dml,

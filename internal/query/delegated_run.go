@@ -37,6 +37,7 @@ type RunDelegatedReadInput struct {
 	ConnectionID int64
 	SQL          string
 	MaxRows      int
+	PlainPlan    bool
 }
 
 // readKey names a running read. The request id alone never identifies one.
@@ -69,7 +70,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 		operation: "queries:read", ref: access.ConnRef{ConnectionID: in.ConnectionID},
 		readOnly: true, countRate: true, requestID: &in.RequestID,
 		authorize: func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
-			return s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: ref, SQL: in.SQL})
+			return s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: ref, SQL: in.SQL, PlainPlan: in.PlainPlan})
 		},
 	}
 	var rs *result.ResultSet
@@ -78,7 +79,7 @@ func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in R
 		if in.MaxRows > 0 {
 			session.limits.MaxRows = min(session.limits.MaxRows, in.MaxRows)
 		}
-		rs, err = s.runAgentRead(ctx, session, in.SQL, start)
+		rs, err = s.runAgentRead(ctx, session, in, start)
 		if err != nil {
 			return 0, false, err
 		}
@@ -205,7 +206,7 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 	return agentSession{scope: sc, info: session, logAttrs: logAttrs}, nil
 }
 
-func (s *Service) runAgentRead(ctx context.Context, agent agentSession, sql string, start time.Time) (*result.ResultSet, error) {
+func (s *Service) runAgentRead(ctx context.Context, agent agentSession, in RunDelegatedReadInput, start time.Time) (*result.ResultSet, error) {
 	sc, session, limits, logAttrs := agent.scope, agent.info, agent.limits, agent.logAttrs
 	// Closing a cursor stops the statement, but a buffered read that reached its
 	// limit can first read the rest of the result.
@@ -214,9 +215,9 @@ func (s *Service) runAgentRead(ctx context.Context, agent agentSession, sql stri
 		scan.MaxRows++
 	}
 	out, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
-		SessionID: session.ID, SQL: sql, Limits: scan, UseCursor: true, RequireCursor: true, PageSize: scan.MaxRows,
+		SessionID: session.ID, SQL: in.SQL, Limits: scan, PlainPlan: in.PlainPlan, UseCursor: !in.PlainPlan, RequireCursor: !in.PlainPlan, PageSize: scan.MaxRows,
 	})
-	if err == nil {
+	if err == nil && !in.PlainPlan {
 		err = s.deps.Runtime.CloseCursor(context.WithoutCancel(ctx), sc, session.ID, out.CursorID)
 	}
 	if err == nil {

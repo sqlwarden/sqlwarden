@@ -205,17 +205,31 @@ func describeTables(s *query.Service) Tool {
 	})
 }
 
+// An explicit null or empty mode must not turn a plan request into a read.
+type planMode string
+
+// UnmarshalJSON accepts only an explicit non-executing plan request.
+func (m *planMode) UnmarshalJSON(data []byte) error {
+	var mode string
+	if json.Unmarshal(data, &mode) != nil || mode != "plain" {
+		return errInvalidArguments
+	}
+	*m = planMode(mode)
+	return nil
+}
+
 func runQuery(s *query.Service) Tool {
 	type input struct {
-		ID      int64  `json:"connection_id"`
-		SQL     string `json:"sql"`
-		MaxRows *int   `json:"max_rows,omitempty"`
+		ID      int64    `json:"connection_id"`
+		SQL     string   `json:"sql"`
+		MaxRows *int     `json:"max_rows,omitempty"`
+		Explain planMode `json:"explain,omitempty"`
 	}
-	return Define("run_query", `Run one read or prefix it with plain EXPLAIN where supported. Example: {"connection_id":1,"sql":"EXPLAIN SELECT * FROM orders","max_rows":10}. If truncated, add a filter or select fewer columns.`, []string{access.PermConnDQL}, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
+	return Define("run_query", `Run one read. For an estimated plan on SQL Server use {"connection_id":1,"sql":"SELECT * FROM orders","explain":"plain"}. Elsewhere prefix the read with plain EXPLAIN where supported. Never use ANALYZE. If truncated, add a filter or select fewer columns.`, []string{access.PermConnDQL}, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
 		if in.ID <= 0 || strings.TrimSpace(in.SQL) == "" || in.MaxRows != nil && *in.MaxRows <= 0 {
 			return nil, errInvalidArguments
 		}
-		read := query.RunDelegatedReadInput{RequestID: rand.Text(), ConnectionID: in.ID, SQL: in.SQL}
+		read := query.RunDelegatedReadInput{RequestID: rand.Text(), ConnectionID: in.ID, SQL: in.SQL, PlainPlan: in.Explain != ""}
 		if in.MaxRows != nil {
 			read.MaxRows = *in.MaxRows
 		}

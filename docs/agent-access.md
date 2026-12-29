@@ -34,7 +34,19 @@ A page contains at most 20 items and 64 KiB of JSON. If `partial` is true, repea
 2. Pass up to 20 results, including their scopes, as `refs` to `describe_tables`. It returns columns, keys, indexes and relationships. Set `source` to true for definitions.
 3. Use `run_query` for one read. Set `max_rows` to a positive number to request fewer rows. Check `rows_returned` and `truncation_reason`. Add a filter for `max_result_rows` or select fewer columns for `max_result_bytes`. There is no next page.
 
-For a plan, use plain `EXPLAIN SELECT ...` on PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB, TiDB or SQLite. `run_query` does not return plans on SQL Server or Oracle. Oracle's `EXPLAIN PLAN` writes rows to a plan table even though it does not run the query. `run_query` does not relax its read-only protection to allow that write.
+For a plan, use plain `EXPLAIN SELECT ...` on PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB, TiDB or SQLite. Omit the `explain` argument on these databases.
+
+On SQL Server, pass one nonlocking `SELECT` to `run_query` without a prefix or session commands:
+
+```json
+{"connection_id":1,"sql":"SELECT id FROM dbo.orders","explain":"plain","max_rows":1}
+```
+
+The account, grant and any narrower token must each allow `conn:dql`, directly or through `conn:execute`. The connection's database login also needs `SELECT` on the objects and `SHOWPLAN` in every database the query references. The `plain_explain` hint does not check those database privileges.
+
+SQL Server returns one estimated XML plan, not the query's rows. The plan can contain SQL text and object names. The driver reads the XML value into memory before SQLWarden applies the byte limit. If the plan does not fit, the tool returns `result_too_large`, never part of the XML. An unsupported plan request never falls back to running the query.
+
+Oracle's `EXPLAIN PLAN` writes rows to a plan table even though it does not run the query. `run_query` does not relax its read-only protection to allow that write.
 
 `run_query` does not accept `EXPLAIN ANALYZE`. For changes, use the SQL editor or `apply_changes` if available.
 

@@ -40,6 +40,20 @@ type ReadOnlyQueries interface {
 	QueryWithOptions(context.Context, string, cursor.ScanOptions, ...any) (*result.ResultSet, error)
 }
 
+// ReadOnlyPlanner can return a bounded estimated plan without executing the read.
+type ReadOnlyPlanner interface {
+	ReadOnlyDriver
+	// CheckPlainPlan validates a single bare read without opening a connection.
+	CheckPlainPlan(context.Context, string) error
+	// QueryPlainPlan repeats the check and owns the read-only protections and
+	// cleanup. It returns no rows on error and reports ErrPlanStopUnconfirmed
+	// when the target may still be running the statement.
+	QueryPlainPlan(context.Context, string, cursor.ScanOptions) (*result.ResultSet, error)
+}
+
+// ErrPlanStopUnconfirmed means the plan request may still be running on the target.
+var ErrPlanStopUnconfirmed = errors.New("plan stop not confirmed by the target")
+
 // SQLReadOnly runs a prepared statement with the engine's read-only protections.
 type SQLReadOnly struct {
 	// Classifier excludes transaction control and statements with implicit commits.

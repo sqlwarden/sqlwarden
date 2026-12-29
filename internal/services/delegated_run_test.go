@@ -86,6 +86,11 @@ func newTargetFixture(t *testing.T, deps Deps, dsn string) *targetFixture {
 
 func newActionFixture(t *testing.T, deps Deps, target targetCredentials, driver string) *targetFixture {
 	t.Helper()
+	return newActionFixtureAs(t, deps, target, driver, target.dsn)
+}
+
+func newActionFixtureAs(t *testing.T, deps Deps, target targetCredentials, driver, adminDSN string) *targetFixture {
+	t.Helper()
 	must := mustFor(t)
 	f := &targetFixture{delegationFixture: newDelegationFixture(t, deps)}
 	f.grants = &sharedGrants{table: f.table}
@@ -100,7 +105,7 @@ func newActionFixture(t *testing.T, deps Deps, target targetCredentials, driver 
 	f.svc.Query, f.svc.Catalog = g.newQuery(), g.newCatalog()
 	f.revoker = g.revoker
 	f.svc.Settings = g.settings
-	admin, err := sql.Open(driver, target.dsn)
+	admin, err := sql.Open(driver, adminDSN)
 	must(err)
 	t.Cleanup(func() { _ = admin.Close() })
 	// The connection of gate would otherwise stay open and count as a session.
