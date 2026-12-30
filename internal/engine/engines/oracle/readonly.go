@@ -24,6 +24,9 @@ func (d *oracleDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
 // refuses the transaction option for it.
 func (d *oracleDriver) prepareReadOnly(ctx context.Context, query string) (stmt *sql.Stmt, finish func() error, err error) {
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
+	if d.pinned != nil {
+		conn, pinned = d.pinned, true
+	}
 	if !pinned {
 		if conn, err = d.db.Conn(ctx); err != nil {
 			return nil, nil, err

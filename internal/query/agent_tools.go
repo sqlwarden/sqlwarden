@@ -14,8 +14,8 @@ const (
 	// ToolUnavailable means the engine or the effective permissions rule the tool
 	// out. A call is refused before the target opens.
 	ToolUnavailable Support = "unavailable"
-	// ToolConditional means the target's version or protocol decides. SQLWarden
-	// checks it during the call.
+	// ToolConditional means the tool needs a prerequisite that SQLWarden checks
+	// on the target during the call.
 	ToolConditional Support = "conditional"
 	// ToolSupported means the engine and the effective permissions allow the tool.
 	// Each statement is still checked.
@@ -46,6 +46,10 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 	caps := DelegatedCapabilities(driver, operations)
 	c, _ := RegisteredClassifier(driver)
 	_, autoCommit := c.(transaction.AutoCommitSession)
+	readOnly := supported(caps.ReadOnlySession)
+	if _, needsPreflight := c.(transaction.ReadOnlySessionPreflight); needsPreflight && caps.ReadOnlySession {
+		readOnly = ToolConditional
+	}
 	// apply_batch and the writable session modes always need both permissions.
 	both := slices.Contains(operations, access.PermConnDQL) && slices.Contains(operations, access.PermConnDML)
 	return ToolSupport{
@@ -55,7 +59,7 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 		ApplyChange:  supported(caps.AutoCommitDML || caps.AutoCommitDDL),
 		ApplyBatch:   supported(caps.AtomicBatchEligible && both),
 		OpenSession: SessionSupport{
-			ReadOnly:    supported(caps.ReadOnlySession),
+			ReadOnly:    readOnly,
 			WriteAuto:   supported(autoCommit && both),
 			WriteManual: supported(caps.WriteTransaction && both),
 		},

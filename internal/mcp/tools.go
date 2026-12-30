@@ -154,7 +154,7 @@ func Tools(c *catalog.Service, q *query.Service) []Tool {
 
 // ListConnections adds planning hints only to labels selected by the authorized list service.
 func ListConnections(list func(context.Context, access.Principal) ([]catalog.ConnectionLabel, error)) Tool {
-	return Define("list_connections", "Choose a connection and a tool. support lists each tool and open_session mode: supported, conditional (the call checks the database version or protocol) or unavailable (the engine or your permissions rule it out). Each call rechecks access and statements. Never replace an unavailable tool with a weaker one. capabilities is the earlier form. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
+	return Define("list_connections", "Choose a connection and a tool. support lists each tool and open_session mode: supported, conditional (the call checks a target prerequisite) or unavailable (the engine or your permissions rule it out). Each call rechecks access and statements. Never replace an unavailable tool with a weaker one. capabilities is the earlier form. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
 		labels, err := list(ctx, p)
 		if err != nil {
 			return nil, err

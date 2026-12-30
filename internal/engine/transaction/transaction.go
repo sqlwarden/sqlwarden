@@ -48,6 +48,15 @@ type ReadOnlySession interface {
 	ClassifySession(context.Context, string, bool) (classifier.Result, error)
 }
 
+// ReadOnlySessionPreflight marks reusable protected reads that require target
+// privileges or configuration beyond the normal one-shot read path. PinAgent
+// checks those prerequisites before publishing the database session.
+type ReadOnlySessionPreflight interface {
+	ReadOnlySession
+	// RequiresReadOnlySessionPreflight marks support as conditional in discovery.
+	RequiresReadOnlySessionPreflight()
+}
+
 // AutoCommitSession opts an engine into named writable agent sessions without
 // requiring manual transactions, savepoints or protected reads.
 type AutoCommitSession interface {

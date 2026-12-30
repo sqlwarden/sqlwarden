@@ -66,9 +66,11 @@ func TestDelegatedTools(t *testing.T) {
 	mysql.OpenSession = SessionSupport{ToolSupported, ToolSupported, ToolSupported}
 	postgres := mysql
 	postgres.ApplyBatch = ToolSupported
+	oracle := single
+	oracle.OpenSession.ReadOnly = ToolConditional
 	want := map[string]ToolSupport{
-		"postgres": postgres, "mysql": mysql, "oracle": single, "neon": none, "supabase": none, "missing": none,
-		"mariadb": protected, "cockroachdb": protected, "yugabyte": planned, "tidb": planned, "sqlite": sqlite, "sqlserver": planned,
+		"postgres": postgres, "mysql": mysql, "oracle": oracle, "neon": none, "supabase": none, "missing": none,
+		"mariadb": protected, "cockroachdb": protected, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": planned,
 	}
 	for driver, tools := range want {
 		if got := DelegatedTools(driver, all); got != tools {
@@ -186,7 +188,7 @@ func TestSessionModeUnsupported(t *testing.T) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
 			modes := []string{"write_manual"}
-			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite"}, driver) {
+			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte", "oracle"}, driver) {
 				modes = append(modes, "read_only")
 			}
 			if driver == "neon" || driver == "supabase" {

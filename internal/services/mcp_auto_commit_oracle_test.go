@@ -13,6 +13,12 @@ import (
 )
 
 func TestMCPAutoCommitOracle(t *testing.T) {
+	dsn, _ := startMCPOracle(t)
+	checkAutoCommitTarget(t, "oracle", "oracle", dsn, "SELECT SYS_CONTEXT('USERENV','SID') FROM DUAL", false)
+}
+
+func startMCPOracle(t *testing.T) (dsn, endpoint string) {
+	t.Helper()
 	const image = "gvenzl/oracle-free:23-slim-faststart"
 	const url = "oracle://warden:warden@%s/FREEPDB1"
 	port := "1521/tcp"
@@ -24,7 +30,7 @@ func TestMCPAutoCommitOracle(t *testing.T) {
 		}).WithQuery("SELECT 1 FROM DUAL").WithStartupTimeout(4*time.Minute)))
 	testcontainers.CleanupContainer(t, target)
 	mustFor(t)(err)
-	endpoint, err := target.PortEndpoint(t.Context(), port, "")
+	endpoint, err = target.PortEndpoint(t.Context(), port, "")
 	mustFor(t)(err)
-	checkAutoCommitTarget(t, "oracle", "oracle", fmt.Sprintf(url, endpoint), "SELECT SYS_CONTEXT('USERENV','SID') FROM DUAL", false)
+	return fmt.Sprintf(url, endpoint), endpoint
 }
