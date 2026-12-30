@@ -21,6 +21,19 @@ const config = defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'exclude-playground',
+      apply: 'build',
+      generateBundle() {
+        const playground = fileURLToPath(new URL('./playground/', import.meta.url))
+        // Tailwind and CSS imports can register input files outside the JS graph.
+        for (const id of [...this.getModuleIds(), ...this.getWatchFiles()]) {
+          if (id.startsWith(playground)) {
+            this.error(`Development playground input in production build: ${id}`)
+          }
+        }
+      },
+    },
     devtools(),
     tsconfigPaths({ projects: ['./tsconfig.json'] }),
     tailwindcss(),
