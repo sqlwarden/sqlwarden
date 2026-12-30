@@ -260,7 +260,7 @@ func (a *interactive) statement(ctx context.Context, s *Service, session agentSe
 			out.Result = nil
 		}
 	}
-	return err
+	return s.agentStatementError(session, err)
 }
 
 func (a *interactive) purge(s *Service) {

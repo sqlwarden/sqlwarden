@@ -35,7 +35,7 @@ type ChangeResult struct {
 	RowsAffected    []int64
 }
 
-// ErrChangeFailed reports a target failure without exposing target details.
+// ErrChangeFailed reports a failed change. Its text does not expose target details.
 var ErrChangeFailed = errors.New("query: change failed")
 
 // ErrUnsupportedChange refuses statements that cannot run in the requested mode.
@@ -60,7 +60,7 @@ func (s *Service) RunDelegatedChange(ctx context.Context, p access.Principal, in
 			return s.authorizeChange(ctx, p, ref, c)
 		}}
 	err := s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
-		err := c.run(ctx, s.deps.Runtime, session)
+		err := c.run(ctx, s.deps.Runtime, session, func(err error) error { return s.agentStatementError(session, err) })
 		if (c.Outcome == "applied" || c.Outcome == "unknown") && slices.Contains(c.permissions, access.PermConnDDL) {
 			cleanup := context.WithoutCancel(ctx)
 			if purgeErr := s.deps.Navigator.PurgeSnapshots(cleanup, in.ConnectionID); purgeErr != nil {
@@ -171,7 +171,7 @@ func (s *Service) allowChange(ctx context.Context, p access.Principal, ref acces
 	return nil
 }
 
-func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession) error {
+func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession, diagnose func(error) error) error {
 	sc, id := session.scope, session.info.ID
 	if c.batch() {
 		if _, err := r.SetMode(ctx, sc, id, execution.TxModeManual); err != nil {
@@ -211,7 +211,7 @@ func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession) 
 				return execution.ErrOutcomeUnknown
 			}
 			c.Outcome = "rolled_back"
-			return changeError(err)
+			return changeError(diagnose(err))
 		}
 		_, err = r.Commit(ctx, sc, id)
 	}
@@ -229,6 +229,9 @@ func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession) 
 }
 
 func changeError(err error) error {
+	if _, ok := AgentStatementDiagnostic(err); ok {
+		return err
+	}
 	var rate *AgentActionRateError
 	if errors.As(err, &rate) {
 		return rate

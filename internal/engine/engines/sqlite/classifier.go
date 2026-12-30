@@ -23,6 +23,10 @@ func (*sqliteDriver) AgentStatements() classifier.AgentStatements {
 // KindUnknown, which needs the broad execute permission. A delegated request with
 // a NUL byte is KindUnknown without a parse.
 func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
+	return d.classify(ctx, req, req.AgentChange && sqliteScript(req.SQL))
+}
+
+func (d *sqliteDriver) classify(ctx context.Context, req classifier.Request, script bool) (classifier.Result, error) {
 	// Only delegated reads and changes set these flags.
 	if (req.PlainExplainOnly || req.AgentChange) && sqliteHasNUL(req.SQL) {
 		return classifier.Result{Kind: classifier.KindUnknown, Source: "rqlite"}, nil
@@ -39,7 +43,7 @@ func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (cl
 	kind := classifier.KindUnknown
 	for i, stmt := range stmts {
 		sk := classifySQLiteStatement(stmt)
-		if _, plan := stmt.(*rqlitesql.ExplainStatement); req.AgentChange && (plan || sqliteScript(req.SQL)) {
+		if _, plan := stmt.(*rqlitesql.ExplainStatement); req.AgentChange && (plan || script) {
 			sk = classifier.KindUnknown
 		}
 		if i == 0 {
@@ -57,7 +61,7 @@ func (d *sqliteDriver) ClassifySession(ctx context.Context, sql string, manual b
 	if manual {
 		return classifier.Result{Kind: classifier.KindUnknown}, nil
 	}
-	return d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+	return d.classify(ctx, classifier.Request{SQL: sql, AgentChange: true}, parser.HasExtraAgentDelimiter(sql))
 }
 
 var _ transaction.AtomicBatch = (*sqliteDriver)(nil)

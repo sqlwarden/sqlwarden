@@ -419,7 +419,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 		// it back once that context is done; detach it from the triggering
 		// request's cancellation the same way query cursors are.
 		if err := controller.BeginTx(context.WithoutCancel(ctx)); err != nil {
-			return err
+			return s.protectionError(err)
 		}
 	}
 	savepoints, hasSavepoints := s.Conn.(transaction.SavepointController)
@@ -427,7 +427,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	if hasSavepoints {
 		var err error
 		if savepoint, err = s.setSavepoint(ctx, savepoints); err != nil {
-			return err
+			return s.protectionError(err)
 		}
 	}
 	err := run()
@@ -458,6 +458,13 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	}
 	if wasOpen {
 		err = interruptedInTransaction(ctx, controller, err)
+	}
+	return err
+}
+
+func (s *Session) protectionError(err error) error {
+	if s.GrantID != "" {
+		return errors.Join(engine.ErrStatementProtection, err)
 	}
 	return err
 }

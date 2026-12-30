@@ -94,7 +94,7 @@ func TestChangeInterruptions(t *testing.T) {
 				c.Statements = c.Statements[:1]
 				r.afterExecute = cancel
 			}
-			err := c.run(ctx, r, agentSession{})
+			err := c.run(ctx, r, agentSession{}, changeError)
 			if c.Outcome != tc.outcome || r.executed != tc.executed || r.commits != tc.commits || r.rollbacks != tc.rollbacks || (err == nil) != (tc.outcome == "applied") || errors.Is(err, execution.ErrOutcomeUnknown) != (tc.outcome == "unknown") || strings.Contains(fmt.Sprint(err), "private") {
 				t.Fatalf("%+v: %v, executions/commits/rollbacks = %d/%d/%d", c, err, r.executed, r.commits, r.rollbacks)
 			}

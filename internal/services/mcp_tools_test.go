@@ -410,6 +410,7 @@ func TestMCPToolsPostgres(t *testing.T) {
 			if !strings.Contains(plan, "cost=") || strings.Contains(plan, "actual time") {
 				t.Fatalf("not an estimated plan: %s", plan)
 			}
+			checkNativeColumnError(t, c, id, "does not exist")
 			checkSingleChange(t, f, c)
 			batch := func(sql ...string) map[string]any {
 				return map[string]any{"connection_id": id, "statements": sql}
@@ -491,6 +492,7 @@ func TestMCPToolsMySQL(t *testing.T) {
 			if !strings.Contains(plan, "select_type") || strings.Contains(plan, "actual time") {
 				t.Fatalf("not an estimated plan: %s", plan)
 			}
+			checkNativeColumnError(t, c, id, "Unknown column")
 			checkSingleChange(t, f, c)
 			checkOneRefusal(t, c, "apply_batch", map[string]any{"connection_id": id, "statements": []string{"INSERT INTO edits VALUES (1)"}}, "unsupported_change")
 			checkSessionModes(t, f, c)
@@ -514,6 +516,10 @@ func checkSessionModes(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 			return callRead(t, c, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": sql}, fail)
 		}
 		exec("SELECT id FROM edits", false)
+		if out := exec("SELECT 'a; b' AS note", false); !strings.Contains(out, "a; b") {
+			t.Fatalf("literal did not round trip: %s", out)
+		}
+		refuseCall(t, c, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": "SELECT 'a; b'; SELECT 2"}, "unsupported")
 		before := rows()
 		exec(insert, mode == "read_only")
 		switch mode {

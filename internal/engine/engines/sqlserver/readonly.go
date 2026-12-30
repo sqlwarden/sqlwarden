@@ -69,11 +69,11 @@ func (agentActionClassifier) Classify(ctx context.Context, req classifier.Reques
 func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
 	c, err := d.db.Conn(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 	}
 	if _, err = c.ExecContext(ctx, "BEGIN TRANSACTION"); err != nil {
 		_ = c.Raw(func(any) error { return driver.ErrBadConn })
-		return nil, nil, err
+		return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 	}
 	stmt, err := c.PrepareContext(ctx, query)
 	finish := func() error {

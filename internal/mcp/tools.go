@@ -96,7 +96,7 @@ func toolError(err error) string {
 	case errors.Is(err, query.ErrEstimateUnavailable):
 		return `{"code":"explain_unavailable","message":"No estimated plan available. Use one supported read without EXPLAIN. The query did not run."}`
 	case errors.Is(err, query.ErrReadRequired):
-		return `{"code":"read_required","message":"run_query only runs reads. Use the SQL editor for changes."}`
+		return `{"code":"read_required","message":"run_query only runs reads. For one change, use apply_change (or apply_changes if that is the available tool). Your grant must allow the change."}`
 	case errors.Is(err, query.ErrUnsupportedRead):
 		return `{"code":"unsupported_read","message":"Use one supported read. If you requested a plan, this connection does not support that EXPLAIN form."}`
 	case errors.Is(err, query.ErrReadOnlyUnsupported):
@@ -143,6 +143,9 @@ func actionError(err error) actionProblem {
 	case errors.Is(err, context.Canceled):
 		return actionProblem{Code: "cancelled", Message: "The call was cancelled."}
 	default:
+		if message, ok := query.AgentStatementDiagnostic(err); ok {
+			return actionProblem{Code: "statement_error", Message: message}
+		}
 		return actionProblem{Code: "failed", Message: "Try again later."}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/parser"
 	"github.com/sqlwarden/internal/engine/transaction"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -56,7 +57,7 @@ func sqliteHasNUL(query string) bool {
 
 func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, func() error, error) {
 	// modernc prepares scripts too. A second statement could reset query_only.
-	if sqliteScript(query) || sqliteHasNUL(query) {
+	if parser.HasExtraAgentDelimiter(query) || sqliteHasNUL(query) {
 		return nil, nil, engine.ErrReadOnlyUnsupported
 	}
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
@@ -67,7 +68,7 @@ func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.
 		var err error
 		conn, err = d.db.Conn(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 		}
 	}
 	var stmt *sql.Stmt
@@ -88,7 +89,9 @@ func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.
 		return err
 	}
 	_, err := conn.ExecContext(ctx, "PRAGMA query_only=ON")
-	if err == nil {
+	if err != nil {
+		err = errors.Join(engine.ErrStatementProtection, err)
+	} else {
 		stmt, err = conn.PrepareContext(ctx, query)
 	}
 	if err != nil {

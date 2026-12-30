@@ -306,9 +306,10 @@ func TestMCPLimitsAndErrors(t *testing.T) {
 	if res.IsError || !strings.Contains(body, "max_result_bytes") || !strings.Contains(body, `"rows_returned":1`) || res.Meta["sqlwarden/next_step"] == nil || strings.Contains(body, "session_id") || strings.Contains(body, "cursor_id") {
 		t.Error("missing byte truncation advice")
 	}
-	args["sql"] = "SELECT * FROM sensitive_table"
-	if strings.Contains(callRead(t, c, "run_query", args, true), "sensitive_table") {
-		t.Error("statement disclosed")
+	args["sql"] = "SELECT * FROM missing_table"
+	body = callRead(t, c, "run_query", args, true)
+	if !strings.Contains(body, `"code":"statement_error"`) || !strings.Contains(body, "no such table: missing_table") {
+		t.Fatal("missing target diagnostic")
 	}
 	for _, driver := range []string{"oracle", "sqlserver"} {
 		f.useDriver(t, driver)

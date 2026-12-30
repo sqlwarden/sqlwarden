@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/classifier"
+	"github.com/sqlwarden/internal/engine/parser"
 	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution"
 )
@@ -349,7 +349,7 @@ func (a *interactive) required(ctx context.Context, classify classifySession, in
 	case "open_session", "rollback", "close_session", "list_sessions":
 		return nil, nil
 	case "execute_in_session":
-		if strings.Contains(strings.TrimSuffix(strings.TrimSpace(in.SQL), ";"), ";") {
+		if parser.HasExtraAgentDelimiter(in.SQL) {
 			return nil, ErrUnsupportedChange
 		}
 		cl, err := classify(ctx, in.SQL)

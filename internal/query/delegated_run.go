@@ -245,7 +245,14 @@ func (s *Service) runAgentRead(ctx context.Context, agent agentSession, in RunDe
 	out, err := s.deps.Runtime.Query(ctx, sc, execution.QueryRequest{
 		SessionID: session.ID, SQL: in.SQL, Limits: scan, PlainPlan: in.PlainPlan, UseCursor: !in.PlainPlan, RequireCursor: !in.PlainPlan, PageSize: scan.MaxRows,
 	})
-	if err == nil && !in.PlainPlan {
+	if err != nil {
+		s.logExecuteFailure(ctx, session.Driver, err, start, logAttrs)
+		if !in.PlainPlan {
+			err = s.agentStatementError(agent, err)
+		}
+		return nil, err
+	}
+	if !in.PlainPlan {
 		err = s.deps.Runtime.CloseCursor(context.WithoutCancel(ctx), sc, session.ID, out.CursorID)
 	}
 	if err == nil {

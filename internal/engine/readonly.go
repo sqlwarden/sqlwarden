@@ -24,6 +24,9 @@ var ErrReadOnlyTransactionOpen = errors.New("cannot start a read-only action ins
 // ErrReadOnlyViolation means the engine or database refused a change in read-only mode.
 var ErrReadOnlyViolation = errors.New("a change was refused in read-only mode")
 
+// ErrStatementProtection marks a failure setting up or cleaning up safeguards around a statement.
+var ErrStatementProtection = errors.New("statement protection failed")
+
 // ReadOnlyDriver supplies a runner for one statement outside a manual transaction.
 // An engine whose database has no read-only mode only checks the statement and
 // rolls back an ordinary transaction, which does not stop every change.
@@ -100,7 +103,7 @@ func (q SQLReadOnly) prepare(ctx context.Context, query string) (*sql.Stmt, func
 	}
 	tx, rollback, err := q.begin(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Join(ErrStatementProtection, err)
 	}
 	// SQLWarden runs SQL written by its users; open admits only a single read.
 	// codeql[go/sql-injection]
@@ -147,7 +150,10 @@ func (q SQLReadOnly) QueryWithOptions(ctx context.Context, query string, opts cu
 	if err != nil {
 		return nil, q.mapError(err)
 	}
-	return rs, rollbackErr
+	if rollbackErr != nil {
+		return nil, errors.Join(ErrStatementProtection, rollbackErr)
+	}
+	return rs, nil
 }
 
 // StartQuery implements [cursor.QueryCursorDriver].
@@ -162,7 +168,10 @@ func (q SQLReadOnly) StartQuery(ctx context.Context, req cursor.QueryRequest) (c
 		if closeErr != nil {
 			return q.mapError(closeErr)
 		}
-		return rollbackErr
+		if rollbackErr != nil {
+			return errors.Join(ErrStatementProtection, rollbackErr)
+		}
+		return nil
 	})
 	if err != nil {
 		_ = rollback()
