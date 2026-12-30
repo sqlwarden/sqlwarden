@@ -102,7 +102,6 @@ func testMCPReads(t *testing.T, f *targetFixture, driver string) {
 		mustFor(t)(err)
 	}
 	t.Cleanup(func() { _, _ = f.admin.Exec("DROP VIEW open_invoices"); _, _ = f.admin.Exec("DROP TABLE invoices") })
-	testBrowse(t, c, id, "target", map[string]string{"postgres": "public"}[driver])
 	var found query.TableMatches
 	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "find_tables", map[string]any{"connection_id": id, "name": "InVoIcE"}, false)), &found))
 	if found.Partial || len(found.Items) != 2 || found.Items[0].Scope == "" {
@@ -187,7 +186,7 @@ func TestMCPReadAuthorization(t *testing.T) {
 		f.table.exec("UPDATE organization_runtime_settings SET mcp_read_only=? WHERE org_id=?", cap, f.orgA)
 		for _, sql := range []string{"DELETE FROM edits", "DROP TABLE edits"} {
 			msg := callRead(t, c, "run_query", map[string]any{"connection_id": id, "sql": sql}, true)
-			if !strings.Contains(msg, "Use the SQL editor for changes.") || strings.Contains(msg, "edits") {
+			if !strings.Contains(msg, `"code":"read_required"`) || !strings.Contains(msg, "apply_changes") || strings.Contains(msg, "edits") {
 				t.Error("wrong change refusal")
 			}
 		}

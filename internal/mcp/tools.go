@@ -103,8 +103,6 @@ func toolError(err error) string {
 		return `{"code":"read_unsupported","message":"This connection does not support agent reads."}`
 	case errors.Is(err, query.ErrRowTooLarge):
 		return `{"code":"result_too_large","rows_returned":0,"message":"Byte limit reached. Select fewer columns."}`
-	case errors.Is(err, query.ErrBrowseInput):
-		return `{"code":"invalid_arguments","message":"Use an exact navigator path and a folder returned by browse_schema. Set offset only for a folder."}`
 	case errors.Is(err, errSessionArguments):
 		return `{"code":"invalid_arguments","message":"Set either mode, or access with an optional commit_mode."}`
 	case errors.Is(err, query.ErrTableInput), errors.Is(err, errInvalidArguments):
@@ -152,7 +150,7 @@ func actionError(err error) actionProblem {
 
 // Tools binds MCP calls to the application's authorized services.
 func Tools(c *catalog.Service, q *query.Service) []Tool {
-	return append([]Tool{withDiscovery(c, q, ListConnections(c.ListDelegatedConnections)), browseSchema(q), findTables(q), describeTables(q), runQuery(q), explainQuery(q), analyzeQuery(q), applyChange(q), applyBatch(q), applyChanges(q)}, sessionTools(q)...)
+	return append([]Tool{withDiscovery(c, q, ListConnections(c.ListDelegatedConnections)), findTables(q), describeTables(q), runQuery(q), explainQuery(q), analyzeQuery(q), applyChange(q), applyBatch(q), applyChanges(q)}, sessionTools(q)...)
 }
 
 // ListConnections adds planning hints only to labels selected by the authorized list service.
@@ -182,15 +180,6 @@ func ListConnections(list func(context.Context, access.Principal) ([]catalog.Con
 			}
 		}
 		return map[string]any{"items": items}, nil
-	})
-}
-
-func browseSchema(s *query.Service) Tool {
-	return Define("browse_schema", `List folder choices with {"connection_id":1}. Set folder to list children. Append a child's kind and name to its scope to browse that node. Continue the same folder with offset=next_offset. Pass table or view items directly to describe_tables.`, access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, in query.BrowseInput) (any, error) {
-		if in.ConnectionID <= 0 || in.Offset < 0 || in.Folder == "" && in.Offset != 0 {
-			return nil, errInvalidArguments
-		}
-		return s.BrowseSchema(ctx, p, in)
 	})
 }
 

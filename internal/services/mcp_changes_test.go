@@ -35,7 +35,7 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool, abs
 	t.Helper()
 	list, err := c.ListTools(t.Context(), nil)
 	mustFor(t)(err)
-	want := []string{"browse_schema", "describe_tables", "find_tables", "list_connections"}
+	want := []string{"describe_tables", "find_tables", "list_connections"}
 	if change {
 		want = append([]string{"apply_change", "apply_changes"}, want...)
 	}
@@ -164,10 +164,7 @@ func checkMCPOrgRemoval(t *testing.T, f *delegationFixture, version string) {
 	if !strings.Contains(callRead(t, c, "list_connections", map[string]any{}, true), "not_available") {
 		t.Fatal("removed member could list connections")
 	}
-	if !strings.Contains(callRead(t, c, "browse_schema", map[string]any{"connection_id": f.refs["x"].ConnectionID}, true), "not_available") {
-		t.Fatal("removed member could browse")
-	}
-	if !slices.Equal(f.denied.reasons, []string{access.DenyReasonNotOrgMember, access.DenyReasonNotOrgMember, access.DenyReasonNotOrgMember}) {
+	if !slices.Equal(f.denied.reasons, []string{access.DenyReasonNotOrgMember, access.DenyReasonNotOrgMember}) {
 		t.Fatal("expected a membership denial for each explicit call")
 	}
 	f.untouched(t)
