@@ -11,6 +11,22 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
+// HasOwnedAgentSession reports whether this delegated account, grant and client
+// still own an open database session. It only reads in-memory ownership for tool
+// discovery; every session call must still authorize and check its deadlines.
+func (s *Service) HasOwnedAgentSession(ctx context.Context, p access.Principal) bool {
+	if ctx.Err() != nil || !p.Credential.Kind.Delegated() {
+		return false
+	}
+	owned := false
+	s.agents.Range(func(k, state any) bool {
+		key := k.(readKey)
+		owned = key == readKeyOf(p, key.requestID) && !state.(*interactive).closed.Load()
+		return !owned
+	})
+	return owned
+}
+
 func (s *Service) listInteractive(ctx context.Context, p access.Principal, includeDeadlines bool) (AgentResult, error) {
 	if _, _, err := s.deps.Requirer.DelegateConnectionList(ctx, p); err != nil {
 		return AgentResult{}, err
@@ -205,7 +221,7 @@ func (a *interactive) statement(ctx context.Context, s *Service, session agentSe
 		a.close(s, "statement_failed")
 		if errors.Is(err, execution.ErrAgentRolledBack) {
 			out.Outcome = "rolled_back"
-			return err
+			return execution.ErrAgentRolledBack
 		}
 		out.Outcome = "unknown"
 		return ErrAgentUnknown

@@ -20,8 +20,15 @@ func (*Driver) AgentStatements() classifier.AgentStatements {
 // TransactionalDDL marks the table changes admitted by ClassifySession in manual commit mode.
 func (*registeredDriver) TransactionalDDL() {}
 
-// ClassifySession admits only reads and changes supported in this commit mode.
+// ClassifySession implements [transaction.ReadOnlySession].
 func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	return ClassifySession(ctx, &d.Driver, sql, manual)
+}
+
+// ClassifySession admits only reads and changes that PostgreSQL supports in this
+// commit mode. Statements that the PostgreSQL parser does not know are
+// KindUnknown.
+func ClassifySession(ctx context.Context, d *Driver, sql string, manual bool) (classifier.Result, error) {
 	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
 	if err != nil || cl.StatementCount != 1 {
 		return classifier.Result{}, err

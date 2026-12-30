@@ -14,10 +14,21 @@ import (
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/testcontainers/testcontainers-go"
 	tccockroachdb "github.com/testcontainers/testcontainers-go/modules/cockroachdb"
 )
 
 var testDSN string
+
+// testImage is the oldest version under test. SQLWARDEN_COCKROACHDB_IMAGE runs
+// the same tests on another one.
+func testImage() string {
+	if image := os.Getenv("SQLWARDEN_COCKROACHDB_IMAGE"); image != "" {
+		return image
+	}
+	return "cockroachdb/cockroach:v23.2.20"
+}
 
 func TestMain(m *testing.M) {
 	if connectionspectest.OnlyRequested() {
@@ -25,25 +36,28 @@ func TestMain(m *testing.M) {
 	}
 	ctx := context.Background()
 
-	container, err := tccockroachdb.Run(ctx,
-		"cockroachdb/cockroach:v23.2.20",
+	target, err := tccockroachdb.Run(ctx,
+		testImage(),
 		tccockroachdb.WithInsecure(),
+		tccockroachdb.WithStoreSize("640MiB"),
+		testcontainers.WithCmdArgs("--cache=128MiB", "--max-sql-memory=128MiB"),
+		testcontainers.WithHostConfigModifier(func(c *container.HostConfig) { c.Memory = 2 << 30 }),
 	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to start cockroachdb container: %v\n", err)
 		os.Exit(1)
 	}
 
-	testDSN, err = container.ConnectionString(ctx)
+	testDSN, err = target.ConnectionString(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to get connection string: %v\n", err)
-		_ = container.Terminate(ctx)
+		_ = target.Terminate(ctx)
 		os.Exit(1)
 	}
 
 	code := m.Run()
 
-	_ = container.Terminate(ctx)
+	_ = target.Terminate(ctx)
 	os.Exit(code)
 }
 

@@ -15,11 +15,21 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
-// AgentRequest selects one session action. Only open accepts a connection and access mode.
+// AgentRequest selects one session action. Only open accepts a connection and a
+// mode: either SessionMode, or Access with an optional commit Mode.
 type AgentRequest struct {
 	Operation, ID, Access, Mode, SQL string
+	SessionMode                      string
 	ConnectionID                     int64
 	ConfirmUnsafe                    bool
+}
+
+type sessionMode struct{ access, commit string }
+
+var sessionModes = map[string]sessionMode{
+	"read_only":    {"read_only", "auto"},
+	"write_auto":   {"read_write", "auto"},
+	"write_manual": {"read_write", "manual"},
 }
 
 // AgentStatus omits pending SQL and identifies only a session of the caller.
@@ -63,6 +73,7 @@ var ErrAgentUnknown = execution.ErrOutcomeUnknown
 type interactive struct {
 	sync.Mutex
 	agentSession
+	named          bool // Opened with SessionMode, which has stricter rules.
 	owner          access.Principal
 	auth           agentAuthorization
 	idleAuth       agentAuthorization
@@ -142,6 +153,9 @@ func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *inte
 			if a.closed.Load() || a.expire(s, time.Now()) {
 				return agentAuthorization{}, ErrNotFound
 			}
+			if a.named && a.status.Mode != "manual" && (in.Operation == "commit" || in.Operation == "rollback") {
+				return agentAuthorization{}, ErrUnsupportedChange
+			}
 		}
 		return auth, err
 	}
@@ -185,6 +199,14 @@ func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *inte
 }
 
 func (s *Service) openInteractive(ctx context.Context, p access.Principal, in AgentRequest) (AgentResult, error) {
+	named := in.SessionMode != ""
+	if named {
+		mode, ok := sessionModes[in.SessionMode]
+		if !ok || in.Access != "" || in.Mode != "" {
+			return AgentResult{}, ErrUnsupportedChange
+		}
+		in.Access, in.Mode = mode.access, mode.commit
+	}
 	if in.Mode == "" {
 		in.Mode = "auto"
 	}
@@ -192,7 +214,7 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 	if (!read && in.Access != "read_write") || (in.Mode != "auto" && (read || in.Mode != "manual")) || in.ConnectionID <= 0 {
 		return AgentResult{}, ErrUnsupportedChange
 	}
-	a := &interactive{owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
+	a := &interactive{named: named, owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
 	action := agentAction{operation: "sessions:open", readOnly: read, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
 	action.ended = func(rollback, unknown bool, reason string) { a.ended(s, rollback, unknown, reason) }
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
@@ -255,7 +277,10 @@ func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, 
 	if err != nil {
 		return none, nil, err
 	}
-	driver, ok := s.deps.Analyzers.Classifier(conn.Driver).(transaction.Interactive)
+	driver, ok := s.deps.Analyzers.Classifier(conn.Driver).(transaction.ReadOnlySession)
+	if _, writable := driver.(transaction.Interactive); a.status.Access != "read_only" && !writable {
+		ok = false
+	}
 	if !ok || a.info.Driver != "" && a.info.Driver != conn.Driver {
 		return none, nil, ErrUnsupportedChange
 	}
@@ -277,7 +302,7 @@ func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, 
 		return none, nil, err
 	}
 	ctx = access.BeginOperation(ctx)
-	for _, perm := range required {
+	for _, perm := range a.checked(in.Operation, required) {
 		scoped, err := s.deps.Requirer.Delegate(ctx, p, perm)
 		if err == nil {
 			err = s.deps.Requirer.Authorize(ctx, scoped, ref.OrgID, ws.OwnerType, "connection", conn.ID, perm)
@@ -297,7 +322,7 @@ func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, 
 	return auth, required, nil
 }
 
-func (a *interactive) required(ctx context.Context, d transaction.Interactive, in AgentRequest) ([]string, error) {
+func (a *interactive) required(ctx context.Context, d transaction.ReadOnlySession, in AgentRequest) ([]string, error) {
 	switch in.Operation {
 	case "commit":
 		return a.pending, nil

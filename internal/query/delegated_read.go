@@ -24,6 +24,8 @@ type AuthorizeDelegatedReadInput struct {
 	Ref       access.ConnRef
 	SQL       string
 	PlainPlan bool
+	// Estimate asks for the estimated plan of a bare read in the engine's own form.
+	Estimate bool
 }
 
 // DelegatedRead is an authorized read with its owner and bounds. AccountID and
@@ -32,6 +34,7 @@ type AuthorizeDelegatedReadInput struct {
 // when the grant expires, and may take MaxDuration at most.
 type DelegatedRead struct {
 	driver       string
+	plan         estimatedPlan
 	agentLimits  execution.AgentSessionLimits
 	Ref          access.ConnRef
 	AccountID    int64
@@ -88,6 +91,9 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(queryLogAttrs(p, in.Ref, ws, conn, classification), "required_permission", required)...)
 		}
+		if in.Estimate {
+			return DelegatedRead{}, ErrEstimateUnavailable
+		}
 		if classification.Kind == classifier.KindDML || classification.Kind == classifier.KindDDL {
 			return DelegatedRead{}, ErrReadRequired
 		}
@@ -99,7 +105,15 @@ func (s *Service) AuthorizeDelegatedRead(ctx context.Context, p access.Principal
 			return DelegatedRead{}, ErrUnsupportedRead
 		}
 	}
-	return s.agentBounds(ctx, p, in.Ref, conn, ws, grant, false)
+	var plan estimatedPlan
+	if in.Estimate {
+		if plan, err = s.estimate(ctx, conn.Driver, in.SQL, analyzer); err != nil {
+			return DelegatedRead{}, err
+		}
+	}
+	auth, err := s.agentBounds(ctx, p, in.Ref, conn, ws, grant, false)
+	auth.plan = plan
+	return auth, err
 }
 
 func (s *Service) agentBounds(ctx context.Context, p access.Principal, ref access.ConnRef, conn access.Connection, ws access.Workspace, grant access.Grant, metadataOnly bool) (agentAuthorization, error) {

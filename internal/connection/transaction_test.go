@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -24,6 +25,7 @@ type mockTxDriver struct {
 	savepoints                []string
 	failNextExec              bool
 	failNextCommit            bool
+	endedByTarget             bool
 	failNextRollback          bool
 	failNextSavepointRollback bool
 }
@@ -65,6 +67,9 @@ func (d *mockTxDriver) Rollback(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	d.inTx = false
+	if d.endedByTarget {
+		return fmt.Errorf("rollback: %w", transaction.ErrAlreadyEnded)
+	}
 	if d.failNextRollback {
 		d.failNextRollback = false
 		return errors.New("rollback: connection reset by peer")
@@ -125,17 +130,20 @@ func TestAgentCloseRequiresRollbackConfirmation(t *testing.T) {
 }
 
 func TestAgentSavepointCleanup(t *testing.T) {
-	for _, failed := range []bool{false, true} {
+	for _, tc := range []struct{ reusable, failed, ended bool }{{true, false, false}, {true, true, false}, {false, false, false}, {false, true, false}, {false, false, true}} {
+		failed := tc.failed
 		s, d := newTxSession(t)
 		s.GrantID = "grant"
-		s.agentEnded = func(bool, bool, string) {}
+		if tc.reusable {
+			s.agentEnded = func(bool, bool, string) {}
+		}
 		if err := s.SetTransactionMode(t.Context(), TxModeManual); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Execute(t.Context(), "INSERT INTO t VALUES (1)"); err != nil {
 			t.Fatal(err)
 		}
-		d.failNextExec, d.failNextSavepointRollback, d.failNextRollback = true, true, failed
+		d.failNextExec, d.failNextSavepointRollback, d.failNextRollback, d.endedByTarget = true, true, failed, tc.ended
 		_, err := s.Execute(t.Context(), "INSERT INTO t VALUES (2)")
 		want := ErrAgentRolledBack
 		if failed {

@@ -341,7 +341,7 @@ func (s *Session) runBuffered(ctx context.Context, statement func(context.Contex
 	if s.agentEnded != nil && s.readOnly {
 		cleanup, cancel := recoveryContext(ctx)
 		defer cancel()
-		if s.Conn.(transaction.Interactive).ReleaseLocks(cleanup) != nil {
+		if s.Conn.(transaction.ReadOnlySession).ReleaseLocks(cleanup) != nil {
 			return ErrAgentUncertain
 		}
 	}
@@ -436,11 +436,11 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	}
 	if hasSavepoints {
 		s.recoverToSavepoint(ctx, savepoint)
-		if s.agentEnded != nil && s.autoRollback {
+		if s.GrantID != "" && s.autoRollback {
 			if s.uncertain {
 				return ErrAgentUncertain
 			}
-			return ErrAgentRolledBack
+			return fmt.Errorf("%w: %w", ErrAgentRolledBack, err)
 		}
 	} else {
 		rctx, cancelRecovery := recoveryContext(ctx)
@@ -486,8 +486,10 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 		// way Commit/Rollback already do on driver error, or the session
 		// would keep reporting Open=true with no working recovery path.
 		rollbackErr := savepoints.Rollback(rctx)
-		if s.agentEnded != nil {
-			s.autoRollback, s.uncertain = true, rollbackErr != nil
+		if s.GrantID != "" {
+			// Sessions under a grant admit no transaction commands, so a
+			// transaction that has already ended was rolled back.
+			s.autoRollback, s.uncertain = true, rollbackErr != nil && !errors.Is(rollbackErr, transaction.ErrAlreadyEnded)
 		}
 		s.transactionEnded()
 	}

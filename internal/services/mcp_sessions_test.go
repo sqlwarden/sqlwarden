@@ -1,16 +1,22 @@
 package services
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sqlwarden/internal/query"
 	"github.com/sqlwarden/internal/settings"
 
+	"github.com/moby/moby/api/types/container"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/testcontainers/testcontainers-go"
+	tccockroachdb "github.com/testcontainers/testcontainers-go/modules/cockroachdb"
+	tcmariadb "github.com/testcontainers/testcontainers-go/modules/mariadb"
 	tcmysql "github.com/testcontainers/testcontainers-go/modules/mysql"
 )
 
@@ -60,6 +66,270 @@ func testSessionTargets(t *testing.T, deps func(*testing.T) Deps) {
 			})
 		}
 	})
+}
+
+func TestMCPSessionsSQLite(t *testing.T) {
+	for _, version := range mcpVersions {
+		t.Run(version, func(t *testing.T) {
+			f := newSQLiteFixture(t, newTestDeps(t))
+			c := sessionClient(t, f, version)
+			checkNamedReadOnlySession(t, c, f.refs["x"].ConnectionID)
+			checkSQLiteSession(t, f, c)
+		})
+	}
+}
+
+func newSQLiteFixture(t *testing.T, deps Deps) *targetFixture {
+	f := newActionFixture(t, deps, targetCredentials{"sqlite", filepath.Join(t.TempDir(), "target.db")}, "sqlite")
+	f.useDriver(t, "sqlite")
+	return f
+}
+
+func startMariaDB(t *testing.T) string {
+	t.Helper()
+	container, err := tcmariadb.Run(t.Context(), "mariadb:11.4")
+	testcontainers.CleanupContainer(t, container)
+	mustFor(t)(err)
+	dsn, err := container.ConnectionString(t.Context(), "multiStatements=true")
+	mustFor(t)(err)
+	return dsn
+}
+
+func newMariaDBFixture(t *testing.T, dsn string) *targetFixture {
+	f := newActionFixture(t, newTestDeps(t), targetCredentials{"mariadb", dsn}, "mysql")
+	f.useDriver(t, "mariadb")
+	return f
+}
+
+func TestMCPSessionsMariaDB(t *testing.T) {
+	dsn := startMariaDB(t)
+	for _, version := range mcpVersions {
+		t.Run(version, func(t *testing.T) {
+			f := newMariaDBFixture(t, dsn)
+			c := sessionClient(t, f, version)
+			checkNamedReadOnlySession(t, c, f.refs["x"].ConnectionID)
+			checkMariaDBSession(t, f, c)
+		})
+	}
+}
+
+func checkMariaDBSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	id := f.refs["x"].ConnectionID
+	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
+	refuseWritableSessions(t, c, id)
+	_, err := f.admin.ExecContext(t.Context(), `DROP FUNCTION IF EXISTS allow_changes; DROP FUNCTION IF EXISTS write_edit; CREATE FUNCTION allow_changes() RETURNS int BEGIN SET SESSION tx_read_only=OFF; RETURN 1; END; CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(4); RETURN 1; END`)
+	mustFor(t)(err)
+	checkProtectedSession(t, f, c, "SELECT CONNECTION_ID()", "SELECT allow_changes()", "SELECT GET_LOCK('read_lock',0)", "SELECT IS_USED_LOCK('read_lock') IS NOT NULL")
+	checkReadOnlyTarget(t, f, c, func() { f.awaitMySQL(t, "", 0) })
+}
+
+// checkReadOnlyTarget covers a target with write_edit() that supports only
+// protected sessions. ended waits until the target has no other session.
+func checkReadOnlyTarget(t *testing.T, f *targetFixture, c *sdk.ClientSession, ended func()) {
+	t.Helper()
+	id := f.refs["x"].ConnectionID
+	var opened query.AgentStatus
+	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_only"}, false)), &opened))
+	session := map[string]any{"session_id": opened.ID}
+	statement := func(sql string) map[string]any { return map[string]any{"session_id": opened.ID, "sql": sql} }
+	for sql, code := range map[string]string{
+		"INSERT INTO edits VALUES (5)": "not_available", "CREATE TABLE other (id int)": "not_available",
+		"EXPLAIN SELECT 1": "unsupported", "SHOW TABLES": "unsupported", "SELECT id FROM edits FOR UPDATE": "unsupported",
+		"BEGIN": "unsupported", "SELECT 1; SELECT 2": "unsupported", "SELECT write_edit()": "failed",
+	} {
+		refuseCall(t, c, "execute_in_session", statement(sql), code)
+	}
+	for _, end := range []string{"commit", "rollback"} {
+		refuseCall(t, c, end, session, "failed")
+	}
+	f.table.exec("UPDATE access_grants SET max_rows=1,max_bytes=900")
+	body := callRead(t, c, "execute_in_session", statement("SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3"), false)
+	if len(body) > 900 || !strings.Contains(body, `"rows_returned":1`) || !strings.Contains(body, "max_result_rows") || !strings.Contains(body, `"open":false`) {
+		t.Fatalf("result bounds not applied: %s", body)
+	}
+	f.table.exec("UPDATE access_grants SET max_rows=10,max_bytes=0")
+	if body := callRead(t, c, "close_session", session, false); !strings.Contains(body, `"outcome":"closed"`) {
+		t.Fatal("close not confirmed")
+	}
+	refuseCall(t, c, "execute_in_session", statement("SELECT 1"), "not_available")
+	ended()
+	if f.count(t, "SELECT COUNT(*) FROM edits") != 0 {
+		t.Fatal("a refused statement changed the table")
+	}
+	// One-action tools keep their own protection and never join a session.
+	callRead(t, c, "run_query", map[string]any{"connection_id": id, "sql": "SELECT 1"}, false)
+	callRead(t, c, "run_query", map[string]any{"connection_id": id, "sql": "SELECT write_edit()"}, true)
+	checkApply(t, c, changeArgs(id, false, "INSERT INTO edits VALUES (1)"), "applied", "", 0, 1)
+	checkApply(t, c, changeArgs(id, false, "INSERT INTO edits VALUES (2)", "INSERT INTO edits VALUES (3)"), "not_started", "unsupported_change", 0)
+}
+
+func startCockroachDB(t *testing.T) string {
+	t.Helper()
+	target, err := tccockroachdb.Run(t.Context(), "cockroachdb/cockroach:v25.4.24@sha256:8c9855c1309f65b588ba12c7cc20323f3f34d53a7048763da4d27efc20ffb32d",
+		tccockroachdb.WithInsecure(),
+		tccockroachdb.WithStoreSize("640MiB"),
+		testcontainers.WithCmdArgs("--cache=128MiB", "--max-sql-memory=128MiB"),
+		testcontainers.WithHostConfigModifier(func(c *container.HostConfig) { c.Memory = 2 << 30 }))
+	testcontainers.CleanupContainer(t, target)
+	mustFor(t)(err)
+	dsn, err := target.ConnectionString(t.Context())
+	mustFor(t)(err)
+	return dsn
+}
+
+func newCockroachDBFixture(t *testing.T, dsn string) *targetFixture {
+	db, err := sql.Open("pgx", dsn)
+	mustFor(t)(err)
+	// The function of an earlier fixture would keep its table.
+	_, err = db.ExecContext(t.Context(), "DROP FUNCTION IF EXISTS write_edit")
+	mustFor(t)(err)
+	mustFor(t)(db.Close())
+	f := newActionFixture(t, newTestDeps(t), targetCredentials{"cockroachdb", dsn}, "pgx")
+	f.useDriver(t, "cockroachdb")
+	_, err = f.admin.ExecContext(t.Context(), "CREATE FUNCTION write_edit() RETURNS INT LANGUAGE SQL AS $$ INSERT INTO edits VALUES (4); SELECT 1 $$")
+	mustFor(t)(err)
+	return f
+}
+
+// awaitCockroachDB waits until condition matches want sessions besides the observer.
+func (f *targetFixture) awaitCockroachDB(t *testing.T, condition string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for f.count(t, "SELECT count(*) FROM [SHOW CLUSTER SESSIONS] WHERE session_id <> current_setting('session_id') "+condition) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected %d other CockroachDB sessions", want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestMCPSessionsCockroachDB(t *testing.T) {
+	dsn := startCockroachDB(t)
+	for _, version := range mcpVersions {
+		t.Run(version, func(t *testing.T) {
+			f := newCockroachDBFixture(t, dsn)
+			c := sessionClient(t, f, version)
+			id := f.refs["x"].ConnectionID
+			checkNamedReadOnlySession(t, c, id)
+			checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
+			refuseWritableSessions(t, c, id)
+			checkProtectedSession(t, f, c, "SELECT current_setting('session_id')", "SELECT set_config('application_name','agent',false)", "SELECT pg_try_advisory_lock(789)", "SELECT (NOT pg_try_advisory_lock(789))::INT8")
+			checkCommittedReads(t, f, c)
+			checkReadOnlyTarget(t, f, c, func() { f.awaitCockroachDB(t, "", 0) })
+		})
+	}
+}
+
+// checkCommittedReads reads the same rows again after each change from outside,
+// and checks what protects the read.
+func checkCommittedReads(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	var opened query.AgentStatus
+	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", map[string]any{"connection_id": f.refs["x"].ConnectionID, "access": "read_only"}, false)), &opened))
+	read := map[string]any{"session_id": opened.ID, "sql": "SELECT current_setting('transaction_read_only'), current_setting('autocommit_before_ddl'), count(*) FROM edits"}
+	for want := range int64(3) {
+		var out, list query.AgentResult
+		mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "execute_in_session", read, false)), &out))
+		row := out.Result.Rows[0]
+		if out.ID != opened.ID || out.Open || out.Pending != 0 || row[0].Text != "on" || row[1].Text != "off" || row[2].Integer != want {
+			t.Fatalf("read %d: %+v %+v", want, out.AgentStatus, row)
+		}
+		mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "list_sessions", map[string]any{}, false)), &list))
+		if len(*list.Sessions) != 1 || (*list.Sessions)[0].ID != opened.ID || (*list.Sessions)[0].SessionIdleDeadlineAt.IsZero() || !(*list.Sessions)[0].TransactionIdleDeadlineAt.IsZero() {
+			t.Fatalf("listed %+v", *list.Sessions)
+		}
+		_, err := f.admin.ExecContext(t.Context(), "INSERT INTO edits VALUES (1)")
+		mustFor(t)(err)
+	}
+	callRead(t, c, "close_session", map[string]any{"session_id": opened.ID}, false)
+	_, err := f.admin.ExecContext(t.Context(), "DELETE FROM edits WHERE true")
+	mustFor(t)(err)
+}
+
+func refuseCall(t *testing.T, c *sdk.ClientSession, name string, args map[string]any, code string) {
+	t.Helper()
+	if body := callRead(t, c, name, args, true); !strings.Contains(body, `"code":"`+code+`"`) || strings.Contains(body, "edits") {
+		t.Fatalf("%s: unexpected refusal %s", name, body)
+	}
+}
+
+func checkNamedReadOnlySession(t *testing.T, c *sdk.ClientSession, id int64) {
+	t.Helper()
+	var opened query.AgentStatus
+	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", map[string]any{"connection_id": id, "mode": "read_only"}, false)), &opened))
+	if opened.ID == "" || opened.Access != "read_only" || opened.Mode != "auto" || opened.Open {
+		t.Fatalf("opened %+v", opened)
+	}
+	callRead(t, c, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": "SELECT id FROM edits"}, false)
+	args := map[string]any{"session_id": opened.ID}
+	refuseCall(t, c, "commit", args, "unsupported")
+	refuseCall(t, c, "rollback", args, "unsupported")
+	callRead(t, c, "close_session", args, false)
+}
+
+func refuseWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
+	t.Helper()
+	for _, mode := range []map[string]any{
+		{"mode": "write_auto"},
+		{"mode": "write_manual"},
+		{"access": "read_write"},
+		{"access": "read_write", "commit_mode": "auto"},
+		{"access": "read_write", "commit_mode": "manual"},
+		{"access": "read_only", "commit_mode": "manual"},
+	} {
+		mode["connection_id"] = id
+		refuseCall(t, c, "open_session", mode, "unsupported")
+	}
+}
+
+func checkSQLiteSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	id := f.refs["x"].ConnectionID
+	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "atomic_batch_eligible")
+	refuse := func(name string, args map[string]any, code string) {
+		t.Helper()
+		refuseCall(t, c, name, args, code)
+	}
+	refuseWritableSessions(t, c, id)
+	var opened query.AgentStatus
+	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_only"}, false)), &opened))
+	if opened.ID == "" || opened.Access != "read_only" || opened.Mode != "auto" || opened.Open {
+		t.Fatalf("opened %+v", opened)
+	}
+	session := map[string]any{"session_id": opened.ID}
+	statement := func(sql string) map[string]any { return map[string]any{"session_id": opened.ID, "sql": sql} }
+	for want := range 3 {
+		var out query.AgentResult
+		mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "execute_in_session", statement("SELECT query_only, (SELECT count(*) FROM edits) FROM pragma_query_only"), false)), &out))
+		if out.ID != opened.ID || out.Open || out.Pending != 0 || out.Result.RowsReturned != 1 || out.Result.Rows[0][0].Integer != 1 || out.Result.Rows[0][1].Integer != int64(want) {
+			t.Fatalf("read %d: %+v", want, out.AgentStatus)
+		}
+		for sql, code := range map[string]string{
+			"INSERT INTO edits VALUES (5)": "not_available", "CREATE TABLE other (id int)": "not_available", "EXPLAIN SELECT 1": "not_available",
+			"PRAGMA user_version": "not_available", "BEGIN": "not_available", "SELECT 1; SELECT 2": "unsupported",
+			"SELECT * FROM pragma_optimize(65538)": "failed",
+		} {
+			refuse("execute_in_session", statement(sql), code)
+		}
+		for _, end := range []string{"commit", "rollback"} {
+			refuse(end, session, "failed")
+		}
+		var list query.AgentResult
+		mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "list_sessions", map[string]any{}, false)), &list))
+		if len(*list.Sessions) != 1 || (*list.Sessions)[0].ID != opened.ID || (*list.Sessions)[0].SessionIdleDeadlineAt.IsZero() || !(*list.Sessions)[0].TransactionIdleDeadlineAt.IsZero() {
+			t.Fatalf("listed %+v", *list.Sessions)
+		}
+		_, err := f.admin.ExecContext(t.Context(), "INSERT INTO edits VALUES (1)")
+		mustFor(t)(err)
+	}
+	if f.count(t, "SELECT count(*) FROM edits") != 3 || f.count(t, "SELECT count(*) FROM sqlite_master WHERE name IN ('other','sqlite_stat1')") != 0 {
+		t.Fatal("a refused statement changed the file")
+	}
+	if body := callRead(t, c, "close_session", session, false); !strings.Contains(body, `"outcome":"closed"`) {
+		t.Fatal("close not confirmed")
+	}
+	refuse("execute_in_session", statement("SELECT 1"), "not_available")
+	// One-action tools keep their own protection and never join a session.
+	callRead(t, c, "run_query", map[string]any{"connection_id": id, "sql": "SELECT 1"}, false)
+	checkApply(t, c, changeArgs(id, false, "INSERT INTO edits VALUES (1)"), "applied", "", 0, 1)
 }
 
 func checkIndirectWrite(t *testing.T, f *targetFixture, c *sdk.ClientSession) {

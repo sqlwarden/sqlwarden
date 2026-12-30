@@ -56,6 +56,7 @@ func TestChangeInterruptions(t *testing.T) {
 		{"after commit", "applied", 2, 1, 0},
 		{"lost commit response", "unknown", 2, 1, 0},
 		{"lost rollback response", "unknown", 1, 0, 1},
+		{"rolled back by the target", "rolled_back", 1, 0, 0},
 		{"interrupted auto-commit", "unknown", 1, 0, 0},
 		{"confirmed auto-commit", "applied", 1, 0, 0},
 	} {
@@ -83,6 +84,8 @@ func TestChangeInterruptions(t *testing.T) {
 			case "lost rollback response":
 				r.execErr = target
 				r.rollbackErr = target
+			case "rolled back by the target":
+				r.execErr = fmt.Errorf("%w: %w", execution.ErrAgentRolledBack, target)
 			case "interrupted auto-commit":
 				c.Statements = c.Statements[:1]
 				r.afterExecute = cancel

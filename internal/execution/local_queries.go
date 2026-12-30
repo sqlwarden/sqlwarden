@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -95,6 +96,11 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 		return ErrOutcomeUnknown
 	}
 	if errors.Is(err, connection.ErrAgentRolledBack) {
+		for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+			if errors.Is(err, cause) {
+				return fmt.Errorf("%w: %w", ErrAgentRolledBack, cause)
+			}
+		}
 		return ErrAgentRolledBack
 	}
 	closed := false

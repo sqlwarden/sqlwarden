@@ -30,20 +30,22 @@ func (s *catalogScans) BeforeQuery(ctx context.Context, event *bun.QueryEvent) c
 
 func (*catalogScans) AfterQuery(context.Context, *bun.QueryEvent) {}
 
-func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
+// checkChangeTools expects the tools for PostgreSQL, without those in absent.
+func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool, absent ...string) {
 	t.Helper()
 	list, err := c.ListTools(t.Context(), nil)
 	mustFor(t)(err)
 	want := []string{"browse_schema", "describe_tables", "find_tables", "list_connections"}
 	if change {
-		want = append([]string{"apply_changes"}, want...)
+		want = append([]string{"apply_change", "apply_changes"}, want...)
 	}
 	if read {
-		want = append(want, "run_query")
+		want = append(want, "explain_query", "run_query")
 	}
 	if read && change {
-		want = append(want, "analyze_query")
+		want = append(want, "analyze_query", "apply_batch")
 	}
+	want = slices.DeleteFunc(want, func(name string) bool { return slices.Contains(absent, name) })
 	if read || change {
 		want = append(want, "close_session", "commit", "execute_in_session", "list_sessions", "open_session", "rollback")
 		slices.Sort(want)
@@ -57,7 +59,7 @@ func checkChangeTools(t *testing.T, c *sdk.ClientSession, read, change bool) {
 		if tool.Name == "commit" && (!strings.Contains(tool.Description, "close_session") || !strings.Contains(tool.Description, "Never retry an unknown outcome")) {
 			t.Fatal("missing session cleanup or unknown outcome guidance for commit")
 		}
-		if tool.Name == "analyze_query" || tool.Name == "apply_changes" || tool.Name == "execute_in_session" {
+		if tool.Name == "analyze_query" || strings.HasPrefix(tool.Name, "apply_") || tool.Name == "execute_in_session" {
 			a := tool.Annotations
 			if a == nil || a.ReadOnlyHint || a.IdempotentHint || a.DestructiveHint == nil || !*a.DestructiveHint {
 				t.Fatal("missing destructive change annotations")
@@ -154,7 +156,7 @@ func checkMCPOrgRemoval(t *testing.T, f *delegationFixture, version string) {
 	c := connectMCP(t, server, raw, version)
 	checkChangeTools(t, c, true, true)
 	mustFor(t)(f.deps.DB.RemoveOrgMember(t.Context(), f.orgA, f.alice))
-	checkChangeTools(t, c, true, false)
+	checkChangeTools(t, c, false, false)
 	if len(f.denied.reasons) != 0 {
 		t.Fatal("tool discovery recorded a denial")
 	}

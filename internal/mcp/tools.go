@@ -25,9 +25,14 @@ type Tool struct {
 // Define derives the input schema from In. Permissions filter discovery only;
 // call must authorize the principal on every invocation.
 func Define[In any](name, description string, permissions []string, readOnly, destructive bool, call func(context.Context, access.Principal, In) (any, error)) Tool {
+	return define(sdk.Tool{Name: name, Description: description, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive}}, permissions, call)
+}
+
+func define[In any](tool sdk.Tool, permissions []string, call func(context.Context, access.Principal, In) (any, error)) Tool {
 	return Tool{permissions: permissions, register: func(request context.Context, s *sdk.Server, p access.Principal) {
-		def := &sdk.Tool{Name: name, Description: description, Annotations: &sdk.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive}}
-		sdk.AddTool(s, def, func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+		// Requests run at the same time, so each gets its own definition.
+		def := tool
+		sdk.AddTool(s, &def, func(ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 			// The November protocol detaches the tool context from its HTTP request.
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
@@ -88,6 +93,8 @@ func toolError(err error) string {
 		return fmt.Sprintf(`{"code":"%s","retry_after_seconds":%.0f}`, code, math.Ceil(schema.RetryAfter.Seconds()))
 	case errors.Is(err, query.ErrAnalyzeUnavailable):
 		return `{"code":"analyze_unavailable","message":"No actual plan available. Use one supported bare SELECT. Do not retry automatically."}`
+	case errors.Is(err, query.ErrEstimateUnavailable):
+		return `{"code":"explain_unavailable","message":"No estimated plan available. Use one supported read without EXPLAIN. The query did not run."}`
 	case errors.Is(err, query.ErrReadRequired):
 		return `{"code":"read_required","message":"run_query only runs reads. Use the SQL editor for changes."}`
 	case errors.Is(err, query.ErrUnsupportedRead):
@@ -98,6 +105,8 @@ func toolError(err error) string {
 		return `{"code":"result_too_large","rows_returned":0,"message":"Byte limit reached. Select fewer columns."}`
 	case errors.Is(err, query.ErrBrowseInput):
 		return `{"code":"invalid_arguments","message":"Use an exact navigator path and a folder returned by browse_schema. Set offset only for a folder."}`
+	case errors.Is(err, errSessionArguments):
+		return `{"code":"invalid_arguments","message":"Set either mode, or access with an optional commit_mode."}`
 	case errors.Is(err, query.ErrTableInput), errors.Is(err, errInvalidArguments):
 		return `{"code":"invalid_arguments","message":"Check the tool input schema."}`
 	case errors.Is(err, query.ErrSchemaNavigatorUnsupported), errors.Is(err, query.ErrSchemaUnsupported), errors.Is(err, query.ErrRelationshipsUnsupported), errors.Is(err, query.ErrDefinitionUnsupported):
@@ -140,12 +149,12 @@ func actionError(err error) actionProblem {
 
 // Tools binds MCP calls to the application's authorized services.
 func Tools(c *catalog.Service, q *query.Service) []Tool {
-	return append([]Tool{ListConnections(c.ListDelegatedConnections), browseSchema(q), findTables(q), describeTables(q), runQuery(q), analyzeQuery(q), applyChanges(c, q)}, sessionTools(q)...)
+	return append([]Tool{withDiscovery(c, q, ListConnections(c.ListDelegatedConnections)), browseSchema(q), findTables(q), describeTables(q), runQuery(q), explainQuery(q), analyzeQuery(q), applyChange(q), applyBatch(q), applyChanges(q)}, sessionTools(q)...)
 }
 
 // ListConnections adds planning hints only to labels selected by the authorized list service.
 func ListConnections(list func(context.Context, access.Principal) ([]catalog.ConnectionLabel, error)) Tool {
-	return Define("list_connections", "Choose a connection. Capabilities guide planning only. Each call rechecks access and statements. Atomic batches require rollback checks and never fall back to separate changes. Sessions accept one statement per call. Rollback cannot undo external or nontransactional effects. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
+	return Define("list_connections", "Choose a connection and a tool. support lists each tool and open_session mode: supported, conditional (the call checks the database version or protocol) or unavailable (the engine or your permissions rule it out). Each call rechecks access and statements. Never replace an unavailable tool with a weaker one. capabilities is the earlier form. Example: {}.", access.ListableConnectionPermissions, true, false, func(ctx context.Context, p access.Principal, _ struct{}) (any, error) {
 		labels, err := list(ctx, p)
 		if err != nil {
 			return nil, err
@@ -158,6 +167,7 @@ func ListConnections(list func(context.Context, access.Principal) ([]catalog.Con
 			Driver       string                  `json:"driver"`
 			Operations   []string                `json:"operations"`
 			Capabilities query.AgentCapabilities `json:"capabilities"`
+			Support      query.ToolSupport       `json:"support"`
 		}
 		items := make([]connection, len(labels))
 		for i, label := range labels {
@@ -165,6 +175,7 @@ func ListConnections(list func(context.Context, access.Principal) ([]catalog.Con
 				ID: label.ID, Name: label.Name, Workspace: label.WorkspaceName, Environment: label.EnvironmentName,
 				Driver: label.Driver, Operations: label.Operations,
 				Capabilities: query.DelegatedCapabilities(label.Driver, label.Operations),
+				Support:      query.DelegatedTools(label.Driver, label.Operations),
 			}
 		}
 		return map[string]any{"items": items}, nil
@@ -220,6 +231,8 @@ func (m *planMode) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+const runQueryName = "run_query"
+
 func runQuery(s *query.Service) Tool {
 	type input struct {
 		ID      int64    `json:"connection_id"`
@@ -227,7 +240,7 @@ func runQuery(s *query.Service) Tool {
 		MaxRows *int     `json:"max_rows,omitempty"`
 		Explain planMode `json:"explain,omitempty"`
 	}
-	return Define("run_query", `Run one read. For an estimated plan on SQL Server use {"connection_id":1,"sql":"SELECT * FROM orders","explain":"plain"}. Elsewhere prefix the read with plain EXPLAIN where supported. Never use ANALYZE. If truncated, add a filter or select fewer columns.`, []string{access.PermConnDQL}, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
+	return Define(runQueryName, `Run one read and return its rows. Refuses changes and scripts. For an estimated plan use explain_query. The earlier plan forms still work: explain set to plain on SQL Server, a plain EXPLAIN prefix elsewhere. If truncated, add a filter or select fewer columns.`, []string{access.PermConnDQL}, true, false, func(ctx context.Context, p access.Principal, in input) (any, error) {
 		if in.ID <= 0 || strings.TrimSpace(in.SQL) == "" || in.MaxRows != nil && *in.MaxRows <= 0 {
 			return nil, errInvalidArguments
 		}

@@ -3,11 +3,13 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"strings"
 
 	rqlitesql "github.com/rqlite/sql"
 
 	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/parser"
+	"github.com/sqlwarden/internal/engine/transaction"
 )
 
 var _ classifier.AgentClassifier = (*sqliteDriver)(nil)
@@ -18,9 +20,10 @@ func (*sqliteDriver) AgentStatements() classifier.AgentStatements {
 }
 
 // Classify implements [classifier.Classifier]. SQL that does not parse is
-// KindUnknown, which needs the broad execute permission. Delegated requests
-// with a NUL byte are KindUnknown without parsing.
+// KindUnknown, which needs the broad execute permission. A delegated request with
+// a NUL byte is KindUnknown without a parse.
 func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (classifier.Result, error) {
+	// Only delegated reads and changes set these flags.
 	if (req.PlainExplainOnly || req.AgentChange) && sqliteHasNUL(req.SQL) {
 		return classifier.Result{Kind: classifier.KindUnknown, Source: "rqlite"}, nil
 	}
@@ -46,6 +49,63 @@ func (d *sqliteDriver) Classify(ctx context.Context, req classifier.Request) (cl
 		}
 	}
 	return classifier.Result{Kind: kind, Source: "rqlite", StatementCount: len(stmts)}, nil
+}
+
+// ClassifySession implements [transaction.ReadOnlySession]. It admits nothing in
+// manual commit mode, which these sessions do not support.
+func (d *sqliteDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	if manual {
+		return classifier.Result{Kind: classifier.KindUnknown}, nil
+	}
+	return d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+}
+
+var _ transaction.AtomicBatch = (*sqliteDriver)(nil)
+
+// ClassifyBatchEntry implements [transaction.AtomicBatch]. It admits a single
+// INSERT, UPDATE or DELETE without a leading WITH or a RETURNING clause, on a
+// table that is not internal to SQLite. It admits no schema change. The name of a
+// virtual table looks like any other, so its module decides what a rollback undoes.
+func (d *sqliteDriver) ClassifyBatchEntry(ctx context.Context, sql string) (classifier.Result, error) {
+	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+	if err != nil {
+		return classifier.Result{}, err
+	}
+	if cl.Kind == classifier.KindDML && cl.StatementCount == 1 {
+		stmts, _, err := parseSQLite(ctx, sql)
+		if err != nil {
+			return classifier.Result{}, err
+		}
+		if ordinaryChange(stmts[0]) {
+			return cl, nil
+		}
+	}
+	cl.Kind = classifier.KindUnknown
+	return cl, nil
+}
+
+// ordinaryChange refuses RETURNING because an execution drops its rows and
+// counts the changed rows before the statement has ended.
+func ordinaryChange(stmt rqlitesql.Statement) bool {
+	var table *rqlitesql.Ident
+	switch s := stmt.(type) {
+	case *rqlitesql.InsertStatement:
+		if s.WithClause != nil || s.ReturningClause != nil {
+			return false
+		}
+		table = s.Table
+	case *rqlitesql.UpdateStatement:
+		if s.WithClause != nil || s.ReturningClause != nil || s.Table == nil {
+			return false
+		}
+		table = s.Table.Name
+	case *rqlitesql.DeleteStatement:
+		if s.WithClause != nil || s.ReturningClause != nil || s.Table == nil {
+			return false
+		}
+		table = s.Table.Name
+	}
+	return table != nil && !strings.HasPrefix(strings.ToLower(table.Name), "sqlite_")
 }
 
 func classifySQLiteStatement(stmt rqlitesql.Statement) classifier.Kind {

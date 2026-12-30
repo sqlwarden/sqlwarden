@@ -30,7 +30,7 @@ func TestAgentBatchEngines(t *testing.T) {
 			continue
 		}
 		analyzer := query.EngineAnalyzers{}.Classifier(string(set.Engine.ID))
-		if _, ok := analyzer.(transaction.AtomicBatch); ok != (set.Engine.ID == "postgres") {
+		if _, ok := analyzer.(transaction.AtomicBatch); ok != (set.Engine.ID == "postgres" || set.Engine.ID == "sqlite") {
 			t.Errorf("%s: atomic batch = %v", set.Engine.ID, ok)
 		}
 		for _, sql := range []string{"BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT s", "CALL repair()", "EXPLAIN ANALYZE DELETE FROM edits", "EXPLAIN DELETE FROM edits", "EXPLAIN PLAN FOR DELETE FROM edits", "DELETE FROM edits; COMMIT"} {

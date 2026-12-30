@@ -3,11 +3,14 @@ package query
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/credentials"
 	"github.com/sqlwarden/internal/execution"
 )
 
@@ -305,6 +308,64 @@ func TestAgentAuthorityBoundary(t *testing.T) {
 				synctest.Wait()
 				if len(r.closed) != 1 {
 					t.Fatal("lost authority did not close the session")
+				}
+			})
+		})
+	}
+}
+
+type fileCredentials string
+
+func (f fileCredentials) Resolve(context.Context, credentials.ConnectionRef) (credentials.Credentials, error) {
+	return credentials.Credentials{Driver: "sqlite", DSN: string(f)}, nil
+}
+
+// A protected SQLite session ends by itself and lets go of the file.
+func TestReadOnlySessionExpirySQLite(t *testing.T) {
+	for _, reason := range []string{"idle_timeout", "grant_expired"} {
+		t.Run(reason, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "target.db")
+			delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+				h.target.engine = "sqlite"
+				h.policy.policy.AgentSessionIdle, h.policy.policy.AgentTransactionIdle = 10*time.Minute, 2*time.Minute
+				runtime := execution.NewLocal(execution.LocalConfig{Credentials: fileCredentials(path), Policy: openPolicy{}, IdleTimeout: time.Hour})
+				defer runtime.Shutdown()
+				h.svc.deps.Runtime, h.svc.deps.Analyzers = runtime, EngineAnalyzers{}
+				p := delegatedPrincipal("g", "cred")
+				call := func(in AgentRequest) (AgentResult, error) { return h.svc.AgentSession(t.Context(), p, in) }
+				out, err := call(AgentRequest{Operation: "open_session", ConnectionID: testConn, Access: "read_only"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				read := AgentRequest{Operation: "execute_in_session", ID: out.ID, SQL: "SELECT count(*) FROM sqlite_master"}
+				for range 2 {
+					// The transaction limit never applies: no transaction stays open.
+					<-time.After(9 * time.Minute)
+					synctest.Wait()
+					if out, err := call(read); err != nil || out.Open || out.Reason != "" {
+						t.Fatalf("read within the idle limit: %+v, %v", out.AgentStatus, err)
+					}
+				}
+				if _, err := os.Stat(path + "-wal"); err != nil {
+					t.Fatal("open session does not hold the file")
+				}
+				if reason == "grant_expired" {
+					value, _ := h.svc.agents.Load(readKeyOf(p, out.ID))
+					session := value.(*interactive)
+					session.Lock()
+					g := h.grants["g"]
+					g.ExpiresAt = time.Now().Add(time.Minute)
+					h.grants["g"] = g
+					session.Unlock()
+				}
+				<-time.After(10 * time.Minute)
+				synctest.Wait()
+				if _, err := os.Stat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("expired session still holds the file")
+				}
+				out, err = call(read)
+				if err == nil || out.Result != nil || (reason == "idle_timeout") != (out.AgentStatus != nil && out.Reason == "idle_timeout") {
+					t.Fatalf("read after expiry: %+v, %v", out.AgentStatus, err)
 				}
 			})
 		})

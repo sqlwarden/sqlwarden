@@ -8,9 +8,30 @@ import (
 	"strings"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/transaction"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
+
+var _ transaction.ReadOnlySession = (*sqliteDriver)(nil)
+
+// PinAgent implements [transaction.ReadOnlySession].
+func (d *sqliteDriver) PinAgent(ctx context.Context) error {
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	d.pinned = conn
+	return nil
+}
+
+// ReleaseLocks implements [transaction.ReadOnlySession]. SQLite frees the locks
+// of a read with its statement. The probe fails when resetting query_only
+// discarded the connection, so that the session ends.
+func (d *sqliteDriver) ReleaseLocks(ctx context.Context) error {
+	_, err := d.pinned.ExecContext(ctx, "SELECT 1")
+	return err
+}
 
 // ReadOnly implements [engine.ReadOnlyDriver].
 func (d *sqliteDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
@@ -39,6 +60,9 @@ func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.
 		return nil, nil, engine.ErrReadOnlyUnsupported
 	}
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
+	if !pinned && d.pinned != nil {
+		conn, pinned = d.pinned, true
+	}
 	if !pinned {
 		var err error
 		conn, err = d.db.Conn(ctx)
@@ -51,8 +75,8 @@ func (d *sqliteDriver) prepareReadOnly(ctx context.Context, query string) (*sql.
 		if stmt != nil {
 			_ = stmt.Close()
 		}
-		if pinned {
-			ctx.Value(stopInterruptKey{}).(func() bool)()
+		if stop, ok := ctx.Value(stopInterruptKey{}).(func() bool); ok {
+			stop()
 		}
 		_, err := conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only=OFF")
 		if err != nil {

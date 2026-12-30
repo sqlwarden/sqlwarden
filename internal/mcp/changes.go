@@ -3,78 +3,65 @@ package mcp
 import (
 	"context"
 	"errors"
-	"slices"
+	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sqlwarden/internal/access"
-	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/query"
 )
 
-const applyName = "apply_changes"
+const (
+	applyName       = "apply_changes"
+	applyChangeName = "apply_change"
+	applyBatchName  = "apply_batch"
+)
 
-func applyChanges(c *catalog.Service, q *query.Service) Tool {
+func applyChange(q *query.Service) Tool {
 	type input struct {
-		ID            int64    `json:"connection_id"`
-		Statements    []string `json:"statements"`
-		ConfirmUnsafe bool     `json:"confirm_unsafe,omitempty"`
+		ID            int64  `json:"connection_id"`
+		SQL           string `json:"sql"`
+		ConfirmUnsafe bool   `json:"confirm_unsafe,omitempty"`
 	}
-	const description = `Apply one change per entry in statements. One entry uses native auto-commit. Multiple entries require one atomic transaction. Unsupported batches return not_started; never split them. Set confirm_unsafe only if all unfiltered updates and deletes are intended. If the outcome is unknown or the request is interrupted, check the target with a read if allowed; do not retry automatically.`
-	permissions := []string{access.PermConnDML, access.PermConnDDL}
-	tool := Define(applyName, description, permissions, false, true, func(ctx context.Context, p access.Principal, in input) (any, error) {
+	const description = `Run and save one data or schema change. It commits at once and cannot be rolled back. Refuses reads, plans, scripts and transaction commands. Set confirm_unsafe only if an unfiltered update or delete is intended. If the outcome is unknown, check the target; do not retry automatically.`
+	return Define(applyChangeName, description, []string{access.PermConnDML, access.PermConnDDL}, false, true, func(ctx context.Context, p access.Principal, in input) (any, error) {
+		if in.ID <= 0 || strings.TrimSpace(in.SQL) == "" {
+			return nil, errInvalidArguments
+		}
+		return runChange(ctx, q, p, query.RunDelegatedChangeInput{ConnectionID: in.ID, Statements: []string{in.SQL}, ConfirmUnsafe: in.ConfirmUnsafe})
+	})
+}
+
+type changeList struct {
+	ID            int64    `json:"connection_id"`
+	Statements    []string `json:"statements"`
+	ConfirmUnsafe bool     `json:"confirm_unsafe,omitempty"`
+}
+
+func applyBatch(q *query.Service) Tool {
+	const description = `Run row changes in one transaction and commit only if all succeed. Requires conn:dql and conn:dml. Pass one INSERT, UPDATE or DELETE per entry. Refuses reads, schema changes and connections without support before anything runs; it never splits the batch or retries. Set confirm_unsafe only if all unfiltered updates and deletes are intended. If the outcome is unknown, check the target.`
+	return Define(applyBatchName, description, []string{access.PermConnDML}, false, true, func(ctx context.Context, p access.Principal, in changeList) (any, error) {
 		if in.ID <= 0 || len(in.Statements) == 0 {
 			return nil, errInvalidArguments
 		}
-		result, err := q.RunDelegatedChange(ctx, p, query.RunDelegatedChangeInput{ConnectionID: in.ID, Statements: in.Statements, ConfirmUnsafe: in.ConfirmUnsafe})
-		if err != nil {
-			return result, err
-		}
-		return map[string]any{"outcome": result.Outcome, "rows_affected": result.RowsAffected}, nil
+		return runChange(ctx, q, p, query.RunDelegatedChangeInput{ConnectionID: in.ID, Statements: in.Statements, ConfirmUnsafe: in.ConfirmUnsafe, Atomic: true})
 	})
-	register := tool.register
-	tool.register = func(ctx context.Context, server *sdk.Server, p access.Principal) {
-		register(ctx, server, p)
-		server.AddReceivingMiddleware(changeDiscovery(c, p, permissions))
-	}
-	return tool
 }
 
-func changeDiscovery(c *catalog.Service, p access.Principal, permissions []string) sdk.Middleware {
-	return func(next sdk.MethodHandler) sdk.MethodHandler {
-		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
-			result, err := next(ctx, method, req)
-			if method != "tools/list" || err != nil {
-				return result, err
-			}
-			labels, err := c.DiscoverDelegatedConnections(ctx, p)
-			if err != nil {
-				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Could not list tools."}
-			}
-			var visible, analyze bool
-			for _, label := range labels {
-				visible = visible || slices.ContainsFunc(permissions, func(perm string) bool { return slices.Contains(label.Operations, perm) })
-				analyze = analyze || query.DelegatedCapabilities(label.Driver, label.Operations).AnalyzeQuery
-			}
-			if visible && analyze {
-				return result, nil
-			}
-			list := result.(*sdk.ListToolsResult)
-			reads := slices.ContainsFunc(list.Tools, func(t *sdk.Tool) bool { return t.Name == "run_query" })
-			list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
-				switch t.Name {
-				case analyzeName:
-					return !analyze
-				case applyName:
-					return !visible
-				case "open_session", "commit", "rollback", "execute_in_session", "list_sessions", "close_session":
-					return !reads && !visible
-				}
-				return false
-			})
-			return list, nil
+func applyChanges(q *query.Service) Tool {
+	const description = `Earlier form. Prefer apply_change for one change and apply_batch for several row changes. Apply one change per entry in statements. One entry uses native auto-commit. Multiple entries require one atomic transaction. Unsupported batches return not_started; never split them. Set confirm_unsafe only if all unfiltered updates and deletes are intended. If the outcome is unknown or the request is interrupted, check the target with a read if allowed; do not retry automatically.`
+	return Define(applyName, description, []string{access.PermConnDML, access.PermConnDDL}, false, true, func(ctx context.Context, p access.Principal, in changeList) (any, error) {
+		if in.ID <= 0 || len(in.Statements) == 0 {
+			return nil, errInvalidArguments
 		}
+		return runChange(ctx, q, p, query.RunDelegatedChangeInput{ConnectionID: in.ID, Statements: in.Statements, ConfirmUnsafe: in.ConfirmUnsafe})
+	})
+}
+
+func runChange(ctx context.Context, q *query.Service, p access.Principal, in query.RunDelegatedChangeInput) (any, error) {
+	result, err := q.RunDelegatedChange(ctx, p, in)
+	if err != nil {
+		return result, err
 	}
+	return map[string]any{"outcome": result.Outcome, "rows_affected": result.RowsAffected}, nil
 }
 
 func changeError(result query.ChangeResult, err error) string {

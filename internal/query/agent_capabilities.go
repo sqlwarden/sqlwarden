@@ -45,7 +45,8 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 	dml := forms.DML && slices.Contains(operations, access.PermConnDML)
 	ddl := forms.DDL && slices.Contains(operations, access.PermConnDDL)
 	_, batch := c.(transaction.AtomicBatch)
-	_, session := c.(transaction.Interactive)
+	_, reads := c.(transaction.ReadOnlySession)
+	_, writes := c.(transaction.Interactive)
 	_, schema := c.(transaction.TransactionalDDL)
 	return AgentCapabilities{
 		AnalyzeQuery:           actual && read && dml,
@@ -54,9 +55,9 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 		AutoCommitDML:          dml,
 		AutoCommitDDL:          ddl,
 		MayRequireConfirmation: dml,
-		AtomicBatchEligible:    batch && (dml || ddl),
-		ReadOnlySession:        session && read,
-		WriteTransaction:       session && (dml || (ddl && schema)),
+		AtomicBatchEligible:    batch && (dml || (ddl && schema)),
+		ReadOnlySession:        reads && read,
+		WriteTransaction:       writes && (dml || (ddl && schema)),
 		TransactionalDDL:       ddl && schema,
 	}
 }

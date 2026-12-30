@@ -109,6 +109,10 @@ func checkSQLServerPlan(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	if len(actions) != 7 || actions[2].Outcome != audit.OutcomeSuccess || actions[3].DecisionReason != "result_too_large" || actions[5].DecisionReason != "cancelled" || strings.Contains(string(data), "edits") || strings.Contains(string(data), "ShowPlanXML") || strings.Contains(string(data), "987654321") {
 		t.Fatalf("unexpected plan audit: count %d", len(actions))
 	}
+	estimate := callRead(t, c, "explain_query", map[string]any{"connection_id": f.refs["x"].ConnectionID, "sql": "SELECT id FROM dbo.edits"}, false)
+	if !strings.Contains(estimate, "ShowPlanXML") || strings.Contains(estimate, "RunTimeCountersPerThread") || strings.Contains(estimate, "987654321") {
+		t.Fatal("explain_query did not return an estimated plan")
+	}
 }
 
 func cancelSQLServerPlan(t *testing.T, f *targetFixture, c *sdk.ClientSession, args map[string]any) {

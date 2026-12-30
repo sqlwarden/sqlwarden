@@ -38,6 +38,8 @@ type RunDelegatedReadInput struct {
 	SQL          string
 	MaxRows      int
 	PlainPlan    bool
+	// Estimate returns the estimated plan of a bare read. It never runs the read.
+	Estimate bool
 }
 
 // readKey names a running read. The request id alone never identifies one.
@@ -66,20 +68,30 @@ func readKeyOf(p access.Principal, requestID string) readKey {
 // the statement, including when stopping a partial result.
 func (s *Service) RunDelegatedRead(ctx context.Context, p access.Principal, in RunDelegatedReadInput) (*result.ResultSet, error) {
 	start := time.Now()
+	run := in
+	var plan estimatedPlan
 	action := agentAction{
 		operation: "queries:read", ref: access.ConnRef{ConnectionID: in.ConnectionID},
 		readOnly: true, countRate: true, requestID: &in.RequestID,
 		authorize: func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
-			return s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: ref, SQL: in.SQL, PlainPlan: in.PlainPlan})
+			auth, err := s.AuthorizeDelegatedRead(ctx, p, AuthorizeDelegatedReadInput{Ref: ref, SQL: in.SQL, PlainPlan: in.PlainPlan, Estimate: in.Estimate})
+			plan = auth.plan
+			return auth, err
 		},
 	}
 	var rs *result.ResultSet
 	err := s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
 		var err error
+		if in.Estimate {
+			if session.info.Driver != plan.driver {
+				return 0, false, ErrEstimateUnavailable
+			}
+			run.SQL, run.PlainPlan = plan.sql, plan.native
+		}
 		if in.MaxRows > 0 {
 			session.limits.MaxRows = min(session.limits.MaxRows, in.MaxRows)
 		}
-		rs, err = s.runAgentRead(ctx, session, in, start)
+		rs, err = s.runAgentRead(ctx, session, run, start)
 		if err != nil {
 			return 0, false, err
 		}

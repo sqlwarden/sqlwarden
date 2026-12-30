@@ -22,8 +22,14 @@ func (*Driver) AgentStatements() classifier.AgentStatements {
 // as SQL: /*! in MySQL and MariaDB, /*M! in MariaDB, and /*T! in TiDB.
 var executableComment = regexp.MustCompile(`/\*[MT]?!`)
 
-// ClassifySession admits only reads and changes supported in this commit mode.
+// ClassifySession implements [transaction.ReadOnlySession].
 func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	return ClassifySession(ctx, &d.Driver, sql, manual)
+}
+
+// ClassifySession admits only reads and changes that MySQL supports in this
+// commit mode. Statements that the MySQL parser does not know are KindUnknown.
+func ClassifySession(ctx context.Context, d *Driver, sql string, manual bool) (classifier.Result, error) {
 	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
 	if err != nil || cl.StatementCount != 1 {
 		return classifier.Result{}, err

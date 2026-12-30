@@ -18,6 +18,7 @@ type sqliteDriver struct {
 	currentTx    *sql.Tx
 	txConn       *sql.Conn
 	txHandle     uintptr
+	pinned       *sql.Conn // set by PinAgent and held until Close
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -28,10 +29,13 @@ type execer interface {
 }
 
 // conn returns what a statement started with ctx must run on: the open
-// transaction, the connection StatementContext pinned, or the pool.
+// transaction, the connection of the session or of StatementContext, or the pool.
 func (d *sqliteDriver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if d.pinned != nil {
+		return d.pinned
 	}
 	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
 		return pinned
@@ -67,6 +71,9 @@ func (d *sqliteDriver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *sqliteDriver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	return d.db.Close()
 }
 

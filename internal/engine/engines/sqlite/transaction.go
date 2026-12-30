@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/sqlwarden/internal/engine/transaction"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var _ transaction.SavepointController = (*sqliteDriver)(nil)
@@ -53,13 +54,20 @@ func (d *sqliteDriver) Commit(ctx context.Context) error {
 	return nil
 }
 
-// Rollback implements [transaction.Controller].
+// Rollback implements [transaction.Controller]. It returns
+// [transaction.ErrAlreadyEnded] when SQLite is back in auto-commit mode: after an
+// interrupted write, a full disk, a ROLLBACK conflict resolution of a statement,
+// table or trigger, or a COMMIT or ROLLBACK that a user wrote.
 func (d *sqliteDriver) Rollback(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
 	}
+	ended := d.txHandle != 0 && sqlite3.Xsqlite3_get_autocommit(nil, d.txHandle) != 0
 	err := d.currentTx.Rollback()
 	d.endTx()
+	if err != nil && ended {
+		return fmt.Errorf("sqlite: rollback: %w: %w", transaction.ErrAlreadyEnded, err)
+	}
 	if err != nil {
 		return fmt.Errorf("sqlite: rollback: %w", err)
 	}

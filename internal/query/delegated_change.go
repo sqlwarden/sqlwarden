@@ -17,11 +17,13 @@ import (
 )
 
 // RunDelegatedChangeInput requests one change per entry. ConfirmUnsafe permits
-// an unfiltered update or delete.
+// an unfiltered update or delete. Atomic runs any number of entries in one
+// transaction. It accepts only row changes and needs conn:dql and conn:dml.
 type RunDelegatedChangeInput struct {
 	ConnectionID  int64
 	Statements    []string
 	ConfirmUnsafe bool
+	Atomic        bool
 }
 
 // ChangeResult reports applied, rolled_back, not_started or unknown, even on
@@ -45,7 +47,7 @@ type agentChange struct {
 	permissions []string
 }
 
-func (c *agentChange) batch() bool { return len(c.Statements) > 1 }
+func (c *agentChange) batch() bool { return c.Atomic || len(c.Statements) > 1 }
 
 // RunDelegatedChange checks all changes before opening a private agent session
 // and again before execution. It applies one statement in auto-commit mode or
@@ -119,6 +121,14 @@ func (s *Service) authorizeChange(ctx context.Context, p access.Principal, ref a
 		}
 		classify = batch.ClassifyBatchEntry
 	}
+	allow := func(kind classifier.Kind) error { return s.allowChange(authz, p, ref, ws, conn, c, kind) }
+	if c.Atomic {
+		for _, kind := range []classifier.Kind{classifier.KindDQL, classifier.KindDML} {
+			if err := allow(kind); err != nil {
+				return agentAuthorization{}, err
+			}
+		}
+	}
 	for i, sql := range c.Statements {
 		c.FailedStatement = i + 1
 		if err := ctx.Err(); err != nil {
@@ -128,19 +138,11 @@ func (s *Service) authorizeChange(ctx context.Context, p access.Principal, ref a
 		if err != nil {
 			return agentAuthorization{}, err
 		}
-		if cl.StatementCount != 1 || cl.Kind != classifier.KindDML && cl.Kind != classifier.KindDDL {
+		if cl.StatementCount != 1 || cl.Kind != classifier.KindDML && (c.Atomic || cl.Kind != classifier.KindDDL) {
 			return agentAuthorization{}, ErrUnsupportedChange
 		}
-		perm := permissionForKind(cl.Kind)
-		if !slices.Contains(c.permissions, perm) {
-			actor, err := s.deps.Requirer.Delegate(authz, p, perm)
-			if err != nil {
-				return agentAuthorization{}, err
-			}
-			if _, err = s.kindPermission(authz, actor, ref, ws, conn, cl.Kind); err != nil {
-				return agentAuthorization{}, err
-			}
-			c.permissions = append(c.permissions, perm)
+		if err := allow(cl.Kind); err != nil {
+			return agentAuthorization{}, err
 		}
 		if cl.Kind == classifier.KindDML && !c.ConfirmUnsafe {
 			if err := s.refuseUnsafe(ctx, conn.Driver, sql, queryLogAttrs(p, ref, ws, conn, cl)); err != nil {
@@ -150,6 +152,23 @@ func (s *Service) authorizeChange(ctx context.Context, p access.Principal, ref a
 	}
 	c.FailedStatement = 0
 	return s.agentBounds(ctx, metadata, ref, conn, ws, grant, false)
+}
+
+// allowChange authorizes the permission for kind once and records it for the event.
+func (s *Service) allowChange(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, c *agentChange, kind classifier.Kind) error {
+	perm := permissionForKind(kind)
+	if slices.Contains(c.permissions, perm) {
+		return nil
+	}
+	actor, err := s.deps.Requirer.Delegate(ctx, p, perm)
+	if err != nil {
+		return err
+	}
+	if _, err = s.kindPermission(ctx, actor, ref, ws, conn, kind); err != nil {
+		return err
+	}
+	c.permissions = append(c.permissions, perm)
+	return nil
 }
 
 func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession) error {
@@ -181,6 +200,10 @@ func (c *agentChange) run(ctx context.Context, r Runtime, session agentSession) 
 	if c.batch() {
 		if err == nil {
 			err = ctx.Err()
+		}
+		if errors.Is(err, execution.ErrAgentRolledBack) {
+			c.Outcome = "rolled_back"
+			return changeError(err)
 		}
 		if err != nil {
 			if _, rollbackErr := r.Rollback(context.WithoutCancel(ctx), sc, id); rollbackErr != nil {

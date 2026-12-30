@@ -10,8 +10,20 @@ import (
 
 var _ transaction.SavepointController = (*Driver)(nil)
 
-// PinAgent implements [transaction.Interactive].
+var _ transaction.Interactive = (*registeredDriver)(nil)
+
+// WritableSession implements [transaction.Interactive].
+func (*registeredDriver) WritableSession() {}
+
+// PinAgent implements [transaction.ReadOnlySession].
 func (d *registeredDriver) PinAgent(ctx context.Context) error {
+	return PinSession(ctx, &d.Driver)
+}
+
+// PinSession reserves one physical connection of d until Close and resets its
+// commit settings. Later statements of d run on it. A compatible engine that
+// supports reusable sessions calls it from its own PinAgent.
+func PinSession(ctx context.Context, d *Driver) error {
 	c, err := d.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -21,7 +33,7 @@ func (d *registeredDriver) PinAgent(ctx context.Context) error {
 	return err
 }
 
-// ReleaseLocks implements [transaction.Interactive].
+// ReleaseLocks implements [transaction.ReadOnlySession].
 func (d *registeredDriver) ReleaseLocks(ctx context.Context) error {
 	_, err := d.pinned.ExecContext(ctx, "SELECT RELEASE_ALL_LOCKS()")
 	return err

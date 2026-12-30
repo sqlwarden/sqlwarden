@@ -75,7 +75,8 @@ func (m *Manager) finishClosing(c *closing) {
 	defer close(c.done)
 	c.err = c.sess.close()
 	unknown := c.err != nil
-	if c.sess.agentEnded != nil && c.err == ErrAgentUncertain {
+	// The statement or agentEnded reports this one.
+	if c.err == ErrAgentUncertain {
 		c.err = nil
 	}
 	m.reportCloseFailure(c.sess, c.err)

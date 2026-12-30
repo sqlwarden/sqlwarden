@@ -5,16 +5,60 @@ import (
 	"encoding/json"
 	"errors"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/query"
 )
 
-func sessionTools(q *query.Service) []Tool {
-	type open struct {
-		ID     int64  `json:"connection_id"`
-		Access string `json:"access"`
-		Mode   string `json:"commit_mode,omitempty"`
+const openSessionName = "open_session"
+
+var errSessionArguments = errors.New("conflicting session arguments")
+
+// The inferred schema cannot limit mode or refuse null for optional strings.
+const openSchema = `{"type":"object","required":["connection_id"],"additionalProperties":false,"properties":{
+"connection_id":{"type":"integer"},
+"mode":{"type":"string","enum":["read_only","write_auto","write_manual"]},
+"access":{"type":"string","description":"Earlier form: read_only or read_write. Do not combine with mode."},
+"commit_mode":{"type":"string","description":"Earlier form, with access: auto or manual."}}}`
+
+// Pointers keep an empty argument apart from a missing one.
+type openInput struct {
+	ID         int64   `json:"connection_id"`
+	Mode       *string `json:"mode"`
+	Access     *string `json:"access"`
+	CommitMode *string `json:"commit_mode"`
+}
+
+func (in openInput) request() (query.AgentRequest, error) {
+	out := query.AgentRequest{Operation: openSessionName, ConnectionID: in.ID}
+	if (in.Mode == nil) == (in.Access == nil) || in.Mode != nil && in.CommitMode != nil {
+		return out, errSessionArguments
 	}
+	if in.Mode != nil {
+		out.SessionMode = *in.Mode
+		return out, nil
+	}
+	out.Access = *in.Access
+	if in.CommitMode != nil {
+		out.Mode = *in.CommitMode
+	}
+	return out, nil
+}
+
+func openSession(q *query.Service, permissions []string, note string) Tool {
+	const description = `Open a database session of its own. Set mode: read_only (protected reads; requires conn:dql), write_auto (each change commits at once) or write_manual (changes wait for commit or rollback). The writable modes require conn:dql and conn:dml. Check support in list_connections; an unsupported mode is refused, never replaced. The mode stays fixed. The status shows it as access and commit mode. Other tools never join the session.`
+	destructive := false
+	tool := sdk.Tool{Name: openSessionName, Description: description + note, InputSchema: json.RawMessage(openSchema), Annotations: &sdk.ToolAnnotations{DestructiveHint: &destructive}}
+	return define(tool, permissions, func(ctx context.Context, p access.Principal, in openInput) (any, error) {
+		request, err := in.request()
+		if err != nil {
+			return nil, err
+		}
+		return q.AgentSession(ctx, p, request)
+	})
+}
+
+func sessionTools(q *query.Service) []Tool {
 	type id struct {
 		ID string `json:"session_id"`
 	}
@@ -26,9 +70,7 @@ func sessionTools(q *query.Service) []Tool {
 	permissions := []string{access.PermConnDQL, access.PermConnDML, access.PermConnDDL}
 	const rollback = " Rollback confirms the database transaction only. It cannot undo nontransactional or external effects, including indirect MySQL writes."
 	tools := []Tool{
-		Define("open_session", `Open an independent PostgreSQL or MySQL database session. Choose read_only (protected reads, auto only) or read_write. commit_mode defaults to auto. In manual commit mode the first statement starts a transaction. Access and mode stay fixed. run_query and apply_changes never join.`+rollback, permissions, false, false, func(ctx context.Context, p access.Principal, in open) (any, error) {
-			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "open_session", ConnectionID: in.ID, Access: in.Access, Mode: in.Mode})
-		}),
+		openSession(q, permissions, rollback),
 		Define("execute_in_session", `Run exactly one statement, never a batch or transaction command. A rollback confirms only the database transaction, not nontransactional or external effects. Set confirm_unsafe only for intended unfiltered updates or deletes. Manual commit mode refuses MySQL DDL and allows only supported PostgreSQL DDL. DML alone cannot run SELECT. Writable SELECT needs both conn:dql and conn:dml. Permissions cover statements, not every effect: functions or triggers can change data or schema even without visible function calls. Use a restricted target login.`, permissions, false, true, func(ctx context.Context, p access.Principal, in statement) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "execute_in_session", ID: in.ID, SQL: in.SQL, ConfirmUnsafe: in.Confirm})
 		}),
@@ -36,7 +78,7 @@ func sessionTools(q *query.Service) []Tool {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "list_sessions"})
 		}),
 	}
-	for name, desc := range map[string]string{"commit": "Commit the transaction. Never retry an unknown outcome. The database session stays open. Call close_session when you finish using it.", "rollback": "Roll back the transaction and keep the session." + rollback, "close_session": "Close the session and roll back any open transaction." + rollback} {
+	for name, desc := range map[string]string{"commit": "Commit the transaction of a session in manual commit mode. Never retry an unknown outcome. The database session stays open. Call close_session when you finish using it.", "rollback": "Roll back the transaction of a session in manual commit mode and keep the session." + rollback, "close_session": "Close the session and roll back any open transaction." + rollback} {
 		tools = append(tools, Define(name, desc, permissions, false, true, func(ctx context.Context, p access.Principal, in id) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: name, ID: in.ID})
 		}))

@@ -8,6 +8,8 @@
 //     engine.DialectPostgres, since CockroachDB's SQL surface diverges enough
 //     (different EXPLAIN grammar, catalog gaps) to need its own
 //     dialect identity rather than reusing Postgres's unmodified.
+//   - BeginTx (transaction.go) keeps the target from committing a manual
+//     transaction before a schema change.
 //   - Tree (navigator.go) drops the folders CockroachDB does not support
 //     (event triggers, extensions, foreign tables, aggregate functions,
 //     partitions, rules) and marks systemSchemas (catalog.go) —
@@ -26,6 +28,9 @@
 //     pg_get_functiondef always emits.
 //   - Explain emits CockroachDB's own EXPLAIN grammar (no FORMAT TEXT option;
 //     EXPLAIN ANALYZE is a top-level statement rather than an EXPLAIN option).
+//   - PinAgent, ReleaseLocks and ClassifySession (session.go) opt in to reusable
+//     sessions for protected reads only, not to the writable sessions of the
+//     PostgreSQL engine.
 //
 // Everything else — connection handling, TLS, SSH tunneling, DDL, parsing,
 // classification, completion, and non-function object detail/definition

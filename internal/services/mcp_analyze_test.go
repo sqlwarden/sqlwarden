@@ -185,7 +185,11 @@ func checkActual(t *testing.T, f *targetFixture, version, format, metric string)
 	mustFor(t)(err)
 	c := sessionClient(t, f, version)
 	id := f.refs["x"].ConnectionID
-	checkChangeTools(t, c, true, true)
+	var absent []string
+	if format == "tree" {
+		absent = []string{"apply_batch"} // MySQL has no atomic batches.
+	}
+	checkChangeTools(t, c, true, true, absent...)
 	sql := "WITH sample AS (SELECT id FROM edits) SELECT id FROM sample WHERE id>0"
 	args := analyzeArgs(id, sql)
 	body := callRead(t, c, "analyze_query", args, false)

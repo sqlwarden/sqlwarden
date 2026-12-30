@@ -117,7 +117,8 @@ var (
 	ErrTooManyClosing  = errors.New("too many execution sessions are still closing")
 	ErrCursorLost      = errors.New("execution cursor is no longer available")
 	ErrTransactionLost = errors.New("execution transaction is no longer available")
-	// ErrAgentRolledBack reports a confirmed full rollback after failed savepoint recovery.
+	// ErrAgentRolledBack reports a confirmed full rollback after failed savepoint
+	// recovery. The error of an interrupted statement also matches its context error.
 	ErrAgentRolledBack          = errors.New("agent transaction rolled back")
 	ErrOutcomeUnknown           = errors.New("execution outcome is unknown")
 	ErrStopUnconfirmed          = errors.New("execution stop is not confirmed by the target")

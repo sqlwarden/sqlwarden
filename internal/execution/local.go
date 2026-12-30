@@ -198,8 +198,9 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	sess, created, err := opening.Session(ctx, creds.Driver, func(ctx context.Context) (connection.Target, error) {
 		target, err := r.connect(ctx, creds, req.Limits)
 		if err == nil && req.AgentEnded != nil {
-			driver, ok := target.Driver.(transaction.Interactive)
-			if !ok || driver.PinAgent(ctx) != nil {
+			driver, ok := target.Driver.(transaction.ReadOnlySession)
+			_, writable := target.Driver.(transaction.Interactive)
+			if !ok || !req.ReadOnly && !writable || driver.PinAgent(ctx) != nil {
 				_ = target.Driver.Close()
 				target.Teardown()
 				return connection.Target{}, ErrReadOnlyUnsupported
