@@ -222,23 +222,35 @@ func (s *stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driv
 		release(nil)
 		return nil, err
 	}
-	inner, ok := opened.(*mssql.Rows)
-	if !ok {
+	switch inner := opened.(type) {
+	case *mssql.Rows:
+		return &rows{sqlServerRows: inner, release: release}, nil
+	case *mssql.Rowsq:
+		return &rows{sqlServerRows: inner, release: release}, nil
+	default:
 		release(nil)
 		return opened, nil
 	}
-	return &rows{Rows: inner, release: release}, nil
+}
+
+type sqlServerRows interface {
+	driver.RowsNextResultSet
+	driver.RowsColumnTypeDatabaseTypeName
+	driver.RowsColumnTypeLength
+	driver.RowsColumnTypeNullable
+	driver.RowsColumnTypePrecisionScale
+	driver.RowsColumnTypeScanType
 }
 
 type rows struct {
-	*mssql.Rows
+	sqlServerRows
 	release func(closeErr error)
 }
 
 // Close implements [driver.Rows]. It returns after the server has finished or
 // stopped the request.
 func (r *rows) Close() error {
-	err := r.Rows.Close()
+	err := r.sqlServerRows.Close()
 	r.release(err)
 	return err
 }

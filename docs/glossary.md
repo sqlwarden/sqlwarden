@@ -71,8 +71,9 @@ A personal access token lets a client call the [MCP endpoint](configuration.md#m
 | --- | --- | --- |
 | **Model Context Protocol (MCP)** | A protocol a client uses to find and call tools. | An agent asks SQLWarden which tools it can use. |
 | **Tool** | An operation a client can request through MCP. | The `list_connections` tool lists the connections the account and grant allow. |
-| **Native execution** | An opt-in MCP mode that sends one statement to the database using its own transaction rules and the connection's database login. | An agent sends one `INSERT` to the database with `execute_native`. |
-| **One-shot native execution** | Native execution on a fresh database connection that SQLWarden discards after one statement. | An agent passes `connection_id` to `execute_native`. |
+| **Native execution** | An opt-in MCP mode that sends one SQL statement or, on SQL Server, one native batch using the database's transaction rules and the connection's database login. | An agent sends one `INSERT` to the database with `execute_native`. |
+| **Native batch** | One block of T-SQL sent unchanged to SQL Server. It can contain multiple statements. SQLWarden does not make it atomic. | An agent sends an `UPDATE` followed by a `SELECT` in one confirmed call. |
+| **One-shot native execution** | Native execution on a fresh database connection that SQLWarden discards after one call. | An agent passes `connection_id` to `execute_native`. |
 | **Persistent native execution** | Native execution that keeps one database session across calls on engines that support it. | An agent sends `BEGIN`, a change, and `COMMIT` in three calls on one native database session. |
 | **Client** | A program that asks to use SQLWarden for an account. | A reporting tool is a client. |
 | **Grant** | One account's approval for one client, limited to selected connections and permissions. A grant uses the same permission names as a role. | Ana lets the reporting tool read from Acme. Removing that grant does not remove the client. |

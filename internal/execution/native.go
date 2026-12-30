@@ -14,9 +14,9 @@ import (
 // NativeRuntime isolates native access from all managed query and transaction
 // methods. Only a session opened with AgentNative can use these methods.
 type NativeRuntime interface {
-	// ExecuteNative executes one validated statement. settled runs once if the
-	// attempt reached the executor, even if the caller left while it ran.
-	ExecuteNative(ctx context.Context, scope Scope, req ExecuteRequest, settled func()) (*result.ResultSet, error)
+	// ExecuteNative executes one validated statement or batch. settled runs
+	// once if the attempt reached the executor, even if the caller left.
+	ExecuteNative(ctx context.Context, scope Scope, req ExecuteRequest, settled func()) (result.NativeExecution, error)
 	// CloseNative interrupts and discards a native session, waiting at most
 	// until ctx ends. It never reports that any transaction rolled back.
 	CloseNative(ctx context.Context, scope Scope, id SessionID) error
@@ -44,38 +44,41 @@ func nativeActionEnded(ctx context.Context) bool {
 }
 
 // ExecuteNative implements [NativeRuntime].
-func (r *LocalRuntime) ExecuteNative(ctx context.Context, scope Scope, req ExecuteRequest, settled func()) (*result.ResultSet, error) {
+func (r *LocalRuntime) ExecuteNative(ctx context.Context, scope Scope, req ExecuteRequest, settled func()) (result.NativeExecution, error) {
+	var none result.NativeExecution
 	sess, err := r.sessionFor(scope, req.SessionID, true)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	started := time.Now()
-	rs, err := connection.Detached(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
+	out, err := connection.Detached(ctx, sess, func(ctx context.Context) (result.NativeExecution, error) {
 		return runNative(ctx, sess, req, settled)
 	})
 	switch {
 	case errors.Is(err, connection.ErrNotStarted), errors.Is(err, connection.ErrSessionClosed):
-		return nil, mapError(err, opExecute)
+		return none, mapError(err, opExecute)
 	case sess.Ended(), nativeActionEnded(ctx), errors.Is(err, connection.ErrStopUnconfirmed), errors.Is(err, transaction.ErrNativeOutcome):
 		r.manager.RemoveInBackground(sess.ID)
-		return nil, ErrOutcomeUnknown
-	case errors.Is(err, transaction.ErrNativeStatement):
-		return nil, err
+		return result.NativeExecution{Batch: out.Batch}, ErrOutcomeUnknown
+	case errors.Is(err, transaction.ErrNativeStatement), errors.Is(err, transaction.ErrNativeBatchBudget), errors.Is(err, transaction.ErrNativeTarget):
+		return out, err
 	case err != nil:
-		return nil, mapError(err, opExecute)
+		return none, mapError(err, opExecute)
 	}
-	rs.DurationMs = time.Since(started).Milliseconds()
-	return rs, nil
+	if out.Statement != nil {
+		out.Statement.DurationMs = time.Since(started).Milliseconds()
+	}
+	return out, nil
 }
 
-func runNative(ctx context.Context, sess *connection.Session, req ExecuteRequest, settled func()) (rs *result.ResultSet, err error) {
+func runNative(ctx context.Context, sess *connection.Session, req ExecuteRequest, settled func()) (out result.NativeExecution, err error) {
 	defer func() {
 		if recover() != nil {
-			rs, err = nil, transaction.ErrNativeOutcome
+			out, err = result.NativeExecution{}, transaction.ErrNativeOutcome
 		}
 	}()
 	defer func() {
-		if settled != nil && !errors.Is(err, connection.ErrNotStarted) && !errors.Is(err, transaction.ErrNativeStatement) {
+		if settled != nil && !errors.Is(err, connection.ErrNotStarted) && !errors.Is(err, transaction.ErrNativeStatement) && !errors.Is(err, transaction.ErrNativeBatchBudget) {
 			settled()
 		}
 	}()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution"
 )
@@ -31,7 +32,11 @@ type NativeInput struct {
 	ConfirmExecute bool
 }
 
-// ExecuteNative authorizes exact conn:execute and runs one confirmed statement.
+// NativeBatch is the ordered output of a registered native batch executor.
+type NativeBatch = result.NativeBatch
+
+// ExecuteNative authorizes exact conn:execute and runs one confirmed statement
+// or, for engines with the batch capability, one intact batch.
 // It never falls back to a managed session or reports implicit rollback.
 func (s *Service) ExecuteNative(ctx context.Context, p access.Principal, in NativeInput) (AgentResult, error) {
 	if !p.Credential.Kind.Delegated() {
@@ -56,12 +61,12 @@ func (s *Service) ExecuteNative(ctx context.Context, p access.Principal, in Nati
 		return nativeResultCount(out, err)
 	})
 	if errors.Is(err, ErrAgentUnknown) {
-		out = AgentResult{Outcome: "unknown"}
+		out = AgentResult{Outcome: "unknown", Batch: out.Batch}
 	}
 	return out, err
 }
 
-func nativeDriver(driver string, persistent bool) transaction.NativeStatement {
+func nativeDriver(driver string, persistent bool) transaction.Native {
 	d, err := engine.New(driver)
 	if err != nil {
 		return nil
@@ -114,10 +119,14 @@ func (s *Service) nativeStatement(ctx context.Context, session agentSession, sql
 	if status != nil {
 		limits.MaxBytes -= 38 // age and idle can each grow to 19 decimal digits
 	}
+	if _, batch := nativeDriver(session.info.Driver, false).(transaction.NativeBatch); batch {
+		// Leave space for the fixed, redacted MCP error fields on partial output.
+		limits.MaxBytes -= 128
+	}
 	if limits.MaxBytes <= 0 {
 		return ErrRowTooLarge
 	}
-	rs, err := r.ExecuteNative(ctx, session.scope, execution.ExecuteRequest{SessionID: session.info.ID, SQL: sql, Limits: limits}, func() {
+	native, err := r.ExecuteNative(ctx, session.scope, execution.ExecuteRequest{SessionID: session.info.ID, SQL: sql, Limits: limits}, func() {
 		// Native statements may change schema indirectly, including COMMIT.
 		cleanup, cancel := context.WithTimeout(context.Background(), nativeCleanupTimeout)
 		defer cancel()
@@ -126,22 +135,36 @@ func (s *Service) nativeStatement(ctx context.Context, session agentSession, sql
 			s.deps.Logger.Warn("native schema cache purge failed", session.logAttrs...)
 		}
 	})
+	out.Batch = native.Batch
 	if err != nil {
 		var target *execution.TargetError
+		if errors.Is(err, transaction.ErrNativeBatchBudget) {
+			return ErrRowTooLarge
+		}
+		if errors.Is(err, transaction.ErrNativeTarget) {
+			out.Outcome = "failed"
+			return ErrNativeStatementFailed
+		}
 		if errors.As(err, &target) {
 			return ErrNativeStatementFailed
 		}
 		return err
 	}
 	out.Outcome = "completed"
-	if err := limitAgentResult(rs, limits); err != nil {
+	if out.Batch != nil {
+		return nil
+	}
+	if err := limitAgentResult(native.Statement, limits); err != nil {
 		return err
 	}
-	out.Result = rs
+	out.Result = native.Statement
 	return nil
 }
 
 func nativeResultCount(out AgentResult, err error) (int, bool, error) {
+	if out.Batch != nil {
+		return out.Batch.RowsReturned, out.Batch.Truncated, err
+	}
 	if out.Result == nil {
 		return 0, false, err
 	}

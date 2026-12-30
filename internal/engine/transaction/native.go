@@ -11,37 +11,59 @@ import (
 // ErrNativeStatement rejects input before any statement reaches the database.
 var ErrNativeStatement = errors.New("native execution requires one parsed statement")
 
-// ErrNativeOutcome marks a submitted statement whose outcome the driver could
-// not confirm. Its connection must be discarded and never retried.
+// ErrNativeOutcome marks a native request whose outcome the driver could not
+// confirm. The connection must be discarded and the request must not be retried.
 var ErrNativeOutcome = errors.New("native statement outcome unknown")
 
-// NativeStatement opts a registered engine into one-shot execution on a private
-// physical connection. SQLWarden does not manage transactions on that connection.
-// Only this interface may use the connection between PinNative and Close.
-type NativeStatement interface {
-	// CheckNative validates the single-statement boundary without a connection.
+// ErrNativeTarget marks a target-reported error without exposing its diagnostic.
+var ErrNativeTarget = errors.New("native target reported an error")
+
+// ErrNativeBatchBudget refuses submission when even an empty batch result cannot fit.
+var ErrNativeBatchBudget = errors.New("native result budget is too small")
+
+// Native pins a private connection without managing its transactions.
+// Only a native executor may use the connection between PinNative and Close.
+type Native interface {
+	// CheckNative validates the engine's native SQL boundary without a connection.
 	CheckNative(context.Context, string) error
 	// PinNative reserves one physical connection. The driver's Close must
 	// discard it without running SQL or handing it to another operation.
 	PinNative(context.Context) error
-	// ExecuteNative validates the boundary again and returns only after the
-	// target reports a result or failure. It never retries or returns a cursor.
+}
+
+// NativeStatement opts a registered engine into executing one native statement.
+type NativeStatement interface {
+	Native
+	// ExecuteNative validates the single-statement boundary again. It returns
+	// the result or an error, without retrying or returning a cursor.
 	ExecuteNative(context.Context, string, cursor.ScanOptions) (*result.ResultSet, error)
 }
 
+// NativeBatch opts a registered engine into submitting one intact batch instead
+// of enforcing a single-statement boundary.
+type NativeBatch interface {
+	Native
+	// ExecuteNativeBatch validates the boundary again, submits once, and
+	// returns ordered bounded output, including output before a later error.
+	ExecuteNativeBatch(context.Context, string, cursor.ScanOptions) (*result.NativeBatch, error)
+}
+
 // NativeSession also opts a registered engine into reuse across native calls,
-// including preserving the target's transaction state between statements.
+// preserving the target's transaction and session state between calls.
 type NativeSession interface {
-	NativeStatement
+	Native
+	// PersistentNative marks an executor that keeps the same target session across calls.
 	PersistentNative()
 }
 
 // NativeCapability returns the driver's native executor if it supports the requested lifetime.
-func NativeCapability(d any, persistent bool) NativeStatement {
-	if persistent {
-		native, _ := d.(NativeSession)
-		return native
+func NativeCapability(d any, persistent bool) Native {
+	if _, ok := d.(NativeSession); persistent && !ok {
+		return nil
 	}
-	native, _ := d.(NativeStatement)
-	return native
+	if batch, ok := d.(NativeBatch); ok {
+		return batch
+	}
+	statement, _ := d.(NativeStatement)
+	return statement
 }

@@ -54,6 +54,7 @@ type AgentStatus struct {
 type AgentResult struct {
 	*AgentStatus
 	Result   *ResultSet     `json:"result,omitempty"`
+	Batch    *NativeBatch   `json:"batch,omitempty"`
 	Rows     *int64         `json:"rows_affected,omitempty"`
 	Outcome  string         `json:"outcome,omitempty"`
 	Sessions *[]AgentStatus `json:"sessions,omitempty"`
@@ -86,10 +87,11 @@ func (r AgentResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		*statusJSON
 		Result   *ResultSet     `json:"result,omitempty"`
+		Batch    *NativeBatch   `json:"batch,omitempty"`
 		Rows     *int64         `json:"rows_affected,omitempty"`
 		Outcome  string         `json:"outcome,omitempty"`
 		Sessions *[]AgentStatus `json:"sessions,omitempty"`
-	}{r.AgentStatus.wireStatus(), r.Result, r.Rows, r.Outcome, r.Sessions})
+	}{r.AgentStatus.wireStatus(), r.Result, r.Batch, r.Rows, r.Outcome, r.Sessions})
 }
 
 // ErrAgentIdle reports a transaction the target rolled back after inactivity.
@@ -214,6 +216,9 @@ func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *inte
 			}
 		}()
 		err := a.perform(ctx, s, session, in, permissions, &out)
+		if a.native() {
+			return nativeResultCount(out, err)
+		}
 		if out.Result != nil {
 			return out.Result.RowsReturned, out.Result.Truncated, err
 		}

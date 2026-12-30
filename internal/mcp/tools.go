@@ -92,9 +92,9 @@ func toolError(err error) string {
 		}
 		return fmt.Sprintf(`{"code":"%s","retry_after_seconds":%.0f}`, code, math.Ceil(schema.RetryAfter.Seconds()))
 	case errors.Is(err, query.ErrNativeUnavailable):
-		return `{"code":"native_unavailable","message":"Native execution requires a supported connection and one parsed statement."}`
+		return `{"code":"native_unavailable","message":"Check native execution support and the SQL form for this connection."}`
 	case errors.Is(err, query.ErrNativeConfirmation):
-		return `{"code":"confirmation_required","message":"Set confirm_execute to true only if you intend to run the statement."}`
+		return `{"code":"confirmation_required","message":"Set confirm_execute to true only if you intend to run all of the SQL."}`
 	case errors.Is(err, query.ErrAnalyzeUnavailable):
 		return `{"code":"analyze_unavailable","message":"No actual plan available. Use one supported bare SELECT. Do not retry automatically."}`
 	case errors.Is(err, query.ErrEstimateUnavailable):

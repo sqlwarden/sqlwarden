@@ -11,19 +11,27 @@ import (
 // Native reports whether this private session is isolated from managed SQL operations.
 func (s *Session) Native() bool { return s.agentNative }
 
-// ExecuteNative submits one statement on a native database session. It tracks
-// cancellation but never tracks or issues transaction statements of its own.
-func (s *Session) ExecuteNative(ctx context.Context, sql string, opts cursor.ScanOptions) (rs *result.ResultSet, err error) {
+// ExecuteNative submits one native statement or batch on a native database
+// session. It tracks cancellation but never manages the target's transaction.
+func (s *Session) ExecuteNative(ctx context.Context, sql string, opts cursor.ScanOptions) (out result.NativeExecution, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	driver, ok := s.Conn.(transaction.NativeStatement)
-	if !s.agentNative || !ok || s.Ended() {
-		return nil, ErrSessionClosed
+	driver := transaction.NativeCapability(s.Conn, false)
+	if !s.agentNative || driver == nil || s.Ended() {
+		return out, ErrSessionClosed
 	}
 	stmtCtx, finish := s.beginStatement(ctx)
 	defer func() { err = finish(err) }()
 	if ctx.Err() != nil || !start(ctx, false) {
-		return nil, notStarted(ctx)
+		return out, notStarted(ctx)
 	}
-	return driver.ExecuteNative(stmtCtx, sql, opts)
+	switch d := driver.(type) {
+	case transaction.NativeBatch:
+		out.Batch, err = d.ExecuteNativeBatch(stmtCtx, sql, opts)
+	case transaction.NativeStatement:
+		out.Statement, err = d.ExecuteNative(stmtCtx, sql, opts)
+	default:
+		return out, ErrSessionClosed
+	}
+	return out, err
 }

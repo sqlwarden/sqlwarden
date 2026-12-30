@@ -25,7 +25,7 @@ func executeNative(q *query.Service) Tool {
 	}
 	tool := sdk.Tool{
 		Name: nativeName, InputSchema: json.RawMessage(nativeSchema),
-		Description: `Execute one native database statement with the target login's privileges. Set confirm_execute to true only if you intend to run it. Choose exactly one connection_id for a fresh connection or session_id from open_session mode native. For a native session, send transaction commands as SQL here, not as separate tools. No scripts or fallback. Check the target independently after an unknown outcome; do not retry automatically.`,
+		Description: `Execute native SQL with the target login's privileges. SQL Server accepts one T-SQL batch with one or more statements. Other supported engines accept one statement. Set confirm_execute to true only if you intend to run all of the SQL. Use connection_id for a fresh connection or session_id from open_session in native mode. Do not use both. Send transaction commands as SQL, not as separate tools. SQLWarden does not process GO or client scripts. SQLWarden does not wrap the SQL in a transaction or fall back to another tool. Check the target independently after an unknown outcome. Do not retry automatically.`,
 		Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: false},
 	}
 	return define(tool, []string{access.PermConnExecute}, func(ctx context.Context, p access.Principal, in input) (any, error) {

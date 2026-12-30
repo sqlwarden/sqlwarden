@@ -57,7 +57,7 @@ func ScanRowsClosing(rows *sql.Rows, opts ScanOptions, closeRows func(*sql.Rows)
 			return finalizeResult(rs, rows, closeRows, nil)
 		}
 
-		row, rowBytes, err := scanRow(rows, len(colTypes))
+		row, rowBytes, err := ScanRow(rows, len(colTypes))
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +87,8 @@ func finalizeResult(rs *result.ResultSet, rows *sql.Rows, closeRows func(*sql.Ro
 	return rs, nil
 }
 
-func scanRow(rows *sql.Rows, columnCount int) (result.Row, int64, error) {
+// ScanRow normalizes the current row and reports its cell bytes, excluding JSON overhead.
+func ScanRow(rows *sql.Rows, columnCount int) (result.Row, int64, error) {
 	receivers := make([]any, columnCount)
 	ptrs := make([]any, columnCount)
 	for i := range receivers {
@@ -172,7 +173,7 @@ func (c *SQLRowsCursor) Fetch(ctx context.Context, opts ScanOptions) (*result.Re
 			}
 			return cursorPageResult(rs, true), cursorState(rs, true), nil
 		}
-		row, rowBytes, err := scanRow(c.rows, len(c.columns))
+		row, rowBytes, err := ScanRow(c.rows, len(c.columns))
 		if err != nil {
 			_ = c.closeLocked()
 			return nil, QueryCursorState{Exhausted: true}, err
@@ -219,6 +220,15 @@ func cursorState(rs *result.ResultSet, exhausted bool) QueryCursorState {
 		RowsReturned:  len(rs.Rows),
 		BytesReturned: rs.BytesReturned,
 	}
+}
+
+// Columns returns the normalized metadata of the current SQL result set.
+func Columns(rows *sql.Rows) ([]result.Column, error) {
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil, err
+	}
+	return columnsFromTypes(types), nil
 }
 
 func columnsFromTypes(colTypes []*sql.ColumnType) []result.Column {

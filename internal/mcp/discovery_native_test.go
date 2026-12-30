@@ -7,6 +7,7 @@ import (
 	"github.com/sqlwarden/internal/catalog"
 	_ "github.com/sqlwarden/internal/engine/engines/oracle"
 	_ "github.com/sqlwarden/internal/engine/engines/postgres"
+	_ "github.com/sqlwarden/internal/engine/engines/sqlserver"
 )
 
 func TestOneShotNativeDiscoveryDoesNotOfferPersistentSession(t *testing.T) {
@@ -16,6 +17,7 @@ func TestOneShotNativeDiscoveryDoesNotOfferPersistentSession(t *testing.T) {
 	}{
 		{"oracle", false},
 		{"postgres", true},
+		{"sqlserver", true},
 	} {
 		tools, managed := availableTools([]catalog.ConnectionLabel{{Driver: tc.driver, Operations: []string{access.PermConnExecute}, NativeExecution: true}})
 		if !tools[nativeName] || tools[openSessionName] != tc.open || managed {

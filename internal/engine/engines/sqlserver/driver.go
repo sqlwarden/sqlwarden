@@ -20,6 +20,7 @@ type Driver struct {
 	db        *sql.DB
 	pinned    *sql.Conn
 	currentTx *sql.Tx
+	native    bool
 	// xactAbort reports whether XACT_ABORT was on at the last savepoint of
 	// currentTx.
 	xactAbort    bool
@@ -69,6 +70,9 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		params.TLSConfig = tlsCfg
 	}
 
+	if cfg.Native {
+		params.LogFlags = 0
+	}
 	inner := mssql.NewConnectorConfig(params)
 	if cfg.SSHDialer != nil {
 		inner.Dialer = sshDialer(cfg.SSHDialer)
@@ -79,7 +83,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		_ = db.Close()
 		return fmt.Errorf("sqlserver: ping: %w", err)
 	}
-	d.db = db
+	d.db, d.native = db, cfg.Native
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
 	return nil
@@ -101,6 +105,11 @@ func (d *Driver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *Driver) Close() error {
+	if d.native && d.pinned != nil {
+		// Discard rather than returning a connection with native state to the pool.
+		_ = d.db.Close()
+		return d.pinned.Close()
+	}
 	if d.pinned != nil {
 		_ = d.pinned.Close()
 	}

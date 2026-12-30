@@ -33,7 +33,7 @@ Use each item's `support` to choose a tool. It has one entry for each tool below
 | Make one data or schema change | [`apply_change`](#applying-changes) | `conn:dml` or `conn:ddl` | At once |
 | Make several row changes together | [`apply_batch`](#applying-changes) | `conn:dql` and `conn:dml` | All or none |
 | Run several statements in one database session | [`open_session`](#reusing-a-database-session) | `read_only`: `conn:dql`. `write_auto` and `write_manual`: `conn:dql` and `conn:dml` | Depends on the mode |
-| Run one statement using the database's own transaction rules | [`execute_native`](#native-execution) | Exact `conn:execute` and organization opt-in | The database decides |
+| Run native SQL using the database's own transaction rules | [`execute_native`](#native-execution) | Exact `conn:execute` and organization opt-in | The database decides |
 
 `conn:execute` covers all three permissions. It does not add support that the database type lacks.
 
@@ -44,7 +44,7 @@ Use each item's `support` to choose a tool. It has one entry for each tool below
 | MariaDB, CockroachDB, YugabyteDB | Yes | Yes | No | No | `read_only`, `write_auto`; `native` (conditional) |
 | SQLite | Yes | Yes | No | Yes | `read_only`, `write_auto` |
 | TiDB | Yes | Yes | No | No | `write_auto`; `native` (conditional) |
-| SQL Server | Yes | Yes | No | No | `write_auto` |
+| SQL Server | Yes | Yes | No | No | `write_auto`; `native` (conditional) |
 | Oracle | Yes | No | No | No | `read_only` (conditional), `write_auto`, `write_manual` (conditional) |
 | Neon, Supabase | No | No | No | No | None |
 
@@ -118,29 +118,75 @@ Success returns `format` (`json` for PostgreSQL or `tree` for MySQL), `plan` as 
 
 Use native execution only when you intend the agent to act with the full privileges of the connection's database login. It can change data, schema and session settings, and call functions or procedures. SQLWarden does not apply the managed tools' statement or transaction protections. Use a restricted database login. An organization administrator with `org:write` must set `native_execution: true` on the [MCP settings endpoint](configuration.md#mcp). This is off by default. MCP must also be on and not read-only. The account and grant must each have `conn:execute` on the connection. A narrower token must include that permission too. Combining `conn:dql`, `conn:dml` and `conn:ddl` is not enough.
 
-PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, and YugabyteDB support both one-shot and persistent native execution. Oracle supports one-shot native execution only. Use a direct endpoint, not a transaction- or statement-pooling proxy: SQLWarden cannot verify that a proxy keeps the same target connection. SSH tunnels are not supported. Listing tools does not check or connect to the target.
+PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, YugabyteDB, and SQL Server support both one-shot and persistent native execution. Oracle supports one-shot native execution only. Use a direct endpoint, not a transaction- or statement-pooling proxy: SQLWarden cannot verify that a proxy keeps the same target connection. SSH tunnels are not supported. Listing tools does not check or connect to the target.
 
 | Database | Why native execution is not available |
 | --- | --- |
-| SQL Server | Its current driver does not enforce a one-statement boundary at the database. |
 | SQLite | Running native SQL is not isolated from SQLWarden's filesystem. |
 | Neon, Supabase | Native database sessions and direct endpoints have not been verified for these hosted services. |
 
-An unsupported request never falls back to another tool or database session. SQL scripts, statements SQLWarden cannot parse, and commands that upload or download data through the client protocol are refused. Some valid statements are not supported by the SQL parser or the target's prepared statement protocol.
+An unsupported request never falls back to another tool or database session. For engines other than SQL Server, each call accepts one parsed SQL statement; some valid statements are not supported by the parser or the target's prepared statement protocol. Native execution does not process client scripts or client-side data transfer commands.
 
-Pass exactly one `connection_id` or `session_id`, one SQL statement and `confirm_execute: true`:
+Pass exactly one `connection_id` or `session_id`, SQL, and `confirm_execute: true`:
 
 ```json
 {"connection_id":1,"sql":"UPDATE orders SET status = 'paid' WHERE id = 7 RETURNING id","confirm_execute":true}
 ```
 
-With `connection_id`, SQLWarden opens a fresh connection and discards it after the statement. A later call cannot use the same transaction or temporary objects. On engines that support persistent native execution, first use `open_session` with `{"connection_id":1,"mode":"native"}`. Use its `session_id` with `execute_native`. Send `BEGIN`, `COMMIT` and `ROLLBACK` as SQL in separate confirmed calls, not as MCP tool names. Without an open transaction the database uses its default behavior. Native mode cannot switch to a managed mode, and managed tools cannot use its connection.
+With `connection_id`, SQLWarden opens a fresh connection and discards it after the call. A later call cannot use the same transaction or temporary objects. On engines that support persistent native execution, first use `open_session` with `{"connection_id":1,"mode":"native"}`. Use its `session_id` with `execute_native`. Send transaction commands as native SQL (for example, `BEGIN` on PostgreSQL or `BEGIN TRANSACTION` on SQL Server), not as MCP tool names. Without an open transaction the database uses its default behavior. Native mode cannot switch to a managed mode, and managed tools cannot use its connection.
 
 On Oracle, use `connection_id`, never `session_id` or `open_session` with `mode: "native"`. SQLWarden submits the admitted SQL unchanged. Omit the final semicolon. The Oracle adapter accepts parsed `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE TABLE`, `ALTER TABLE`, and `DROP` statements. It does not accept PL/SQL, SQL scripts, or transaction commands. Some forms within the accepted kinds can still fail at the driver or database. The go-ora driver controls auto-commit for writes, and Oracle applies its own rules for DDL. SQLWarden sends no transaction commands. On cancellation, SQLWarden drops the connection and reports `unknown`. Oracle can keep working until it notices the disconnect. A write waiting on a lock can still commit after the lock is released.
 
 Results may include rows, a command tag, or a count of affected rows, depending on the driver. MySQL, MariaDB, and TiDB return the first set of rows and mark the result as partial if there are more sets. They do not report a command tag or affected-row count in this mode. The ordinary result limits apply; partial results have no next page. `completed` means the target reported completion, not necessarily a commit. Native statement errors omit details from the target. Neither a statement error, cancellation, nor a closed connection proves that nothing changed. If a result is too large after completion or the outcome is `unknown`, check the target independently. Do not retry automatically.
 
 Call `close_session` when done. SQLWarden discards the connection without sending transaction commands or reporting a rollback. The session also ends when access is revoked, the grant or opening credential expires, or the shorter of the session and transaction idle limits is reached. Turning off native execution stops native work without stopping managed database sessions. Turning off MCP or enabling its read-only cap also stops native work. Restoring access does not restore a discarded connection.
+
+### SQL Server native batches
+
+`execute_native` sends the original text as one T-SQL batch. Multiple statements in that batch are allowed. SQLWarden does not split it, parse `GO`, run SQLCMD directives, or wrap the batch in a transaction. Send SQL Server transaction commands yourself if needed. To call a procedure, write `EXEC dbo.procedure_name;` rather than a bare procedure name. A semicolon can distinguish short SQL from a bare procedure name. The connection uses SQL Server's own settings and transaction rules. Persistent native sessions retain session settings and temporary objects until closed; one-shot calls do not.
+
+```json
+{"connection_id":1,"sql":"SET NOCOUNT OFF; UPDATE orders SET status = 'paid' WHERE id = 7; SET NOCOUNT ON; SELECT id FROM orders WHERE id = 7;","confirm_execute":true}
+```
+
+If the update reports one affected row and the select returns `7`, the response is:
+
+```json
+{
+  "outcome": "completed",
+  "batch": {
+    "results": [
+      {"type": "affected_count", "rows_affected": 1},
+      {"type": "rows", "columns": [{"name": "id", "type": "integer", "raw_type": "INT", "nullable": false}], "rows": [[{"type": "integer", "integer": 7}]]}
+    ],
+    "rows_returned": 1,
+    "truncated": false
+  }
+}
+```
+
+`batch.results` lists row sets (including empty ones) and counts in driver order. Counts include zero if SQL Server reports it. They can also follow a `SELECT` or come from a procedure or trigger; do not treat their sum as the number of changed rows. SQLWarden does not infer a count when `SET NOCOUNT ON` suppresses it. It omits `PRINT` messages and target error details.
+
+Row and JSON byte limits apply across the whole response. The batch also has a 128-entry limit. If output exceeds a limit, the response keeps a prefix with `truncated: true` and `truncation_reason` (`max_result_rows`, `max_result_bytes`, or `max_result_entries`). A row set can have fewer rows than the target returned. There is no next page. SQLWarden continues reading under the action deadline so limiting output does not stop the batch. The driver can buffer an individual value before SQLWarden applies the byte limit. An extremely small byte limit can refuse execution before submission (`result_too_large`).
+
+`completed` means SQL Server finished the batch without reporting an error. It does not mean SQL Server committed. A batch can leave a transaction open. On a one-shot connection, SQL Server handles the open transaction when SQLWarden disconnects. On a persistent connection, send `COMMIT` or `ROLLBACK` via another confirmed `execute_native` call.
+
+A later error can leave earlier changes committed. If SQL Server reports an error and finishes the response, the MCP error includes the output SQLWarden kept. For example:
+
+```json
+{
+  "code": "statement_error",
+  "message": "The database reported a statement error. Do not retry automatically.",
+  "outcome": "failed",
+  "batch": {
+    "results": [{"type": "affected_count", "rows_affected": 1}],
+    "rows_returned": 0,
+    "truncated": false
+  }
+}
+```
+
+If SQLWarden cannot confirm completion, it reports `unknown` and discards the connection. An interrupted caller might not receive partial output. Check the target independently. Do not retry automatically.
 
 ## Reusing A Database Session
 
