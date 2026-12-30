@@ -21,23 +21,31 @@ func (d *oracleDriver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("oracle: begin tx: %w", errAlreadyInTransaction)
 	}
-	conn, err := d.db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("oracle: begin tx: %w", err)
+	conn := d.pinned
+	if d.manualWire == nil {
+		var err error
+		conn, err = d.db.Conn(ctx)
+		if err != nil {
+			return fmt.Errorf("oracle: begin tx: %w", err)
+		}
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		_ = conn.Close()
+		if d.manualWire == nil {
+			_ = conn.Close()
+		}
 		return fmt.Errorf("oracle: begin tx: %w", err)
 	}
 	d.currentTx, d.txConn = tx, conn
 	return nil
 }
 
-// endTx forgets the finished transaction and returns its connection to the
-// pool.
+// endTx forgets the finished transaction and returns a borrowed connection to
+// the pool. A manual agent session retains its pinned connection.
 func (d *oracleDriver) endTx() {
-	_ = d.txConn.Close()
+	if d.manualWire == nil {
+		_ = d.txConn.Close()
+	}
 	d.currentTx, d.txConn = nil, nil
 }
 
@@ -48,6 +56,9 @@ func (d *oracleDriver) CommitsOnDDL() {}
 func (d *oracleDriver) Commit(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
+	}
+	if d.manualWire != nil {
+		return d.finishManualCommit(ctx, d.currentTx.Commit)
 	}
 	err := d.currentTx.Commit()
 	d.endTx()
@@ -61,6 +72,9 @@ func (d *oracleDriver) Commit(ctx context.Context) error {
 func (d *oracleDriver) Rollback(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
+	}
+	if d.manualWire != nil {
+		return d.finishManualCommit(ctx, d.currentTx.Rollback)
 	}
 	err := d.currentTx.Rollback()
 	d.endTx()

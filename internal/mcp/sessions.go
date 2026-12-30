@@ -108,6 +108,8 @@ func sessionError(out query.AgentResult, err error) string {
 		problem = actionProblem{Code: "confirmation_required", Message: "Set confirm_unsafe to true only for an intended unfiltered update or delete."}
 	case errors.Is(err, query.ErrReadOnlyUnsupported):
 		problem = actionProblem{Code: "unsupported", Message: "The connection could not verify protected read-only session support."}
+	case errors.Is(err, query.ErrManualCommitUnsupported):
+		problem = actionProblem{Code: "unsupported", Message: "The connection could not verify manual commit support. Ask your database administrator to check the target prerequisites."}
 	case errors.Is(err, query.ErrUnsupportedChange):
 		problem = actionProblem{Code: "unsupported", Message: "Check the access, mode and single statement."}
 	case errors.Is(err, query.ErrAgentUnknown):

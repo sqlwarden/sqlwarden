@@ -54,6 +54,10 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 	}
 	// apply_batch and the writable session modes always need both permissions.
 	both := slices.Contains(operations, access.PermConnDQL) && slices.Contains(operations, access.PermConnDML)
+	manual := supported(caps.WriteTransaction && both)
+	if _, needsPreflight := c.(transaction.ManualCommitSession); needsPreflight && caps.WriteTransaction && both {
+		manual = ToolConditional
+	}
 	return ToolSupport{
 		RunQuery:      supported(caps.SingleRead),
 		ExplainQuery:  supported(caps.PlainExplain),
@@ -64,7 +68,7 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 		OpenSession: SessionSupport{
 			ReadOnly:    readOnly,
 			WriteAuto:   supported(autoCommit && both),
-			WriteManual: supported(caps.WriteTransaction && both),
+			WriteManual: manual,
 			Native:      ToolUnavailable,
 		},
 	}

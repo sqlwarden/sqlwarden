@@ -68,6 +68,7 @@ func TestDelegatedTools(t *testing.T) {
 	postgres.ApplyBatch = ToolSupported
 	oracle := single
 	oracle.OpenSession.ReadOnly = ToolConditional
+	oracle.OpenSession.WriteManual = ToolConditional
 	want := map[string]ToolSupport{
 		"postgres": postgres, "mysql": mysql, "oracle": oracle, "neon": none, "supabase": none, "missing": none,
 		"mariadb": protected, "cockroachdb": protected, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": planned,
@@ -152,6 +153,26 @@ func TestSessionModeAdmission(t *testing.T) {
 	}
 }
 
+func TestOracleManualCommitAdmission(t *testing.T) {
+	for _, ops := range [][]string{{access.PermConnDQL}, {access.PermConnDML}, {access.PermConnDQL, access.PermConnDML}} {
+		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+			h.target.engine = "oracle"
+			r, p := toolHarness(h, ops...)
+			out, err := h.svc.AgentSession(t.Context(), p, AgentRequest{Operation: "open_session", ConnectionID: testConn, SessionMode: "write_manual"})
+			if len(ops) != 2 {
+				if !errors.Is(err, ErrForbidden) || r.calls != 0 {
+					t.Fatalf("expected denial before open with operations %v: %v", ops, err)
+				}
+				return
+			}
+			if err != nil || out.Mode != "manual" || r.mode != execution.TxModeManual || r.calls != 1 {
+				t.Fatalf("could not open Oracle manual commit with both permissions: %+v, %v", out, err)
+			}
+			closeSession(t, h, p, out.ID)
+		})
+	}
+}
+
 func TestSessionModeForms(t *testing.T) {
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		r, p := toolHarness(h, access.PermConnExecute)
@@ -183,12 +204,12 @@ func TestSessionModeForms(t *testing.T) {
 }
 
 func TestSessionModeUnsupported(t *testing.T) {
-	for _, driver := range []string{"mariadb", "cockroachdb", "yugabyte", "tidb", "sqlite", "sqlserver", "oracle", "neon", "supabase"} {
+	for _, driver := range []string{"mariadb", "cockroachdb", "yugabyte", "tidb", "sqlite", "sqlserver", "neon", "supabase"} {
 		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
 			modes := []string{"write_manual"}
-			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte", "oracle"}, driver) {
+			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte"}, driver) {
 				modes = append(modes, "read_only")
 			}
 			if driver == "neon" || driver == "supabase" {

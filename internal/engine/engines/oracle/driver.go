@@ -34,6 +34,7 @@ var _ configurations.DialerContext = sshDialerAdapter{}
 type oracleDriver struct {
 	db           *sql.DB
 	pinned       *sql.Conn
+	manualWire   *wire
 	nativeOnly   bool
 	nativeUsed   bool
 	nativeWire   *wire
@@ -183,6 +184,10 @@ func (d *oracleDriver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *oracleDriver) Close() error {
+	if d.manualWire != nil {
+		// Transaction cleanup has already run. Do not wait for logoff.
+		d.manualWire.giveUp()
+	}
 	if d.nativeWire != nil {
 		// Do not wait for a logoff reply on a disposable connection.
 		d.nativeWire.giveUp()

@@ -179,6 +179,9 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	if req.AgentAutoCommit && (scope.GrantID == "" || req.ReadOnly || req.AgentEnded == nil) {
 		return SessionInfo{}, ErrInvalidTxMode
 	}
+	if req.AgentManualCommit && (scope.GrantID == "" || !req.Ephemeral || req.ReadOnly || req.Analyze || req.AgentEnded == nil || req.AgentAutoCommit || req.AgentNative) {
+		return SessionInfo{}, ErrInvalidTxMode
+	}
 	// Registered before the credentials are read, so that a revocation stops an
 	// open that still uses the settings from before a connection update.
 	opening := r.manager.Begin(connection.Owner{
@@ -272,6 +275,12 @@ func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest)
 			return nil
 		}
 		return ErrInvalidTxMode
+	}
+	if req.AgentManualCommit {
+		if pinned, ok := driver.(transaction.ManualCommitSession); ok && pinned.PinManualCommit(ctx) == nil {
+			return nil
+		}
+		return ErrManualCommitUnsupported
 	}
 	pinned, ok := driver.(transaction.ReadOnlySession)
 	_, writable := driver.(transaction.Interactive)

@@ -262,7 +262,7 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 		return AgentResult{}, ErrUnsupportedChange
 	}
 	a := &interactive{named: named, autoCommit: in.SessionMode == "write_auto", owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
-	action := agentAction{operation: "sessions:open", readOnly: read, autoCommit: a.autoCommit, native: native, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
+	action := agentAction{operation: "sessions:open", readOnly: read, autoCommit: a.autoCommit, manualCommit: in.SessionMode == "write_manual", native: native, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
 	action.ended = func(rollback, unknown bool, reason string) { a.ended(s, rollback, unknown, reason) }
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
 		auth, _, err := s.authorizeInteractive(ctx, p, ref, a, in)
@@ -381,6 +381,11 @@ func (a *interactive) sessionClassifier(c classifier.Classifier) classifySession
 			return d.ClassifyAutoCommit
 		}
 		return nil
+	}
+	if a.named && a.status.Mode == "manual" {
+		if d, ok := c.(transaction.ManualCommitSession); ok {
+			return d.ClassifyManualCommit
+		}
 	}
 	if a.status.Access == "read_write" {
 		if _, ok := c.(transaction.Interactive); !ok {

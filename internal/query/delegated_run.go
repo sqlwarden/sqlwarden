@@ -12,6 +12,7 @@ import (
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/result"
+	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution"
 )
 
@@ -23,6 +24,9 @@ var ErrAgentSessionLimit = execution.ErrAgentSessionLimit
 
 // ErrReadOnlyUnsupported means the connection cannot run a delegated read.
 var ErrReadOnlyUnsupported = execution.ErrReadOnlyUnsupported
+
+// ErrManualCommitUnsupported means the target did not pass manual commit preflight.
+var ErrManualCommitUnsupported = execution.ErrManualCommitUnsupported
 
 // ErrDelegatedReadActive reports a delegated read whose request id its owner
 // already uses for a read that is still running.
@@ -107,6 +111,7 @@ type agentAction struct {
 	change                            *agentChange
 	analyze                           bool
 	autoCommit                        bool
+	manualCommit                      bool
 	native                            bool
 	operation                         string
 	ref                               access.ConnRef
@@ -247,7 +252,11 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 			return agentSession{}, err
 		}
 	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, AgentAutoCommit: action.autoCommit, AgentNative: action.native, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
+	req := execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, AgentAutoCommit: action.autoCommit, AgentNative: action.native, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits}
+	if action.manualCommit {
+		_, req.AgentManualCommit = s.deps.Analyzers.Classifier(auth.driver).(transaction.ManualCommitSession)
+	}
+	session, err := s.deps.Runtime.Open(ctx, req)
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)

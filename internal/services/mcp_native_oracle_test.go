@@ -40,8 +40,12 @@ func TestMCPNativeOracle(t *testing.T) {
 	t.Run("one statement, exact SQL and commit visibility", func(t *testing.T) { checkNativeOracleStatements(t, f, c, observer) })
 	t.Run("limits and errors", func(t *testing.T) { checkNativeOracleLimits(t, f, c, observer) })
 	t.Run("cancellation", func(t *testing.T) { checkNativeOracleCancel(t, f, observer) })
+	t.Run("manual preflight and legacy refusal", func(t *testing.T) { checkOracleManagedManualPreflight(t, f, c) })
 	t.Run("managed modes", func(t *testing.T) { checkNativeOracleManaged(t, f, c, observer) })
-	t.Run("editor manual transaction", func(t *testing.T) { checkNativeOracleEditor(t, f) })
+	t.Run("managed manual transaction", func(t *testing.T) { checkOracleManagedManual(t, f, c, observer) })
+	t.Run("managed manual cancellation", func(t *testing.T) { checkOracleManualCancel(t, f, observer) })
+	t.Run("managed manual revocation", func(t *testing.T) { checkOracleManualRevoke(t, f, observer) })
+	t.Run("editor manual transaction", func(t *testing.T) { checkNativeOracleEditor(t, f, observer) })
 }
 
 func checkNativeOracleDiscovery(t *testing.T, f *targetFixture, c *sdk.ClientSession, observer *sql.DB) {
@@ -165,7 +169,21 @@ func checkNativeOracleManaged(t *testing.T, f *targetFixture, c *sdk.ClientSessi
 	awaitOracleCount(t, observer, "SELECT COUNT(*) FROM v$session WHERE username='WARDEN'", 1)
 }
 
-func checkNativeOracleEditor(t *testing.T, f *targetFixture) {
+func checkOracleManagedManualPreflight(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	t.Helper()
+	id := f.refs["x"].ConnectionID
+	support, _ := listedSupport(t, c, id)
+	if support.OpenSession.WriteManual != query.ToolConditional {
+		t.Fatalf("expected conditional manual transaction: %+v", support.OpenSession)
+	}
+	body := callRead(t, c, "open_session", map[string]any{"connection_id": id, "mode": "write_manual"}, true)
+	if !strings.Contains(body, `"code":"unsupported"`) || strings.Contains(body, "V_$LOCK") || strings.Contains(body, "session_id") {
+		t.Fatalf("expected a safe preflight refusal: %s", body)
+	}
+	refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_write", "commit_mode": "manual"}, "unsupported")
+}
+
+func checkNativeOracleEditor(t *testing.T, f *targetFixture, observer *sql.DB) {
 	t.Helper()
 	ctx, who, ref := t.Context(), accountPrincipal(f.alice), f.refs["x"]
 	sess, err := f.svc.Query.Connect(ctx, who, ref)
@@ -175,13 +193,35 @@ func checkNativeOracleEditor(t *testing.T, f *targetFixture) {
 	mustFor(t)(err)
 	out, err := f.svc.Query.Execute(ctx, who, query.ExecuteInput{Ref: ref, SessionID: sess.ID, SQL: "INSERT INTO edits VALUES (12);"})
 	mustFor(t)(err)
-	if !out.Transaction.Open || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=12") != 0 {
+	if !out.Transaction.Open || out.Transaction.PendingStatements != 1 || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=12") != 0 {
 		t.Fatal("editor did not retain the uncommitted write in its transaction")
 	}
-	_, err = f.svc.Query.Commit(ctx, who, query.CommitInput{Ref: ref, ID: sess.ID})
+	status, err := f.svc.Query.Commit(ctx, who, query.CommitInput{Ref: ref, ID: sess.ID})
 	mustFor(t)(err)
-	if f.count(t, "SELECT COUNT(*) FROM edits WHERE id=12") != 1 {
-		t.Fatal("editor commit did not reach the observer")
+	if status.Open || status.PendingStatements != 0 || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=12") != 1 {
+		t.Fatal("editor commit did not reach the observer or clear transaction status")
+	}
+
+	out, err = f.svc.Query.Execute(ctx, who, query.ExecuteInput{Ref: ref, SessionID: sess.ID, SQL: "INSERT INTO edits VALUES (13)"})
+	mustFor(t)(err)
+	if !out.Transaction.Open || out.Transaction.PendingStatements != 1 {
+		t.Fatal("editor could not reuse the database session after commit")
+	}
+	status, err = f.svc.Query.Rollback(ctx, who, query.RollbackInput{Ref: ref, ID: sess.ID})
+	mustFor(t)(err)
+	if status.Open || status.PendingStatements != 0 || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=13") != 0 {
+		t.Fatal("editor rollback did not discard the change or clear transaction status")
+	}
+
+	out, err = f.svc.Query.Execute(ctx, who, query.ExecuteInput{Ref: ref, SessionID: sess.ID, SQL: "INSERT INTO edits VALUES (14)"})
+	mustFor(t)(err)
+	if !out.Transaction.Open || out.Transaction.PendingStatements != 1 {
+		t.Fatal("editor could not reuse the database session after rollback")
+	}
+	mustFor(t)(f.svc.Query.Disconnect(ctx, who, query.DisconnectInput{Ref: ref, ID: sess.ID}))
+	awaitOracleCount(t, observer, "SELECT COUNT(*) FROM v$session WHERE username='WARDEN'", 1)
+	if f.count(t, "SELECT COUNT(*) FROM edits WHERE id=14") != 0 {
+		t.Fatal("editor disconnect did not discard the change")
 	}
 }
 

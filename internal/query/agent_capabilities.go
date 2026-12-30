@@ -47,6 +47,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 	_, batch := c.(transaction.AtomicBatch)
 	_, reads := c.(transaction.ReadOnlySession)
 	_, writes := c.(transaction.Interactive)
+	_, manual := c.(transaction.ManualCommitSession)
 	_, schema := c.(transaction.TransactionalDDL)
 	return AgentCapabilities{
 		AnalyzeQuery:           actual && read && dml,
@@ -57,7 +58,7 @@ func DelegatedCapabilities(driver string, operations []string) AgentCapabilities
 		MayRequireConfirmation: dml,
 		AtomicBatchEligible:    batch && (dml || (ddl && schema)),
 		ReadOnlySession:        reads && read,
-		WriteTransaction:       writes && (dml || (ddl && schema)),
+		WriteTransaction:       (writes || manual) && (dml || (ddl && schema)),
 		TransactionalDDL:       ddl && schema,
 	}
 }

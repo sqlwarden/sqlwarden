@@ -132,7 +132,9 @@ var (
 	ErrDefinitionUnsupported    = errors.New("execution definition inspection is not supported by this driver")
 	ErrDDLRequiresApply         = errors.New("execution structured DDL must be applied through ApplyDDL")
 	ErrInvalidTxMode            = errors.New("execution transaction mode must be auto or manual")
-	ErrUnknownFolder            = errors.New("execution navigator folder is not defined for this node")
-	ErrInvalidDDL               = errors.New("execution DDL request is invalid")
-	ErrDDLUnsupported           = errors.New("execution DDL is not supported by this driver")
+	// ErrManualCommitUnsupported means a manual agent session could not be verified on the target.
+	ErrManualCommitUnsupported = errors.New("execution manual commit session is unsupported")
+	ErrUnknownFolder           = errors.New("execution navigator folder is not defined for this node")
+	ErrInvalidDDL              = errors.New("execution DDL request is invalid")
+	ErrDDLUnsupported          = errors.New("execution DDL is not supported by this driver")
 )

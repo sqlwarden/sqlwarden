@@ -66,6 +66,9 @@ type OpenRequest struct {
 	// AgentAutoCommit requests a pinned writable session with no manual mode.
 	// It requires AgentEnded, cannot be read-only and never falls back.
 	AgentAutoCommit bool
+	// AgentManualCommit requests direct manual-commit support for a named agent session.
+	// It requires AgentEnded and is exclusive with ReadOnly, Analyze and other agent modes.
+	AgentManualCommit bool
 	// AgentNative requests an isolated native connection with no managed transactions.
 	// An AgentEnded callback makes this a persistent session; otherwise only one action can use it.
 	AgentNative bool

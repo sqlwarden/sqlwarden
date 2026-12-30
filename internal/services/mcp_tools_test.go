@@ -168,7 +168,7 @@ func TestMCPToolSupportWire(t *testing.T) {
 	server, raw := toolServer(t, f)
 	c := connectMCP(t, server, raw, mcpVersions[0])
 	_, wire := listedSupport(t, c, f.refs["x"].ConnectionID)
-	const want = `{"run_query":"supported","explain_query":"supported","analyze_query":"conditional","apply_change":"supported","apply_batch":"supported","open_session":{"read_only":"supported","write_auto":"supported","write_manual":"supported"}}`
+	const want = `{"run_query":"supported","explain_query":"supported","analyze_query":"conditional","apply_change":"supported","apply_batch":"supported","open_session":{"read_only":"supported","write_auto":"supported","write_manual":"supported","native":"unavailable"},"execute_native":"unavailable"}`
 	var got, expected map[string]any
 	mustFor(t)(json.Unmarshal([]byte(wire), &got))
 	mustFor(t)(json.Unmarshal([]byte(want), &expected))
@@ -232,21 +232,26 @@ func TestMCPToolPermissions(t *testing.T) {
 }
 
 func TestMCPToolReadOnlyCap(t *testing.T) {
-	f := newDelegationFixture(t, newTestDeps(t))
-	server, raw := toolServer(t, f)
-	c := connectMCP(t, server, raw, mcpVersions[0])
-	id := f.refs["x"].ConnectionID
-	f.table.exec("UPDATE organization_runtime_settings SET mcp_read_only=TRUE WHERE org_id=?", f.orgA)
-	checkChangeTools(t, c, true, false)
-	support, _ := listedSupport(t, c, id)
-	want := query.DelegatedTools("postgres", []string{access.PermConnDQL})
-	if support != want {
-		t.Errorf("support under a read-only cap = %+v, want %+v", support, want)
+	for _, driver := range []string{"postgres", "oracle"} {
+		t.Run(driver, func(t *testing.T) {
+			f := newDelegationFixture(t, newTestDeps(t))
+			server, raw := toolServer(t, f)
+			c := connectMCP(t, server, raw, mcpVersions[0])
+			id := f.refs["x"].ConnectionID
+			f.table.exec("UPDATE connections SET driver=? WHERE id=?", driver, id)
+			f.table.exec("UPDATE organization_runtime_settings SET mcp_read_only=TRUE WHERE org_id=?", f.orgA)
+			checkChangeTools(t, c, true, false)
+			support, _ := listedSupport(t, c, id)
+			want := query.DelegatedTools(driver, []string{access.PermConnDQL})
+			if support != want || support.OpenSession.WriteManual != query.ToolUnavailable {
+				t.Errorf("support under a read-only cap = %+v, want %+v", support, want)
+			}
+			for _, mode := range sessionModes[1:] {
+				checkOpens(t, f, c, query.ToolUnavailable, "not_available", "open_session", map[string]any{"connection_id": id, "mode": mode})
+			}
+			checkOpens(t, f, c, want.OpenSession.ReadOnly, "", "open_session", map[string]any{"connection_id": id, "mode": "read_only"})
+		})
 	}
-	for _, mode := range sessionModes[1:] {
-		checkOpens(t, f, c, query.ToolUnavailable, "not_available", "open_session", map[string]any{"connection_id": id, "mode": mode})
-	}
-	checkOpens(t, f, c, query.ToolSupported, "", "open_session", map[string]any{"connection_id": id, "mode": "read_only"})
 }
 
 func TestMCPSessionArguments(t *testing.T) {
@@ -329,7 +334,7 @@ func TestMCPToolSchemas(t *testing.T) {
 			if strings.Join(schema.Required, " ") != tc.required || strings.Join(properties, " ") != tc.properties || schema.Additional == nil {
 				t.Errorf("%s schema: %s", tc.name, data)
 			}
-			if tc.name == "open_session" && (!slices.Equal(schema.Properties["mode"].Enum, sessionModes) || schema.Properties["access"].Type != "string") {
+			if tc.name == "open_session" && (!slices.Equal(schema.Properties["mode"].Enum, append(slices.Clone(sessionModes), "native")) || schema.Properties["access"].Type != "string") {
 				t.Errorf("open_session modes: %s", data)
 			}
 			if a := list.Tools[i].Annotations; a.ReadOnlyHint != tc.readOnly || *a.DestructiveHint != tc.destructive {

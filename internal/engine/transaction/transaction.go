@@ -72,6 +72,18 @@ type AutoCommitSession interface {
 	ClassifyAutoCommit(context.Context, string) (classifier.Result, error)
 }
 
+// ManualCommitSession opts an engine into named manual-commit agent sessions
+// independently of the legacy writable session form. Support is conditional on
+// the target preflight in PinManualCommit.
+type ManualCommitSession interface {
+	SavepointController
+	// PinManualCommit verifies that the target can start a managed transaction
+	// and reserves its physical connection until the driver closes.
+	PinManualCommit(context.Context) error
+	// ClassifyManualCommit admits one statement without accessing the target.
+	ClassifyManualCommit(context.Context, string) (classifier.Result, error)
+}
+
 // Interactive extends ReadOnlySession to legacy writable sessions and manual mode.
 type Interactive interface {
 	ReadOnlySession

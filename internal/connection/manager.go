@@ -464,6 +464,9 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 }
 
 func (s *Session) protectionError(err error) error {
+	if _, checked := s.Conn.(transaction.ManualCommitSession); checked && s.agentEnded != nil && s.txMode == TxModeManual {
+		return ErrAgentUncertain
+	}
 	if s.GrantID != "" {
 		return errors.Join(engine.ErrStatementProtection, err)
 	}
