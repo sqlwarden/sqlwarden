@@ -147,6 +147,14 @@ func (m *Manager) Remove(sessionID string) {
 	}
 }
 
+// RemoveWithin unlinks and interrupts the session, then waits at most until ctx ends.
+func (m *Manager) RemoveWithin(ctx context.Context, sessionID string) error {
+	if c := m.startRemoval(sessionID); c != nil {
+		return await(ctx, []*closing{c})
+	}
+	return nil
+}
+
 // RemoveInBackground removes a session by ID and returns once its statements are
 // interrupted and nobody can find it. The session then closes in the background.
 // The RemoveFor methods and Close still wait for it.
@@ -244,6 +252,13 @@ func (m *Manager) RemoveForGrant(ctx context.Context, grantID string) (int, erro
 func (m *Manager) RemoveAgents(ctx context.Context, orgID string, changesOnly bool) (int, error) {
 	return m.removeWhere(ctx, "policy_changed", func(o Owner) bool {
 		return o.OrgID == orgID && o.GrantID != "" && (!changesOnly || !o.ReadOnly || o.Analyze)
+	})
+}
+
+// RemoveNativeAgents stops only native actions, sessions and openings in orgID.
+func (m *Manager) RemoveNativeAgents(ctx context.Context, orgID string) (int, error) {
+	return m.removeWhere(ctx, "native_disabled", func(o Owner) bool {
+		return o.OrgID == orgID && o.AgentNative
 	})
 }
 
@@ -367,17 +382,29 @@ func (s *Session) close() error {
 			}
 		}),
 		recovered("ending the work of a database session", s.endWork),
-		recovered("closing a database session", func() { _ = s.Conn.Close() }),
+		s.closeTarget(),
 		recovered("closing the tunnel of a database session", func() {
 			if s.teardown != nil {
 				s.teardown()
 			}
 		}),
 	)
+	if s.agentNative && err != nil {
+		return errors.New("native database connection close failed")
+	}
 	if err == nil && s.uncertain {
 		return ErrAgentUncertain
 	}
 	return err
+}
+
+func (s *Session) closeTarget() error {
+	var err error
+	panicErr := recovered("closing a database session", func() { err = s.Conn.Close() })
+	if s.agentNative && err != nil {
+		return err
+	}
+	return panicErr
 }
 
 func recovered(doing string, fn func()) (err error) {
@@ -401,7 +428,7 @@ func (s *Session) endWork() {
 		_ = handle.Close()
 		s.forgetCursor(handle)
 	}
-	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
+	if controller, ok := s.Conn.(transaction.Controller); !s.agentNative && ok && controller.InTransaction() {
 		err := controller.Rollback(context.Background())
 		if s.agentEnded != nil {
 			s.autoRollback, s.uncertain = true, err != nil

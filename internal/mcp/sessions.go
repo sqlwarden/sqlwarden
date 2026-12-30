@@ -17,7 +17,7 @@ var errSessionArguments = errors.New("conflicting session arguments")
 // The inferred schema cannot limit mode or refuse null for optional strings.
 const openSchema = `{"type":"object","required":["connection_id"],"additionalProperties":false,"properties":{
 "connection_id":{"type":"integer"},
-"mode":{"type":"string","enum":["read_only","write_auto","write_manual"]},
+"mode":{"type":"string","enum":["read_only","write_auto","write_manual","native"]},
 "access":{"type":"string","description":"Earlier form: read_only or read_write. Do not combine with mode."},
 "commit_mode":{"type":"string","description":"Earlier form, with access: auto or manual."}}}`
 
@@ -46,7 +46,7 @@ func (in openInput) request() (query.AgentRequest, error) {
 }
 
 func openSession(q *query.Service, permissions []string, note string) Tool {
-	const description = `Open a database session of its own. Set mode: read_only (protected reads; requires conn:dql), write_auto (each change commits at once; no commit or rollback calls) or write_manual (changes wait for commit or rollback). The writable modes require conn:dql and conn:dml. Check support for each mode in list_connections; an unsupported mode is refused, never replaced. The mode stays fixed. The status shows it as access and commit mode. Other tools never join the session.`
+	const description = `Open a database session of its own. Set mode: read_only (protected reads; requires conn:dql), write_auto (each change commits at once; no commit or rollback calls) or write_manual (changes wait for commit or rollback). The managed writable modes require conn:dql and conn:dml. Native mode requires exact conn:execute and organization opt-in; use execute_native, including for SQL transaction commands. Check support for each mode in list_connections; an unsupported mode is refused, never replaced. The mode stays fixed. Native mode reports no managed transaction state. A different execution mode never joins the session.`
 	destructive := false
 	tool := sdk.Tool{Name: openSessionName, Description: description + note, InputSchema: json.RawMessage(openSchema), Annotations: &sdk.ToolAnnotations{DestructiveHint: &destructive}}
 	return define(tool, permissions, func(ctx context.Context, p access.Principal, in openInput) (any, error) {
@@ -78,7 +78,7 @@ func sessionTools(q *query.Service) []Tool {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: "list_sessions"})
 		}),
 	}
-	for name, desc := range map[string]string{"commit": "Commit the transaction of a session in manual commit mode. Never retry an unknown outcome. The database session stays open. Call close_session when you finish using it.", "rollback": "Roll back the transaction of a session in manual commit mode and keep the session." + rollback, "close_session": "Close the session and roll back any open transaction." + rollback} {
+	for name, desc := range map[string]string{"commit": "Commit the transaction of a session in manual commit mode. Never retry an unknown outcome. The database session stays open. Call close_session when you finish using it.", "rollback": "Roll back the transaction of a session in manual commit mode and keep the session." + rollback, "close_session": "Close the session. In managed modes this rolls back pending work. Native mode discards the connection without reporting rollback." + rollback} {
 		tools = append(tools, Define(name, desc, permissions, false, true, func(ctx context.Context, p access.Principal, in id) (any, error) {
 			return q.AgentSession(ctx, p, query.AgentRequest{Operation: name, ID: in.ID})
 		}))
@@ -87,10 +87,15 @@ func sessionTools(q *query.Service) []Tool {
 }
 
 func sessionError(out query.AgentResult, err error) string {
+	if errors.Is(err, query.ErrNativeUnavailable) || errors.Is(err, query.ErrNativeConfirmation) || errors.Is(err, query.ErrValidation) {
+		return toolError(err)
+	}
 	problem := actionError(err)
 	switch {
 	case errors.Is(err, query.ErrAgentIdle):
 		problem = actionProblem{Code: "transaction_idle_timeout", Message: "The database rolled back the idle transaction. The session remains open."}
+	case errors.Is(err, query.ErrRowTooLarge) && out.Outcome == "completed":
+		problem = actionProblem{Code: "result_too_large", Message: "The statement completed but its result does not fit. Do not retry automatically."}
 	case errors.Is(err, query.ErrRowTooLarge):
 		problem = actionProblem{Code: "result_too_large", Message: "Select fewer columns."}
 	case errors.Is(err, query.ErrAgentSessionLimit):
@@ -109,11 +114,14 @@ func sessionError(out query.AgentResult, err error) string {
 		problem = actionProblem{Code: "unknown", Message: "Check the target. Do not retry automatically."}
 		out.Outcome = "unknown"
 	}
-	body, _ := json.Marshal(struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Retry   int    `json:"retry_after_seconds,omitempty"`
-		query.AgentResult
-	}{problem.Code, problem.Message, problem.RetryAfter, out})
+	body, _ := json.Marshal(out)
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(body, &fields)
+	fields["code"], _ = json.Marshal(problem.Code)
+	fields["message"], _ = json.Marshal(problem.Message)
+	if problem.RetryAfter > 0 {
+		fields["retry_after_seconds"], _ = json.Marshal(problem.RetryAfter)
+	}
+	body, _ = json.Marshal(fields)
 	return string(body)
 }

@@ -414,6 +414,7 @@ WHERE c.workspace_id = ?
 type ConnectionLabel struct {
 	Driver          string
 	Operations      []string `bun:"-"`
+	NativeExecution bool     `bun:"-"`
 	ID              int64
 	Name            string
 	WorkspaceName   string

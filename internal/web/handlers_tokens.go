@@ -106,7 +106,7 @@ func (app *application) revokeOrganizationToken(w http.ResponseWriter, r *http.R
 }
 
 func mcpSettingsResponse(policy access.MCPPolicy) map[string]any {
-	return map[string]any{"enabled": policy.Enabled, "read_only": policy.ReadOnly, "max_lifetime_days": policy.MaxLifetimeDays}
+	return map[string]any{"enabled": policy.Enabled, "read_only": policy.ReadOnly, "native_execution": policy.NativeExecution, "max_lifetime_days": policy.MaxLifetimeDays}
 }
 
 func (app *application) getMCPSettings(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +132,7 @@ func (app *application) updateMCPSettings(w http.ResponseWriter, r *http.Request
 	var input struct {
 		Enabled         *bool `json:"enabled"`
 		ReadOnly        *bool `json:"read_only"`
+		NativeExecution *bool `json:"native_execution"`
 		MaxLifetimeDays *int  `json:"max_lifetime_days"`
 	}
 	if err := request.DecodeJSONStrict(w, r, &input); err != nil {

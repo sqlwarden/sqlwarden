@@ -15,6 +15,7 @@ const MaxGrantLifetimeDays = 366
 type MCPPolicy struct {
 	Enabled         bool
 	ReadOnly        bool
+	NativeExecution bool
 	MaxLifetimeDays int
 }
 
@@ -165,14 +166,24 @@ func (g Grant) PermissionsFor(p Principal, now time.Time) []string {
 // refusals are recorded and return ErrForbidden; lookup errors propagate.
 // The caller must still authorize the account on the connection.
 func (r *Requirer) Delegate(ctx context.Context, p Principal, permission string) (Principal, error) {
-	return r.delegate(ctx, p, []string{permission})
+	return r.delegate(ctx, p, []string{permission}, false)
+}
+
+// DelegateNative requires this credential's grant and token to allow conn:execute
+// and the organization's explicit native execution opt-in. The caller must
+// still authorize the exact permission on the selected connection.
+func (r *Requirer) DelegateNative(ctx context.Context, p Principal) (Principal, error) {
+	if !p.Credential.Kind.Delegated() {
+		return Principal{}, ErrForbidden
+	}
+	return r.delegate(ctx, p, []string{PermConnExecute}, true)
 }
 
 // DelegateMetadata admits listing and schema reads when the grant and token
 // share a listable permission. Use the result only for the account's existing
 // metadata checks. Errors and non-delegated principals follow Delegate.
 func (r *Requirer) DelegateMetadata(ctx context.Context, p Principal) (Principal, error) {
-	return r.delegate(ctx, p, ListableConnectionPermissions)
+	return r.delegate(ctx, p, ListableConnectionPermissions, false)
 }
 
 // DelegateConnectionList checks the metadata grant and membership in its
@@ -200,7 +211,7 @@ func (r *Requirer) DiscoverConnectionList(ctx context.Context, p Principal) (Pri
 	return discovery.DelegateConnectionList(ctx, p)
 }
 
-func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []string) (Principal, error) {
+func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []string, native bool) (Principal, error) {
 	if !p.Credential.Kind.Delegated() {
 		return p, nil
 	}
@@ -208,7 +219,11 @@ func (r *Requirer) delegate(ctx context.Context, p Principal, permissions []stri
 	if err != nil {
 		return Principal{}, err
 	}
-	if reason := grant.refusal(p, permissions, r.now()); reason != "" {
+	reason := grant.refusal(p, permissions, r.now())
+	if reason == "" && native && !grant.Policy.NativeExecution {
+		reason = "mcp_native_execution_disabled"
+	}
+	if reason != "" {
 		return Principal{}, r.deny(ctx, ErrForbidden, Denial{Principal: p, OrgID: grant.OrgID, ResourceType: "org", ResourceID: grant.OrgID, Reason: reason})
 	}
 	p.grant = &grant

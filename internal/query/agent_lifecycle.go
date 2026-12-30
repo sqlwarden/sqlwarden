@@ -122,7 +122,7 @@ func (a *interactive) checkAccess(ctx context.Context, s *Service) error {
 	defer cancel()
 	auth, _, err := s.authorizeInteractive(ctx, p, a.auth.Ref, a, AgentRequest{Operation: "commit"})
 	if err != nil {
-		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || a.native() && errors.Is(err, ErrNativeUnavailable) {
 			a.close(s, "access_lost")
 			a.clear()
 		}
@@ -132,7 +132,12 @@ func (a *interactive) checkAccess(ctx context.Context, s *Service) error {
 	return nil
 }
 
+func (a *interactive) native() bool { return a.status.Mode == "native" }
+
 func (a *interactive) perform(ctx context.Context, s *Service, session agentSession, in AgentRequest, perms []string, out *AgentResult) error {
+	if a.native() {
+		return a.performNative(ctx, s, session, in, out)
+	}
 	r, scope, id := s.deps.Runtime, session.scope, session.info.ID
 	if in.Operation == "close_session" {
 		a.closed.Store(true)
@@ -275,7 +280,7 @@ func (a *interactive) close(s *Service, reason string) {
 	a.closed.Store(true)
 	a.reason.CompareAndSwap(nil, &reason)
 	a.status.Reason = reason
-	_ = s.deps.Runtime.Close(context.Background(), a.scope, a.info.ID)
+	_ = s.closeAgentAction(context.Background(), a.agentSession, a.native())
 }
 
 func (a *interactive) ended(s *Service, rollback, unknown bool, reason string) {
@@ -323,7 +328,16 @@ type idleDeadlines struct {
 }
 
 func (a *interactive) idleDeadlines(auth agentAuthorization) idleDeadlines {
-	d := idleDeadlines{closeAt: a.last.Add(auth.sessionIdle), grantExpiry: auth.Deadline}
+	idle, expiry := auth.sessionIdle, auth.Deadline
+	if a.native() {
+		// A native transaction may be open. Enforce its idle cap by ending
+		// the entire session rather than issuing a transaction command.
+		if auth.transactionIdle > 0 {
+			idle = min(idle, auth.transactionIdle)
+		}
+		expiry = a.nativeDeadline(expiry)
+	}
+	d := idleDeadlines{closeAt: a.last.Add(idle), grantExpiry: expiry}
 	if rollback := a.last.Add(auth.transactionIdle); a.status.Open && rollback.Before(d.closeAt) {
 		d.rollbackAt = rollback
 	}
@@ -344,6 +358,8 @@ func (a *interactive) expire(s *Service, now time.Time) bool {
 		reason := "idle_timeout"
 		if !now.Before(a.idleAuth.Deadline) {
 			reason = "grant_expired"
+		} else if a.native() && !now.Before(d.grantExpiry) {
+			reason = "credential_expired"
 		}
 		a.close(s, reason)
 		a.clear()

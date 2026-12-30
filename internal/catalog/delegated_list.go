@@ -54,6 +54,7 @@ func (s *Service) delegatedLabels(ctx context.Context, p access.Principal, grant
 	permissions := grant.PermissionsFor(p, time.Now())
 	for i, c := range labels {
 		labels[i].Operations = []string{}
+		labels[i].NativeExecution = grant.Policy.NativeExecution
 		for _, permission := range permissions {
 			if s.deps.Requirer.Can(ctx, p, grant.OrgID, "org", "connection", c.ID, permission) {
 				labels[i].Operations = append(labels[i].Operations, permission)

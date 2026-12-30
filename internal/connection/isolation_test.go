@@ -89,7 +89,8 @@ var probeMetadata = SessionMetadata{OrgID: "org", WorkspaceID: "ws", Driver: "mo
 // sessionEndings is every way the manager ends the session that
 // openProbeSession opened.
 var sessionEndings = map[string]func(m *Manager, sess *Session){
-	"Remove": func(m *Manager, s *Session) { m.Remove(s.ID) },
+	"Remove":       func(m *Manager, s *Session) { m.Remove(s.ID) },
+	"RemoveWithin": func(m *Manager, s *Session) { _ = m.RemoveWithin(context.Background(), s.ID) },
 	"RemoveInBackground": func(m *Manager, s *Session) {
 		m.RemoveInBackground(s.ID)
 		// The other removals wait for a session that is already closing.
@@ -102,6 +103,7 @@ var sessionEndings = map[string]func(m *Manager, sess *Session){
 	},
 	"RemoveForOrgAccount": func(m *Manager, s *Session) { _, _ = m.RemoveForOrgAccount(context.Background(), s.OrgID, s.AccountID) },
 	"RemoveAgents":        func(m *Manager, s *Session) { _, _ = m.RemoveAgents(context.Background(), s.OrgID, false) },
+	"RemoveNativeAgents":  func(m *Manager, s *Session) { _, _ = m.RemoveNativeAgents(context.Background(), s.OrgID) },
 	"RemoveForGrant": func(m *Manager, s *Session) {
 		_, _ = m.RemoveForGrant(context.Background(), "grant")
 	},
@@ -226,8 +228,9 @@ var agentOwner = Owner{AccountID: "alice", ConnectionID: "conn", OrgID: "org", W
 func probeSession(t *testing.T, m *Manager, name string, driver engine.Driver, teardown func()) *Session {
 	t.Helper()
 	owner := probeOwner
-	if name == "RemoveForGrant" || name == "RemoveAgents" {
+	if name == "RemoveForGrant" || name == "RemoveAgents" || name == "RemoveNativeAgents" {
 		owner = agentOwner
+		owner.AgentNative = name == "RemoveNativeAgents"
 	}
 	r := resultOf(t, openInBackground(t.Context(), m, owner, func(context.Context) (Target, error) { return Target{Driver: driver, Teardown: teardown}, nil }))
 	if r.err != nil {

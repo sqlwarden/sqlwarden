@@ -22,8 +22,8 @@ func (s *Service) MCPPolicy(ctx context.Context, p access.Principal, orgID int64
 
 // MCPChanges leaves omitted controls unchanged.
 type MCPChanges struct {
-	Enabled, ReadOnly *bool
-	MaxLifetimeDays   *int
+	Enabled, ReadOnly, NativeExecution *bool
+	MaxLifetimeDays                    *int
 }
 
 // MCPUpdate pairs the committed controls with the result of session cleanup.
@@ -75,7 +75,7 @@ func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID 
 		return MCPUpdate{}, nil, err
 	}
 	var v validator.Validator
-	v.Check(in.Enabled != nil || in.ReadOnly != nil || in.MaxLifetimeDays != nil, "At least one setting is required.")
+	v.Check(in.Enabled != nil || in.ReadOnly != nil || in.NativeExecution != nil || in.MaxLifetimeDays != nil, "At least one setting is required.")
 	if days := in.MaxLifetimeDays; days != nil {
 		v.Check(*days >= 1 && *days <= access.MaxGrantLifetimeDays, "Choose 1 to 366 days.")
 	}
@@ -93,6 +93,10 @@ func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID 
 			m.ReadOnly = *in.ReadOnly
 			changed = append(changed, "mcp_read_only")
 		}
+		if in.NativeExecution != nil && *in.NativeExecution != m.NativeExecution {
+			m.NativeExecution = *in.NativeExecution
+			changed = append(changed, "mcp_native_execution")
+		}
 		if in.MaxLifetimeDays != nil && *in.MaxLifetimeDays != m.MaxLifetimeDays {
 			m.MaxLifetimeDays = *in.MaxLifetimeDays
 			changed = append(changed, "mcp_max_lifetime_days")
@@ -107,6 +111,8 @@ func (s *Service) applyMCPPolicy(ctx context.Context, p access.Principal, orgID 
 	disable := in.Enabled != nil && !*in.Enabled
 	if disable || (in.ReadOnly != nil && *in.ReadOnly) {
 		result.Revocation = s.stopAgents(ctx, strconv.FormatInt(orgID, 10), !disable)
+	} else if in.NativeExecution != nil && !*in.NativeExecution && s.stopNativeAgents != nil {
+		result.Revocation = s.stopNativeAgents(ctx, strconv.FormatInt(orgID, 10))
 	}
 	return result, changed, nil
 }

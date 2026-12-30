@@ -27,17 +27,19 @@ type SessionSupport struct {
 	ReadOnly    Support `json:"read_only"`
 	WriteAuto   Support `json:"write_auto"`
 	WriteManual Support `json:"write_manual"`
+	Native      Support `json:"native"`
 }
 
 // ToolSupport lists the tools for one connection by name. Like
 // [AgentCapabilities] it guides a choice and authorizes nothing.
 type ToolSupport struct {
-	RunQuery     Support        `json:"run_query"`
-	ExplainQuery Support        `json:"explain_query"`
-	AnalyzeQuery Support        `json:"analyze_query"`
-	ApplyChange  Support        `json:"apply_change"`
-	ApplyBatch   Support        `json:"apply_batch"`
-	OpenSession  SessionSupport `json:"open_session"`
+	RunQuery      Support        `json:"run_query"`
+	ExplainQuery  Support        `json:"explain_query"`
+	AnalyzeQuery  Support        `json:"analyze_query"`
+	ApplyChange   Support        `json:"apply_change"`
+	ApplyBatch    Support        `json:"apply_batch"`
+	OpenSession   SessionSupport `json:"open_session"`
+	ExecuteNative Support        `json:"execute_native"`
 }
 
 // DelegatedTools reports the tools that a registered engine and the catalog's
@@ -53,17 +55,27 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 	// apply_batch and the writable session modes always need both permissions.
 	both := slices.Contains(operations, access.PermConnDQL) && slices.Contains(operations, access.PermConnDML)
 	return ToolSupport{
-		RunQuery:     supported(caps.SingleRead),
-		ExplainQuery: supported(caps.PlainExplain),
-		AnalyzeQuery: conditional(caps.AnalyzeQuery),
-		ApplyChange:  supported(caps.AutoCommitDML || caps.AutoCommitDDL),
-		ApplyBatch:   supported(caps.AtomicBatchEligible && both),
+		RunQuery:      supported(caps.SingleRead),
+		ExplainQuery:  supported(caps.PlainExplain),
+		AnalyzeQuery:  conditional(caps.AnalyzeQuery),
+		ApplyChange:   supported(caps.AutoCommitDML || caps.AutoCommitDDL),
+		ApplyBatch:    supported(caps.AtomicBatchEligible && both),
+		ExecuteNative: ToolUnavailable,
 		OpenSession: SessionSupport{
 			ReadOnly:    readOnly,
 			WriteAuto:   supported(autoCommit && both),
 			WriteManual: supported(caps.WriteTransaction && both),
+			Native:      ToolUnavailable,
 		},
 	}
+}
+
+// WithNative applies native execution discovery to the connection's planning hints.
+// It uses metadata and the registered capability only, without opening a target.
+func (t ToolSupport) WithNative(driver string, operations []string, optedIn bool) ToolSupport {
+	t.ExecuteNative = conditional(optedIn && slices.Contains(operations, access.PermConnExecute) && nativeDriver(driver) != nil)
+	t.OpenSession.Native = t.ExecuteNative
+	return t
 }
 
 // CanOpenLegacyWritableSession reports whether the earlier read_write form can

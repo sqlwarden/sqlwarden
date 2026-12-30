@@ -91,6 +91,10 @@ func toolError(err error) string {
 			code = "schema_live_rate"
 		}
 		return fmt.Sprintf(`{"code":"%s","retry_after_seconds":%.0f}`, code, math.Ceil(schema.RetryAfter.Seconds()))
+	case errors.Is(err, query.ErrNativeUnavailable):
+		return `{"code":"native_unavailable","message":"Native execution requires a supported connection and one parsed statement."}`
+	case errors.Is(err, query.ErrNativeConfirmation):
+		return `{"code":"confirmation_required","message":"Set confirm_execute to true only if you intend to run the statement."}`
 	case errors.Is(err, query.ErrAnalyzeUnavailable):
 		return `{"code":"analyze_unavailable","message":"No actual plan available. Use one supported bare SELECT. Do not retry automatically."}`
 	case errors.Is(err, query.ErrEstimateUnavailable):
@@ -105,7 +109,7 @@ func toolError(err error) string {
 		return `{"code":"result_too_large","rows_returned":0,"message":"Byte limit reached. Select fewer columns."}`
 	case errors.Is(err, errSessionArguments):
 		return `{"code":"invalid_arguments","message":"Set either mode, or access with an optional commit_mode."}`
-	case errors.Is(err, query.ErrTableInput), errors.Is(err, errInvalidArguments):
+	case errors.Is(err, query.ErrTableInput), errors.Is(err, errInvalidArguments), errors.Is(err, query.ErrValidation):
 		return `{"code":"invalid_arguments","message":"Check the tool input schema."}`
 	case errors.Is(err, query.ErrSchemaNavigatorUnsupported), errors.Is(err, query.ErrSchemaUnsupported), errors.Is(err, query.ErrRelationshipsUnsupported), errors.Is(err, query.ErrDefinitionUnsupported):
 		return `{"code":"unsupported_schema","message":"The database does not support this schema lookup."}`
@@ -134,6 +138,8 @@ func actionError(err error) actionProblem {
 		return actionProblem{Code: "action_rate", RetryAfter: int(math.Ceil(rate.RetryAfter.Seconds()))}
 	case errors.Is(err, query.ErrAgentSessionLimit):
 		return actionProblem{Code: "agent_session_limit", Message: "Wait for another agent action to finish, then retry."}
+	case errors.Is(err, query.ErrNativeStatementFailed):
+		return actionProblem{Code: "statement_error", Message: "The database reported a statement error. Do not retry automatically."}
 	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
 		return actionProblem{Code: "not_available", Message: "Check your grant and connection access."}
 	case errors.Is(err, context.DeadlineExceeded):
@@ -150,7 +156,7 @@ func actionError(err error) actionProblem {
 
 // Tools binds MCP calls to the application's authorized services.
 func Tools(c *catalog.Service, q *query.Service) []Tool {
-	return append([]Tool{withDiscovery(c, q, ListConnections(c.ListDelegatedConnections)), findTables(q), describeTables(q), runQuery(q), explainQuery(q), analyzeQuery(q), applyChange(q), applyBatch(q), applyChanges(q)}, sessionTools(q)...)
+	return append([]Tool{withDiscovery(c, q, ListConnections(c.ListDelegatedConnections)), findTables(q), describeTables(q), runQuery(q), explainQuery(q), analyzeQuery(q), applyChange(q), applyBatch(q), applyChanges(q), executeNative(q)}, sessionTools(q)...)
 }
 
 // ListConnections adds planning hints only to labels selected by the authorized list service.
@@ -176,7 +182,7 @@ func ListConnections(list func(context.Context, access.Principal) ([]catalog.Con
 				ID: label.ID, Name: label.Name, Workspace: label.WorkspaceName, Environment: label.EnvironmentName,
 				Driver: label.Driver, Operations: label.Operations,
 				Capabilities: query.DelegatedCapabilities(label.Driver, label.Operations),
-				Support:      query.DelegatedTools(label.Driver, label.Operations),
+				Support:      query.DelegatedTools(label.Driver, label.Operations).WithNative(label.Driver, label.Operations, label.NativeExecution),
 			}
 		}
 		return map[string]any{"items": items}, nil

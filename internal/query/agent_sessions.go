@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"sync"
@@ -30,6 +31,7 @@ var sessionModes = map[string]sessionMode{
 	"read_only":    {"read_only", "auto"},
 	"write_auto":   {"read_write", "auto"},
 	"write_manual": {"read_write", "manual"},
+	"native":       {"native", "native"},
 }
 
 // AgentStatus omits pending SQL and identifies only a session of the caller.
@@ -55,6 +57,39 @@ type AgentResult struct {
 	Rows     *int64         `json:"rows_affected,omitempty"`
 	Outcome  string         `json:"outcome,omitempty"`
 	Sessions *[]AgentStatus `json:"sessions,omitempty"`
+}
+
+type statusFields AgentStatus
+
+type statusJSON struct {
+	*statusFields
+	Open    *bool `json:"open,omitempty"`
+	Pending *int  `json:"pending_statements,omitempty"`
+}
+
+func (a *AgentStatus) wireStatus() *statusJSON {
+	if a == nil {
+		return nil
+	}
+	wire := &statusJSON{statusFields: (*statusFields)(a)}
+	if a.Mode != "native" {
+		wire.Open, wire.Pending = &a.Open, &a.Pending
+	}
+	return wire
+}
+
+// MarshalJSON omits managed transaction state from native session status.
+func (a AgentStatus) MarshalJSON() ([]byte, error) { return json.Marshal(a.wireStatus()) }
+
+// MarshalJSON flattens session status while preserving optional native results.
+func (r AgentResult) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		*statusJSON
+		Result   *ResultSet     `json:"result,omitempty"`
+		Rows     *int64         `json:"rows_affected,omitempty"`
+		Outcome  string         `json:"outcome,omitempty"`
+		Sessions *[]AgentStatus `json:"sessions,omitempty"`
+	}{r.AgentStatus.wireStatus(), r.Result, r.Rows, r.Outcome, r.Sessions})
 }
 
 // ErrAgentIdle reports a transaction the target rolled back after inactivity.
@@ -99,9 +134,13 @@ func (a *interactive) view(now time.Time) *AgentStatus {
 
 // AgentSession authorizes and performs one action under the caller's grant and client.
 func (s *Service) AgentSession(ctx context.Context, p access.Principal, in AgentRequest) (AgentResult, error) {
-	if !p.Credential.Kind.Delegated() {
+	if !p.Credential.Kind.Delegated() || in.Operation == "execute_native" {
 		return AgentResult{}, ErrForbidden
 	}
+	return s.agentSession(ctx, p, in)
+}
+
+func (s *Service) agentSession(ctx context.Context, p access.Principal, in AgentRequest) (AgentResult, error) {
 	if in.Operation == "open_session" {
 		return s.openInteractive(ctx, p, in)
 	}
@@ -139,9 +178,12 @@ func (s *Service) AgentSession(ctx context.Context, p access.Principal, in Agent
 
 func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *interactive, in AgentRequest, start time.Time) (AgentResult, error) {
 	out := AgentResult{}
-	action := agentAction{operation: "queries:" + in.Operation, existing: &a.agentSession, ref: a.auth.Ref}
+	action := agentAction{operation: "queries:" + in.Operation, existing: &a.agentSession, ref: a.auth.Ref, native: a.native()}
 	var permissions []string
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+		if in.Operation == "execute_native" && !a.native() || a.native() && in.Operation == "execute_in_session" {
+			return agentAuthorization{}, ErrUnsupportedChange
+		}
 		if in.Operation == "execute_in_session" && len(a.pending) > 0 {
 			if err := a.checkAccess(ctx, s); err != nil {
 				return agentAuthorization{}, err
@@ -150,6 +192,9 @@ func (s *Service) sessionAction(ctx context.Context, p access.Principal, a *inte
 		auth, used, err := s.authorizeInteractive(ctx, p, ref, a, in)
 		permissions = used
 		if err == nil {
+			if a.native() {
+				auth.tokenDeadline = a.nativeDeadline(auth.tokenDeadline)
+			}
 			a.idleAuth = auth
 			if a.closed.Load() || a.expire(s, time.Now()) {
 				return agentAuthorization{}, ErrNotFound
@@ -212,11 +257,12 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 		in.Mode = "auto"
 	}
 	read := in.Access == "read_only"
-	if (!read && in.Access != "read_write") || (in.Mode != "auto" && (read || in.Mode != "manual")) || in.ConnectionID <= 0 {
+	native := in.SessionMode == "native"
+	if !native && ((!read && in.Access != "read_write") || (in.Mode != "auto" && (read || in.Mode != "manual"))) || in.ConnectionID <= 0 {
 		return AgentResult{}, ErrUnsupportedChange
 	}
 	a := &interactive{named: named, autoCommit: in.SessionMode == "write_auto", owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
-	action := agentAction{operation: "sessions:open", readOnly: read, autoCommit: a.autoCommit, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
+	action := agentAction{operation: "sessions:open", readOnly: read, autoCommit: a.autoCommit, native: native, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
 	action.ended = func(rollback, unknown bool, reason string) { a.ended(s, rollback, unknown, reason) }
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
 		auth, _, err := s.authorizeInteractive(ctx, p, ref, a, in)
@@ -258,6 +304,13 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 }
 
 func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, ref access.ConnRef, a *interactive, in AgentRequest) (agentAuthorization, []string, error) {
+	if a.native() {
+		auth, err := s.authorizeNative(ctx, p, ref, in.SQL, in.Operation == "execute_native")
+		if err == nil && a.info.Driver != "" && a.info.Driver != auth.driver {
+			err = ErrNotFound
+		}
+		return auth, nil, err
+	}
 	ctx = access.BeginOperation(ctx)
 	var none agentAuthorization
 	actor, err := s.deps.Requirer.DelegateMetadata(ctx, p)

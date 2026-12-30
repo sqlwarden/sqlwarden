@@ -22,7 +22,7 @@ Use `list_connections` to choose a connection. Each item shows the database type
 Use each item's `support` to choose a tool. It has one entry for each tool below and one for each `open_session` mode. Listing does not connect to the database.
 
 - `supported`: the database type and your permissions allow the tool. SQLWarden still checks access and the statement on each call.
-- `conditional`: the call also checks the database version and protocol, and can refuse.
+- `conditional`: the call checks another requirement and can refuse. For example, an actual plan needs a supported server version and protocol.
 - `unavailable`: the database type or your permissions rule the tool out. SQLWarden refuses the call before it connects. Do not replace the tool with a weaker one.
 
 | To | Use | Permissions | Saved |
@@ -33,17 +33,18 @@ Use each item's `support` to choose a tool. It has one entry for each tool below
 | Make one data or schema change | [`apply_change`](#applying-changes) | `conn:dml` or `conn:ddl` | At once |
 | Make several row changes together | [`apply_batch`](#applying-changes) | `conn:dql` and `conn:dml` | All or none |
 | Run several statements in one database session | [`open_session`](#reusing-a-database-session) | `read_only`: `conn:dql`. `write_auto` and `write_manual`: `conn:dql` and `conn:dml` | Depends on the mode |
+| Run one statement using the database's own transaction rules | [`execute_native`](#native-execution) | Exact `conn:execute` and organization opt-in | The database decides |
 
 `conn:execute` covers all three permissions. It does not add support that the database type lacks.
 
 | Database | `run_query`, `apply_change` | `explain_query` | `analyze_query` | `apply_batch` | `open_session` modes |
 | --- | --- | --- | --- | --- | --- |
-| PostgreSQL | Yes | Yes | Conditional | Yes | All three |
-| MySQL | Yes | Yes | Conditional | No | All three |
-| MariaDB, CockroachDB | Yes | Yes | No | No | `read_only`, `write_auto` |
+| PostgreSQL | Yes | Yes | Conditional | Yes | All three managed modes; `native` (conditional) |
+| MySQL | Yes | Yes | Conditional | No | All three managed modes; `native` (conditional) |
+| MariaDB, CockroachDB, YugabyteDB | Yes | Yes | No | No | `read_only`, `write_auto`; `native` (conditional) |
 | SQLite | Yes | Yes | No | Yes | `read_only`, `write_auto` |
-| YugabyteDB | Yes | Yes | No | No | `read_only`, `write_auto` |
-| TiDB, SQL Server | Yes | Yes | No | No | `write_auto` |
+| TiDB | Yes | Yes | No | No | `write_auto`; `native` (conditional) |
+| SQL Server | Yes | Yes | No | No | `write_auto` |
 | Oracle | Yes | No | No | No | `read_only` (conditional), `write_auto` |
 | Neon, Supabase | No | No | No | No | None |
 
@@ -113,9 +114,36 @@ Discovery checks registered drivers and effective operations, not the server ver
 
 Success returns `format` (`json` for PostgreSQL or `tree` for MySQL), `plan` as text and `duration_ms`. Treat plans as sensitive: they can include predicates, literals and object names. No report rows are returned. The complete plan counts as one result row. If it exceeds the byte limit, no part is returned. The driver can buffer the whole plan first. Output limits do not bound execution time, memory or rows scanned. The usual agent action deadline, rate and session limits apply. A refused or unverifiable plan never falls back to an estimate or a plain query. Do not retry automatically, especially after an interruption or `stop_unconfirmed`.
 
+## Native Execution
+
+Use native execution only when you intend the agent to act with the full privileges of the connection's database login. It can change data, schema and session settings, and call functions or procedures. SQLWarden does not apply the managed tools' statement or transaction protections. Use a restricted database login. An organization administrator with `org:write` must set `native_execution: true` on the [MCP settings endpoint](configuration.md#mcp). This is off by default. MCP must also be on and not read-only. The account and grant must each have `conn:execute` on the connection. A narrower token must include that permission too. Combining `conn:dql`, `conn:dml` and `conn:ddl` is not enough.
+
+Native execution supports direct connections to PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, and YugabyteDB. Use a direct endpoint, not a transaction- or statement-pooling proxy: SQLWarden cannot verify that a proxy keeps the same target connection. SSH tunnels are not supported. Listing tools does not check or connect to the target.
+
+| Database | Why native execution is not available |
+| --- | --- |
+| SQL Server | Its current driver does not enforce a one-statement boundary at the database. |
+| Oracle | Its current driver controls auto-commit independently of transaction SQL. |
+| SQLite | Running native SQL is not isolated from SQLWarden's filesystem. |
+| Neon, Supabase | Native database sessions and direct endpoints have not been verified for these hosted services. |
+
+An unsupported request never falls back to another tool or database session. SQL scripts, statements SQLWarden cannot parse, and commands that upload or download data through the client protocol are refused. Some valid statements are not supported by the SQL parser or the target's prepared statement protocol.
+
+Pass exactly one `connection_id` or `session_id`, one SQL statement and `confirm_execute: true`:
+
+```json
+{"connection_id":1,"sql":"UPDATE orders SET status = 'paid' WHERE id = 7 RETURNING id","confirm_execute":true}
+```
+
+With `connection_id`, SQLWarden opens a fresh connection and discards it after the statement. A later call cannot use the same transaction or temporary objects. For several calls on one connection, first use `open_session` with `{"connection_id":1,"mode":"native"}`. Use its `session_id` with `execute_native`. Send `BEGIN`, `COMMIT` and `ROLLBACK` as SQL in separate confirmed calls, not as MCP tool names. Without an open transaction the database uses its default behavior. Native mode cannot switch to a managed mode, and managed tools cannot use its connection.
+
+Results may include rows, a command tag, or a count of affected rows, depending on the driver. MySQL, MariaDB, and TiDB return the first set of rows and mark the result as partial if there are more sets. They do not report a command tag or affected-row count in this mode. The ordinary result limits apply; partial results have no next page. `completed` means the target reported completion, not necessarily a commit. Native statement errors omit details from the target. Neither a statement error, cancellation, nor a closed connection proves that nothing changed. If a result is too large after completion or the outcome is `unknown`, check the target independently. Do not retry automatically.
+
+Call `close_session` when done. SQLWarden discards the connection without sending transaction commands or reporting a rollback. The session also ends when access is revoked, the grant or opening credential expires, or the shorter of the session and transaction idle limits is reached. Turning off native execution stops native work without stopping managed database sessions. Turning off MCP or enabling its read-only cap also stops native work. Restoring access does not restore a discarded connection.
+
 ## Reusing A Database Session
 
-Call `open_session` with a connection ID and one `mode`:
+For managed SQLWarden execution, call `open_session` with a connection ID and one `mode`:
 
 - `read_only`: protected reads. Needs `conn:dql`.
 - `write_auto`: each change is saved at once. Needs `conn:dql` and `conn:dml`.

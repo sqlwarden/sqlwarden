@@ -33,16 +33,17 @@ type AuthorizeDelegatedReadInput struct {
 // names the credential that asked for the read. The read must end at Deadline,
 // when the grant expires, and may take MaxDuration at most.
 type DelegatedRead struct {
-	driver       string
-	plan         estimatedPlan
-	agentLimits  execution.AgentSessionLimits
-	Ref          access.ConnRef
-	AccountID    int64
-	CredentialID string
-	GrantID      string
-	Limits       execution.Limits
-	MaxDuration  time.Duration
-	Deadline     time.Time
+	driver        string
+	plan          estimatedPlan
+	agentLimits   execution.AgentSessionLimits
+	Ref           access.ConnRef
+	AccountID     int64
+	CredentialID  string
+	GrantID       string
+	Limits        execution.Limits
+	MaxDuration   time.Duration
+	Deadline      time.Time
+	tokenDeadline time.Time
 
 	sessionIdle     time.Duration
 	transactionIdle time.Duration

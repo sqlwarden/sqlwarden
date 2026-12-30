@@ -104,9 +104,11 @@ const InstanceKey = "instance"
 type Deps struct {
 	// StopAgents ends the organization's agent sessions after a restriction commits.
 	StopAgents func(ctx context.Context, orgID string, changesOnly bool) revocation.Status
-	Store      Store
-	Requirer   *access.Requirer
-	Sealer     Sealer
+	// StopNativeAgents ends only native actions and sessions after opt-out commits.
+	StopNativeAgents func(ctx context.Context, orgID string) revocation.Status
+	Store            Store
+	Requirer         *access.Requirer
+	Sealer           Sealer
 	// FileStorageMode is the configured workspace file storage mode. File
 	// revisions cannot be enabled in file mode.
 	FileStorageMode string
@@ -121,15 +123,16 @@ type Deps struct {
 
 // Service reads and updates instance and organization runtime settings.
 type Service struct {
-	mcpUpdates      sync.Map // organization ID to completion channel
-	stopAgents      func(context.Context, string, bool) revocation.Status
-	store           Store
-	requirer        *access.Requirer
-	sealer          Sealer
-	fileStorageMode string
-	inval           invalidate.Invalidator
-	audit           audit.Writer
-	logger          *slog.Logger
+	mcpUpdates       sync.Map // organization ID to completion channel
+	stopAgents       func(context.Context, string, bool) revocation.Status
+	stopNativeAgents func(context.Context, string) revocation.Status
+	store            Store
+	requirer         *access.Requirer
+	sealer           Sealer
+	fileStorageMode  string
+	inval            invalidate.Invalidator
+	audit            audit.Writer
+	logger           *slog.Logger
 }
 
 // New returns a Service. A nil Logger discards logs.
@@ -139,14 +142,15 @@ func New(deps Deps) *Service {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
-		stopAgents:      deps.StopAgents,
-		store:           deps.Store,
-		requirer:        deps.Requirer,
-		sealer:          deps.Sealer,
-		fileStorageMode: deps.FileStorageMode,
-		inval:           deps.Invalidator,
-		audit:           deps.Audit,
-		logger:          logger,
+		stopAgents:       deps.StopAgents,
+		stopNativeAgents: deps.StopNativeAgents,
+		store:            deps.Store,
+		requirer:         deps.Requirer,
+		sealer:           deps.Sealer,
+		fileStorageMode:  deps.FileStorageMode,
+		inval:            deps.Invalidator,
+		audit:            deps.Audit,
+		logger:           logger,
 	}
 }
 

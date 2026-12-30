@@ -12,7 +12,7 @@ import (
 )
 
 // gatedTools are listed only if a visible connection supports them.
-var gatedTools = []string{runQueryName, analyzeName, applyName, applyBatchName, applyChangeName, explainName, openSessionName}
+var gatedTools = []string{runQueryName, analyzeName, applyName, applyBatchName, applyChangeName, explainName, openSessionName, nativeName}
 
 // withDiscovery filters tools/list without changing registration or authorizing
 // calls. Tool must be registered for every principal that can list connections.
@@ -44,12 +44,15 @@ func toolDiscovery(c *catalog.Service, q *query.Service, p access.Principal) sdk
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Could not list tools."}
 			}
 			available := availableTools(labels)
-			canOpen := available[openSessionName]
+			canOpenManaged := available[openSessionName]
+			canOpen := canOpenManaged || available[nativeName]
 			canFindCleanup := canOpen || q.HasOwnedAgentSession(ctx, p)
 			list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
 				switch t.Name {
-				case "execute_in_session", "commit":
+				case openSessionName:
 					return !canOpen
+				case "execute_in_session", "commit":
+					return !canOpenManaged
 				case "list_sessions", "rollback", "close_session":
 					return !canFindCleanup
 				default:
@@ -64,10 +67,11 @@ func toolDiscovery(c *catalog.Service, q *query.Service, p access.Principal) sdk
 func availableTools(labels []catalog.ConnectionLabel) map[string]bool {
 	available := map[string]bool{}
 	for _, label := range labels {
-		tools := query.DelegatedTools(label.Driver, label.Operations)
+		tools := query.DelegatedTools(label.Driver, label.Operations).WithNative(label.Driver, label.Operations, label.NativeExecution)
 		for name, support := range map[string]query.Support{
 			runQueryName: tools.RunQuery, explainName: tools.ExplainQuery, analyzeName: tools.AnalyzeQuery,
 			applyChangeName: tools.ApplyChange, applyName: tools.ApplyChange, applyBatchName: tools.ApplyBatch,
+			nativeName: tools.ExecuteNative,
 		} {
 			available[name] = available[name] || support != query.ToolUnavailable
 		}

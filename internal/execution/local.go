@@ -120,6 +120,18 @@ func isSessionNotFound(err error) bool { return errors.Is(err, ErrSessionNotFoun
 // scope mismatch yield the identical error so callers cannot probe for the
 // existence of other principals' sessions.
 func (r *LocalRuntime) session(scope Scope, id SessionID) (*connection.Session, error) {
+	return r.sessionFor(scope, id, false)
+}
+
+func (r *LocalRuntime) sessionFor(scope Scope, id SessionID, native bool) (*connection.Session, error) {
+	sess, err := r.ownedSession(scope, id)
+	if err != nil || sess.Native() != native {
+		return nil, sessionNotFound()
+	}
+	return sess, nil
+}
+
+func (r *LocalRuntime) ownedSession(scope Scope, id SessionID) (*connection.Session, error) {
 	sess, ok := r.manager.Get(string(id))
 	if !ok || !ownedBy(sess, scope) {
 		return nil, sessionNotFound()
@@ -161,6 +173,9 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	if !scope.Valid() {
 		return SessionInfo{}, errInvalidScope
 	}
+	if req.AgentNative && (scope.GrantID == "" || !req.Ephemeral || req.ReadOnly || req.Analyze || req.AgentAutoCommit) {
+		return SessionInfo{}, ErrInvalidTxMode
+	}
 	if req.AgentAutoCommit && (scope.GrantID == "" || req.ReadOnly || req.AgentEnded == nil) {
 		return SessionInfo{}, ErrInvalidTxMode
 	}
@@ -175,6 +190,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		AgentLimits:     req.AgentLimits,
 		AgentEnded:      req.AgentEnded,
 		AgentAutoCommit: req.AgentAutoCommit,
+		AgentNative:     req.AgentNative,
 		ReadOnly:        req.ReadOnly,
 		Analyze:         req.Analyze,
 		Private:         req.Ephemeral || scope.GrantID != "",
@@ -193,6 +209,9 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		}
 		return SessionInfo{}, fmt.Errorf("execution: resolve credentials: %w", err)
 	}
+	if req.AgentNative && !canOpenNative(creds.Driver, creds.SSH != nil) {
+		return SessionInfo{}, transaction.ErrNativeStatement
+	}
 	if err := r.policy.Check(ctx, creds.Driver, creds.DSN); err != nil {
 		r.logger.WarnContext(ctx, "execution target denied by policy",
 			slog.String("connection_id", scope.ConnectionID), slog.String("driver", creds.Driver))
@@ -200,16 +219,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	}
 
 	sess, created, err := opening.Session(ctx, creds.Driver, func(ctx context.Context) (connection.Target, error) {
-		target, err := r.connect(ctx, creds, req.Limits)
-		if err != nil || req.AgentEnded == nil {
-			return target, err
-		}
-		if err := pinAgentSession(ctx, target.Driver, req); err != nil {
-			_ = target.Driver.Close()
-			target.Teardown()
-			return connection.Target{}, err
-		}
-		return target, nil
+		return r.connectSession(ctx, creds, req)
 	})
 	if errors.Is(err, connection.ErrOpeningRevoked) {
 		r.logger.InfoContext(ctx, "database session ended while it was being opened",
@@ -237,7 +247,26 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	return infoOf(sess, !created), nil
 }
 
+func (r *LocalRuntime) connectSession(ctx context.Context, creds credentials.Credentials, req OpenRequest) (connection.Target, error) {
+	target, err := r.connect(ctx, creds, req.Limits, req.AgentNative)
+	if err != nil || (req.AgentEnded == nil && !req.AgentNative) {
+		return target, err
+	}
+	if err := pinAgentSession(ctx, target.Driver, req); err != nil {
+		_ = target.Driver.Close()
+		target.Teardown()
+		return connection.Target{}, err
+	}
+	return target, nil
+}
+
 func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest) error {
+	if req.AgentNative {
+		if pinned, ok := driver.(transaction.NativeSession); ok && pinned.PinNative(ctx) == nil {
+			return nil
+		}
+		return ErrInvalidTxMode
+	}
 	if req.AgentAutoCommit {
 		if pinned, ok := driver.(transaction.AutoCommitSession); ok && pinned.PinAutoCommit(ctx) == nil {
 			return nil
@@ -255,7 +284,7 @@ func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest)
 // connect builds a connected driver, opening an SSH tunnel first when the
 // credentials require one. The caller must close the driver and then run the
 // teardown, which releases the tunnel and is never nil.
-func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credentials, limits Limits) (connection.Target, error) {
+func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credentials, limits Limits, native bool) (connection.Target, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
@@ -273,6 +302,7 @@ func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credential
 		TLS:            creds.TLS,
 		MaxResultRows:  limits.MaxRows,
 		MaxResultBytes: limits.MaxBytes,
+		Native:         native,
 	}
 	if creds.SSH != nil {
 		tunnel, err := connection.OpenTunnel(ctx, *creds.SSH)
@@ -347,12 +377,17 @@ func (r *LocalRuntime) List(ctx context.Context, filter SessionFilter) ([]Sessio
 // Close ends a session. Closing an unknown or foreign session is a no-op so
 // repeated disconnects stay idempotent without revealing which case applied.
 func (r *LocalRuntime) Close(ctx context.Context, scope Scope, id SessionID) error {
-	sess, err := r.session(scope, id)
+	sess, err := r.ownedSession(scope, id)
 	if err != nil {
 		if isSessionNotFound(err) {
 			return nil
 		}
 		return err
+	}
+	if sess.Native() {
+		ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		return r.manager.RemoveWithin(ctx, sess.ID)
 	}
 	r.manager.Remove(sess.ID)
 	return nil
@@ -421,7 +456,7 @@ func (r *LocalRuntime) Probe(ctx context.Context, scope Scope, creds credentials
 	if err := r.policy.Check(ctx, creds.Driver, creds.DSN); err != nil {
 		return err
 	}
-	target, err := r.connect(ctx, creds, limits)
+	target, err := r.connect(ctx, creds, limits, false)
 	if err != nil {
 		return err
 	}

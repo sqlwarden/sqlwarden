@@ -51,7 +51,7 @@ func limitGrant(h *delegatedHarness, operations ...string) {
 
 func TestDelegatedTools(t *testing.T) {
 	all := []string{access.PermConnDQL, access.PermConnDML, access.PermConnDDL}
-	none := ToolSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, SessionSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable}}
+	none := ToolSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, SessionSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable}, ToolUnavailable}
 	single := none
 	single.RunQuery, single.ApplyChange = ToolSupported, ToolSupported
 	single.OpenSession.WriteAuto = ToolSupported
@@ -63,7 +63,7 @@ func TestDelegatedTools(t *testing.T) {
 	sqlite.ApplyBatch = ToolSupported
 	mysql := protected
 	mysql.AnalyzeQuery = ToolConditional
-	mysql.OpenSession = SessionSupport{ToolSupported, ToolSupported, ToolSupported}
+	mysql.OpenSession = SessionSupport{ToolSupported, ToolSupported, ToolSupported, ToolUnavailable}
 	postgres := mysql
 	postgres.ApplyBatch = ToolSupported
 	oracle := single

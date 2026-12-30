@@ -238,8 +238,8 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions and tokens: `i
 | GET | `/{org_slug}` | `orgQueryOptions` | candidate | 200 Organization | 200, 401, 403, 404 | `handlers_auth_test.go` `TestOrgAccessSessionRevocationBlocksOnlyThatOrg`; `handlers_gap_characterization_test.go` |
 | PATCH | `/{org_slug}` | `updateOrganization` | internal | 200 Organization | 200, 400, 401, 403, 404, 422 | `handlers_orgs_test.go` `TestUpdateOrganization`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}` | `deleteOrganization` | internal | 204 or 202 R | 202, 204, 401, 403, 404 | `handlers_orgs_test.go` `TestDeleteOrganization`; `handlers_orgs_characterization_test.go` |
-| GET | `/{org_slug}/mcp-settings` | none | internal | 200 `{enabled, read_only, max_lifetime_days}` | 200, 401, 403, 404 | `TestTokenHTTP`; `TestMCPDisabled` |
-| PATCH | `/{org_slug}/mcp-settings` | none | internal | 200 saved settings or 202 saved settings plus R | 200, 202, 400, 401, 403, 422 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
+| GET | `/{org_slug}/mcp-settings` | none | internal | 200 `{enabled, read_only, native_execution, max_lifetime_days}` | 200, 401, 403, 404 | `TestTokenHTTP`; `TestMCPDisabled` |
+| PATCH | `/{org_slug}/mcp-settings` | none | internal | Accepts partial `{enabled, read_only, native_execution, max_lifetime_days}`; 200 saved settings or 202 saved settings plus R | 200, 202, 400, 401, 403, 422 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
 | GET | `/{org_slug}/tokens` | none | internal | 200 `{items}` organization token history | 200, 401, 403 | `TestTokenHTTP`; `TestMCPDisabled` |
 | DELETE | `/{org_slug}/tokens/{token_id}` | none | internal | 204 or 202 R | 202, 204, 401, 403, 404 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
 | GET | `/{org_slug}/runtime-settings` | `orgRuntimeSettingsQueryOptions` | internal | 200 `{overrides, effective, constraints}` | 200 | `handlers_runtime_settings_test.go` `TestOrganizationRuntimeSettingsInheritanceAndClear`; `handlers_orgs_characterization_test.go` |

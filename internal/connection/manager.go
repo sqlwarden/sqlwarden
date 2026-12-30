@@ -79,6 +79,7 @@ type Session struct {
 	Driver            string // registered name of the engine the session was opened with
 	readOnly          bool   // fixed at open, independent of GrantID
 	agentAutoCommit   bool
+	agentNative       bool
 	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
@@ -1027,6 +1028,7 @@ func newSession(owner Owner, driver string, target Target) *Session {
 		GrantID:         owner.GrantID,
 		agentEnded:      owner.AgentEnded,
 		agentAutoCommit: owner.AgentAutoCommit,
+		agentNative:     owner.AgentNative,
 		Driver:          driver,
 		private:         owner.Private,
 		readOnly:        owner.ReadOnly,

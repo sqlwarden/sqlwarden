@@ -1,0 +1,27 @@
+package tidb
+
+import (
+	"context"
+
+	"github.com/sqlwarden/internal/engine/cursor"
+	"github.com/sqlwarden/internal/engine/engines/mysql"
+	"github.com/sqlwarden/internal/engine/result"
+	"github.com/sqlwarden/internal/engine/transaction"
+)
+
+var _ transaction.NativeSession = (*driver)(nil)
+
+// CheckNative implements [transaction.NativeSession].
+func (*driver) CheckNative(ctx context.Context, sql string) error {
+	return mysql.CheckNativeStatement(ctx, sql)
+}
+
+// PinNative implements [transaction.NativeSession].
+func (d *driver) PinNative(ctx context.Context) error {
+	return mysql.PinNativeSession(ctx, &d.Driver)
+}
+
+// ExecuteNative implements [transaction.NativeSession].
+func (d *driver) ExecuteNative(ctx context.Context, sql string, opts cursor.ScanOptions) (*result.ResultSet, error) {
+	return mysql.ExecuteNativeStatement(ctx, &d.Driver, sql, opts)
+}

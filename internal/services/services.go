@@ -219,6 +219,22 @@ type graph struct {
 	revoker   queuedRevoker
 }
 
+func stopNativeAgents(deps Deps) func(context.Context, string) revocation.Status {
+	return func(ctx context.Context, orgID string) revocation.Status {
+		runtime, ok := deps.Runtime.(execution.NativeRuntime)
+		if !ok {
+			return revocation.Status{}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobs.SessionRevokeSyncTimeout)
+		defer cancel()
+		n, err := runtime.RevokeNativeAgents(ctx, orgID)
+		if err != nil {
+			deps.Logger.WarnContext(ctx, "native agent cleanup pending", "org_id", orgID)
+		}
+		return revocation.Status{Revoked: n, Pending: err != nil}
+	}
+}
+
 func newGraph(deps Deps) graph {
 	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
 		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)),
@@ -237,13 +253,14 @@ func newGraph(deps Deps) graph {
 				}
 				return revocation.Status{Revoked: n, Pending: err != nil}
 			},
-			Store:           deps.DB,
-			Requirer:        requirer,
-			Sealer:          deps.Keyring,
-			FileStorageMode: deps.Config.Files.StorageMode,
-			Invalidator:     deps.Invalidator,
-			Audit:           deps.Audit,
-			Logger:          deps.Logger,
+			StopNativeAgents: stopNativeAgents(deps),
+			Store:            deps.DB,
+			Requirer:         requirer,
+			Sealer:           deps.Keyring,
+			FileStorageMode:  deps.Config.Files.StorageMode,
+			Invalidator:      deps.Invalidator,
+			Audit:            deps.Audit,
+			Logger:           deps.Logger,
 		}),
 		jobStore:  jobStore,
 		navigator: schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator)),

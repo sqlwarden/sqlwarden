@@ -107,6 +107,7 @@ type agentAction struct {
 	change                            *agentChange
 	analyze                           bool
 	autoCommit                        bool
+	native                            bool
 	operation                         string
 	ref                               access.ConnRef
 	readOnly, metadataOnly, countRate bool
@@ -161,8 +162,8 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 			return
 		}
 		cleanup := context.WithoutCancel(ctx)
-		if closeErr := s.deps.Runtime.Close(cleanup, session.scope, session.info.ID); closeErr != nil {
-			s.deps.Logger.WarnContext(cleanup, "agent session close failed", session.logAttrs...)
+		if s.finishAgentAction(cleanup, session, action.native) && ran {
+			err = ErrAgentUnknown
 		}
 		if ran && action.ended == nil {
 			s.emitAgentAction(cleanup, p, auth, action, rows, truncated, err, time.Since(start))
@@ -172,7 +173,9 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	// recheck uses the action deadline instead of token expiry.
 	initialDriver := auth.driver
 	admitted := p
-	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
+	if !action.native {
+		admitted.Credential.ExpiresAt, _ = ctx.Deadline()
+	}
 	auth, err = action.authorize(ctx, admitted, auth.Ref)
 	if err != nil {
 		return err
@@ -188,9 +191,30 @@ func (s *Service) runAgentAction(ctx context.Context, p access.Principal, action
 	return err
 }
 
+func (s *Service) finishAgentAction(ctx context.Context, session agentSession, native bool) bool {
+	if err := s.closeAgentAction(ctx, session, native); err != nil {
+		s.deps.Logger.WarnContext(ctx, "agent session close failed", session.logAttrs...)
+		return native
+	}
+	return false
+}
+
+func (s *Service) closeAgentAction(ctx context.Context, session agentSession, native bool) error {
+	if native {
+		return s.closeNative(ctx, session)
+	}
+	return s.deps.Runtime.Close(ctx, session.scope, session.info.ID)
+}
+
 func (a agentAction) checkDriver(ctx context.Context, initial, current, opened string) error {
 	if (a.change != nil || a.ended != nil) && opened != current {
 		return ErrUnsupportedChange
+	}
+	if a.native {
+		if opened != current || initial != current {
+			return ErrNativeUnavailable
+		}
+		return ctx.Err()
 	}
 	if a.analyze {
 		if opened != current || initial != current {
@@ -223,7 +247,7 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 			return agentSession{}, err
 		}
 	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, AgentAutoCommit: action.autoCommit, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, AgentAutoCommit: action.autoCommit, AgentNative: action.native, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)
@@ -302,6 +326,9 @@ func (s *Service) emitAgentAction(ctx context.Context, p access.Principal, auth 
 			"truncated":    strconv.FormatBool(truncated),
 		}),
 	}
+	if action.native {
+		event.Metadata["mode"] = "native"
+	}
 	if action.analyze {
 		event.Metadata["mode"] = "analyze"
 	}
@@ -342,10 +369,14 @@ func agentActionReason(err error) string {
 }
 
 func (r agentAuthorization) end(start time.Time) time.Time {
-	if limit := start.Add(r.MaxDuration); r.MaxDuration > 0 && limit.Before(r.Deadline) {
+	deadline := r.Deadline
+	if !r.tokenDeadline.IsZero() && r.tokenDeadline.Before(deadline) {
+		deadline = r.tokenDeadline
+	}
+	if limit := start.Add(r.MaxDuration); r.MaxDuration > 0 && limit.Before(deadline) {
 		return limit
 	}
-	return r.Deadline
+	return deadline
 }
 
 // CancelDelegatedRead stops the principal's running read with the request id and

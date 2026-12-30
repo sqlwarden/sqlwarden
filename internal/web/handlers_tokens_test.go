@@ -173,7 +173,7 @@ func TestTokenHTTPActiveLimit(t *testing.T) {
 func (f tokenHTTP) policy(t *testing.T) {
 	path := f.orgPath + "/mcp-settings"
 	defaults := f.do(t, "GET", path, nil, 200).BodyFields
-	if defaults["enabled"] != false || defaults["read_only"] != false || defaults["max_lifetime_days"] != float64(366) {
+	if defaults["enabled"] != false || defaults["read_only"] != false || defaults["native_execution"] != false || defaults["max_lifetime_days"] != float64(366) {
 		t.Fatal("wrong defaults")
 	}
 	f.do(t, "POST", accountTokens, f.input, 403)
@@ -181,10 +181,15 @@ func (f tokenHTTP) policy(t *testing.T) {
 	f.do(t, "POST", accountTokens, map[string]any{}, 422)
 	f.do(t, "PATCH", path, map[string]any{"enabled": "yes"}, 400)
 	f.do(t, "PATCH", path, map[string]any{"max_lifetime_days": 0}, 422)
+	f.do(t, "PATCH", path, map[string]any{"native_execution": "yes"}, 400)
+	native := f.do(t, "PATCH", path, map[string]any{"native_execution": true}, 200).BodyFields
+	if native["native_execution"] != true || native["enabled"] != false {
+		t.Fatal("native opt-in changed the MCP enable control")
+	}
 	f.do(t, "PATCH", path, map[string]any{"enabled": true, "read_only": true, "max_lifetime_days": 1}, 200)
 	f.do(t, "POST", accountTokens, f.input, 403)
 	saved := f.do(t, "PATCH", path, map[string]any{"max_lifetime_days": 30}, 200).BodyFields
-	if saved["enabled"] != true || saved["read_only"] != true || saved["max_lifetime_days"] != float64(30) {
+	if saved["enabled"] != true || saved["read_only"] != true || saved["native_execution"] != true || saved["max_lifetime_days"] != float64(30) {
 		t.Fatal("lost settings")
 	}
 }

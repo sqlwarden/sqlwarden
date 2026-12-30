@@ -393,9 +393,9 @@ func (db *DB) MCPPolicy(ctx context.Context, orgID int64) (access.MCPPolicy, err
 func mcpPolicy(ctx context.Context, db bun.IDB, orgID int64) (access.MCPPolicy, error) {
 	var p access.MCPPolicy
 	err := db.QueryRowContext(ctx, `
-        SELECT mcp_enabled, mcp_read_only, mcp_max_lifetime_days
+        SELECT mcp_enabled, mcp_read_only, mcp_native_execution, mcp_max_lifetime_days
         FROM organization_runtime_settings WHERE org_id = ?`, orgID).
-		Scan(&p.Enabled, &p.ReadOnly, &p.MaxLifetimeDays)
+		Scan(&p.Enabled, &p.ReadOnly, &p.NativeExecution, &p.MaxLifetimeDays)
 	if errors.Is(err, sql.ErrNoRows) {
 		return access.MCPPolicy{MaxLifetimeDays: access.MaxGrantLifetimeDays}, nil
 	}
@@ -415,13 +415,14 @@ func (db *DB) UpdateMCPPolicy(ctx context.Context, orgID int64, change func(acce
 			return nil
 		}
 		_, err = tx.ExecContext(ctx, `
-            INSERT INTO organization_runtime_settings (org_id, mcp_enabled, mcp_read_only, mcp_max_lifetime_days)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO organization_runtime_settings (org_id, mcp_enabled, mcp_read_only, mcp_native_execution, mcp_max_lifetime_days)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (org_id) DO UPDATE SET
                 mcp_enabled = EXCLUDED.mcp_enabled,
                 mcp_read_only = EXCLUDED.mcp_read_only,
+                mcp_native_execution = EXCLUDED.mcp_native_execution,
                 mcp_max_lifetime_days = EXCLUDED.mcp_max_lifetime_days,
-                updated_at = CURRENT_TIMESTAMP`, orgID, next.Enabled, next.ReadOnly, next.MaxLifetimeDays)
+                updated_at = CURRENT_TIMESTAMP`, orgID, next.Enabled, next.ReadOnly, next.NativeExecution, next.MaxLifetimeDays)
 		return err
 	})
 }

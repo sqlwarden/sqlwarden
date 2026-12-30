@@ -71,6 +71,7 @@ A personal access token lets a client call the [MCP endpoint](configuration.md#m
 | --- | --- | --- |
 | **Model Context Protocol (MCP)** | A protocol a client uses to find and call tools. | An agent asks SQLWarden which tools it can use. |
 | **Tool** | An operation a client can request through MCP. | The `list_connections` tool lists the connections the account and grant allow. |
+| **Native execution** | An opt-in MCP mode that sends one statement to the database using its own transaction rules and the connection's database login. | An agent sends `BEGIN`, a change, and `COMMIT` in three calls on one native database session. |
 | **Client** | A program that asks to use SQLWarden for an account. | A reporting tool is a client. |
 | **Grant** | One account's approval for one client, limited to selected connections and permissions. A grant uses the same permission names as a role. | Ana lets the reporting tool read from Acme. Removing that grant does not remove the client. |
 | **Personal access token** | A credential an account creates so its own scripts can call SQLWarden. | Ana's nightly script sends her token to SQLWarden. |
@@ -116,7 +117,7 @@ Use these words in comments, test names, and developer documentation. Do not use
 | **Agent action** | One task an agent asks SQLWarden to perform under a grant. | An agent asks for the ten most recent orders. |
 | **Schema lookup** | An agent action that loads metadata which is not cached: one folder, up to 20 objects, one object's definition, or the relationships in one scope. It runs no SQL of the agent. | The reporting tool asks which tables `sales` has, and nobody has opened that folder yet. |
 | **Actual plan** | A query plan with measurements from running the query. An estimated plan does not run the query. | A report returned 500 rows even though the database expected 10. |
-| **Session mode** | What an agent chooses when it opens a database session for several calls: protected reads (`read_only`), changes in auto-commit mode (`write_auto`), or changes in manual commit mode (`write_manual`). User documentation may use it too. | The reporting tool opens a session in `read_only` mode. |
+| **Session mode** | What an agent chooses when it opens a database session for several calls: protected reads (`read_only`), changes in auto-commit mode (`write_auto`), changes in manual commit mode (`write_manual`), or native execution (`native`). User documentation may use it too. | The reporting tool opens a session in `read_only` mode. |
 | **Agent session** | A database session opened under a grant, either for one agent action or for several calls by the same account, grant and client. | The reporting tool's query runs in its own agent session, separate from Ana's editor. |
 | **Delegated permission** | A permission that the account, grant and any narrower token all cover. Each can cover it directly or through `conn:execute`, which covers `conn:dql`, `conn:dml` and `conn:ddl`. | Ana has `conn:execute`. Her grant allows only `conn:dql`, so the reporting tool can read but cannot change data. |
 | **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |

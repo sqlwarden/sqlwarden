@@ -1,0 +1,1 @@
+ALTER TABLE organization_runtime_settings DROP COLUMN mcp_native_execution;

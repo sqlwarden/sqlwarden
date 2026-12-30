@@ -23,6 +23,7 @@ type Driver struct {
 	db           *sql.DB
 	pinned       *sql.Conn
 	currentTx    *sql.Tx
+	native       bool
 	kill         statementKill
 	connIDs      connIDs
 	scanOptions  cursor.ScanOptions
@@ -192,7 +193,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		d.releaseRegistrations()
 		return err
 	}
-	db, err := sql.Open("mysql", dsn)
+	db, err := openPool(dsn, cfg.Native)
 	if err != nil {
 		return fmt.Errorf("mysql: open: %w", err)
 	}
@@ -201,6 +202,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		return fmt.Errorf("mysql: ping: %w", err)
 	}
 	d.db = db
+	d.native = cfg.Native
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
 	return nil
