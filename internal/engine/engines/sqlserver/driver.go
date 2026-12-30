@@ -17,10 +17,13 @@ import (
 
 // Driver is the SQL Server engine.Driver implementation.
 type Driver struct {
-	db        *sql.DB
-	pinned    *sql.Conn
-	currentTx *sql.Tx
-	native    bool
+	db         *sql.DB
+	pinned     *sql.Conn
+	currentTx  *sql.Tx
+	native     bool
+	manualPool func() (*sql.DB, *manualTransport)
+	manual     *manualTransport
+	manualTxID int64
 	// xactAbort reports whether XACT_ABORT was on at the last savepoint of
 	// currentTx.
 	xactAbort    bool
@@ -84,6 +87,9 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		return fmt.Errorf("sqlserver: ping: %w", err)
 	}
 	d.db, d.native = db, cfg.Native
+	if cfg.SSHDialer == nil {
+		d.manualPool = func() (*sql.DB, *manualTransport) { return newManualPool(params) }
+	}
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
 	return nil
@@ -105,6 +111,9 @@ func (d *Driver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *Driver) Close() error {
+	if d.manual != nil {
+		d.discardManual()
+	}
 	if d.native && d.pinned != nil {
 		// Discard rather than returning a connection with native state to the pool.
 		_ = d.db.Close()
@@ -129,7 +138,11 @@ func (d *Driver) QueryWithOptions(ctx context.Context, query string, opts cursor
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: query: %w", err)
 	}
-	return cursor.ScanRowsClosing(rows, opts, d.rowsCloser(ctx, query))
+	rs, err := cursor.ScanRowsClosing(rows, opts, d.rowsCloser(ctx, query))
+	if err == nil {
+		err = d.verifyManualOpen(ctx)
+	}
+	return rs, err
 }
 
 // Execute implements [engine.Driver]. It reports only the affected row count.
@@ -146,6 +159,9 @@ func (d *Driver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.
 	execResult, err := d.conn().ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: execute: %w", err)
+	}
+	if err := d.verifyManualOpen(ctx); err != nil {
+		return nil, err
 	}
 	rowsAffected, err := execResult.RowsAffected()
 	if err != nil {

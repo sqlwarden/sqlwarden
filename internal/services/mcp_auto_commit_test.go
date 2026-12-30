@@ -136,8 +136,10 @@ func checkAutoCommitSession(t *testing.T, f *targetFixture, c *sdk.ClientSession
 	if support.OpenSession.WriteAuto != query.ToolSupported || (support.OpenSession.WriteManual == query.ToolSupported) != manual || !slices.Contains(toolNames(t, c), "open_session") {
 		t.Fatalf("session support: %+v", support.OpenSession)
 	}
-	if !manual {
+	if support.OpenSession.WriteManual == query.ToolUnavailable {
 		refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "mode": "write_manual"}, "unsupported")
+	}
+	if !manual {
 		refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_write"}, "unsupported")
 	}
 	var opened query.AgentStatus

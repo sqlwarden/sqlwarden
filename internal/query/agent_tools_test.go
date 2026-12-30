@@ -69,9 +69,11 @@ func TestDelegatedTools(t *testing.T) {
 	oracle := single
 	oracle.OpenSession.ReadOnly = ToolConditional
 	oracle.OpenSession.WriteManual = ToolConditional
+	sqlserver := planned
+	sqlserver.OpenSession.WriteManual = ToolConditional
 	want := map[string]ToolSupport{
 		"postgres": postgres, "mysql": mysql, "oracle": oracle, "neon": none, "supabase": none, "missing": none,
-		"mariadb": protected, "cockroachdb": protected, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": planned,
+		"mariadb": protected, "cockroachdb": protected, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": sqlserver,
 	}
 	for driver, tools := range want {
 		if got := DelegatedTools(driver, all); got != tools {
@@ -208,7 +210,10 @@ func TestSessionModeUnsupported(t *testing.T) {
 		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
-			modes := []string{"write_manual"}
+			var modes []string
+			if driver != "sqlserver" {
+				modes = append(modes, "write_manual")
+			}
 			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte"}, driver) {
 				modes = append(modes, "read_only")
 			}

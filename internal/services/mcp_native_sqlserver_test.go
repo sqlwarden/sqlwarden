@@ -49,6 +49,7 @@ func TestMCPNativeSQLServer(t *testing.T) {
 	if slices.Contains(toolNames(t, c), "execute_native") {
 		t.Fatal("native tool listed without opt-in")
 	}
+	t.Run("managed manual", func(t *testing.T) { checkSQLServerManagedManual(t, f, c) })
 	setNativePolicy(t, f, settings.MCPChanges{NativeExecution: new(true)})
 	if support, _ := listedSupport(t, c, f.refs["x"].ConnectionID); support.ExecuteNative != query.ToolConditional || support.OpenSession.Native != query.ToolConditional {
 		t.Fatalf("native SQL Server support missing: %+v", support)
