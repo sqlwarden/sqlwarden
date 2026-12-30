@@ -305,7 +305,7 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 
 func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, ref access.ConnRef, a *interactive, in AgentRequest) (agentAuthorization, []string, error) {
 	if a.native() {
-		auth, err := s.authorizeNative(ctx, p, ref, in.SQL, in.Operation == "execute_native")
+		auth, err := s.authorizeNative(ctx, p, ref, in.SQL, true, in.Operation == "execute_native")
 		if err == nil && a.info.Driver != "" && a.info.Driver != auth.driver {
 			err = ErrNotFound
 		}

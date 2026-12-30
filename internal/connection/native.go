@@ -16,7 +16,7 @@ func (s *Session) Native() bool { return s.agentNative }
 func (s *Session) ExecuteNative(ctx context.Context, sql string, opts cursor.ScanOptions) (rs *result.ResultSet, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	driver, ok := s.Conn.(transaction.NativeSession)
+	driver, ok := s.Conn.(transaction.NativeStatement)
 	if !s.agentNative || !ok || s.Ended() {
 		return nil, ErrSessionClosed
 	}

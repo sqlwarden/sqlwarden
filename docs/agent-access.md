@@ -118,12 +118,11 @@ Success returns `format` (`json` for PostgreSQL or `tree` for MySQL), `plan` as 
 
 Use native execution only when you intend the agent to act with the full privileges of the connection's database login. It can change data, schema and session settings, and call functions or procedures. SQLWarden does not apply the managed tools' statement or transaction protections. Use a restricted database login. An organization administrator with `org:write` must set `native_execution: true` on the [MCP settings endpoint](configuration.md#mcp). This is off by default. MCP must also be on and not read-only. The account and grant must each have `conn:execute` on the connection. A narrower token must include that permission too. Combining `conn:dql`, `conn:dml` and `conn:ddl` is not enough.
 
-Native execution supports direct connections to PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, and YugabyteDB. Use a direct endpoint, not a transaction- or statement-pooling proxy: SQLWarden cannot verify that a proxy keeps the same target connection. SSH tunnels are not supported. Listing tools does not check or connect to the target.
+PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, and YugabyteDB support both one-shot and persistent native execution. Oracle supports one-shot native execution only. Use a direct endpoint, not a transaction- or statement-pooling proxy: SQLWarden cannot verify that a proxy keeps the same target connection. SSH tunnels are not supported. Listing tools does not check or connect to the target.
 
 | Database | Why native execution is not available |
 | --- | --- |
 | SQL Server | Its current driver does not enforce a one-statement boundary at the database. |
-| Oracle | Its current driver controls auto-commit independently of transaction SQL. |
 | SQLite | Running native SQL is not isolated from SQLWarden's filesystem. |
 | Neon, Supabase | Native database sessions and direct endpoints have not been verified for these hosted services. |
 
@@ -135,7 +134,9 @@ Pass exactly one `connection_id` or `session_id`, one SQL statement and `confirm
 {"connection_id":1,"sql":"UPDATE orders SET status = 'paid' WHERE id = 7 RETURNING id","confirm_execute":true}
 ```
 
-With `connection_id`, SQLWarden opens a fresh connection and discards it after the statement. A later call cannot use the same transaction or temporary objects. For several calls on one connection, first use `open_session` with `{"connection_id":1,"mode":"native"}`. Use its `session_id` with `execute_native`. Send `BEGIN`, `COMMIT` and `ROLLBACK` as SQL in separate confirmed calls, not as MCP tool names. Without an open transaction the database uses its default behavior. Native mode cannot switch to a managed mode, and managed tools cannot use its connection.
+With `connection_id`, SQLWarden opens a fresh connection and discards it after the statement. A later call cannot use the same transaction or temporary objects. On engines that support persistent native execution, first use `open_session` with `{"connection_id":1,"mode":"native"}`. Use its `session_id` with `execute_native`. Send `BEGIN`, `COMMIT` and `ROLLBACK` as SQL in separate confirmed calls, not as MCP tool names. Without an open transaction the database uses its default behavior. Native mode cannot switch to a managed mode, and managed tools cannot use its connection.
+
+On Oracle, use `connection_id`, never `session_id` or `open_session` with `mode: "native"`. SQLWarden submits the admitted SQL unchanged. Omit the final semicolon. The Oracle adapter accepts parsed `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE TABLE`, `ALTER TABLE`, and `DROP` statements. It does not accept PL/SQL, SQL scripts, or transaction commands. Some forms within the accepted kinds can still fail at the driver or database. The go-ora driver controls auto-commit for writes, and Oracle applies its own rules for DDL. SQLWarden sends no transaction commands. On cancellation, SQLWarden drops the connection and reports `unknown`. Oracle can keep working until it notices the disconnect. A write waiting on a lock can still commit after the lock is released.
 
 Results may include rows, a command tag, or a count of affected rows, depending on the driver. MySQL, MariaDB, and TiDB return the first set of rows and mark the result as partial if there are more sets. They do not report a command tag or affected-row count in this mode. The ordinary result limits apply; partial results have no next page. `completed` means the target reported completion, not necessarily a commit. Native statement errors omit details from the target. Neither a statement error, cancellation, nor a closed connection proves that nothing changed. If a result is too large after completion or the outcome is `unknown`, check the target independently. Do not retry automatically.
 

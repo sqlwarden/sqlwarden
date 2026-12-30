@@ -73,8 +73,9 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 // WithNative applies native execution discovery to the connection's planning hints.
 // It uses metadata and the registered capability only, without opening a target.
 func (t ToolSupport) WithNative(driver string, operations []string, optedIn bool) ToolSupport {
-	t.ExecuteNative = conditional(optedIn && slices.Contains(operations, access.PermConnExecute) && nativeDriver(driver) != nil)
-	t.OpenSession.Native = t.ExecuteNative
+	allowed := optedIn && slices.Contains(operations, access.PermConnExecute)
+	t.ExecuteNative = conditional(allowed && nativeDriver(driver, false) != nil)
+	t.OpenSession.Native = conditional(allowed && nativeDriver(driver, true) != nil)
 	return t
 }
 

@@ -24,7 +24,7 @@ type NativeRuntime interface {
 	RevokeNativeAgents(ctx context.Context, orgID string) (int, error)
 }
 
-func canOpenNative(driver string, tunnelled bool) bool {
+func canOpenNative(driver string, tunnelled, persistent bool) bool {
 	// SSH channels do not implement the socket deadlines used for native cleanup.
 	if tunnelled {
 		return false
@@ -33,8 +33,7 @@ func canOpenNative(driver string, tunnelled bool) bool {
 	if err != nil {
 		return false
 	}
-	_, ok := d.(transaction.NativeSession)
-	return ok
+	return transaction.NativeCapability(d, persistent) != nil
 }
 
 func nativeActionEnded(ctx context.Context) bool {

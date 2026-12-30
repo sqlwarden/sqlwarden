@@ -48,7 +48,7 @@ func (s *Service) ExecuteNative(ctx context.Context, p access.Principal, in Nati
 	}
 	action := agentAction{operation: "queries:execute_native", native: true, countRate: true, ref: access.ConnRef{ConnectionID: in.ConnectionID}}
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
-		return s.authorizeNative(ctx, p, ref, in.SQL, true)
+		return s.authorizeNative(ctx, p, ref, in.SQL, false, true)
 	}
 	var out AgentResult
 	err := s.runAgentAction(ctx, p, action, time.Now(), func(ctx context.Context, session agentSession) (int, bool, error) {
@@ -61,16 +61,15 @@ func (s *Service) ExecuteNative(ctx context.Context, p access.Principal, in Nati
 	return out, err
 }
 
-func nativeDriver(driver string) transaction.NativeSession {
+func nativeDriver(driver string, persistent bool) transaction.NativeStatement {
 	d, err := engine.New(driver)
 	if err != nil {
 		return nil
 	}
-	native, _ := d.(transaction.NativeSession)
-	return native
+	return transaction.NativeCapability(d, persistent)
 }
 
-func (s *Service) authorizeNative(ctx context.Context, p access.Principal, ref access.ConnRef, sql string, statement bool) (agentAuthorization, error) {
+func (s *Service) authorizeNative(ctx context.Context, p access.Principal, ref access.ConnRef, sql string, persistent, statement bool) (agentAuthorization, error) {
 	var none agentAuthorization
 	ctx = access.BeginOperation(ctx)
 	actor, err := s.deps.Requirer.DelegateNative(ctx, p)
@@ -91,7 +90,7 @@ func (s *Service) authorizeNative(ctx context.Context, p access.Principal, ref a
 	if err := s.deps.Requirer.Authorize(ctx, actor, ref.OrgID, ws.OwnerType, "connection", conn.ID, access.PermConnExecute); err != nil {
 		return none, err
 	}
-	d := nativeDriver(conn.Driver)
+	d := nativeDriver(conn.Driver, persistent)
 	_, hasRuntime := s.deps.Runtime.(execution.NativeRuntime)
 	if d == nil || !hasRuntime {
 		return none, ErrNativeUnavailable

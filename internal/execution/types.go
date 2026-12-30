@@ -67,6 +67,7 @@ type OpenRequest struct {
 	// It requires AgentEnded, cannot be read-only and never falls back.
 	AgentAutoCommit bool
 	// AgentNative requests an isolated native connection with no managed transactions.
+	// An AgentEnded callback makes this a persistent session; otherwise only one action can use it.
 	AgentNative bool
 	// AgentEnded requests a pinned session and receives its automatic rollback and cleanup uncertainty at close.
 	AgentEnded func(rollback, unknown bool, reason string)

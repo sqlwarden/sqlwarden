@@ -34,6 +34,9 @@ var _ configurations.DialerContext = sshDialerAdapter{}
 type oracleDriver struct {
 	db           *sql.DB
 	pinned       *sql.Conn
+	nativeOnly   bool
+	nativeUsed   bool
+	nativeWire   *wire
 	currentTx    *sql.Tx
 	txConn       *sql.Conn
 	scanOptions  cursor.ScanOptions
@@ -167,6 +170,7 @@ func (d *oracleDriver) Connect(ctx context.Context, cfg engine.ConnectionConfig)
 		return fmt.Errorf("oracle: ping: %w", err)
 	}
 	d.db = db
+	d.nativeOnly = cfg.Native
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
 	return nil
@@ -179,6 +183,10 @@ func (d *oracleDriver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *oracleDriver) Close() error {
+	if d.nativeWire != nil {
+		// Do not wait for a logoff reply on a disposable connection.
+		d.nativeWire.giveUp()
+	}
 	if d.pinned != nil {
 		_ = d.pinned.Close()
 	}

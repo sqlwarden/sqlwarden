@@ -43,9 +43,8 @@ func toolDiscovery(c *catalog.Service, q *query.Service, p access.Principal) sdk
 			if err != nil {
 				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "Could not list tools."}
 			}
-			available := availableTools(labels)
-			canOpenManaged := available[openSessionName]
-			canOpen := canOpenManaged || available[nativeName]
+			available, canOpenManaged := availableTools(labels)
+			canOpen := available[openSessionName]
 			canFindCleanup := canOpen || q.HasOwnedAgentSession(ctx, p)
 			list.Tools = slices.DeleteFunc(list.Tools, func(t *sdk.Tool) bool {
 				switch t.Name {
@@ -64,8 +63,8 @@ func toolDiscovery(c *catalog.Service, q *query.Service, p access.Principal) sdk
 	}
 }
 
-func availableTools(labels []catalog.ConnectionLabel) map[string]bool {
-	available := map[string]bool{}
+func availableTools(labels []catalog.ConnectionLabel) (available map[string]bool, canOpenManaged bool) {
+	available = map[string]bool{}
 	for _, label := range labels {
 		tools := query.DelegatedTools(label.Driver, label.Operations).WithNative(label.Driver, label.Operations, label.NativeExecution)
 		for name, support := range map[string]query.Support{
@@ -75,9 +74,10 @@ func availableTools(labels []catalog.ConnectionLabel) map[string]bool {
 		} {
 			available[name] = available[name] || support != query.ToolUnavailable
 		}
-		available[openSessionName] = available[openSessionName] ||
-			tools.OpenSession.ReadOnly != query.ToolUnavailable || tools.OpenSession.WriteAuto != query.ToolUnavailable ||
-			tools.OpenSession.WriteManual != query.ToolUnavailable || query.CanOpenLegacyWritableSession(label.Driver, label.Operations)
+		canOpenManaged = canOpenManaged || tools.OpenSession.ReadOnly != query.ToolUnavailable ||
+			tools.OpenSession.WriteAuto != query.ToolUnavailable || tools.OpenSession.WriteManual != query.ToolUnavailable ||
+			query.CanOpenLegacyWritableSession(label.Driver, label.Operations)
+		available[openSessionName] = available[openSessionName] || canOpenManaged || tools.OpenSession.Native != query.ToolUnavailable
 	}
-	return available
+	return available, canOpenManaged
 }

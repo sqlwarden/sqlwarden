@@ -297,6 +297,10 @@ func wireOf(c *sql.Conn) (*wire, error) {
 // Outside a transaction the statement is pinned to one pooled connection,
 // carried by the returned context.
 func (d *oracleDriver) StatementContext(ctx context.Context) (context.Context, func() bool) {
+	if d.nativeOnly {
+		// ExecuteNative owns cancellation and never needs to recover the connection.
+		return ctx, func() bool { return false }
+	}
 	if ctx.Done() == nil || ctx.Err() != nil { // the latter cannot start
 		return cancel.Passthrough(ctx)
 	}

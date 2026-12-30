@@ -39,14 +39,20 @@ func TestNativeToolSupport(t *testing.T) {
 		{"cockroachdb", true, []string{access.PermConnExecute}, ToolConditional},
 		{"yugabyte", true, []string{access.PermConnExecute}, ToolConditional},
 		{"sqlserver", true, []string{access.PermConnExecute}, ToolUnavailable},
-		{"oracle", true, []string{access.PermConnExecute}, ToolUnavailable},
+		{"oracle", true, []string{access.PermConnExecute}, ToolConditional},
+		{"oracle", false, []string{access.PermConnExecute}, ToolUnavailable},
+		{"oracle", true, []string{access.PermConnDQL, access.PermConnDML, access.PermConnDDL}, ToolUnavailable},
 		{"neon", true, []string{access.PermConnExecute}, ToolUnavailable},
 		{"supabase", true, []string{access.PermConnExecute}, ToolUnavailable},
 		{"sqlite", true, []string{access.PermConnExecute}, ToolUnavailable},
 	} {
 		got := DelegatedTools(tc.driver, tc.perms).WithNative(tc.driver, tc.perms, tc.optedIn)
-		if got.ExecuteNative != tc.want || got.OpenSession.Native != tc.want {
-			t.Errorf("%s (opt-in %v, operations %v): %+v, want %s", tc.driver, tc.optedIn, tc.perms, got, tc.want)
+		persistent := tc.want
+		if tc.driver == "oracle" {
+			persistent = ToolUnavailable
+		}
+		if got.ExecuteNative != tc.want || got.OpenSession.Native != persistent {
+			t.Errorf("%s (opt-in %v, operations %v): %+v, want one-shot %s, persistent %s", tc.driver, tc.optedIn, tc.perms, got, tc.want, persistent)
 		}
 	}
 }

@@ -16,6 +16,9 @@ import (
 
 var _ transaction.NativeSession = (*registeredDriver)(nil)
 
+// PersistentNative implements [transaction.NativeSession].
+func (*registeredDriver) PersistentNative() {}
+
 func openPool(dsn string, native bool) (*sql.DB, error) {
 	if !native {
 		return sql.Open("mysql", dsn)

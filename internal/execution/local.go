@@ -209,7 +209,7 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		}
 		return SessionInfo{}, fmt.Errorf("execution: resolve credentials: %w", err)
 	}
-	if req.AgentNative && !canOpenNative(creds.Driver, creds.SSH != nil) {
+	if req.AgentNative && !canOpenNative(creds.Driver, creds.SSH != nil, req.AgentEnded != nil) {
 		return SessionInfo{}, transaction.ErrNativeStatement
 	}
 	if err := r.policy.Check(ctx, creds.Driver, creds.DSN); err != nil {
@@ -262,7 +262,7 @@ func (r *LocalRuntime) connectSession(ctx context.Context, creds credentials.Cre
 
 func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest) error {
 	if req.AgentNative {
-		if pinned, ok := driver.(transaction.NativeSession); ok && pinned.PinNative(ctx) == nil {
+		if pinned := transaction.NativeCapability(driver, req.AgentEnded != nil); pinned != nil && pinned.PinNative(ctx) == nil {
 			return nil
 		}
 		return ErrInvalidTxMode

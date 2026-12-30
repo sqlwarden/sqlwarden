@@ -11,6 +11,9 @@ import (
 
 var _ transaction.NativeSession = (*driver)(nil)
 
+// PersistentNative implements [transaction.NativeSession].
+func (*driver) PersistentNative() {}
+
 // CheckNative implements [transaction.NativeSession].
 func (*driver) CheckNative(ctx context.Context, sql string) error {
 	return postgres.CheckNativeStatement(ctx, sql)
