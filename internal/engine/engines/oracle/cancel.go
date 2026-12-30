@@ -301,8 +301,12 @@ func (d *oracleDriver) StatementContext(ctx context.Context) (context.Context, f
 		return cancel.Passthrough(ctx)
 	}
 	unconfirmed := func() bool { return false }
-	c, pinned := d.txConn, d.currentTx == nil
-	if pinned {
+	c, outsideTx := d.txConn, d.currentTx == nil
+	if outsideTx {
+		c = d.pinned
+	}
+	borrow := c == nil
+	if borrow {
 		var err error
 		if c, err = d.db.Conn(ctx); ctx.Err() != nil && err != nil {
 			return cancel.Passthrough(ctx) // the statement cannot start
@@ -311,7 +315,7 @@ func (d *oracleDriver) StatementContext(ctx context.Context) (context.Context, f
 		}
 	}
 	unpin := func() {
-		if pinned {
+		if borrow {
 			_ = c.Close()
 		}
 	}
@@ -321,7 +325,7 @@ func (d *oracleDriver) StatementContext(ctx context.Context) (context.Context, f
 		return ctx, unconfirmed
 	}
 	stmtCtx, stopBreaks := breakOnDone(ctx, w, c)
-	if pinned {
+	if outsideTx {
 		stmtCtx = context.WithValue(stmtCtx, pinnedConnKey{}, c)
 	}
 	return stmtCtx, func() bool {

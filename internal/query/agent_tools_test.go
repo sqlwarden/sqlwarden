@@ -54,6 +54,7 @@ func TestDelegatedTools(t *testing.T) {
 	none := ToolSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, ToolUnavailable, SessionSupport{ToolUnavailable, ToolUnavailable, ToolUnavailable}}
 	single := none
 	single.RunQuery, single.ApplyChange = ToolSupported, ToolSupported
+	single.OpenSession.WriteAuto = ToolSupported
 	planned := single
 	planned.ExplainQuery = ToolSupported
 	protected := planned
@@ -184,9 +185,12 @@ func TestSessionModeUnsupported(t *testing.T) {
 		delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
-			modes := []string{"read_only", "write_auto", "write_manual"}
-			if slices.Contains([]string{"mariadb", "cockroachdb", "sqlite"}, driver) {
-				modes = modes[1:]
+			modes := []string{"write_manual"}
+			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite"}, driver) {
+				modes = append(modes, "read_only")
+			}
+			if driver == "neon" || driver == "supabase" {
+				modes = append(modes, "write_auto")
 			}
 			for _, mode := range modes {
 				if _, err := h.svc.AgentSession(t.Context(), p, AgentRequest{Operation: "open_session", ConnectionID: testConn, SessionMode: mode}); !errors.Is(err, ErrUnsupportedChange) || r.calls != 0 {

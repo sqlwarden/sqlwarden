@@ -269,7 +269,6 @@ func checkNamedReadOnlySession(t *testing.T, c *sdk.ClientSession, id int64) {
 func refuseWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
 	t.Helper()
 	for _, mode := range []map[string]any{
-		{"mode": "write_auto"},
 		{"mode": "write_manual"},
 		{"access": "read_write"},
 		{"access": "read_write", "commit_mode": "auto"},

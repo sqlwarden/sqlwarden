@@ -33,6 +33,7 @@ var _ configurations.DialerContext = sshDialerAdapter{}
 
 type oracleDriver struct {
 	db           *sql.DB
+	pinned       *sql.Conn
 	currentTx    *sql.Tx
 	txConn       *sql.Conn
 	scanOptions  cursor.ScanOptions
@@ -54,6 +55,9 @@ func (d *oracleDriver) conn(ctx context.Context) execer {
 	}
 	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
 		return pinned
+	}
+	if d.pinned != nil {
+		return d.pinned
 	}
 	return d.db
 }
@@ -175,6 +179,9 @@ func (d *oracleDriver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *oracleDriver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	return d.db.Close()
 }
 

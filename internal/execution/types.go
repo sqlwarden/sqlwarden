@@ -63,6 +63,9 @@ type OpenRequest struct {
 	Limits Limits
 	// AgentLimits must be positive when Scope names a grant.
 	AgentLimits AgentSessionLimits
+	// AgentAutoCommit requests a pinned writable session with no manual mode.
+	// It requires AgentEnded, cannot be read-only and never falls back.
+	AgentAutoCommit bool
 	// AgentEnded requests a pinned session and receives its automatic rollback and cleanup uncertainty at close.
 	AgentEnded func(rollback, unknown bool, reason string)
 }

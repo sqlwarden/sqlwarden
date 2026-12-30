@@ -106,6 +106,7 @@ type agentAction struct {
 	reason                            string
 	change                            *agentChange
 	analyze                           bool
+	autoCommit                        bool
 	operation                         string
 	ref                               access.ConnRef
 	readOnly, metadataOnly, countRate bool
@@ -222,7 +223,7 @@ func (s *Service) openAgentSession(ctx context.Context, p access.Principal, acti
 			return agentSession{}, err
 		}
 	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
+	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, AgentEnded: action.ended, AgentAutoCommit: action.autoCommit, ReadOnly: action.readOnly, Analyze: action.analyze, Limits: auth.Limits, AgentLimits: auth.agentLimits})
 	if err != nil {
 		if !errors.Is(err, execution.ErrAgentSessionLimit) {
 			s.deps.Logger.WarnContext(ctx, "agent action connect failed", append(logAttrs, "code", "connect_failed")...)

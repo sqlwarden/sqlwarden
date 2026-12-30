@@ -40,10 +40,10 @@ Use each item's `support` to choose a tool. It has one entry for each tool below
 | --- | --- | --- | --- | --- | --- |
 | PostgreSQL | Yes | Yes | Conditional | Yes | All three |
 | MySQL | Yes | Yes | Conditional | No | All three |
-| MariaDB, CockroachDB | Yes | Yes | No | No | `read_only` |
-| SQLite | Yes | Yes | No | Yes | `read_only` |
-| YugabyteDB, TiDB, SQL Server | Yes | Yes | No | No | None |
-| Oracle | Yes | No | No | No | None |
+| MariaDB, CockroachDB | Yes | Yes | No | No | `read_only`, `write_auto` |
+| SQLite | Yes | Yes | No | Yes | `read_only`, `write_auto` |
+| YugabyteDB, TiDB, SQL Server | Yes | Yes | No | No | `write_auto` |
+| Oracle | Yes | No | No | No | `write_auto` |
 | Neon, Supabase | No | No | No | No | None |
 
 Your client lists each query or change tool only if at least one connection can use it. `open_session` also appears when a connection supports the earlier `access` form, even if no named mode is available. If you still own a database session, `list_sessions`, `rollback` and `close_session` stay listed even when you cannot open a new one. Each call still checks access. No tool accepts a batch that mixes reads and changes.
@@ -128,10 +128,11 @@ For example, `{"connection_id":1,"mode":"write_manual"}`. If the database type d
 
 The earlier form sets `access`, and optionally `commit_mode`, instead of `mode`. Do not combine the two forms. The rest of this section uses its words, which the session status also reports: `write_auto` is `read_write` access in auto-commit mode, and `write_manual` is `read_write` access in manual commit mode.
 
-PostgreSQL and MySQL support all three modes. MariaDB, CockroachDB and SQLite support only `read_only`. Keep the returned `session_id`. The mode stays fixed. Each session has its own target connection. Temporary tables and session settings are private to it. One-shot tools never use it.
+PostgreSQL and MySQL support all three modes. Use `write_auto` for reusable writes on the other supported engines in the table. The earlier `read_write` form still works only on PostgreSQL and MySQL. Keep the returned `session_id`. The mode stays fixed. Each session has its own target connection. Temporary objects, where the engine and statement rules allow them, stay in that connection. One-shot tools never use it.
 
 - Choose `read_only` for protected reads. On PostgreSQL, MySQL, MariaDB and CockroachDB, each call runs in its own database-enforced read-only transaction. SQLWarden rolls it back and releases PostgreSQL advisory locks or MySQL and MariaDB named locks before the next read. MariaDB sessions are tested on 11.4.14. If the server cannot release the locks, the session ends. CockroachDB has no such locks. SQLWarden checks there that no transaction stays open, and otherwise ends the session. CockroachDB MCP sessions are tested on 25.4.24. Engine-level session tests also cover 23.2.20. On SQLite, SQLWarden turns on `query_only` for each statement. No transaction or lock stays open between calls, so each read sees the latest committed data. The file stays open until the session closes. This does not stop other effects listed below.
-- Choose `read_write` for changes on PostgreSQL or MySQL. For a MariaDB, CockroachDB or SQLite change, use `apply_changes`. The default `commit_mode` is `auto`: each statement stands on its own. Only writable sessions accept `manual`. The first accepted statement starts a transaction. Call `commit` or `rollback` to end it. The next accepted statement starts another one.
+- `write_auto` accepts one supported read or change per call and does not need manual transaction support. It does not accept SQL transaction commands or settings that change the commit mode. Supported statement forms depend on the engine. SQLWarden checks the connection after each statement and releases advisory or named locks on engines that support them. If it cannot confirm that the connection is safe to reuse, it ends the session and reports an unknown outcome. Earlier successful changes remain committed. Do not retry an unknown write automatically.
+- In `write_manual`, the first accepted statement starts a transaction. Call `commit` or `rollback` to end it. The next accepted statement starts another one.
 - Call `execute_in_session` with the session ID and one SQL statement. Do not send batches, procedure calls or transaction commands. Review unfiltered updates and deletes before setting `confirm_unsafe` to true. Check `mode`, `open` and `pending_statements` after each call. The count includes reads. A busy session does not queue another action.
 - Manual commit mode supports ordinary reads and supported inserts, updates and deletes. PostgreSQL also accepts the table changes listed under Applying Changes. MySQL refuses DDL before execution because it can commit earlier work. Do not assume every schema change is reversible.
 - In a session opened with the earlier `access` form, `conn:dml` alone permits data changes and committing or rolling back that work, not a standalone `SELECT`. Protected reads need `conn:dql`. A writable `SELECT` needs **both**, even to inspect pending edits. Direct schema changes need `conn:ddl`. SQLWarden rechecks pending permissions before commit. These checks cover statements, not every effect: even a query with no visible function call can change data or schema through a function or trigger. Use a restricted database login.

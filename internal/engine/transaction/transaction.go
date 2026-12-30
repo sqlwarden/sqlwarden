@@ -48,7 +48,22 @@ type ReadOnlySession interface {
 	ClassifySession(context.Context, string, bool) (classifier.Result, error)
 }
 
-// Interactive extends ReadOnlySession to writable sessions in both commit modes.
+// AutoCommitSession opts an engine into named writable agent sessions without
+// requiring manual transactions, savepoints or protected reads.
+type AutoCommitSession interface {
+	// PinAutoCommit reserves a physical connection until driver close and checks
+	// that it can run statements in auto-commit mode.
+	PinAutoCommit(context.Context) error
+	// CheckAutoCommit verifies that the pinned connection can be reused in
+	// auto-commit mode. It must not commit or repair an unexpected transaction.
+	// It also releases session locks that a statement may have acquired.
+	CheckAutoCommit(context.Context) error
+	// ClassifyAutoCommit admits one supported read, row change or schema change
+	// without accessing the target. It rejects transaction and session controls.
+	ClassifyAutoCommit(context.Context, string) (classifier.Result, error)
+}
+
+// Interactive extends ReadOnlySession to legacy writable sessions and manual mode.
 type Interactive interface {
 	ReadOnlySession
 	SavepointController

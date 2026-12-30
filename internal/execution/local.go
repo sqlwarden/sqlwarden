@@ -161,19 +161,23 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 	if !scope.Valid() {
 		return SessionInfo{}, errInvalidScope
 	}
+	if req.AgentAutoCommit && (scope.GrantID == "" || req.ReadOnly || req.AgentEnded == nil) {
+		return SessionInfo{}, ErrInvalidTxMode
+	}
 	// Registered before the credentials are read, so that a revocation stops an
 	// open that still uses the settings from before a connection update.
 	opening := r.manager.Begin(connection.Owner{
-		AccountID:    scope.AccountID,
-		ConnectionID: scope.ConnectionID,
-		OrgID:        scope.OrgID,
-		WorkspaceID:  scope.WorkspaceID,
-		GrantID:      scope.GrantID,
-		AgentLimits:  req.AgentLimits,
-		AgentEnded:   req.AgentEnded,
-		ReadOnly:     req.ReadOnly,
-		Analyze:      req.Analyze,
-		Private:      req.Ephemeral || scope.GrantID != "",
+		AccountID:       scope.AccountID,
+		ConnectionID:    scope.ConnectionID,
+		OrgID:           scope.OrgID,
+		WorkspaceID:     scope.WorkspaceID,
+		GrantID:         scope.GrantID,
+		AgentLimits:     req.AgentLimits,
+		AgentEnded:      req.AgentEnded,
+		AgentAutoCommit: req.AgentAutoCommit,
+		ReadOnly:        req.ReadOnly,
+		Analyze:         req.Analyze,
+		Private:         req.Ephemeral || scope.GrantID != "",
 	})
 	defer opening.End()
 	// Credentials and policy are re-evaluated even when a pooled session will
@@ -197,16 +201,15 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 
 	sess, created, err := opening.Session(ctx, creds.Driver, func(ctx context.Context) (connection.Target, error) {
 		target, err := r.connect(ctx, creds, req.Limits)
-		if err == nil && req.AgentEnded != nil {
-			driver, ok := target.Driver.(transaction.ReadOnlySession)
-			_, writable := target.Driver.(transaction.Interactive)
-			if !ok || !req.ReadOnly && !writable || driver.PinAgent(ctx) != nil {
-				_ = target.Driver.Close()
-				target.Teardown()
-				return connection.Target{}, ErrReadOnlyUnsupported
-			}
+		if err != nil || req.AgentEnded == nil {
+			return target, err
 		}
-		return target, err
+		if err := pinAgentSession(ctx, target.Driver, req); err != nil {
+			_ = target.Driver.Close()
+			target.Teardown()
+			return connection.Target{}, err
+		}
+		return target, nil
 	})
 	if errors.Is(err, connection.ErrOpeningRevoked) {
 		r.logger.InfoContext(ctx, "database session ended while it was being opened",
@@ -232,6 +235,21 @@ func (r *LocalRuntime) Open(ctx context.Context, req OpenRequest) (SessionInfo, 
 		slog.Bool("reused", !created),
 		slog.Bool("ephemeral", req.Ephemeral))
 	return infoOf(sess, !created), nil
+}
+
+func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest) error {
+	if req.AgentAutoCommit {
+		if pinned, ok := driver.(transaction.AutoCommitSession); ok && pinned.PinAutoCommit(ctx) == nil {
+			return nil
+		}
+		return ErrInvalidTxMode
+	}
+	pinned, ok := driver.(transaction.ReadOnlySession)
+	_, writable := driver.(transaction.Interactive)
+	if !ok || !req.ReadOnly && !writable || pinned.PinAgent(ctx) != nil {
+		return ErrReadOnlyUnsupported
+	}
+	return nil
 }
 
 // connect builds a connected driver, opening an SSH tunnel first when the

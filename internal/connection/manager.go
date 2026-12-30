@@ -78,6 +78,7 @@ type Session struct {
 	GrantID           string
 	Driver            string // registered name of the engine the session was opened with
 	readOnly          bool   // fixed at open, independent of GrantID
+	agentAutoCommit   bool
 	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
@@ -338,14 +339,21 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 func (s *Session) runBuffered(ctx context.Context, statement func(context.Context) error) error {
 	stmtCtx, finish := s.beginStatement(ctx)
 	err := finish(statement(stmtCtx))
-	if s.agentEnded != nil && s.readOnly {
+	if s.agentAutoCommit || s.agentEnded != nil && s.readOnly {
 		cleanup, cancel := recoveryContext(ctx)
 		defer cancel()
-		if s.Conn.(transaction.ReadOnlySession).ReleaseLocks(cleanup) != nil {
+		if s.checkReusable(cleanup) != nil {
 			return ErrAgentUncertain
 		}
 	}
 	return err
+}
+
+func (s *Session) checkReusable(ctx context.Context) error {
+	if s.agentAutoCommit {
+		return s.Conn.(transaction.AutoCommitSession).CheckAutoCommit(ctx)
+	}
+	return s.Conn.(transaction.ReadOnlySession).ReleaseLocks(ctx)
 }
 
 // runStatement refuses a read-only session unless the statement uses the
@@ -496,13 +504,13 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 }
 
 // SetTransactionMode switches between auto-commit and manual commit mode.
-// Read-only sessions refuse manual commit mode. Switching to auto while a
-// transaction is open returns ErrTransactionOpen; the caller must commit
-// or roll back first.
+// Read-only and agent auto-commit sessions refuse manual commit mode.
+// Switching to auto while a transaction is open returns ErrTransactionOpen;
+// the caller must commit or roll back first.
 func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.readOnly && mode == TxModeManual {
+	if (s.readOnly || s.agentAutoCommit) && mode == TxModeManual {
 		return engine.ErrReadOnlyUnsupported
 	}
 	if mode == TxModeAuto {
@@ -1004,20 +1012,21 @@ func (m *Manager) GetOrCreateWithMetadata(accountID, connID string, metadata Ses
 
 func newSession(owner Owner, driver string, target Target) *Session {
 	s := &Session{
-		ID:           newULID(),
-		AccountID:    owner.AccountID,
-		ConnectionID: owner.ConnectionID,
-		OrgID:        owner.OrgID,
-		WorkspaceID:  owner.WorkspaceID,
-		GrantID:      owner.GrantID,
-		agentEnded:   owner.AgentEnded,
-		Driver:       driver,
-		private:      owner.Private,
-		readOnly:     owner.ReadOnly,
-		analyze:      owner.Analyze,
-		Conn:         target.Driver,
-		teardown:     target.Teardown,
-		txMode:       TxModeAuto,
+		ID:              newULID(),
+		AccountID:       owner.AccountID,
+		ConnectionID:    owner.ConnectionID,
+		OrgID:           owner.OrgID,
+		WorkspaceID:     owner.WorkspaceID,
+		GrantID:         owner.GrantID,
+		agentEnded:      owner.AgentEnded,
+		agentAutoCommit: owner.AgentAutoCommit,
+		Driver:          driver,
+		private:         owner.Private,
+		readOnly:        owner.ReadOnly,
+		analyze:         owner.Analyze,
+		Conn:            target.Driver,
+		teardown:        target.Teardown,
+		txMode:          TxModeAuto,
 	}
 	if target.TunnelHealth != nil {
 		s.SetTunnelHealth(target.TunnelHealth)

@@ -113,13 +113,16 @@ func TestMCPToolSupport(t *testing.T) {
 
 func checkExecutionToolDiscovery(t *testing.T, names []string, support query.ToolSupport) {
 	t.Helper()
+	canOpen := support.OpenSession.ReadOnly
+	if support.OpenSession.WriteAuto == query.ToolSupported {
+		canOpen = query.ToolSupported
+	}
 	for name, want := range map[string]query.Support{
 		"run_query": support.RunQuery, "explain_query": support.ExplainQuery, "analyze_query": support.AnalyzeQuery,
 		"apply_change": support.ApplyChange, "apply_changes": support.ApplyChange, "apply_batch": support.ApplyBatch,
 		// This fixture gives the named and legacy forms the same access.
-		"open_session": support.OpenSession.ReadOnly, "execute_in_session": support.OpenSession.ReadOnly,
-		"commit": support.OpenSession.ReadOnly, "rollback": support.OpenSession.ReadOnly,
-		"list_sessions": support.OpenSession.ReadOnly, "close_session": support.OpenSession.ReadOnly,
+		"open_session": canOpen, "execute_in_session": canOpen,
+		"commit": canOpen, "rollback": canOpen, "list_sessions": canOpen, "close_session": canOpen,
 	} {
 		if slices.Contains(names, name) != (want != query.ToolUnavailable) {
 			t.Errorf("%s: support %q, listed %v", name, want, names)
@@ -448,7 +451,7 @@ func checkDiscoveryOwnedCleanup(t *testing.T, f *targetFixture, version string) 
 	callRead(t, owner, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": "INSERT INTO edits VALUES (17)"}, false)
 
 	// Discovery sees no session-capable connection while the runtime still owns the session.
-	f.table.exec("UPDATE connections SET driver='oracle'")
+	f.table.exec("UPDATE connections SET driver='neon'")
 	for _, name := range []string{"open_session", "execute_in_session", "commit"} {
 		if slices.Contains(toolNames(t, owner), name) {
 			t.Errorf("an existing session must not advertise %s for an unavailable connection", name)

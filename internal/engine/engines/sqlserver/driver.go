@@ -18,6 +18,7 @@ import (
 // Driver is the SQL Server engine.Driver implementation.
 type Driver struct {
 	db        *sql.DB
+	pinned    *sql.Conn
 	currentTx *sql.Tx
 	// xactAbort reports whether XACT_ABORT was on at the last savepoint of
 	// currentTx.
@@ -40,6 +41,9 @@ type execer interface {
 func (d *Driver) conn() execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if d.pinned != nil {
+		return d.pinned
 	}
 	return d.db
 }
@@ -97,6 +101,9 @@ func (d *Driver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *Driver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	return d.db.Close()
 }
 

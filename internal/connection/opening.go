@@ -35,15 +35,17 @@ type Owner struct {
 	// ReadOnly requires a private session with the engine's read-only protections.
 	ReadOnly bool
 	// Analyze requires data-change permission despite a protected transaction.
-	Analyze     bool
-	AgentLimits AgentSessionLimits
-	AgentEnded  func(rollback, unknown bool, reason string)
+	Analyze bool
+	// AgentAutoCommit forbids manual transactions and checks pinned reuse.
+	AgentAutoCommit bool
+	AgentLimits     AgentSessionLimits
+	AgentEnded      func(rollback, unknown bool, reason string)
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
 
 func (s *Session) owner() Owner {
-	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze}
+	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze, AgentAutoCommit: s.agentAutoCommit}
 }
 
 // Target is an open link to a target database. Teardown runs after the driver

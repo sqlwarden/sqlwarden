@@ -46,7 +46,7 @@ func (in openInput) request() (query.AgentRequest, error) {
 }
 
 func openSession(q *query.Service, permissions []string, note string) Tool {
-	const description = `Open a database session of its own. Set mode: read_only (protected reads; requires conn:dql), write_auto (each change commits at once) or write_manual (changes wait for commit or rollback). The writable modes require conn:dql and conn:dml. Check support in list_connections; an unsupported mode is refused, never replaced. The mode stays fixed. The status shows it as access and commit mode. Other tools never join the session.`
+	const description = `Open a database session of its own. Set mode: read_only (protected reads; requires conn:dql), write_auto (each change commits at once; no commit or rollback calls) or write_manual (changes wait for commit or rollback). The writable modes require conn:dql and conn:dml. Check support for each mode in list_connections; an unsupported mode is refused, never replaced. The mode stays fixed. The status shows it as access and commit mode. Other tools never join the session.`
 	destructive := false
 	tool := sdk.Tool{Name: openSessionName, Description: description + note, InputSchema: json.RawMessage(openSchema), Annotations: &sdk.ToolAnnotations{DestructiveHint: &destructive}}
 	return define(tool, permissions, func(ctx context.Context, p access.Principal, in openInput) (any, error) {

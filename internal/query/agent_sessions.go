@@ -74,6 +74,7 @@ type interactive struct {
 	sync.Mutex
 	agentSession
 	named          bool // Opened with SessionMode, which has stricter rules.
+	autoCommit     bool // Named write_auto, not the legacy access form.
 	owner          access.Principal
 	auth           agentAuthorization
 	idleAuth       agentAuthorization
@@ -214,8 +215,8 @@ func (s *Service) openInteractive(ctx context.Context, p access.Principal, in Ag
 	if (!read && in.Access != "read_write") || (in.Mode != "auto" && (read || in.Mode != "manual")) || in.ConnectionID <= 0 {
 		return AgentResult{}, ErrUnsupportedChange
 	}
-	a := &interactive{named: named, owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
-	action := agentAction{operation: "sessions:open", readOnly: read, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
+	a := &interactive{named: named, autoCommit: in.SessionMode == "write_auto", owner: p, done: make(chan struct{}), status: AgentStatus{ConnectionID: in.ConnectionID, Mode: in.Mode, Access: in.Access}}
+	action := agentAction{operation: "sessions:open", readOnly: read, autoCommit: a.autoCommit, ref: access.ConnRef{ConnectionID: in.ConnectionID}, countRate: true}
 	action.ended = func(rollback, unknown bool, reason string) { a.ended(s, rollback, unknown, reason) }
 	action.authorize = func(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
 		auth, _, err := s.authorizeInteractive(ctx, p, ref, a, in)
@@ -277,14 +278,11 @@ func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, 
 	if err != nil {
 		return none, nil, err
 	}
-	driver, ok := s.deps.Analyzers.Classifier(conn.Driver).(transaction.ReadOnlySession)
-	if _, writable := driver.(transaction.Interactive); a.status.Access != "read_only" && !writable {
-		ok = false
-	}
-	if !ok || a.info.Driver != "" && a.info.Driver != conn.Driver {
+	classify := a.sessionClassifier(s.deps.Analyzers.Classifier(conn.Driver))
+	if classify == nil || a.info.Driver != "" && a.info.Driver != conn.Driver {
 		return none, nil, ErrUnsupportedChange
 	}
-	required, err := a.required(ctx, driver, in)
+	required, err := a.required(ctx, classify, in)
 	if err != nil {
 		return none, nil, err
 	}
@@ -322,7 +320,29 @@ func (s *Service) authorizeInteractive(ctx context.Context, p access.Principal, 
 	return auth, required, nil
 }
 
-func (a *interactive) required(ctx context.Context, d transaction.ReadOnlySession, in AgentRequest) ([]string, error) {
+type classifySession func(context.Context, string) (classifier.Result, error)
+
+func (a *interactive) sessionClassifier(c classifier.Classifier) classifySession {
+	if a.autoCommit {
+		if d, ok := c.(transaction.AutoCommitSession); ok {
+			return d.ClassifyAutoCommit
+		}
+		return nil
+	}
+	if a.status.Access == "read_write" {
+		if _, ok := c.(transaction.Interactive); !ok {
+			return nil
+		}
+	}
+	if d, ok := c.(transaction.ReadOnlySession); ok {
+		return func(ctx context.Context, sql string) (classifier.Result, error) {
+			return d.ClassifySession(ctx, sql, a.status.Mode == "manual")
+		}
+	}
+	return nil
+}
+
+func (a *interactive) required(ctx context.Context, classify classifySession, in AgentRequest) ([]string, error) {
 	switch in.Operation {
 	case "commit":
 		return a.pending, nil
@@ -332,7 +352,7 @@ func (a *interactive) required(ctx context.Context, d transaction.ReadOnlySessio
 		if strings.Contains(strings.TrimSuffix(strings.TrimSpace(in.SQL), ";"), ";") {
 			return nil, ErrUnsupportedChange
 		}
-		cl, err := d.ClassifySession(ctx, in.SQL, a.status.Mode == "manual")
+		cl, err := classify(ctx, in.SQL)
 		if err != nil || cl.StatementCount != 1 || cl.ReturnsRows {
 			return nil, ErrUnsupportedChange
 		}

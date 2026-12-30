@@ -45,7 +45,7 @@ type ToolSupport struct {
 func DelegatedTools(driver string, operations []string) ToolSupport {
 	caps := DelegatedCapabilities(driver, operations)
 	c, _ := RegisteredClassifier(driver)
-	_, writable := c.(transaction.Interactive)
+	_, autoCommit := c.(transaction.AutoCommitSession)
 	// apply_batch and the writable session modes always need both permissions.
 	both := slices.Contains(operations, access.PermConnDQL) && slices.Contains(operations, access.PermConnDML)
 	return ToolSupport{
@@ -56,7 +56,7 @@ func DelegatedTools(driver string, operations []string) ToolSupport {
 		ApplyBatch:   supported(caps.AtomicBatchEligible && both),
 		OpenSession: SessionSupport{
 			ReadOnly:    supported(caps.ReadOnlySession),
-			WriteAuto:   supported(writable && caps.AutoCommitDML && both),
+			WriteAuto:   supported(autoCommit && both),
 			WriteManual: supported(caps.WriteTransaction && both),
 		},
 	}
