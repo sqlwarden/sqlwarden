@@ -70,6 +70,9 @@ func (a ActualStatement) Execute(ctx context.Context, c *sql.Conn, opts cursor.S
 	if guard() != nil {
 		return ActualPlan{}, ErrActualPlan
 	}
+	// The engine adds its fixed EXPLAIN ANALYZE wrapper only after checking
+	// for one bare, nonlocking SELECT. The pinned transaction is read-only.
+	// codeql[go/sql-injection]
 	stmt, err = c.PrepareContext(ctx, a.SQL)
 	if err != nil || guard() != nil {
 		return ActualPlan{}, ErrActualPlan

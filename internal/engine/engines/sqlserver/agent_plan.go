@@ -102,6 +102,9 @@ func scanPlainPlan(ctx context.Context, c *sql.Conn, query string, opts cursor.S
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// QueryPlainPlan admits one read and enables SHOWPLAN_XML on this pinned
+	// connection before calling here. SQL Server estimates without executing it.
+	// codeql[go/sql-injection]
 	rows, err := c.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
