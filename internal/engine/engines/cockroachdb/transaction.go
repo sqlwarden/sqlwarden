@@ -20,6 +20,9 @@ const keepOpenBeforeDDL = "SELECT pg_catalog.set_config(name, 'off', true) FROM 
 // schema change joins the transaction or fails. If that is not possible, BeginTx
 // fails and leaves no transaction open.
 func (d *driver) BeginTx(ctx context.Context) error {
+	if d.manual != nil {
+		return d.beginManual(ctx)
+	}
 	if err := d.Driver.BeginTx(ctx); err != nil {
 		return err
 	}

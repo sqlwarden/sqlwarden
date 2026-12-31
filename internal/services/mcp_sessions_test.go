@@ -212,7 +212,7 @@ func TestMCPSessionsCockroachDB(t *testing.T) {
 			id := f.refs["x"].ConnectionID
 			checkNamedReadOnlySession(t, c, id)
 			checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
-			refuseWritableSessions(t, c, id)
+			refuseLegacyWritableSessions(t, c, id)
 			checkProtectedSession(t, f, c, "SELECT current_setting('session_id')", "SELECT set_config('application_name','agent',false)", "SELECT pg_try_advisory_lock(789)", "SELECT (NOT pg_try_advisory_lock(789))::INT8")
 			checkCommittedReads(t, f, c)
 			checkReadOnlyTarget(t, f, c, func() { f.awaitCockroachDB(t, "", 0) })

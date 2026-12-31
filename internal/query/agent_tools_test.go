@@ -75,7 +75,7 @@ func TestDelegatedTools(t *testing.T) {
 	mariadb.OpenSession.WriteManual = ToolConditional
 	want := map[string]ToolSupport{
 		"postgres": postgres, "mysql": mysql, "oracle": oracle, "neon": none, "supabase": none, "missing": none,
-		"mariadb": mariadb, "cockroachdb": protected, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": sqlserver,
+		"mariadb": mariadb, "cockroachdb": mariadb, "yugabyte": protected, "tidb": planned, "sqlite": sqlite, "sqlserver": sqlserver,
 	}
 	for driver, tools := range want {
 		if got := DelegatedTools(driver, all); got != tools {

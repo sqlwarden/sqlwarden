@@ -26,6 +26,7 @@ type Driver struct {
 	config       *pgx.ConnConfig
 	pools        *databasePools
 	currentTx    *sql.Tx
+	tunnelled    bool
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -120,6 +121,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 	}
 	d.db = db
 	d.config = config
+	d.tunnelled = cfg.SSHDialer != nil
 	d.pools = &databasePools{pools: map[string]*sql.DB{}}
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope

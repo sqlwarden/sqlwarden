@@ -51,6 +51,10 @@ func (d *registeredDriver) PinNative(ctx context.Context) error {
 // PinNativeSession reserves one connection from a private PostgreSQL wire pool
 // and ensures that Close physically discards it without issuing SQL.
 func PinNativeSession(ctx context.Context, d *Driver) error {
+	return pinDiscardableSession(ctx, d)
+}
+
+func pinDiscardableSession(ctx context.Context, d *Driver) error {
 	if err := PinSession(ctx, d); err != nil {
 		return err
 	}
