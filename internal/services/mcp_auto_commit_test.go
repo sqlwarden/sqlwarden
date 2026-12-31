@@ -244,12 +244,12 @@ func TestMCPAutoCommitPermissions(t *testing.T) {
 			c := grantClient(t, f.delegationFixture, server, version, access.PermConnDQL, access.PermConnDML)
 			id := f.refs["x"].ConnectionID
 			support, _ := listedSupport(t, c, id)
-			if support.OpenSession.WriteAuto != query.ToolSupported || support.OpenSession.WriteManual != query.ToolUnavailable {
+			if support.OpenSession.WriteAuto != query.ToolSupported || support.OpenSession.WriteManual != query.ToolConditional {
 				t.Fatalf("unexpected SQLite support: %+v", support.OpenSession)
 			}
 			dml := grantClient(t, f.delegationFixture, server, version, access.PermConnDML)
 			dmlSupport, _ := listedSupport(t, dml, id)
-			if dmlSupport.OpenSession.WriteAuto != query.ToolUnavailable || slices.Contains(toolNames(t, dml), "open_session") {
+			if dmlSupport.OpenSession.WriteAuto != query.ToolUnavailable || dmlSupport.OpenSession.WriteManual != query.ToolUnavailable || slices.Contains(toolNames(t, dml), "open_session") {
 				t.Fatal("DML alone must not open a SQLite session")
 			}
 			open := map[string]any{"connection_id": id, "mode": "write_auto"}

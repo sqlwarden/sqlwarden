@@ -266,12 +266,6 @@ func checkNamedReadOnlySession(t *testing.T, c *sdk.ClientSession, id int64) {
 	callRead(t, c, "close_session", args, false)
 }
 
-func refuseWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
-	t.Helper()
-	refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "mode": "write_manual"}, "unsupported")
-	refuseLegacyWritableSessions(t, c, id)
-}
-
 func refuseLegacyWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
 	t.Helper()
 	for _, mode := range []map[string]any{
@@ -287,12 +281,12 @@ func refuseLegacyWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) 
 
 func checkSQLiteSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	id := f.refs["x"].ConnectionID
-	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "atomic_batch_eligible")
+	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "atomic_batch_eligible", "write_transaction")
 	refuse := func(name string, args map[string]any, code string) {
 		t.Helper()
 		refuseCall(t, c, name, args, code)
 	}
-	refuseWritableSessions(t, c, id)
+	refuseLegacyWritableSessions(t, c, id)
 	var opened query.AgentStatus
 	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_only"}, false)), &opened))
 	if opened.ID == "" || opened.Access != "read_only" || opened.Mode != "auto" || opened.Open {
