@@ -38,6 +38,8 @@ type Owner struct {
 	Analyze bool
 	// AgentAutoCommit forbids manual transactions and checks pinned reuse.
 	AgentAutoCommit bool
+	// ManualPreflight requires the named manual-commit session checks.
+	ManualPreflight bool
 	// AgentNative restricts the session and opening to native execution.
 	AgentNative bool
 	AgentLimits AgentSessionLimits
@@ -47,7 +49,7 @@ type Owner struct {
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
 
 func (s *Session) owner() Owner {
-	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze, AgentAutoCommit: s.agentAutoCommit, AgentNative: s.agentNative}
+	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze, AgentAutoCommit: s.agentAutoCommit, ManualPreflight: s.manualPreflight, AgentNative: s.agentNative}
 }
 
 // Target is an open link to a target database. Teardown runs after the driver

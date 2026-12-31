@@ -64,7 +64,7 @@ func TestDelegatedTools(t *testing.T) {
 	sqlite.OpenSession.WriteManual = ToolConditional
 	mysql := protected
 	mysql.AnalyzeQuery = ToolConditional
-	mysql.OpenSession = SessionSupport{ToolSupported, ToolSupported, ToolSupported, ToolUnavailable}
+	mysql.OpenSession = SessionSupport{ToolSupported, ToolSupported, ToolConditional, ToolUnavailable}
 	postgres := mysql
 	postgres.ApplyBatch = ToolSupported
 	oracle := single

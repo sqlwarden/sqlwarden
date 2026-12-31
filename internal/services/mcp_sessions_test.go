@@ -477,7 +477,8 @@ func checkManualSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, dd
 		}
 		exec("UPDATE edits SET id=2 WHERE id=91427", false)
 		failure := exec("INSERT INTO missing_edits VALUES (3)", true)
-		if !strings.Contains(failure, `"pending_statements":3`) || !strings.Contains(failure, `"open":true`) || strings.Contains(failure, "edits") {
+		if !strings.Contains(failure, `"code":"statement_error"`) || !strings.Contains(failure, `"pending_statements":3`) ||
+			!strings.Contains(failure, `"open":true`) || strings.Contains(failure, "91427") {
 			t.Fatalf("unexpected failed statement status: %s", failure)
 		}
 		exec("COMMIT", true)

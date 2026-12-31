@@ -79,6 +79,7 @@ type Session struct {
 	Driver            string // registered name of the engine the session was opened with
 	readOnly          bool   // fixed at open, independent of GrantID
 	agentAutoCommit   bool
+	manualPreflight   bool
 	agentNative       bool
 	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
@@ -464,7 +465,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 }
 
 func (s *Session) protectionError(err error) error {
-	if _, checked := s.Conn.(transaction.ManualCommitSession); checked && s.agentEnded != nil && s.txMode == TxModeManual {
+	if s.manualPreflight && s.txMode == TxModeManual {
 		return ErrAgentUncertain
 	}
 	if s.GrantID != "" {
@@ -1031,6 +1032,7 @@ func newSession(owner Owner, driver string, target Target) *Session {
 		GrantID:         owner.GrantID,
 		agentEnded:      owner.AgentEnded,
 		agentAutoCommit: owner.AgentAutoCommit,
+		manualPreflight: owner.ManualPreflight,
 		agentNative:     owner.AgentNative,
 		Driver:          driver,
 		private:         owner.Private,

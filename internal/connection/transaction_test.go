@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
@@ -126,6 +127,37 @@ func TestAgentCloseRequiresRollbackConfirmation(t *testing.T) {
 	driver.failNextRollback = true
 	if err := s.close(); err == nil {
 		t.Fatal("agent session close reported success after the target failed to confirm rollback")
+	}
+}
+
+type mockManualCommitDriver struct{ mockTxDriver }
+
+var _ transaction.ManualCommitSession = (*mockManualCommitDriver)(nil)
+
+func (*mockManualCommitDriver) PinManualCommit(context.Context) error { return nil }
+
+func (*mockManualCommitDriver) ClassifyManualCommit(context.Context, string) (classifier.Result, error) {
+	return classifier.Result{}, nil
+}
+
+func TestManualCommitProtectionFailureBySessionMode(t *testing.T) {
+	failure := errors.New("savepoint failed")
+	for _, tc := range []struct {
+		name  string
+		owner Owner
+		want  error
+	}{
+		{"editor", Owner{}, failure},
+		{"legacy", Owner{GrantID: "g", AgentEnded: func(bool, bool, string) {}}, engine.ErrStatementProtection},
+		{"named", Owner{GrantID: "g", AgentEnded: func(bool, bool, string) {}, ManualPreflight: true}, ErrAgentUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSession(tc.owner, "test", Target{Driver: &mockManualCommitDriver{}})
+			s.txMode = TxModeManual
+			if got := s.protectionError(failure); !errors.Is(got, tc.want) {
+				t.Fatalf("protection error = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

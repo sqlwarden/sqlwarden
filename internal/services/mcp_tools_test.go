@@ -168,7 +168,7 @@ func TestMCPToolSupportWire(t *testing.T) {
 	server, raw := toolServer(t, f)
 	c := connectMCP(t, server, raw, mcpVersions[0])
 	_, wire := listedSupport(t, c, f.refs["x"].ConnectionID)
-	const want = `{"run_query":"supported","explain_query":"supported","analyze_query":"conditional","apply_change":"supported","apply_batch":"supported","open_session":{"read_only":"supported","write_auto":"supported","write_manual":"supported","native":"unavailable"},"execute_native":"unavailable"}`
+	const want = `{"run_query":"supported","explain_query":"supported","analyze_query":"conditional","apply_change":"supported","apply_batch":"supported","open_session":{"read_only":"supported","write_auto":"supported","write_manual":"conditional","native":"unavailable"},"execute_native":"unavailable"}`
 	var got, expected map[string]any
 	mustFor(t)(json.Unmarshal([]byte(wire), &got))
 	mustFor(t)(json.Unmarshal([]byte(want), &expected))
