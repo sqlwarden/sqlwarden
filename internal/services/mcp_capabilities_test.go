@@ -60,13 +60,17 @@ func TestMCPCapabilities(t *testing.T) {
 	single := []string{"single_read", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation"}
 	plans := append(slices.Clone(single), "plain_explain")
 	reads := append(slices.Clone(plans), "read_only_session")
-	batches := append(slices.Clone(reads), "atomic_batch_eligible")
+	manual := append(slices.Clone(plans), "write_transaction")
+	manualRead := append(slices.Clone(reads), "write_transaction")
+	batches := append(slices.Clone(manualRead), "atomic_batch_eligible")
+	oracle := append(slices.Clone(single), "read_only_session", "write_transaction")
 	for _, tc := range []struct {
 		driver string
 		modes  []string
 	}{
 		{"postgres", postgresModes}, {"mysql", mysqlModes}, {"neon", nil}, {"supabase", nil}, {"missing", nil},
-		{"sqlite", append(slices.Clone(batches), "write_transaction")}, {"cockroachdb", reads}, {"yugabyte", plans}, {"mariadb", reads}, {"tidb", plans}, {"oracle", single}, {"sqlserver", plans},
+		{"sqlite", batches}, {"cockroachdb", manualRead}, {"yugabyte", manualRead},
+		{"mariadb", manualRead}, {"tidb", manual}, {"oracle", oracle}, {"sqlserver", manual},
 	} {
 		f.table.exec("UPDATE connections SET driver=? WHERE id=?", tc.driver, id)
 		checkModes(t, c, id, tc.modes...)
