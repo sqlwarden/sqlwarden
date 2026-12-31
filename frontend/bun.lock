@@ -68,6 +68,7 @@
         "@iconify-json/ri": "^1.2.10",
         "@iconify-json/vscode-icons": "^1.2.75",
         "@iconify/utils": "^3.1.8",
+        "@paper-design/shaders-react": "0.0.84",
         "@tanstack/devtools-vite": "^0.8.8",
         "@tanstack/react-devtools": "^0.10.17",
         "@tanstack/react-router-devtools": "1.167.0",
@@ -461,6 +462,10 @@
     "@oxc-parser/binding-win32-x64-msvc": ["@oxc-parser/binding-win32-x64-msvc@0.120.0", "", { "os": "win32", "cpu": "x64" }, "sha512-ys+upfqNtSu58huAhJMBKl3XCkGzyVFBlMlGPzHeFKgpFF/OdgNs1MMf8oaJIbgMH8ZxgGF7qfue39eJohmKIg=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.120.0", "", {}, "sha512-k1YNu55DuvAip/MGE1FTsIuU3FUCn6v/ujG9V7Nq5Df/kX2CWb13hhwD0lmJGMGqE+bE1MXvv9SZVnMzEXlWcg=="],
+
+    "@paper-design/shaders": ["@paper-design/shaders@0.0.84", "", {}, "sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA=="],
+
+    "@paper-design/shaders-react": ["@paper-design/shaders-react@0.0.84", "", { "dependencies": { "@paper-design/shaders": "0.0.84" }, "peerDependencies": { "@types/react": "^18 || ^19", "react": "^18 || ^19" }, "optionalPeers": ["@types/react"] }, "sha512-Lq7OsitcVnDpZAFzZN3SPWYI9vfuQFsj9o7vmHPWDOLOmiwTFYyGOx7+yngc9+M2zjohn5nNME/SVdbXLIxVrw=="],
 
     "@replit/codemirror-indentation-markers": ["@replit/codemirror-indentation-markers@6.5.3", "", { "peerDependencies": { "@codemirror/language": "^6.0.0", "@codemirror/state": "^6.0.0", "@codemirror/view": "^6.0.0" } }, "sha512-hL5Sfvw3C1vgg7GolLe/uxX5T3tmgOA3ZzqlMv47zjU1ON51pzNWiVbS22oh6crYhtVhv8b3gdXwoYp++2ilHw=="],
 

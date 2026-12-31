@@ -161,10 +161,58 @@
   border-radius: var(--radius-md);
 }
 
-.quiet-surface .quiet-field {
+.quiet-surface .quiet-field,
+.quiet-form .quiet-field {
   height: 2.75rem;
   padding-inline: 0.875rem;
   font-size: 0.9375rem;
   background: var(--card);
   border-radius: var(--radius-xl);
+}
+
+/* For browsers that can't run the shaders. */
+.backdrop-plain {
+  background: linear-gradient(
+    150deg,
+    color-mix(in oklab, var(--primary) 5%, var(--muted)),
+    color-mix(in oklab, var(--primary) 40%, var(--muted))
+  );
+}
+
+.fade-ground {
+  background: color-mix(in oklab, var(--primary) 3%, var(--card));
+}
+
+/* Eased, because a straight fade shows where it begins and ends. */
+.fade-to-left,
+.fade-to-right {
+  mask-image: linear-gradient(
+    var(--away),
+    black 30%,
+    rgb(0 0 0 / 86%) 42%,
+    rgb(0 0 0 / 60%) 55%,
+    rgb(0 0 0 / 30%) 68%,
+    rgb(0 0 0 / 10%) 82%,
+    transparent
+  );
+}
+
+.fade-to-left {
+  --away: to left;
+}
+
+.fade-to-right {
+  --away: to right;
+}
+
+/* On phones there is no room beside the ribbon, so it fades around the logo. */
+@media (width < 40rem) {
+  .clear-of-logo {
+    mask-image: radial-gradient(
+      ellipse 20rem 11rem at 0 0,
+      transparent 45%,
+      rgb(0 0 0 / 45%) 70%,
+      black
+    );
+  }
 }

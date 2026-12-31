@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import { Button } from '#/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '#/components/ui/sheet'
 import {
@@ -11,6 +11,7 @@ import { Appearance } from './Appearance'
 import { ApproveAccessPage, requests, type AgentRequest } from './ApproveAccessPage'
 import { signInSetups, type SignInSetup } from './directoryData'
 import { AuthPreview } from './AuthPreview'
+import { backdrops, type BackdropName } from './Backdrop'
 import { DeveloperSignIn } from './DeveloperSignIn'
 import { pageStates, type PageState } from './ConnectionsPage'
 import {
@@ -24,6 +25,9 @@ import {
 import { OrganizationPreview } from './OrganizationPreview'
 import { PlanPage } from './PlanPage'
 import { QuietSignIn } from './QuietSignIn'
+import { formSides, QuietSplitSignIn, type FormSide, type SplitProps } from './QuietSplitSignIn'
+import { RibbonRightSignIn, RibbonLeftSignIn } from './RibbonSignIn'
+import { QuietCardSignIn, QuietFadeSignIn } from './QuietBlendSignIn'
 import { organizations } from './sampleData'
 import {
   instanceSizes,
@@ -57,8 +61,25 @@ const layouts = ['Regular', 'Inset', 'Island'] as const
 const amounts = ['Small', 'Large'] as const
 const sizes = ['Small', '40', '100'] as const
 const modes = ['Expanded', 'Icons', 'Hidden'] as const
-/** The design systems with a sign-in page of their own. The others borrow the quiet one. */
-const signInDesigns = ['Quiet productivity', 'Developer infrastructure'] as const
+const signInDesignNames = [
+  'Quiet',
+  'Quiet split',
+  'Quiet fade',
+  'Quiet card',
+  'Ribbon',
+  'Ribbon flipped',
+  'Developer',
+] as const
+type SignInDesign = (typeof signInDesignNames)[number]
+const signInDesigns: Record<SignInDesign, ComponentType<SplitProps>> = {
+  Quiet: QuietSignIn,
+  'Quiet split': QuietSplitSignIn,
+  'Quiet fade': QuietFadeSignIn,
+  'Quiet card': QuietCardSignIn,
+  Ribbon: RibbonRightSignIn,
+  'Ribbon flipped': RibbonLeftSignIn,
+  Developer: DeveloperSignIn,
+}
 const withDirectory = ['#members', '#teams', '#access', '#roles']
 const starts: Partial<Record<string, Place>> = {
   '#home': home,
@@ -116,6 +137,9 @@ export function PagePreview({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<AgentRequest>('First time')
   const [policy, setPolicy] = useState<AgentPolicy>('On')
   const [amount, setAmount] = useState<AgentAmount>('Large')
+  const [signInDesign, setSignInDesign] = useState<SignInDesign>('Ribbon flipped')
+  const [backdrop, setBackdrop] = useState<BackdropName>('Silk')
+  const [side, setSide] = useState<FormSide>('Left')
   const [instance, setInstance] = useState<InstanceSize>('Several')
   const [methods, setMethods] = useState<SignInMethods>('OIDC and password')
   const [last, setLast] = useState<Remembered>('Nothing')
@@ -128,8 +152,7 @@ export function PagePreview({ children }: { children: ReactNode }) {
     : large
       ? 'Directory sync'
       : 'Invites only'
-  const signInDesign = style === signInDesigns[1] ? style : signInDesigns[0]
-  const SignIn = signInDesign === signInDesigns[1] ? DeveloperSignIn : QuietSignIn
+  const SignIn = signInDesigns[signInDesign]
   if (!pages.some(([url]) => hash === url)) return <>{children}</>
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -160,6 +183,8 @@ export function PagePreview({ children }: { children: ReactNode }) {
           ) : hash.startsWith('#login') ? (
             <SignIn
               key={hash + signInDesign + instance + methods + last}
+              side={side}
+              backdrop={backdrop}
               size={instance}
               methods={methods}
               last={last}
@@ -197,11 +222,22 @@ export function PagePreview({ children }: { children: ReactNode }) {
             {hash.startsWith('#login') && (
               <div className="flex flex-wrap items-center gap-2.5">
                 <Choice
-                  label="Design system"
-                  options={signInDesigns}
+                  label="Design"
+                  options={signInDesignNames}
                   value={signInDesign}
-                  onChange={setStyle}
+                  onChange={setSignInDesign}
                 />
+                {signInDesign.startsWith('Quiet ') && (
+                  <>
+                    <Choice
+                      label="Background"
+                      options={backdrops}
+                      value={backdrop}
+                      onChange={setBackdrop}
+                    />
+                    <Choice label="Form" options={formSides} value={side} onChange={setSide} />
+                  </>
+                )}
                 <Choice
                   label="Organizations"
                   options={instanceSizes}

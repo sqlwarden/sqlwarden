@@ -1,12 +1,13 @@
 import { ThemeSelector } from '#/components/auth/ThemeSelector'
-import { BrandMark } from '#/lib/brand/BrandMark'
+import { useBrand } from '#/lib/brand/brand'
 import { useSignIn, type SignInProps } from './signInFlow'
 import { SignInSteps, signInTitle } from './SignInParts'
 
-const look = { input: 'quiet-field', button: 'h-11 rounded-xl' }
+export const quietLook = { input: 'quiet-field', button: 'h-11 rounded-xl' }
 
 /** Quiet productivity: one column on an empty page, after Linear and Vercel. */
 export function QuietSignIn(props: SignInProps) {
+  const brand = useBrand()
   const flow = useSignIn(props)
   return (
     <main className="quiet-surface flex min-h-full flex-col px-6 py-6">
@@ -14,11 +15,11 @@ export function QuietSignIn(props: SignInProps) {
         <ThemeSelector />
       </div>
       <div className="m-auto w-full max-w-[22rem] py-10">
-        <BrandMark size={34} />
-        <h1 className="mt-7 font-heading text-[1.75rem] leading-tight font-semibold tracking-tight">
+        <brand.LogoLockup size={28} className="text-foreground" />
+        <h1 className="mt-9 font-heading text-[1.75rem] leading-tight font-semibold tracking-tight">
           {signInTitle(flow)}
         </h1>
-        <SignInSteps flow={flow} look={look} />
+        <SignInSteps flow={flow} look={quietLook} />
       </div>
     </main>
   )
