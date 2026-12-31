@@ -79,6 +79,9 @@ func RunPreparedTransactionStatement(ctx context.Context, d *Driver, sql string,
 	if d.currentTx == nil {
 		return nil, transaction.ErrNoOpenTransaction
 	}
+	// The managed path supplies a complete, admitted SQL statement or a fixed
+	// probe. Preparation enforces one statement; bind values stay separate.
+	// codeql[go/sql-injection]
 	stmt, err := d.currentTx.PrepareContext(ctx, sql)
 	if err != nil {
 		return nil, err
