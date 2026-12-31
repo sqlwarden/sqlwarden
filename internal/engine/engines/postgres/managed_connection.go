@@ -47,6 +47,31 @@ func PinManagedConnection(ctx context.Context, d *Driver) (func(), error) {
 	return func() { _ = socket.Close() }, nil
 }
 
+var errManagedTransaction = errors.New("postgres: cannot confirm a pinned transaction")
+
+// CheckPinnedTransaction checks ReadyForQuery without submitting SQL. The
+// caller must serialize access to the pinned driver, as for transaction control.
+// allowFailed also accepts the state in which the target needs a rollback.
+func CheckPinnedTransaction(ctx context.Context, d *Driver, allowFailed bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d.pinned == nil || !d.InTransaction() {
+		return errManagedTransaction
+	}
+	return d.pinned.Raw(func(raw any) error {
+		c, ok := raw.(*stdlib.Conn)
+		if !ok || c.Conn().IsClosed() {
+			return errManagedTransaction
+		}
+		state := c.Conn().PgConn().TxStatus()
+		if state != 'T' && !(allowFailed && state == 'E') {
+			return errManagedTransaction
+		}
+		return nil
+	})
+}
+
 // RunPreparedTransactionStatement submits exactly one statement through the
 // extended protocol on the current Go transaction, without a pool retry.
 // scan selects bounded rows instead of an affected-row count.
