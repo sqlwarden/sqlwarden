@@ -36,6 +36,7 @@ func TestNativeStatementBoundary(t *testing.T) {
 		{"SELECT 1; SELECT 2", false, false},
 		{"BEGIN; COMMIT", false, false},
 		{"LOAD DATA LOCAL INFILE 'fixture.csv' INTO TABLE edits", false, false},
+		{"LOAD XML LOCAL INFILE 'fixture.xml' INTO TABLE edits", false, false},
 		{"-- comment only", false, false},
 		{"SELECT 1\x00", false, false},
 		{"ROLLBACK TO SAVEPOINT checkpoint", true, false},

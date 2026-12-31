@@ -130,7 +130,7 @@ PostgreSQL, MySQL, MariaDB, TiDB, CockroachDB, YugabyteDB, and SQL Server suppor
 | SQLite | Running native SQL is not isolated from SQLWarden's filesystem. |
 | Neon, Supabase | Native database sessions and direct endpoints have not been verified for these hosted services. |
 
-An unsupported request never falls back to another tool or database session. For engines other than SQL Server, each call accepts one parsed SQL statement; some valid statements are not supported by the parser or the target's prepared statement protocol. Native execution does not process client scripts or client-side data transfer commands.
+An unsupported request never falls back to another tool or database session. PostgreSQL, CockroachDB, and YugabyteDB parse the original SQL on the target using the extended protocol and reject requests with more than one statement. Native execution on these engines refuses `COPY`, including server-side forms. MySQL, MariaDB, and TiDB require one statement accepted by SQLWarden's parser and the target's binary prepare protocol. Some vendor syntax, such as MariaDB `INSERT ... RETURNING` and TiDB `TRACE`, is not admitted. The fixed transaction commands that use the text protocol do not admit scripts. Native execution does not process client scripts or client-side data transfer commands.
 
 Pass exactly one `connection_id` or `session_id`, SQL, and `confirm_execute: true`:
 

@@ -10,6 +10,35 @@ import (
 	"github.com/sqlwarden/internal/engine/transaction"
 )
 
+func TestNativePostgresAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		sql      string
+		admitted bool
+	}{
+		{"SELECT 'COPY widgets FROM STDIN'", true},
+		{"SELECT 1; SELECT 2", true}, // The extended protocol decides.
+		{"(VALUES (1))", true},
+		{"UPSERT INTO edits VALUES (1)", true},
+		{"SHOW CREATE TABLE edits", true},
+		{"SELECT id FROM edits AS OF SYSTEM TIME '-1s'", true},
+		{"SELECT syntax_error FROM", true}, // The target supplies the diagnostic.
+		{"-- comment\r/* outer /* nested */ comment */ SELECT 1", true},
+		{"", false},
+		{"; -- empty\n ; /* comment */", false},
+		{"/* unclosed", false},
+		{"SELECT 1\x00", false},
+		{"\\copy edits TO STDOUT", false},
+		{"COPY edits FROM STDIN", false},
+		{"; -- comment\n /* comment */ cOpY (SELECT 1) TO STDOUT", false},
+		{"COPY edits TO 'server.csv'", false},
+	} {
+		err := CheckNativeStatement(t.Context(), tc.sql)
+		if tc.admitted && err != nil || !tc.admitted && !errors.Is(err, transaction.ErrNativeStatement) {
+			t.Errorf("CheckNativeStatement(%q): %v; admitted want %t", tc.sql, err, tc.admitted)
+		}
+	}
+}
+
 func TestNativePostgresDiagnostic(t *testing.T) {
 	const message = "column fixture_column_missing does not exist"
 	for _, tc := range []struct {

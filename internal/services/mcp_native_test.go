@@ -52,6 +52,13 @@ func TestMCPNativePostgres(t *testing.T) {
 		})
 	}
 	checkNativeMissingColumn(t, f, c)
+	const original = " \n/* original /* nested */ comment */ SeLeCt current_query(); -- unchanged\n"
+	text := readNativeResult(t, c, nativeOneShot(f, original), original).Result
+	if text.RowsReturned != 1 || text.Rows[0][0].Text != original {
+		t.Fatalf("target did not receive original SQL: %+v", text)
+	}
+	assertNativeSyntaxError(t, c, nativeOneShot(f, "SELECT id FROM"), "syntax error")
+	assertNativeSyntaxError(t, c, nativeOneShot(f, "SELECT 1; SELECT 2"), "multiple")
 	f.awaitSessions(t, 0)
 	checkNativeSession(t, f, c, id)
 	checkNativeAdmission(t, f, id)
@@ -73,6 +80,16 @@ func assertNativeMissingColumn(t *testing.T, c *sdk.ClientSession, args map[stri
 	mustFor(t)(json.Unmarshal([]byte(body), &problem))
 	if problem.Code != "statement_error" || !strings.Contains(strings.ToLower(problem.Message), "fixture_column_missing") {
 		t.Fatalf("missing actionable target diagnostic: %s", body)
+	}
+}
+
+func assertNativeSyntaxError(t *testing.T, c *sdk.ClientSession, args map[string]any, wantMessage string) {
+	t.Helper()
+	body := callRead(t, c, "execute_native", args, true)
+	var problem struct{ Code, Message string }
+	mustFor(t)(json.Unmarshal([]byte(body), &problem))
+	if problem.Code != "statement_error" || !strings.Contains(strings.ToLower(problem.Message), wantMessage) {
+		t.Fatalf("missing target parse refusal: %s", body)
 	}
 }
 
@@ -98,7 +115,7 @@ func checkNativeSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, id
 	callRead(t, c, "commit", session, true)
 	callRead(t, c, "rollback", session, true)
 	callRead(t, c, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": "SELECT 1"}, true)
-	refuseCall(t, c, "execute_native", map[string]any{"session_id": opened.ID, "sql": "SELECT 1; SELECT 2", "confirm_execute": true}, "native_unavailable")
+	assertNativeSyntaxError(t, c, map[string]any{"session_id": opened.ID, "sql": "SELECT 1; SELECT 2", "confirm_execute": true}, "multiple")
 	assertNativeMissingColumn(t, c, map[string]any{"session_id": opened.ID, "sql": "SELECT fixture_column_missing FROM edits", "confirm_execute": true})
 	if !strings.Contains(exec("SELECT n FROM generate_series(1, 30) AS n"), `"rows_returned":10`) {
 		t.Fatal("row budget did not apply")

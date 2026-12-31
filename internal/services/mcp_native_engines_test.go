@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mysqlconfig "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sqlwarden/internal/access"
@@ -27,6 +28,7 @@ func TestMCPNativeMySQL(t *testing.T) {
 	mustFor(t)(err)
 	f := nativeTarget(t, "mysql", "mysql", dsn)
 	c, _ := checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "actual time", "SELECT CONNECTION_ID()")
+	checkNativeMySQLAdmission(t, f, c, 1064)
 	f.awaitMySQL(t, "", 0)
 	checkNativeMySQLRows(t, f, c)
 	checkNativeMySQLCancellation(t, f)
@@ -34,20 +36,29 @@ func TestMCPNativeMySQL(t *testing.T) {
 
 func TestMCPNativeMariaDB(t *testing.T) {
 	f := nativeTarget(t, "mariadb", "mysql", startMariaDB(t))
-	checkNativeTarget(t, f, "SELECT 47 AS native_mariadb", "native_mariadb", "SELECT CONNECTION_ID()")
+	c, _ := checkNativeTarget(t, f, "SELECT 47 AS native_mariadb", "native_mariadb", "SELECT CONNECTION_ID()")
+	checkNativeMySQLAdmission(t, f, c, 1064,
+		"INSERT INTO edits VALUES (50) RETURNING id",
+		"ANALYZE SELECT id FROM edits",
+		"CREATE SEQUENCE native_ids",
+		"SELECT NEXT VALUE FOR native_ids",
+	)
 	f.awaitMySQL(t, "", 0)
 }
 
 func TestMCPNativeTiDB(t *testing.T) {
 	dsn := startAutoCommitTarget(t, "pingcap/tidb:v7.5.1", "4000/tcp", "mysql", "root@tcp(%s)/test", nil)
 	f := nativeTarget(t, "tidb", "mysql", dsn)
-	checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "execution info", "SELECT CONNECTION_ID()")
+	c, _ := checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "execution info", "SELECT CONNECTION_ID()")
+	checkNativeMySQLAdmission(t, f, c, 8115, "ADMIN SHOW DDL", "TRACE SELECT id FROM edits")
 	f.awaitMySQL(t, "", 0)
 }
 
 func TestMCPNativeCockroachDB(t *testing.T) {
 	f := nativeTarget(t, "cockroachdb", "pgx", startCockroachDB(t))
-	checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "execution time", "SELECT current_setting('session_id')", true)
+	c, _ := checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "execution time", "SELECT current_setting('session_id')", true)
+	assertNativeSyntaxError(t, c, nativeOneShot(f, "SELECT 1; SELECT 2"), "prepared statement had 2 statements")
+	checkNativeCockroachDialect(t, f, c)
 	f.awaitCockroachDB(t, "", 0)
 }
 
@@ -55,9 +66,61 @@ func TestMCPNativeYugabyteDB(t *testing.T) {
 	dsn := startAutoCommitTarget(t, "yugabytedb/yugabyte:2024.2.11.0-b36", "5433/tcp", "pgx", "postgres://yugabyte:yugabyte@%s/yugabyte?sslmode=disable", []string{"bin/yugabyted", "start", "--background=false"})
 	f := nativeTarget(t, "yugabyte", "pgx", dsn)
 	c, pinned := checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "Execution Time", "SELECT pg_backend_pid()")
+	assertNativeSyntaxError(t, c, nativeOneShot(f, "SELECT 1; SELECT 2"), "multiple")
 	awaitNativeYSQLBackend(t, f, pinned.Integer)
 	out := readNativeResult(t, c, nativeOneShot(f, "SELECT pg_backend_pid()"), "SELECT pg_backend_pid()")
 	awaitNativeYSQLBackend(t, f, out.Result.Rows[0][0].Integer)
+}
+
+func checkNativeMySQLAdmission(t *testing.T, f *targetFixture, c *sdk.ClientSession, parseCode uint16, dialect ...string) {
+	t.Helper()
+	const script = "SELECT 1; SELECT 2"
+	// The parser gate and the target's binary prepare must each refuse a script.
+	stmt, err := f.admin.PrepareContext(t.Context(), script)
+	if stmt != nil {
+		_ = stmt.Close()
+	}
+	var target *mysqlconfig.MySQLError
+	if !errors.As(err, &target) || target.Number != parseCode {
+		t.Fatalf("binary prepare of two SELECTs did not return target error %d: %v", parseCode, err)
+	}
+	refuseCall(t, c, "execute_native", nativeOneShot(f, script), "native_unavailable")
+	for _, sql := range dialect {
+		refuseCall(t, c, "execute_native", nativeOneShot(f, sql), "native_unavailable")
+		verifyNativeMySQLDialect(t, f, sql)
+	}
+}
+
+func verifyNativeMySQLDialect(t *testing.T, f *targetFixture, sql string) {
+	t.Helper()
+	stmt, err := f.admin.PrepareContext(t.Context(), sql)
+	if err != nil {
+		t.Fatalf("binary prepare of %q: %v", sql, err)
+	}
+	defer func() { mustFor(t)(stmt.Close()) }()
+	rows, err := stmt.QueryContext(t.Context())
+	if err != nil {
+		t.Fatalf("binary execute of %q: %v", sql, err)
+	}
+	mustFor(t)(rows.Close())
+	t.Logf("Target accepted %s; native admission refused it", sql)
+}
+
+func checkNativeCockroachDialect(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	t.Helper()
+	run := func(sql string) query.AgentResult {
+		return readNativeResult(t, c, nativeOneShot(f, sql), sql)
+	}
+	run("CREATE TABLE native_dialect (id INT PRIMARY KEY)")
+	run("UPSERT INTO native_dialect VALUES (47)")
+	show := run("SHOW CREATE TABLE native_dialect")
+	if show.Result.RowsReturned != 1 {
+		t.Fatalf("SHOW CREATE TABLE did not return a row: %+v", show.Result)
+	}
+	read := run("SELECT id FROM native_dialect AS OF SYSTEM TIME '-1us'")
+	if read.Result.RowsReturned != 1 || read.Result.Rows[0][0].Integer != 47 {
+		t.Fatalf("time-travel read did not return the upsert: %+v", read.Result)
+	}
 }
 
 func nativeTarget(t *testing.T, engineID, driver, dsn string) *targetFixture {
@@ -91,7 +154,6 @@ func checkNativeTarget(t *testing.T, f *targetFixture, statement, wantOutput, id
 		t.Fatalf("missing native output: %s", body)
 	}
 	callRead(t, c, "execute_native", nativeOneShot(f, "INSERT INTO edits VALUES (1)"), false)
-	refuseCall(t, c, "execute_native", nativeOneShot(f, "SELECT 1; SELECT 2"), "native_unavailable")
 	checkNativeMissingColumn(t, f, c)
 	if f.count(t, "SELECT count(*) FROM edits") != 1 {
 		t.Fatal("one-shot insert was not committed")

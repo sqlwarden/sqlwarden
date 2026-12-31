@@ -9,7 +9,7 @@ import (
 )
 
 // ErrNativeStatement rejects input before any statement reaches the database.
-var ErrNativeStatement = errors.New("native execution requires one parsed statement")
+var ErrNativeStatement = errors.New("SQL does not meet the native execution requirements")
 
 // ErrNativeOutcome marks a native request whose outcome the driver could not
 // confirm. The connection must be discarded and the request must not be retried.

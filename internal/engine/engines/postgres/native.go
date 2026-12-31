@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bytebase/omni/pg/ast"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,21 +25,66 @@ func (*registeredDriver) CheckNative(ctx context.Context, sql string) error {
 	return CheckNativeStatement(ctx, sql)
 }
 
-// CheckNativeStatement requires one PostgreSQL statement without client-side COPY.
-// The target's extended protocol independently enforces the statement boundary.
+// CheckNativeStatement rejects empty input, NUL, and COPY before submission.
+// The target's extended protocol parses the original SQL and rejects scripts.
 func CheckNativeStatement(ctx context.Context, sql string) error {
-	if strings.ContainsRune(sql, 0) {
+	if ctx.Err() != nil || strings.ContainsRune(sql, 0) {
 		return transaction.ErrNativeStatement
 	}
-	statements, _, err := parsePostgres(ctx, sql)
-	if err != nil || len(statements) != 1 {
+	sql = nativeStatementStart(sql)
+	if sql == "" {
 		return transaction.ErrNativeStatement
 	}
-	if copy, ok := statements[0].AST.(*ast.CopyStmt); ok && copy.Filename == "" {
-		// Client-side COPY needs a separate streaming protocol.
+	if sql[0] == '(' {
+		return nil // A parenthesized query is not a COPY command.
+	}
+	n := 0
+	for n < len(sql) && (sql[n] >= 'a' && sql[n] <= 'z' || sql[n] >= 'A' && sql[n] <= 'Z') {
+		n++
+	}
+	// COPY is a top-level command. Its client streaming forms require a
+	// different wire exchange; do not try to identify them from the suffix.
+	if n == 0 || strings.EqualFold(sql[:n], "COPY") {
 		return transaction.ErrNativeStatement
 	}
 	return nil
+}
+
+// nativeStatementStart removes PostgreSQL trivia for inspection only.
+func nativeStatementStart(text string) string {
+	for {
+		text = strings.TrimLeft(text, " \t\r\n\f\v;")
+		switch {
+		case strings.HasPrefix(text, "--"):
+			i := strings.IndexAny(text, "\r\n")
+			if i < 0 {
+				return ""
+			}
+			text = text[i+1:]
+		case strings.HasPrefix(text, "/*"):
+			text = skipNativeBlockComment(text)
+		default:
+			return text
+		}
+	}
+}
+
+func skipNativeBlockComment(text string) string {
+	depth := 1
+	for i := 2; i+1 < len(text); i++ {
+		switch text[i : i+2] {
+		case "/*":
+			depth++
+			i++
+		case "*/":
+			depth--
+			if depth == 0 {
+				return text[i+2:]
+			}
+			i++
+		}
+	}
+	return ""
 }
 
 // PinNative implements [transaction.NativeSession].
