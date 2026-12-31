@@ -1,11 +1,46 @@
 package query
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/engine/transaction"
+	"github.com/sqlwarden/internal/execution"
 )
+
+func TestNativeStatementDiagnosticBudget(t *testing.T) {
+	const message = `<missing "column">`
+	batch := &NativeBatch{}
+	batchWire, _ := json.Marshal(batch)
+	messageWire, _ := json.Marshal(message)
+	for _, tc := range []struct {
+		name      string
+		err       error
+		batch     *NativeBatch
+		remaining int64
+		want      bool
+	}{
+		{"statement fits", transaction.NativeTargetError(message), nil, nativeErrorOverhead + int64(len(messageWire)), true},
+		{"escaped JSON too large", transaction.NativeTargetError(message), nil, nativeErrorOverhead + int64(len(messageWire)-1), false},
+		{"batch and message fit", transaction.NativeTargetError(message), batch, int64(len(batchWire) + len(messageWire)), true},
+		{"batch takes priority", transaction.NativeTargetError(message), batch, int64(len(batchWire) + len(messageWire) - 1), false},
+		{"message exceeds absolute cap", transaction.NativeTargetError(strings.Repeat("x", transaction.MaxStatementDiagnosticBytes+1)), nil, 1 << 20, false},
+		{"unconfirmed outcome", transaction.ErrNativeOutcome, batch, 1 << 20, false},
+		{"unclassified target error", &execution.TargetError{Err: errors.New(message)}, nil, 1 << 20, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := nativeStatementError(tc.err, tc.batch, tc.remaining)
+			got, ok := AgentStatementDiagnostic(err)
+			if ok != tc.want || ok && got != message || err.Error() != ErrNativeStatementFailed.Error() || !errors.Is(err, ErrNativeStatementFailed) {
+				t.Fatalf("unexpected native error: %v; diagnostic present: %t", err, ok)
+			}
+		})
+	}
+}
 
 func TestNativeSessionDeadlines(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

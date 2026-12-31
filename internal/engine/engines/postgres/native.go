@@ -90,22 +90,24 @@ func ExecuteNativeStatement(ctx context.Context, d *Driver, sql string, opts cur
 		rr := conn.PgConn().ExecParams(ctx, sql, nil, nil, nil, nil)
 		var err error
 		rs, err = collectNative(conn, rr, opts)
-		if err != nil && !confirmedNativeError(conn.PgConn(), err) {
-			return transaction.ErrNativeOutcome
+		if err != nil {
+			return nativePostgresError(conn.PgConn().IsClosed(), err)
 		}
-		return err
+		return nil
 	})
-	var target *pgconn.PgError
-	if err != nil && !errors.As(err, &target) {
+	if err != nil && !errors.Is(err, transaction.ErrNativeTarget) {
 		return nil, transaction.ErrNativeOutcome
 	}
 	return rs, err
 }
 
-func confirmedNativeError(conn *pgconn.PgConn, err error) bool {
+func nativePostgresError(closed bool, err error) error {
 	var target *pgconn.PgError
-	return !conn.IsClosed() && errors.As(err, &target) && target.SeverityUnlocalized == "ERROR" &&
-		!strings.HasPrefix(target.Code, "08") && target.Code != "40003" && target.Code != "57014"
+	if !closed && errors.As(err, &target) && target.SeverityUnlocalized == "ERROR" &&
+		!strings.HasPrefix(target.Code, "08") && target.Code != "40003" && target.Code != "57014" {
+		return transaction.NativeTargetError(target.Message)
+	}
+	return transaction.ErrNativeOutcome
 }
 
 func collectNative(conn *pgx.Conn, rr *pgconn.ResultReader, opts cursor.ScanOptions) (*result.ResultSet, error) {

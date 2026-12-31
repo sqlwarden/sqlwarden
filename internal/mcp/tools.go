@@ -139,7 +139,11 @@ func actionError(err error) actionProblem {
 	case errors.Is(err, query.ErrAgentSessionLimit):
 		return actionProblem{Code: "agent_session_limit", Message: "Wait for another agent action to finish, then retry."}
 	case errors.Is(err, query.ErrNativeStatementFailed):
-		return actionProblem{Code: "statement_error", Message: "The database reported a statement error. Do not retry automatically."}
+		message, ok := query.AgentStatementDiagnostic(err)
+		if !ok {
+			message = "The database reported a statement error. Do not retry automatically."
+		}
+		return actionProblem{Code: "statement_error", Message: message}
 	case errors.Is(err, access.ErrNotFound), errors.Is(err, access.ErrForbidden):
 		return actionProblem{Code: "not_available", Message: "Check your grant and connection access."}
 	case errors.Is(err, context.DeadlineExceeded):

@@ -51,12 +51,29 @@ func TestMCPNativePostgres(t *testing.T) {
 			}
 		})
 	}
+	checkNativeMissingColumn(t, f, c)
 	f.awaitSessions(t, 0)
 	checkNativeSession(t, f, c, id)
 	checkNativeAdmission(t, f, id)
 	checkNativeByteLimit(t, f, id)
 	checkNativeDisable(t, f)
+	checkNativeDiagnosticCleanup(t, f, id)
 	checkNativePostOpen(t, f)
+}
+
+func checkNativeMissingColumn(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	t.Helper()
+	assertNativeMissingColumn(t, c, nativeOneShot(f, "SELECT fixture_column_missing FROM edits"))
+}
+
+func assertNativeMissingColumn(t *testing.T, c *sdk.ClientSession, args map[string]any) {
+	t.Helper()
+	body := callRead(t, c, "execute_native", args, true)
+	var problem struct{ Code, Message string }
+	mustFor(t)(json.Unmarshal([]byte(body), &problem))
+	if problem.Code != "statement_error" || !strings.Contains(strings.ToLower(problem.Message), "fixture_column_missing") {
+		t.Fatalf("missing actionable target diagnostic: %s", body)
+	}
 }
 
 func setNativePolicy(t *testing.T, f *targetFixture, in settings.MCPChanges) settings.MCPUpdate {
@@ -82,7 +99,7 @@ func checkNativeSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, id
 	callRead(t, c, "rollback", session, true)
 	callRead(t, c, "execute_in_session", map[string]any{"session_id": opened.ID, "sql": "SELECT 1"}, true)
 	refuseCall(t, c, "execute_native", map[string]any{"session_id": opened.ID, "sql": "SELECT 1; SELECT 2", "confirm_execute": true}, "native_unavailable")
-	refuseCall(t, c, "execute_native", map[string]any{"session_id": opened.ID, "sql": "SELECT missing_column FROM edits", "confirm_execute": true}, "statement_error")
+	assertNativeMissingColumn(t, c, map[string]any{"session_id": opened.ID, "sql": "SELECT fixture_column_missing FROM edits", "confirm_execute": true})
 	if !strings.Contains(exec("SELECT n FROM generate_series(1, 30) AS n"), `"rows_returned":10`) {
 		t.Fatal("row budget did not apply")
 	}
@@ -242,6 +259,30 @@ func checkNativeCancellation(t *testing.T, f *targetFixture, p access.Principal,
 	awaitNativeUnknown(t, done)
 	f.awaitSessions(t, 0)
 	assertNativeGone(t, f, p, id)
+}
+
+type nativeCloseFailure struct{ *execution.LocalRuntime }
+
+func (r nativeCloseFailure) CloseNative(ctx context.Context, scope execution.Scope, id execution.SessionID) error {
+	if err := r.LocalRuntime.CloseNative(ctx, scope, id); err != nil {
+		return err
+	}
+	return errors.New("fixture native close failure")
+}
+
+func checkNativeDiagnosticCleanup(t *testing.T, f *targetFixture, id int64) {
+	t.Helper()
+	d := f.deps
+	d.Runtime = nativeCloseFailure{f.runtime}
+	q := mcpGraph(t, d).newQuery()
+	p := f.delegate(t, access.CredentialOAuthToken, access.PermConnExecute)
+	out, err := q.ExecuteNative(t.Context(), p, query.NativeInput{
+		ConnectionID: id, SQL: "SELECT fixture_column_missing FROM edits", ConfirmExecute: true,
+	})
+	_, hasDiagnostic := query.AgentStatementDiagnostic(err)
+	if !errors.Is(err, query.ErrAgentUnknown) || out.Outcome != "unknown" || hasDiagnostic {
+		t.Fatalf("cleanup failure did not suppress the target diagnostic: %v, %v", out.Outcome, err)
+	}
 }
 
 type nativeOpeningGate struct {

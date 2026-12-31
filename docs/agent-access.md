@@ -142,7 +142,7 @@ With `connection_id`, SQLWarden opens a fresh connection and discards it after t
 
 On Oracle, use `connection_id`, never `session_id` or `open_session` with `mode: "native"`. SQLWarden submits the admitted SQL unchanged. Omit the final semicolon. The Oracle adapter accepts parsed `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE TABLE`, `ALTER TABLE`, and `DROP` statements. It does not accept PL/SQL, SQL scripts, or transaction commands. Some forms within the accepted kinds can still fail at the driver or database. The go-ora driver controls auto-commit for writes, and Oracle applies its own rules for DDL. SQLWarden sends no transaction commands. On cancellation, SQLWarden drops the connection and reports `unknown`. Oracle can keep working until it notices the disconnect. A write waiting on a lock can still commit after the lock is released.
 
-Results may include rows, a command tag, or a count of affected rows, depending on the driver. MySQL, MariaDB, and TiDB return the first set of rows and mark the result as partial if there are more sets. They do not report a command tag or affected-row count in this mode. The ordinary result limits apply; partial results have no next page. `completed` means the target reported completion, not necessarily a commit. Native statement errors omit details from the target. Neither a statement error, cancellation, nor a closed connection proves that nothing changed. If a result is too large after completion or the outcome is `unknown`, check the target independently. Do not retry automatically.
+Results may include rows, a command tag, or a count of affected rows, depending on the driver. MySQL, MariaDB, and TiDB return the first set of rows and mark the result as partial if there are more sets. They do not report a command tag or affected-row count in this mode. The ordinary result limits apply; partial results have no next page. `completed` means the target reported completion, not necessarily a commit. For a confirmed statement error, `statement_error` may include the database's primary message, such as the name of an invalid column. The message may quote SQL or data. SQLWarden omits it if it does not fit the byte limit or if the outcome is unknown, and does not put it in application logs or audit events. Neither a statement error, cancellation, nor a closed connection proves that nothing changed. If a result is too large after completion or the outcome is `unknown`, check the target independently. Do not retry automatically.
 
 Call `close_session` when done. SQLWarden discards the connection without sending transaction commands or reporting a rollback. The session also ends when access is revoked, the grant or opening credential expires, or the shorter of the session and transaction idle limits is reached. Turning off native execution stops native work without stopping managed database sessions. Turning off MCP or enabling its read-only cap also stops native work. Restoring access does not restore a discarded connection.
 
@@ -170,18 +170,18 @@ If the update reports one affected row and the select returns `7`, the response 
 }
 ```
 
-`batch.results` lists row sets (including empty ones) and counts in driver order. Counts include zero if SQL Server reports it. They can also follow a `SELECT` or come from a procedure or trigger; do not treat their sum as the number of changed rows. SQLWarden does not infer a count when `SET NOCOUNT ON` suppresses it. It omits `PRINT` messages and target error details.
+`batch.results` lists row sets (including empty ones) and counts in driver order. Counts include zero if SQL Server reports it. They can also follow a `SELECT` or come from a procedure or trigger; do not treat their sum as the number of changed rows. SQLWarden does not infer a count when `SET NOCOUNT ON` suppresses it. It omits `PRINT` messages.
 
 Row and JSON byte limits apply across the whole response. The batch also has a 128-entry limit. If output exceeds a limit, the response keeps a prefix with `truncated: true` and `truncation_reason` (`max_result_rows`, `max_result_bytes`, or `max_result_entries`). A row set can have fewer rows than the target returned. There is no next page. SQLWarden continues reading under the action deadline so limiting output does not stop the batch. The driver can buffer an individual value before SQLWarden applies the byte limit. An extremely small byte limit can refuse execution before submission (`result_too_large`).
 
 `completed` means SQL Server finished the batch without reporting an error. It does not mean SQL Server committed. A batch can leave a transaction open. On a one-shot connection, SQL Server handles the open transaction when SQLWarden disconnects. On a persistent connection, send `COMMIT` or `ROLLBACK` via another confirmed `execute_native` call.
 
-A later error can leave earlier changes committed. If SQL Server reports an error and finishes the response, the MCP error includes the output SQLWarden kept. For example:
+A later error can leave earlier changes committed. If SQL Server reports an error and finishes the response, the MCP error includes the output SQLWarden kept. The first statement error message can appear if it fits without displacing that output. For example:
 
 ```json
 {
   "code": "statement_error",
-  "message": "The database reported a statement error. Do not retry automatically.",
+  "message": "Divide by zero error encountered.",
   "outcome": "failed",
   "batch": {
     "results": [{"type": "affected_count", "rows_affected": 1}],

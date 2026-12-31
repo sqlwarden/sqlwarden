@@ -15,8 +15,36 @@ var ErrNativeStatement = errors.New("native execution requires one parsed statem
 // confirm. The connection must be discarded and the request must not be retried.
 var ErrNativeOutcome = errors.New("native statement outcome unknown")
 
-// ErrNativeTarget marks a target-reported error without exposing its diagnostic.
+// ErrNativeTarget marks a confirmed statement or batch error. Its error text is safe to log.
 var ErrNativeTarget = errors.New("native target reported an error")
+
+// MaxStatementDiagnosticBytes is the maximum unencoded diagnostic size.
+const MaxStatementDiagnosticBytes = 8 << 10
+
+type nativeTargetError struct{ message string }
+
+func (*nativeTargetError) Error() string { return ErrNativeTarget.Error() }
+
+func (*nativeTargetError) Unwrap() error { return ErrNativeTarget }
+
+// NativeTargetError records the target's primary message after the driver
+// confirms statement failure. An empty or oversized message is not retained.
+// Do not use it for setup, cleanup or an unconfirmed outcome.
+func NativeTargetError(message string) error {
+	if len(message) == 0 || len(message) > MaxStatementDiagnosticBytes {
+		return ErrNativeTarget
+	}
+	return &nativeTargetError{message: message}
+}
+
+// NativeTargetDiagnostic extracts a confirmed message for the authorized response only.
+func NativeTargetDiagnostic(err error) (string, bool) {
+	var target *nativeTargetError
+	if errors.As(err, &target) {
+		return target.message, true
+	}
+	return "", false
+}
 
 // ErrNativeBatchBudget refuses submission when even an empty batch result cannot fit.
 var ErrNativeBatchBudget = errors.New("native result budget is too small")

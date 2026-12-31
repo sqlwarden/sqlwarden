@@ -5,14 +5,18 @@ import (
 	"errors"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/transaction"
 	"github.com/sqlwarden/internal/execution"
 )
 
-type agentStatementError struct{ message string }
+type agentStatementError struct {
+	cause   error
+	message string
+}
 
-func (*agentStatementError) Error() string { return ErrChangeFailed.Error() }
+func (e *agentStatementError) Error() string { return e.cause.Error() }
 
-func (*agentStatementError) Unwrap() error { return ErrChangeFailed }
+func (e *agentStatementError) Unwrap() error { return e.cause }
 
 // AgentStatementDiagnostic returns the target's SQL error for the authorized
 // agent response only. The error's ordinary text is safe to log.
@@ -41,8 +45,8 @@ func (s *Service) agentStatementError(session agentSession, err error) error {
 		return err
 	}
 	message := target.Error()
-	if len(message) == 0 || int64(len(message)) > min(8<<10, session.limits.MaxBytes) {
+	if len(message) == 0 || int64(len(message)) > min(transaction.MaxStatementDiagnosticBytes, session.limits.MaxBytes) {
 		return err
 	}
-	return &agentStatementError{message: message}
+	return &agentStatementError{cause: ErrChangeFailed, message: message}
 }

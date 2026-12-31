@@ -2,10 +2,25 @@ package mysql
 
 import (
 	"errors"
+	"io"
 	"testing"
 
+	mysqlconfig "github.com/go-sql-driver/mysql"
 	"github.com/sqlwarden/internal/engine/transaction"
 )
+
+func TestNativeMySQLDiagnostic(t *testing.T) {
+	const message = "unknown column fixture_column_missing"
+	err := nativeMySQLError(&mysqlconfig.MySQLError{Number: 1054, Message: message})
+	if got, ok := transaction.NativeTargetDiagnostic(err); !ok || got != message || err.Error() != transaction.ErrNativeTarget.Error() {
+		t.Fatalf("statement diagnostic not confined to authorized response: %v", err)
+	}
+	for _, cause := range []error{io.ErrUnexpectedEOF, &mysqlconfig.MySQLError{Number: 2013, Message: "lost connection"}} {
+		if err := nativeMySQLError(cause); !errors.Is(err, transaction.ErrNativeOutcome) {
+			t.Fatalf("connection failure classified as a statement error: %v", err)
+		}
+	}
+}
 
 func TestNativeStatementBoundary(t *testing.T) {
 	for _, tc := range []struct {

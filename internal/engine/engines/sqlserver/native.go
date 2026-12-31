@@ -104,13 +104,27 @@ func (d *Driver) ExecuteNativeBatch(ctx context.Context, sql string, opts cursor
 
 type batchMessages struct {
 	ordered <-chan sqlexp.RawMessage
-	failure atomic.Int32
+	failure atomic.Pointer[batchFailure]
 }
 
-const (
-	targetDiagnostic = 1
-	streamFailure    = 2
-)
+type batchFailure struct{ err error }
+
+func (s *batchMessages) recordError(err error) {
+	target, ok := err.(mssql.Error)
+	if !ok {
+		s.failure.Store(&batchFailure{transaction.ErrNativeOutcome})
+		return
+	}
+	if s.failure.Load() != nil {
+		return
+	}
+	failure := transaction.ErrNativeTarget
+	if target.Class >= 11 && target.Class < 20 {
+		failure = transaction.NativeTargetError(target.Message)
+	}
+	// Keep only the first target error; a later stream error takes precedence.
+	s.failure.CompareAndSwap(nil, &batchFailure{failure})
+}
 
 func startBatchMessages(ctx context.Context, messages *sqlexp.ReturnMessage) *batchMessages {
 	// Consume notices and diagnostics even while Rows.Next or NextResultSet
@@ -125,11 +139,7 @@ func startBatchMessages(ctx context.Context, messages *sqlexp.ReturnMessage) *ba
 			msg := messages.Message(ctx)
 			switch m := msg.(type) {
 			case sqlexp.MsgError:
-				if _, ok := m.Error.(mssql.Error); ok {
-					stream.failure.CompareAndSwap(0, targetDiagnostic)
-				} else {
-					stream.failure.Store(streamFailure)
-				}
+				stream.recordError(m.Error)
 			case sqlexp.MsgNext, sqlexp.MsgNextResultSet, sqlexp.MsgRowsAffected:
 				select {
 				case ordered <- msg:
@@ -172,11 +182,11 @@ func (b *batchOutput) collect(ctx context.Context, rows *sql.Rows, messages *sql
 }
 
 func (b *batchOutput) completed(ctx context.Context, rows *sql.Rows, stream *batchMessages) (*result.NativeBatch, error) {
-	if ctx.Err() != nil || rows.Err() != nil || stream.failure.Load() == streamFailure {
+	if ctx.Err() != nil || rows.Err() != nil {
 		return b.result, transaction.ErrNativeOutcome
 	}
-	if stream.failure.Load() == targetDiagnostic {
-		return b.result, transaction.ErrNativeTarget
+	if failure := stream.failure.Load(); failure != nil {
+		return b.result, failure.err
 	}
 	return b.result, nil
 }

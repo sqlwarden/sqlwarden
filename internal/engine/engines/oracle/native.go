@@ -108,11 +108,14 @@ func (d *oracleDriver) ExecuteNative(ctx context.Context, sql string, opts curso
 		}
 	}()
 	rs, err := d.submitNative(context.WithoutCancel(ctx), sql, read, opts)
-	if ctx.Err() != nil || (err != nil && !nativeTargetError(err)) {
+	if ctx.Err() != nil {
 		return nil, transaction.ErrNativeOutcome
 	}
 	if err != nil {
-		return nil, err
+		if errors.Is(err, transaction.ErrNativeTarget) || nativeTargetError(err) {
+			return nil, err
+		}
+		return nil, transaction.ErrNativeOutcome
 	}
 	rs.Exhausted = new(!rs.Truncated)
 	return rs, nil
@@ -124,7 +127,7 @@ func (d *oracleDriver) submitNative(ctx context.Context, sql string, read bool, 
 		// codeql[go/sql-injection]
 		rows, err := d.pinned.QueryContext(ctx, sql)
 		if err != nil {
-			return nil, err
+			return nil, nativeOracleDiagnostic(err)
 		}
 		defer func() { _ = rows.Close() }()
 		return cursor.ScanRows(rows, opts)
@@ -133,13 +136,27 @@ func (d *oracleDriver) submitNative(ctx context.Context, sql string, read bool, 
 	// codeql[go/sql-injection]
 	r, err := d.pinned.ExecContext(ctx, sql)
 	if err != nil {
-		return nil, err
+		return nil, nativeOracleDiagnostic(err)
 	}
 	n, err := r.RowsAffected()
 	if err != nil {
 		return &result.ResultSet{}, nil
 	}
 	return result.NewExecutionResult(n), nil
+}
+
+func nativeOracleDiagnostic(err error) error {
+	var target *network.OracleError
+	if !nativeTargetError(err) || !errors.As(err, &target) {
+		return err
+	}
+	code := target.ErrCode
+	// go-ora also constructs OracleError locally. Only use the message read
+	// from the server and exclude connection and authentication errors.
+	if target.ErrMsg == "" || target.Bad() || code >= 12500 && code < 12700 || code >= 28000 && code < 29000 {
+		return err
+	}
+	return transaction.NativeTargetError(target.ErrMsg)
 }
 
 func nativeTargetError(err error) bool {

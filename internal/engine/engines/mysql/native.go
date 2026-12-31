@@ -166,7 +166,7 @@ func nativeMySQLError(err error) error {
 	if errors.As(err, &target) {
 		switch target.Number {
 		case 1048, 1052, 1054, 1062, 1064, 1146, 1295:
-			return target
+			return transaction.NativeTargetError(target.Message)
 		}
 	}
 	return transaction.ErrNativeOutcome

@@ -22,7 +22,8 @@ var ErrNativeConfirmation = errors.New("native execution needs confirmation")
 // support the native request. No statement was submitted.
 var ErrNativeUnavailable = transaction.ErrNativeStatement
 
-// ErrNativeStatementFailed reports a failure that has no safe target diagnostic.
+// ErrNativeStatementFailed reports a native failure without implying rollback.
+// Only AgentStatementDiagnostic can extract a confirmed target message.
 var ErrNativeStatementFailed = errors.New("native statement failed")
 
 // NativeInput selects a fresh connection or an owned native session, never both.
@@ -120,8 +121,8 @@ func (s *Service) nativeStatement(ctx context.Context, session agentSession, sql
 		limits.MaxBytes -= 38 // age and idle can each grow to 19 decimal digits
 	}
 	if _, batch := nativeDriver(session.info.Driver, false).(transaction.NativeBatch); batch {
-		// Leave space for the fixed, redacted MCP error fields on partial output.
-		limits.MaxBytes -= 128
+		// A partial result must leave room for the fallback MCP error fields.
+		limits.MaxBytes -= nativeErrorOverhead
 	}
 	if limits.MaxBytes <= 0 {
 		return ErrRowTooLarge
@@ -143,7 +144,7 @@ func (s *Service) nativeStatement(ctx context.Context, session agentSession, sql
 		}
 		if errors.Is(err, transaction.ErrNativeTarget) {
 			out.Outcome = "failed"
-			return ErrNativeStatementFailed
+			return nativeStatementError(err, out.Batch, limits.MaxBytes)
 		}
 		if errors.As(err, &target) {
 			return ErrNativeStatementFailed
@@ -159,6 +160,30 @@ func (s *Service) nativeStatement(ctx context.Context, session agentSession, sql
 	}
 	out.Result = native.Statement
 	return nil
+}
+
+const nativeErrorOverhead = 128
+
+func nativeStatementError(err error, batch *NativeBatch, remaining int64) error {
+	message, ok := transaction.NativeTargetDiagnostic(err)
+	if !ok {
+		return ErrNativeStatementFailed
+	}
+	if batch != nil {
+		// Keep partial batch output even if there is no room for the diagnostic.
+		wire, marshalErr := json.Marshal(batch)
+		if marshalErr != nil {
+			return ErrNativeStatementFailed
+		}
+		remaining -= int64(len(wire))
+	} else {
+		remaining -= nativeErrorOverhead
+	}
+	wire, _ := json.Marshal(message)
+	if int64(len(wire)) > remaining {
+		return ErrNativeStatementFailed
+	}
+	return &agentStatementError{cause: ErrNativeStatementFailed, message: message}
 }
 
 func nativeResultCount(out AgentResult, err error) (int, bool, error) {

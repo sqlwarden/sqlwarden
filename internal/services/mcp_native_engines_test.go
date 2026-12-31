@@ -92,6 +92,7 @@ func checkNativeTarget(t *testing.T, f *targetFixture, statement, wantOutput, id
 	}
 	callRead(t, c, "execute_native", nativeOneShot(f, "INSERT INTO edits VALUES (1)"), false)
 	refuseCall(t, c, "execute_native", nativeOneShot(f, "SELECT 1; SELECT 2"), "native_unavailable")
+	checkNativeMissingColumn(t, f, c)
 	if f.count(t, "SELECT count(*) FROM edits") != 1 {
 		t.Fatal("one-shot insert was not committed")
 	}
@@ -194,10 +195,6 @@ func readNativeResult(t *testing.T, c *sdk.ClientSession, args map[string]any, s
 
 func checkNativeMySQLRows(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	t.Helper()
-	body := callRead(t, c, "execute_native", nativeOneShot(f, "SELECT fixture_column_missing FROM edits"), true)
-	if !strings.Contains(body, `"code":"statement_error"`) || strings.Contains(body, "fixture_column_missing") {
-		t.Fatalf("unsafe or missing target error classification: %s", body)
-	}
 	f.table.exec("UPDATE access_grants SET max_rows=1")
 	const selectRows = "SELECT 1 UNION ALL SELECT 2"
 	rows := readNativeResult(t, c, nativeOneShot(f, selectRows), selectRows).Result

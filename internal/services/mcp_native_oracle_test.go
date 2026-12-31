@@ -103,10 +103,7 @@ func checkNativeOracleStatements(t *testing.T, f *targetFixture, c *sdk.ClientSe
 
 func checkNativeOracleLimits(t *testing.T, f *targetFixture, c *sdk.ClientSession, observer *sql.DB) {
 	t.Helper()
-	body := callRead(t, c, "execute_native", nativeOneShot(f, "SELECT fixture_column_missing FROM edits"), true)
-	if !strings.Contains(body, `"code":"statement_error"`) || strings.Contains(strings.ToLower(body), "fixture_column_missing") {
-		t.Fatalf("unexpected or unsafe target error: %s", body)
-	}
+	checkNativeMissingColumn(t, f, c)
 	f.table.exec("UPDATE access_grants SET max_rows=1")
 	defer f.table.exec("UPDATE access_grants SET max_rows=10,max_bytes=0")
 	const rows = "SELECT 1 FROM DUAL UNION ALL SELECT 2 FROM DUAL"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -40,7 +42,12 @@ func TestMCPNativeSQLServer(t *testing.T) {
 	mustFor(t)(err)
 	dsn, err := target.ConnectionString(t.Context())
 	mustFor(t)(err)
-	f := newActionFixture(t, newTestDeps(t), targetCredentials{"sqlserver", dsn}, "sqlserver")
+	logs, err := os.CreateTemp(t.TempDir(), "application-*.log")
+	mustFor(t)(err)
+	t.Cleanup(func() { _ = logs.Close() })
+	deps := newTestDeps(t)
+	deps.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f := newActionFixture(t, deps, targetCredentials{"sqlserver", dsn}, "sqlserver")
 	f.useDriver(t, "sqlserver")
 	var version string
 	mustFor(t)(f.admin.QueryRowContext(t.Context(), "SELECT CONVERT(varchar(30), SERVERPROPERTY('ProductVersion'))").Scan(&version))
@@ -59,7 +66,12 @@ func TestMCPNativeSQLServer(t *testing.T) {
 	t.Run("unchanged batch and disposal", func(t *testing.T) { checkSQLServerOneShot(t, f, c) })
 	t.Run("order and counts", func(t *testing.T) { checkSQLServerNativeOrder(t, f, c) })
 	t.Run("procedure results", func(t *testing.T) { checkSQLServerNativeProcedure(t, f, c) })
-	t.Run("limits and late errors", func(t *testing.T) { checkSQLServerNativeLimits(t, f, c) })
+	t.Run("limits and late errors", func(t *testing.T) {
+		checkSQLServerNativeLimits(t, f, c)
+		trace, err := os.ReadFile(logs.Name())
+		mustFor(t)(err)
+		assertNativeBatchTelemetry(t, string(trace))
+	})
 	t.Run("persistent transactions", func(t *testing.T) { checkSQLServerNativeAffinity(t, f, c) })
 	t.Run("persistent close", func(t *testing.T) { checkSQLServerNativeClose(t, f, c) })
 	t.Run("cancellation", func(t *testing.T) { checkSQLServerNativeCancel(t, f) })
@@ -197,6 +209,7 @@ func checkSQLServerNativeLimits(t *testing.T, f *targetFixture, c *sdk.ClientSes
 		t.Fatalf("row limit did not drain batch: %+v", out)
 	}
 	f.table.exec("UPDATE access_grants SET max_rows=10,max_bytes=512")
+	checkSQLServerOversizeDiagnostic(t, f, c)
 	args := nativeOneShot(f, "SET NOCOUNT ON; SELECT 1 AS small; SELECT REPLICATE('x', 3000); INSERT INTO edits VALUES (43);")
 	body := callRead(t, c, "execute_native", args, false)
 	mustFor(t)(json.Unmarshal([]byte(body), &out))
@@ -217,21 +230,43 @@ func checkSQLServerNativeLimits(t *testing.T, f *targetFixture, c *sdk.ClientSes
 
 func checkSQLServerNativeError(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	t.Helper()
+	checkNativeMissingColumn(t, f, c)
 	const diagnostic = "fixture_target_diagnostic"
 	const rowValue = "fixture_row_value"
-	args := nativeOneShot(f, "INSERT INTO edits VALUES (41); SELECT '"+rowValue+"' AS value; THROW 50001, '"+diagnostic+"', 1;")
+	args := nativeOneShot(f, "INSERT /* fixture_native_sql */ INTO edits VALUES (41); SELECT '"+rowValue+"' AS value; THROW 50001, '"+diagnostic+"', 1;")
 	body := callRead(t, c, "execute_native", args, true)
 	var out sqlServerBatchOutput
 	mustFor(t)(json.Unmarshal([]byte(body), &out))
-	if strings.Contains(body, diagnostic) || !strings.Contains(body, rowValue) || out.Code != "statement_error" || out.Outcome != "failed" || out.Batch.RowsReturned != 1 || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=41") != 1 {
-		t.Fatalf("unsafe diagnostic, lost partial output or unexpected rollback: %s", body)
+	if !strings.Contains(body, diagnostic) || !strings.Contains(body, rowValue) || out.Code != "statement_error" || out.Outcome != "failed" || out.Batch.RowsReturned != 1 || f.count(t, "SELECT COUNT(*) FROM edits WHERE id=41") != 1 {
+		t.Fatalf("missing diagnostic, lost partial output or unexpected rollback: %s", body)
 	}
 	events, err := audit.NewSQLStore(f.deps.DB.DB).Events(t.Context(), 0)
 	mustFor(t)(err)
 	wire, err := json.Marshal(events)
 	mustFor(t)(err)
-	if strings.Contains(string(wire), diagnostic) || strings.Contains(string(wire), rowValue) || !strings.Contains(string(wire), "queries:execute_native") {
-		t.Fatal("audit lacks the native action or contains target data")
+	assertNativeBatchTelemetry(t, string(wire))
+	if !strings.Contains(string(wire), "queries:execute_native") {
+		t.Fatal("audit lacks the native action")
+	}
+}
+
+func assertNativeBatchTelemetry(t *testing.T, output string) {
+	t.Helper()
+	for _, marker := range []string{"fixture_target_diagnostic", "fixture_row_value", "fixture_native_sql", "fixture_column_missing"} {
+		if strings.Contains(output, marker) {
+			t.Fatalf("application telemetry contains target data marker %q", marker)
+		}
+	}
+}
+
+func checkSQLServerOversizeDiagnostic(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
+	t.Helper()
+	args := nativeOneShot(f, "SET NOCOUNT ON; SELECT 1 AS small; THROW 50001, 'fixture_over_budget"+strings.Repeat("<", 220)+"', 1;")
+	body := callRead(t, c, "execute_native", args, true)
+	var out sqlServerBatchOutput
+	mustFor(t)(json.Unmarshal([]byte(body), &out))
+	if len(body) > 512 || strings.Contains(body, "fixture_over_budget") || out.Code != "statement_error" || out.Outcome != "failed" || out.Batch.RowsReturned != 1 {
+		t.Fatalf("oversized diagnostic escaped byte limit or displaced batch output: %s", body)
 	}
 }
 
