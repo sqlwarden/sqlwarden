@@ -84,7 +84,7 @@ type Session struct {
 	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
-	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
+	teardown          func()                       // owned by session close; nil when nothing to tear down
 	tunnelHealth      atomic.Pointer[func() *bool] // SSH tunnel health probe; unset when the session has no tunnel; lock-free so listing never waits on a running statement
 	mu                sync.Mutex                   // serializes Query/Execute on this session
 	lastUsed          atomic.Int64                 // unix nanoseconds; touched by session methods and, under the manager lock, by Get

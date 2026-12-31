@@ -17,6 +17,9 @@ import (
 
 var _ transaction.NativeSession = (*registeredDriver)(nil)
 
+// SupportsNativeSSH implements [transaction.NativeSSH].
+func (*registeredDriver) SupportsNativeSSH(bool) bool { return true }
+
 // PersistentNative implements [transaction.NativeSession].
 func (*registeredDriver) PersistentNative() {}
 

@@ -15,6 +15,10 @@ import (
 // closes of one operation never hold up another.
 const maxParallelCloses = 32
 
+// nativeStopGrace gives the driver time to send cancellation or close the
+// database connection before forcing the entire private SSH transport closed.
+const nativeStopGrace = time.Second
+
 // MaxClosingSessions is the threshold that blocks a new session of the same kind
 // for an account on a connection. Editor and export sessions have separate
 // counts. Agent session limits include closing sessions. A driver that cannot interrupt
@@ -374,6 +378,13 @@ func (s *Session) close() error {
 	// Interrupt the running statement first; otherwise closing waits for it
 	// to finish on its own.
 	s.interrupt()
+	closeTunnel := sync.OnceValue(s.closeTunnel)
+	if s.agentNative && s.teardown != nil && s.tunnelHealth.Load() != nil {
+		// SSH channels have no socket deadlines. Closing the transport must
+		// not wait indefinitely for a statement or driver close to return.
+		timer := time.AfterFunc(nativeStopGrace, func() { _ = closeTunnel() })
+		defer timer.Stop()
+	}
 	err := errors.Join(
 		recovered("finishing the abandoned work of a database session", func() {
 			s.calls.Wait()
@@ -383,11 +394,7 @@ func (s *Session) close() error {
 		}),
 		recovered("ending the work of a database session", s.endWork),
 		s.closeTarget(),
-		recovered("closing the tunnel of a database session", func() {
-			if s.teardown != nil {
-				s.teardown()
-			}
-		}),
+		closeTunnel(),
 	)
 	if s.agentNative && err != nil {
 		return errors.New("native database connection close failed")
@@ -396,6 +403,13 @@ func (s *Session) close() error {
 		return ErrAgentUncertain
 	}
 	return err
+}
+
+func (s *Session) closeTunnel() error {
+	if s.teardown == nil {
+		return nil
+	}
+	return recovered("closing the tunnel of a database session", s.teardown)
 }
 
 func (s *Session) closeTarget() error {

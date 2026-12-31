@@ -25,15 +25,16 @@ type NativeRuntime interface {
 }
 
 func canOpenNative(driver string, tunnelled, persistent bool) bool {
-	// SSH channels do not implement the socket deadlines used for native cleanup.
-	if tunnelled {
-		return false
-	}
 	d, err := engine.New(driver)
 	if err != nil {
 		return false
 	}
-	return transaction.NativeCapability(d, persistent) != nil
+	native := transaction.NativeCapability(d, persistent)
+	if !tunnelled {
+		return native != nil
+	}
+	ssh, ok := native.(transaction.NativeSSH)
+	return ok && ssh.SupportsNativeSSH(persistent)
 }
 
 func nativeActionEnded(ctx context.Context) bool {

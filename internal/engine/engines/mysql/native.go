@@ -16,10 +16,13 @@ import (
 
 var _ transaction.NativeSession = (*registeredDriver)(nil)
 
+// SupportsNativeSSH implements [transaction.NativeSSH].
+func (*registeredDriver) SupportsNativeSSH(bool) bool { return true }
+
 // PersistentNative implements [transaction.NativeSession].
 func (*registeredDriver) PersistentNative() {}
 
-func openPool(dsn string, native bool) (*sql.DB, error) {
+func openPool(dsn string, native, tunnelled bool) (*sql.DB, error) {
 	if !native {
 		return sql.Open("mysql", dsn)
 	}
@@ -30,7 +33,8 @@ func openPool(dsn string, native bool) (*sql.DB, error) {
 	cfg.MultiStatements = false
 	cfg.AllowAllFiles = false
 	// Closing a healthy pinned connection writes COM_QUIT without a context.
-	if cfg.WriteTimeout == 0 || cfg.WriteTimeout > 5*time.Second {
+	// An SSH channel has no deadlines; runtime closes its private tunnel first.
+	if !tunnelled && (cfg.WriteTimeout == 0 || cfg.WriteTimeout > 5*time.Second) {
 		cfg.WriteTimeout = 5 * time.Second
 	}
 	connector, err := mysqlconfig.NewConnector(cfg)

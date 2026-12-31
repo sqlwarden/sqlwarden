@@ -52,9 +52,10 @@ func (s *Session) owner() Owner {
 	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze, AgentAutoCommit: s.agentAutoCommit, ManualPreflight: s.manualPreflight, AgentNative: s.agentNative}
 }
 
-// Target is an open link to a target database. Teardown runs after the driver
-// is closed. TunnelHealth is a probe as for Session.SetTunnelHealth. Both can be
-// nil.
+// Target is an open link to a target database. Teardown normally releases its
+// transport after driver close. For native SSH it may run concurrently with
+// the driver to unblock it. TunnelHealth is a probe as for Session.SetTunnelHealth.
+// Both can be nil.
 type Target struct {
 	Driver       engine.Driver
 	Teardown     func()

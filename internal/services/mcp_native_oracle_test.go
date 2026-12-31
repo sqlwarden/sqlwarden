@@ -48,6 +48,27 @@ func TestMCPNativeOracle(t *testing.T) {
 	t.Run("editor manual transaction", func(t *testing.T) { checkNativeOracleEditor(t, f, observer) })
 }
 
+func TestMCPNativeSSHOracle(t *testing.T) {
+	dsn, endpoint := startMCPOracle(t)
+	observer, err := sql.Open("oracle", (&url.URL{Scheme: "oracle", User: url.UserPassword("sys", "warden_sys"), Host: endpoint, Path: "/FREEPDB1", RawQuery: url.Values{"DBA PRIVILEGE": {"SYSDBA"}}.Encode()}).String())
+	mustFor(t)(err)
+	t.Cleanup(func() { _ = observer.Close() })
+	f, bastion := nativeSSHTarget(t, "oracle", "oracle", dsn)
+	var version string
+	mustFor(t)(observer.QueryRowContext(t.Context(), "SELECT banner_full FROM v$version").Scan(&version))
+	t.Logf("Target Oracle: %s", version)
+	c := sessionClient(t, f, mcpVersions[0])
+	checkNativeOracleDiscovery(t, f, c, observer)
+	if bastion.forwarded.Load() != 0 {
+		t.Fatal("unsupported Oracle persistent open reached the database")
+	}
+	checkNativeOracleStatements(t, f, c, observer)
+	checkNativeOracleLimits(t, f, c, observer)
+	bastion.await(t, 0)
+	checkNativeOracleCancel(t, f, observer)
+	bastion.await(t, 0)
+}
+
 func checkNativeOracleDiscovery(t *testing.T, f *targetFixture, c *sdk.ClientSession, observer *sql.DB) {
 	t.Helper()
 	id := f.refs["x"].ConnectionID

@@ -89,7 +89,7 @@ func newActionFixture(t *testing.T, deps Deps, target targetCredentials, driver 
 	return newActionFixtureAs(t, deps, target, driver, target.dsn)
 }
 
-func newActionFixtureAs(t *testing.T, deps Deps, target targetCredentials, driver, adminDSN string) *targetFixture {
+func newActionFixtureAs(t *testing.T, deps Deps, target credentials.Resolver, driver, adminDSN string) *targetFixture {
 	t.Helper()
 	must := mustFor(t)
 	f := &targetFixture{delegationFixture: newDelegationFixture(t, deps)}

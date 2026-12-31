@@ -256,9 +256,17 @@ func (r *LocalRuntime) connectSession(ctx context.Context, creds credentials.Cre
 	if err != nil || (req.AgentEnded == nil && !req.AgentNative) {
 		return target, err
 	}
+	if req.AgentNative && creds.SSH != nil {
+		stop := context.AfterFunc(ctx, target.Teardown)
+		defer stop()
+	}
 	if err := pinAgentSession(ctx, target.Driver, req); err != nil {
+		if req.AgentNative {
+			target.Teardown()
+		} else {
+			defer target.Teardown()
+		}
 		_ = target.Driver.Close()
-		target.Teardown()
 		return connection.Target{}, err
 	}
 	return target, nil
@@ -292,8 +300,8 @@ func pinAgentSession(ctx context.Context, driver engine.Driver, req OpenRequest)
 }
 
 // connect builds a connected driver, opening an SSH tunnel first when the
-// credentials require one. The caller must close the driver and then run the
-// teardown, which releases the tunnel and is never nil.
+// credentials require one. The caller owns the driver and transport teardown,
+// which releases the tunnel and is never nil.
 func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credentials, limits Limits, native bool) (connection.Target, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
@@ -314,14 +322,25 @@ func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credential
 		MaxResultBytes: limits.MaxBytes,
 		Native:         native,
 	}
+	var stopTunnelAbort func() bool
 	if creds.SSH != nil {
-		tunnel, err := connection.OpenTunnel(ctx, *creds.SSH)
+		ssh := *creds.SSH
+		if native {
+			ssh.InsecureSkipHostKey = false
+		}
+		tunnel, err := connection.OpenTunnel(ctx, ssh)
 		if err != nil {
 			return connection.Target{}, &TunnelError{Err: err, Driver: creds.Driver}
 		}
 		cc.SSHDialer = tunnel.DialContext
 		target.Teardown = func() { _ = tunnel.Close() }
 		target.TunnelHealth = func() *bool { h := tunnel.Healthy(); return &h }
+		if native {
+			// A connection handshake can block on an SSH channel that has no
+			// deadlines. Keep the tunnel on success, but not on cancellation.
+			stopTunnelAbort = context.AfterFunc(ctx, target.Teardown)
+			defer stopTunnelAbort()
+		}
 	}
 
 	d, err := engine.New(creds.Driver)
@@ -330,6 +349,14 @@ func (r *LocalRuntime) connect(ctx context.Context, creds credentials.Credential
 	}
 	if err := d.Connect(ctx, cc); err != nil {
 		return connection.Target{}, &ConnectError{Err: err, Driver: creds.Driver}
+	}
+	if stopTunnelAbort != nil {
+		stopTunnelAbort()
+		if err := ctx.Err(); err != nil {
+			target.Teardown()
+			_ = d.Close()
+			return connection.Target{}, &ConnectError{Err: err, Driver: creds.Driver}
+		}
 	}
 	target.Driver = d
 	connected = true

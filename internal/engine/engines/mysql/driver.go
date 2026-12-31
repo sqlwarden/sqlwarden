@@ -194,12 +194,14 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		d.releaseRegistrations()
 		return err
 	}
-	db, err := openPool(dsn, cfg.Native)
+	db, err := openPool(dsn, cfg.Native, cfg.SSHDialer != nil)
 	if err != nil {
+		d.releaseRegistrations()
 		return fmt.Errorf("mysql: open: %w", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
+		d.releaseRegistrations()
 		return fmt.Errorf("mysql: ping: %w", err)
 	}
 	d.db, d.dsn = db, dsn

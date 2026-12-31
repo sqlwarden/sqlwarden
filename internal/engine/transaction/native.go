@@ -84,6 +84,14 @@ type NativeSession interface {
 	PersistentNative()
 }
 
+// NativeSSH opts a registered native executor into using the session-owned SSH
+// tunnel for the requested lifetime. PinNative must retain the tunnel's dialer
+// and execution must unwind if the tunnel is closed underneath it.
+type NativeSSH interface {
+	Native
+	SupportsNativeSSH(persistent bool) bool
+}
+
 // NativeCapability returns the driver's native executor if it supports the requested lifetime.
 func NativeCapability(d any, persistent bool) Native {
 	if _, ok := d.(NativeSession); persistent && !ok {

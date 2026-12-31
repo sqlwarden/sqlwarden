@@ -17,6 +17,9 @@ import (
 
 var _ transaction.NativeStatement = (*oracleDriver)(nil)
 
+// SupportsNativeSSH implements [transaction.NativeSSH].
+func (*oracleDriver) SupportsNativeSSH(persistent bool) bool { return !persistent }
+
 // CheckNative implements [transaction.NativeStatement].
 func (*oracleDriver) CheckNative(ctx context.Context, sql string) error {
 	_, err := nativeSQL(ctx, sql)
