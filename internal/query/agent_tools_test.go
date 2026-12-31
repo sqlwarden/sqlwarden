@@ -73,9 +73,11 @@ func TestDelegatedTools(t *testing.T) {
 	sqlserver.OpenSession.WriteManual = ToolConditional
 	mariadb := protected
 	mariadb.OpenSession.WriteManual = ToolConditional
+	tidb := planned
+	tidb.OpenSession.WriteManual = ToolConditional
 	want := map[string]ToolSupport{
 		"postgres": postgres, "mysql": mysql, "oracle": oracle, "neon": none, "supabase": none, "missing": none,
-		"mariadb": mariadb, "cockroachdb": mariadb, "yugabyte": mariadb, "tidb": planned, "sqlite": sqlite, "sqlserver": sqlserver,
+		"mariadb": mariadb, "cockroachdb": mariadb, "yugabyte": mariadb, "tidb": tidb, "sqlite": sqlite, "sqlserver": sqlserver,
 	}
 	for driver, tools := range want {
 		if got := DelegatedTools(driver, all); got != tools {
@@ -213,7 +215,7 @@ func TestSessionModeUnsupported(t *testing.T) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
 			var modes []string
-			if slices.Contains([]string{"tidb", "sqlite", "neon", "supabase"}, driver) {
+			if slices.Contains([]string{"sqlite", "neon", "supabase"}, driver) {
 				modes = append(modes, "write_manual")
 			}
 			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte"}, driver) {
