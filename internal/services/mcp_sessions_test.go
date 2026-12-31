@@ -116,7 +116,7 @@ func TestMCPSessionsMariaDB(t *testing.T) {
 func checkMariaDBSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	id := f.refs["x"].ConnectionID
 	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
-	refuseWritableSessions(t, c, id)
+	refuseLegacyWritableSessions(t, c, id)
 	_, err := f.admin.ExecContext(t.Context(), `DROP FUNCTION IF EXISTS allow_changes; DROP FUNCTION IF EXISTS write_edit; CREATE FUNCTION allow_changes() RETURNS int BEGIN SET SESSION tx_read_only=OFF; RETURN 1; END; CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(4); RETURN 1; END`)
 	mustFor(t)(err)
 	checkProtectedSession(t, f, c, "SELECT CONNECTION_ID()", "SELECT allow_changes()", "SELECT GET_LOCK('read_lock',0)", "SELECT IS_USED_LOCK('read_lock') IS NOT NULL")
@@ -268,8 +268,13 @@ func checkNamedReadOnlySession(t *testing.T, c *sdk.ClientSession, id int64) {
 
 func refuseWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
 	t.Helper()
+	refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "mode": "write_manual"}, "unsupported")
+	refuseLegacyWritableSessions(t, c, id)
+}
+
+func refuseLegacyWritableSessions(t *testing.T, c *sdk.ClientSession, id int64) {
+	t.Helper()
 	for _, mode := range []map[string]any{
-		{"mode": "write_manual"},
 		{"access": "read_write"},
 		{"access": "read_write", "commit_mode": "auto"},
 		{"access": "read_write", "commit_mode": "manual"},

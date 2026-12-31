@@ -21,6 +21,7 @@ import (
 // the live connection through DB(), never through the field directly.
 type Driver struct {
 	db           *sql.DB
+	dsn          string
 	pinned       *sql.Conn
 	currentTx    *sql.Tx
 	native       bool
@@ -201,7 +202,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		_ = db.Close()
 		return fmt.Errorf("mysql: ping: %w", err)
 	}
-	d.db = db
+	d.db, d.dsn = db, dsn
 	d.native = cfg.Native
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope

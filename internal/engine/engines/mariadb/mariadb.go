@@ -9,6 +9,7 @@ import (
 // native sequence support and MariaDB's JSON-as-LONGTEXT column reporting.
 type driver struct {
 	mysql.Driver
+	manual *manualConnection
 }
 
 var (
