@@ -37,18 +37,21 @@ Use each item's `support` to choose a tool. It has one entry for each tool below
 
 `conn:execute` covers all three permissions. It does not add support that the database type lacks.
 
-| Database | `run_query`, `apply_change` | `explain_query` | `analyze_query` | `apply_batch` | `open_session` modes |
-| --- | --- | --- | --- | --- | --- |
-| PostgreSQL | Yes | Yes | Conditional | Yes | All three managed modes; `native` (conditional) |
-| MySQL | Yes | Yes | Conditional | No | All three managed modes; `native` (conditional) |
-| MariaDB | Yes | Yes | No | No | `read_only`, `write_auto`, `write_manual` (conditional); `native` (conditional) |
-| CockroachDB | Yes | Yes | No | No | `read_only`, `write_auto`, `write_manual` (conditional); `native` (conditional) |
-| YugabyteDB | Yes | Yes | No | No | `read_only`, `write_auto`; `write_manual`, `native` (conditional) |
-| SQLite | Yes | Yes | No | Yes | `read_only`, `write_auto`, `write_manual` (conditional) |
-| TiDB | Yes | Yes | No | No | `write_auto`; `write_manual` and `native` (conditional) |
-| SQL Server | Yes | Yes | No | No | `write_auto`, `write_manual` (conditional); `native` (conditional) |
-| Oracle | Yes | No | No | No | `read_only` (conditional), `write_auto`, `write_manual` (conditional) |
-| Neon, Supabase | No | No | No | No | None |
+| Database | `run_query`, `apply_change` | `explain_query` | `analyze_query` | `apply_batch` | `read_only` | `write_auto` | `write_manual` | Native one-shot | Native session |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PostgreSQL | Yes | Yes | Conditional | Yes | Yes | Yes | Yes | One statement | One statement per call |
+| MySQL | Yes | Yes | Conditional | No | Yes | Yes | Yes | One statement | One statement per call |
+| MariaDB | Yes | Yes | No | No | Yes | Yes | Conditional | One statement | One statement per call |
+| CockroachDB | Yes | Yes | No | No | Yes | Yes | Conditional | One statement | One statement per call |
+| YugabyteDB YSQL | Yes | Yes | No | No | Yes | Yes | Conditional | One statement | One statement per call |
+| TiDB | Yes | Yes | No | No | No | Yes | Conditional | One statement | One statement per call |
+| SQL Server | Yes | Yes | No | No | No | Yes | Conditional | T-SQL batch | T-SQL batch per call |
+| Oracle | Yes | No | No | No | Conditional | Yes | Conditional | One statement | No |
+| SQLite | Yes | Yes | No | Yes | Yes | Yes | Conditional | No | No |
+| Neon | No | No | No | No | No | No | No | No | No |
+| Supabase | No | No | No | No | No | No | No | No | No |
+
+All native cells require the [native execution prerequisites](#native-execution). A native T-SQL batch is not the managed atomic `apply_batch` tool. A registered Neon or Supabase connection can appear in `list_connections`; neither engine supports MCP SQL execution.
 
 Your client lists each query or change tool only if at least one connection can use it. `open_session` also appears when a connection supports the earlier `access` form, even if no named mode is available. If you still own a database session, `list_sessions`, `rollback` and `close_session` stay listed even when you cannot open a new one. Each call still checks access. No tool accepts a batch that mixes reads and changes.
 

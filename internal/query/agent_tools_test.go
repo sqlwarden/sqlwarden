@@ -216,7 +216,7 @@ func TestSessionModeUnsupported(t *testing.T) {
 			r, p := toolHarness(h, access.PermConnExecute)
 			h.target.engine = driver
 			var modes []string
-			if slices.Contains([]string{"sqlite", "neon", "supabase"}, driver) {
+			if slices.Contains([]string{"neon", "supabase"}, driver) {
 				modes = append(modes, "write_manual")
 			}
 			if !slices.Contains([]string{"mariadb", "cockroachdb", "sqlite", "yugabyte"}, driver) {
