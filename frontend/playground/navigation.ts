@@ -24,17 +24,18 @@ export type Go = (page: string, workspace?: string | null, extra?: PageExtra) =>
 export type Section = [title: string, items: Destination[]]
 export type Navigation = { primary: Destination[]; groups: Section[] }
 
-export const styles = [
+/** A whole look for the product: its sidebar, its sign-in page, and later the rest. */
+export const designSystems = [
   'Current',
   'Quiet productivity',
   'Quiet accent',
   'Developer infrastructure',
   'Professional workstation',
 ] as const
-export type SidebarStyle = (typeof styles)[number]
+export type DesignSystem = (typeof designSystems)[number]
 
 /** Quiet accent is Quiet productivity with the tinted selection of Developer infrastructure. */
-export function isQuiet(style: SidebarStyle) {
+export function isQuiet(style: DesignSystem) {
   return style === 'Quiet productivity' || style === 'Quiet accent'
 }
 
@@ -53,7 +54,7 @@ export function isAt(place: Place, target: Place) {
   return place.page === target.page && place.workspace === target.workspace
 }
 
-export function organizationNav(style: SidebarStyle): Navigation {
+export function organizationNav(style: DesignSystem): Navigation {
   if (style === 'Current') {
     return {
       primary: [home, all],
@@ -94,7 +95,7 @@ export function organizationNav(style: SidebarStyle): Navigation {
   }
 }
 
-export function workspaceNav(style: SidebarStyle, workspace: string): Navigation {
+export function workspaceNav(style: DesignSystem, workspace: string): Navigation {
   const at = (label: string, icon: AppIcon) => to(label, icon, false, workspace)
   const overview = at('Overview', 'home-04')
   const editor = at('SQL editor', 'terminal')

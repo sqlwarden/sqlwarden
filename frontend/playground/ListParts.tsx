@@ -187,6 +187,7 @@ export function Segments<T extends string>({
       {options.map((option) => (
         <button
           key={option.id}
+          type="button"
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
           className="-mb-px flex h-9 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring aria-pressed:border-foreground aria-pressed:font-medium aria-pressed:text-foreground"

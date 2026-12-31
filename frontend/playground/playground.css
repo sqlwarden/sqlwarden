@@ -160,3 +160,11 @@
   outline-offset: -2px;
   border-radius: var(--radius-md);
 }
+
+.quiet-surface .quiet-field {
+  height: 2.75rem;
+  padding-inline: 0.875rem;
+  font-size: 0.9375rem;
+  background: var(--card);
+  border-radius: var(--radius-xl);
+}

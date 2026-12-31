@@ -15,12 +15,12 @@ import {
   type Destination,
   type Go,
   type Place,
-  type SidebarStyle,
+  type DesignSystem,
   type WorkspaceNav,
 } from './navigation'
 import { organizations, type Organization } from './sampleData'
 
-export const surfaces: Record<SidebarStyle, string> = {
+export const surfaces: Record<DesignSystem, string> = {
   Current: 'bg-sidebar',
   'Quiet productivity': 'quiet-surface',
   'Quiet accent': 'quiet-surface quiet-accent',
@@ -29,7 +29,7 @@ export const surfaces: Record<SidebarStyle, string> = {
 }
 
 /** Row colors shared by the expanded sidebar and the icon rail. The quiet style uses .quiet-row. */
-export function rowClass(style: SidebarStyle, active: boolean) {
+export function rowClass(style: DesignSystem, active: boolean) {
   const compact = style === 'Professional workstation'
   return cn(
     'flex w-full items-center -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring',
@@ -45,7 +45,7 @@ export function rowClass(style: SidebarStyle, active: boolean) {
 }
 
 type SidebarProps = {
-  style: SidebarStyle
+  style: DesignSystem
   nav: WorkspaceNav
   org: Organization
   place: Place

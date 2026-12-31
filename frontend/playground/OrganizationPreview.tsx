@@ -32,7 +32,7 @@ import {
   isAt,
   type Go,
   type Place,
-  type SidebarStyle,
+  type DesignSystem,
   type WorkspaceNav,
 } from './navigation'
 import type { Layout, SidebarMode } from './PagePreview'
@@ -102,7 +102,7 @@ export function OrganizationPreview({
   start,
   setup,
 }: {
-  style: SidebarStyle
+  style: DesignSystem
   layout: Layout
   mode: SidebarMode
   setMode: (mode: SidebarMode) => void

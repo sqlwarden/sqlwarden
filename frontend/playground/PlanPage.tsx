@@ -5,6 +5,38 @@ type Row = [page: string, holds: string, today: string, status: Status]
 
 const areas: { title: string; question: string; rows: Row[] }[] = [
   {
+    title: 'Signing in',
+    question: 'How do I get in, and where do I end up?',
+    rows: [
+      [
+        'Sign in',
+        'Email and password. Goes straight to an organization’s page when it’s the only one or this browser remembers it',
+        'Password only',
+        'Mocked up',
+      ],
+      [
+        'Organization sign-in',
+        'The ways one organization lets people in. Links and invitations open it',
+        'Not available',
+        'Mocked up',
+      ],
+      ['Accept an invitation', 'Join with a new or existing account', 'Existing page', 'New page'],
+      [
+        'Connect to your account',
+        'The first time someone with an account uses single sign-on',
+        'Not available',
+        'New page',
+      ],
+      [
+        'Another sign-in needed',
+        'When switching to an organization that has its own',
+        'Not available',
+        'New page',
+      ],
+      ['First-time setup', 'The first account and organization', 'Setup', 'Mocked up'],
+    ],
+  },
+  {
     title: 'Organization',
     question: 'Who is here, what are the rules, and which workspaces exist?',
     rows: [
@@ -86,6 +118,48 @@ const areas: { title: string; question: string; rows: Row[] }[] = [
         'Everyone who can use it, grouped by where the role was assigned',
         'Not available in one place',
         'Mocked up',
+      ],
+    ],
+  },
+  {
+    title: 'Agents',
+    question: 'What can AI apps and scripts do for me, and for everyone else?',
+    rows: [
+      [
+        'Approve access',
+        'Shown when an app asks to connect: which connections, what it may do, and until when',
+        'Not available',
+        'Mocked up',
+      ],
+      [
+        'Account → Agent access',
+        'Every app and token that works as you: change or end it',
+        'Not available',
+        'New page',
+      ],
+      [
+        'Account → New token',
+        'The same choices, for scripts that can’t sign in',
+        'API only; the page says “Coming soon”',
+        'New page',
+      ],
+      [
+        'Account → Connect an agent',
+        'The address and steps for each app',
+        'Not available',
+        'New page',
+      ],
+      [
+        'Organization → Settings → Agents',
+        'On or off, read-only, longest lifetime, and limits',
+        'API only',
+        'New page',
+      ],
+      [
+        'Organization → Access → Agent access',
+        'Everyone’s apps and tokens, to review and end',
+        'API only',
+        'New page',
       ],
     ],
   },

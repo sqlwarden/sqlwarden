@@ -1,20 +1,38 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button } from '#/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '#/components/ui/sheet'
+import {
+  agentPolicies,
+  amounts as agentAmounts,
+  type AgentPolicy,
+  type Amount as AgentAmount,
+} from './agentData'
 import { Appearance } from './Appearance'
+import { ApproveAccessPage, requests, type AgentRequest } from './ApproveAccessPage'
 import { signInSetups, type SignInSetup } from './directoryData'
 import { AuthPreview } from './AuthPreview'
+import { DeveloperSignIn } from './DeveloperSignIn'
 import { pageStates, type PageState } from './ConnectionsPage'
 import {
   home,
-  styles,
+  designSystems,
   workspaceNavs,
   type Place,
-  type SidebarStyle,
+  type DesignSystem,
   type WorkspaceNav,
 } from './navigation'
 import { OrganizationPreview } from './OrganizationPreview'
 import { PlanPage } from './PlanPage'
+import { QuietSignIn } from './QuietSignIn'
+import { organizations } from './sampleData'
+import {
+  instanceSizes,
+  remembered,
+  signInMethods,
+  type InstanceSize,
+  type Remembered,
+  type SignInMethods,
+} from './signInFlow'
 
 function subscribe(callback: () => void) {
   window.addEventListener('hashchange', callback)
@@ -30,13 +48,17 @@ const pages = [
   ['#teams', 'Teams'],
   ['#access', 'Role assignments'],
   ['#roles', 'Roles'],
-  ['#login', 'Login'],
-  ['#signup', 'Sign up'],
+  ['#approve', 'Approve access'],
+  ['#login', 'Sign in'],
+  ['#login-org', 'Organization sign-in'],
+  ['#signup', 'First-time setup'],
 ]
 const layouts = ['Regular', 'Inset', 'Island'] as const
 const amounts = ['Small', 'Large'] as const
 const sizes = ['Small', '40', '100'] as const
 const modes = ['Expanded', 'Icons', 'Hidden'] as const
+/** The design systems with a sign-in page of their own. The others borrow the quiet one. */
+const signInDesigns = ['Quiet productivity', 'Developer infrastructure'] as const
 const withDirectory = ['#members', '#teams', '#access', '#roles']
 const starts: Partial<Record<string, Place>> = {
   '#home': home,
@@ -83,7 +105,7 @@ function Choice<T extends string>({
 
 export function PagePreview({ children }: { children: ReactNode }) {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
-  const [style, setStyle] = useState<SidebarStyle>('Quiet productivity')
+  const [style, setStyle] = useState<DesignSystem>('Quiet productivity')
   const [layout, setLayout] = useState<Layout>('Inset')
   const [mode, setMode] = useState<SidebarMode>('Expanded')
   const [data, setData] = useState<(typeof amounts)[number]>('Large')
@@ -91,6 +113,12 @@ export function PagePreview({ children }: { children: ReactNode }) {
   const [nav, setNav] = useState<WorkspaceNav>('Switch')
   const [state, setState] = useState<PageState>('Ready')
   const [setup, setSetup] = useState<SignInSetup>('Directory sync')
+  const [request, setRequest] = useState<AgentRequest>('First time')
+  const [policy, setPolicy] = useState<AgentPolicy>('On')
+  const [amount, setAmount] = useState<AgentAmount>('Large')
+  const [instance, setInstance] = useState<InstanceSize>('Several')
+  const [methods, setMethods] = useState<SignInMethods>('OIDC and password')
+  const [last, setLast] = useState<Remembered>('Nothing')
   const [focus, setFocus] = useState(false)
   const start = starts[hash]
   // The large sample also needs the people from the directory.
@@ -100,6 +128,8 @@ export function PagePreview({ children }: { children: ReactNode }) {
     : large
       ? 'Directory sync'
       : 'Invites only'
+  const signInDesign = style === signInDesigns[1] ? style : signInDesigns[0]
+  const SignIn = signInDesign === signInDesigns[1] ? DeveloperSignIn : QuietSignIn
   if (!pages.some(([url]) => hash === url)) return <>{children}</>
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -120,7 +150,24 @@ export function PagePreview({ children }: { children: ReactNode }) {
         />
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
-          <AuthPreview key={hash} signup={hash === '#signup'} />
+          {hash === '#approve' ? (
+            <ApproveAccessPage
+              key={request + policy + amount}
+              request={request}
+              policy={policy}
+              amount={amount}
+            />
+          ) : hash.startsWith('#login') ? (
+            <SignIn
+              key={hash + signInDesign + instance + methods + last}
+              size={instance}
+              methods={methods}
+              last={last}
+              organization={hash === '#login-org' ? organizations[0].name : undefined}
+            />
+          ) : (
+            <AuthPreview />
+          )}
         </div>
       )}
       <footer
@@ -135,21 +182,73 @@ export function PagePreview({ children }: { children: ReactNode }) {
             <a href="#components" className="font-semibold hover:underline">
               ← Storyboard
             </a>
-            <nav aria-label="Page previews" className="flex gap-1">
+            <nav aria-label="Page previews" className="flex flex-wrap gap-1">
               {pages.map(([url, name]) => (
                 <a
                   key={url}
                   href={url}
                   aria-current={hash === url ? 'page' : undefined}
-                  className="rounded-md px-2 py-1.5 text-zinc-400 hover:text-white aria-[current]:bg-white/15 aria-[current]:text-white"
+                  className="rounded-md px-2 py-1.5 whitespace-nowrap text-zinc-400 hover:text-white aria-[current]:bg-white/15 aria-[current]:text-white"
                 >
                   {name}
                 </a>
               ))}
             </nav>
+            {hash.startsWith('#login') && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Choice
+                  label="Design system"
+                  options={signInDesigns}
+                  value={signInDesign}
+                  onChange={setStyle}
+                />
+                <Choice
+                  label="Organizations"
+                  options={instanceSizes}
+                  value={instance}
+                  onChange={setInstance}
+                />
+                <Choice
+                  label="It allows"
+                  options={signInMethods}
+                  value={methods}
+                  onChange={setMethods}
+                />
+                {hash === '#login' && instance === 'Several' && (
+                  <Choice
+                    label="Browser remembers"
+                    options={remembered}
+                    value={last}
+                    onChange={setLast}
+                  />
+                )}
+              </div>
+            )}
+            {hash === '#approve' && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Choice label="Request" options={requests} value={request} onChange={setRequest} />
+                <Choice
+                  label="Agents"
+                  options={agentPolicies}
+                  value={policy}
+                  onChange={setPolicy}
+                />
+                <Choice
+                  label="Connections"
+                  options={agentAmounts}
+                  value={amount}
+                  onChange={setAmount}
+                />
+              </div>
+            )}
             {start && (
               <div className="flex flex-wrap items-center gap-2.5">
-                <Choice label="Sidebar" options={styles} value={style} onChange={setStyle} />
+                <Choice
+                  label="Design system"
+                  options={designSystems}
+                  value={style}
+                  onChange={setStyle}
+                />
                 <Choice label="Layout" options={layouts} value={layout} onChange={setLayout} />
                 <Choice
                   label="In a workspace"
