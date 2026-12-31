@@ -241,11 +241,11 @@ func (f *targetFixture) checkBatchLimitsSQLite(t *testing.T) {
 
 func checkMCPBatchSQLite(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	id := f.refs["x"].ConnectionID
-	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "atomic_batch_eligible")
+	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "atomic_batch_eligible", "write_transaction")
 	const insert = "INSERT INTO edits VALUES (1)"
 	checkApply(t, c, changeArgs(id, false, insert, "DELETE FROM edits"), "not_started", "confirmation_required", 2)
 	checkApply(t, c, changeArgs(id, false, insert, "CREATE TABLE other (id INTEGER)"), "not_started", "unsupported_change", 2)
-	checkApply(t, c, changeArgs(id, false, insert, "INSERT INTO missing VALUES (91427)", insert), "rolled_back", "failed", 2)
+	checkApply(t, c, changeArgs(id, false, insert, "INSERT INTO missing VALUES (91427)", insert), "rolled_back", "statement_error", 2)
 	f.requireRows(t, "edits", 0)
 	checkApply(t, c, changeArgs(id, true, insert, "INSERT INTO edits VALUES (2), (3)", "DELETE FROM edits", insert), "applied", "", 0, 1, 2, 3, 1)
 	f.requireRows(t, "edits", 1)

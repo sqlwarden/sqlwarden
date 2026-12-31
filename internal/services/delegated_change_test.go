@@ -112,8 +112,12 @@ func (f *targetFixture) checkInflightDDL(t *testing.T) {
 
 func TestDelegatedChangesPostgres(t *testing.T) {
 	dsn := startTarget(t)
-	for store, newDeps := range map[string]func(*testing.T) Deps{"sqlite": func(t *testing.T) Deps { return newTestDeps(t) }, "postgres": postgresDeps(t)} {
+	for store, depsForStore := range map[string]func(*testing.T) func(*testing.T) Deps{
+		"sqlite":   func(*testing.T) func(*testing.T) Deps { return func(t *testing.T) Deps { return newTestDeps(t) } },
+		"postgres": postgresDeps,
+	} {
 		t.Run(store, func(t *testing.T) {
+			newDeps := depsForStore(t)
 			f := newTargetFixture(t, newDeps(t), dsn)
 			f.checkChanges(t)
 			f.checkBatch(t)

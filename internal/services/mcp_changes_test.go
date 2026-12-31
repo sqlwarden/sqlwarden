@@ -89,7 +89,8 @@ func checkApply(t *testing.T, c *sdk.ClientSession, args map[string]any, outcome
 	if got.Outcome != outcome || got.Code != code || got.Failed != failed || !slices.Equal(got.Rows, rows) {
 		t.Fatalf("unexpected apply result: outcome=%q code=%q failed=%d", got.Outcome, got.Code, got.Failed)
 	}
-	if strings.Contains(body, "edits") || strings.Contains(body, "INSERT") || strings.Contains(body, "91427") {
+	// An authorized statement diagnostic may name the affected table.
+	if strings.Contains(body, "INSERT") || strings.Contains(body, "91427") || code != "statement_error" && strings.Contains(body, "edits") {
 		t.Fatal("target data in change response")
 	}
 	if code == "confirmation_required" && !strings.Contains(got.Message, "confirm_unsafe") || outcome == "unknown" && !strings.Contains(got.Message, "do not retry") {
@@ -196,7 +197,7 @@ func checkMCPPostgres(t *testing.T, f *targetFixture, version string) {
 		t.Fatal("unconfirmed batch changed rows")
 	}
 	checkApply(t, c, changeArgs(id, true, batch...), "applied", "", 0, 0, 1, 2)
-	checkApply(t, c, changeArgs(id, false, "ALTER TABLE batch_edits ADD COLUMN extra int", "INSERT INTO edits VALUES (3)", "INSERT INTO missing_edits VALUES (91427)", "INSERT INTO edits VALUES (4)"), "rolled_back", "failed", 3)
+	checkApply(t, c, changeArgs(id, false, "ALTER TABLE batch_edits ADD COLUMN extra int", "INSERT INTO edits VALUES (3)", "INSERT INTO missing_edits VALUES (91427)", "INSERT INTO edits VALUES (4)"), "rolled_back", "statement_error", 3)
 	if f.count(t, "SELECT count(*) FROM edits") != 0 || f.count(t, "SELECT count(*) FROM information_schema.columns WHERE table_name='batch_edits'") != 1 {
 		t.Fatal("unexpected row or schema state after rollback")
 	}

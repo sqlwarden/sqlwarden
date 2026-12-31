@@ -101,14 +101,14 @@ var namedAutoCommitLock = mysqlOrPostgresLocks{
 	take: "SELECT GET_LOCK('sqlwarden_autocommit_test', 0)", count: "SELECT 1 - IS_FREE_LOCK('sqlwarden_autocommit_test')",
 }
 
-func checkAutoCommitTarget(t *testing.T, engine, driver, dsn, read string, manual bool, locks ...mysqlOrPostgresLocks) {
+func checkAutoCommitTarget(t *testing.T, engine, driver, dsn, read string, legacyManual bool, locks ...mysqlOrPostgresLocks) {
 	t.Helper()
 	for _, version := range mcpVersions {
 		t.Run(version, func(t *testing.T) {
 			f := newActionFixture(t, newTestDeps(t), targetCredentials{engine, dsn}, driver)
 			f.useDriver(t, engine)
 			c := sessionClient(t, f, version)
-			checkAutoCommitSession(t, f, c, read, manual)
+			checkAutoCommitSession(t, f, c, read, legacyManual)
 			for _, lock := range locks {
 				checkAutoCommitLock(t, f, c, lock)
 			}
@@ -129,17 +129,14 @@ func checkAutoCommitLock(t *testing.T, f *targetFixture, c *sdk.ClientSession, l
 	callRead(t, c, "close_session", map[string]any{"session_id": opened.ID}, false)
 }
 
-func checkAutoCommitSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, read string, manual bool) {
+func checkAutoCommitSession(t *testing.T, f *targetFixture, c *sdk.ClientSession, read string, legacyManual bool) {
 	t.Helper()
 	id := f.refs["x"].ConnectionID
 	support, _ := listedSupport(t, c, id)
-	if support.OpenSession.WriteAuto != query.ToolSupported || (support.OpenSession.WriteManual == query.ToolSupported) != manual || !slices.Contains(toolNames(t, c), "open_session") {
+	if support.OpenSession.WriteAuto != query.ToolSupported || support.OpenSession.WriteManual != query.ToolConditional || !slices.Contains(toolNames(t, c), "open_session") {
 		t.Fatalf("session support: %+v", support.OpenSession)
 	}
-	if support.OpenSession.WriteManual == query.ToolUnavailable {
-		refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "mode": "write_manual"}, "unsupported")
-	}
-	if !manual {
+	if !legacyManual {
 		refuseCall(t, c, "open_session", map[string]any{"connection_id": id, "access": "read_write"}, "unsupported")
 	}
 	var opened query.AgentStatus

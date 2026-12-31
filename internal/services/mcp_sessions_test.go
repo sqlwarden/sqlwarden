@@ -115,7 +115,7 @@ func TestMCPSessionsMariaDB(t *testing.T) {
 
 func checkMariaDBSession(t *testing.T, f *targetFixture, c *sdk.ClientSession) {
 	id := f.refs["x"].ConnectionID
-	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
+	checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "write_transaction")
 	refuseLegacyWritableSessions(t, c, id)
 	_, err := f.admin.ExecContext(t.Context(), `DROP FUNCTION IF EXISTS allow_changes; DROP FUNCTION IF EXISTS write_edit; CREATE FUNCTION allow_changes() RETURNS int BEGIN SET SESSION tx_read_only=OFF; RETURN 1; END; CREATE FUNCTION write_edit() RETURNS int MODIFIES SQL DATA BEGIN INSERT INTO edits VALUES(4); RETURN 1; END`)
 	mustFor(t)(err)
@@ -211,7 +211,7 @@ func TestMCPSessionsCockroachDB(t *testing.T) {
 			c := sessionClient(t, f, version)
 			id := f.refs["x"].ConnectionID
 			checkNamedReadOnlySession(t, c, id)
-			checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session")
+			checkModes(t, c, id, "single_read", "plain_explain", "auto_commit_dml", "auto_commit_ddl", "may_require_confirmation", "read_only_session", "write_transaction")
 			refuseLegacyWritableSessions(t, c, id)
 			checkProtectedSession(t, f, c, "SELECT current_setting('session_id')", "SELECT set_config('application_name','agent',false)", "SELECT pg_try_advisory_lock(789)", "SELECT (NOT pg_try_advisory_lock(789))::INT8")
 			checkCommittedReads(t, f, c)
