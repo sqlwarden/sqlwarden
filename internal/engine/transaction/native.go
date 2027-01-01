@@ -89,6 +89,8 @@ type NativeSession interface {
 // and execution must unwind if the tunnel is closed underneath it.
 type NativeSSH interface {
 	Native
+	// SupportsNativeSSH reports whether native execution can use a verified
+	// SSH tunnel for the requested session lifetime.
 	SupportsNativeSSH(persistent bool) bool
 }
 

@@ -304,12 +304,12 @@ func startNativeTestBastion(t *testing.T, address, endpoint string) *nativeTestB
 }
 
 func (b *nativeTestBastion) serve(c net.Conn, cfg *ssh.ServerConfig, address, endpoint string) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	s, channels, requests, err := ssh.NewServerConn(c, cfg)
 	if err != nil {
 		return
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	b.active.Add(1)
 	defer b.active.Add(-1)
 	go ssh.DiscardRequests(requests)
@@ -338,12 +338,12 @@ func (b *nativeTestBastion) forward(ch ssh.NewChannel, endpoint string) {
 		_ = ch.Reject(ssh.ConnectionFailed, "fixture target unavailable")
 		return
 	}
-	defer target.Close()
+	defer func() { _ = target.Close() }()
 	channel, requests, err := ch.Accept()
 	if err != nil {
 		return
 	}
-	defer channel.Close()
+	defer func() { _ = channel.Close() }()
 	b.forwarded.Add(1)
 	go ssh.DiscardRequests(requests)
 	done := make(chan struct{})
