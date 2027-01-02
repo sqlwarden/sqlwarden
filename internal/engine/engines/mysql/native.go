@@ -3,7 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
+	"database/sql/driver"
 	"strings"
 	"time"
 
@@ -105,7 +105,7 @@ func ExecuteNativeStatement(ctx context.Context, d *Driver, sql string, opts cur
 		// fixed single-statement forms can use the text protocol.
 		// codeql[go/sql-injection]
 		if _, err := d.pinned.ExecContext(ctx, sql); err != nil {
-			return nil, nativeMySQLError(err)
+			return nil, confirmNativeMySQLError(ctx, d.pinned, err)
 		}
 		return &result.ResultSet{Exhausted: new(true)}, nil
 	}
@@ -114,13 +114,16 @@ func ExecuteNativeStatement(ctx context.Context, d *Driver, sql string, opts cur
 	// codeql[go/sql-injection]
 	stmt, err := d.pinned.PrepareContext(ctx, sql)
 	if err != nil {
-		return nil, nativeMySQLError(err)
+		return nil, confirmNativeMySQLError(ctx, d.pinned, err)
 	}
 	rs, err := queryNative(ctx, stmt, opts)
-	if closeErr := stmt.Close(); closeErr != nil {
+	if closeErr := stmt.Close(); closeErr != nil || ctx.Err() != nil {
 		return nil, transaction.ErrNativeOutcome
 	}
-	return rs, err
+	if err != nil {
+		return nil, confirmNativeMySQLError(ctx, d.pinned, err)
+	}
+	return rs, nil
 }
 
 func nativeTxCommand(sql string) bool {
@@ -136,12 +139,16 @@ func nativeTxCommand(sql string) bool {
 	}
 }
 
-func queryNative(ctx context.Context, stmt *sql.Stmt, opts cursor.ScanOptions) (*result.ResultSet, error) {
+func queryNative(ctx context.Context, stmt *sql.Stmt, opts cursor.ScanOptions) (out *result.ResultSet, outcomeErr error) {
 	rows, err := stmt.QueryContext(ctx)
 	if err != nil {
-		return nil, nativeMySQLError(err)
+		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	defer func() {
+		if rows.Close() != nil {
+			out, outcomeErr = nil, transaction.ErrNativeOutcome
+		}
+	}()
 	moreSets := false
 	rs, err := cursor.ScanRowsClosing(rows, opts, func(rows *sql.Rows) error {
 		// Drain while the driver's cancellation watcher is still active. Close
@@ -156,7 +163,9 @@ func queryNative(ctx context.Context, stmt *sql.Stmt, opts cursor.ScanOptions) (
 		}
 	})
 	if err != nil {
-		return nil, transaction.ErrNativeOutcome
+		// In v1.9.3 a binary row ERR packet detaches the rows. An ERR
+		// between result sets clears the driver's pending-results flag.
+		return nil, err
 	}
 	if moreSets && !rs.Truncated {
 		rs.Truncated, rs.TruncationReason = true, "additional_result_sets"
@@ -165,13 +174,51 @@ func queryNative(ctx context.Context, stmt *sql.Stmt, opts cursor.ScanOptions) (
 	return rs, nil
 }
 
-func nativeMySQLError(err error) error {
-	var target *mysqlconfig.MySQLError
-	if errors.As(err, &target) {
-		switch target.Number {
-		case 1048, 1052, 1054, 1062, 1064, 1146, 1295:
-			return transaction.NativeTargetError(target.Message)
-		}
+func confirmNativeMySQLError(ctx context.Context, pin *sql.Conn, err error) error {
+	outcome := nativeMySQLError(ctx, err)
+	if outcome == transaction.ErrNativeOutcome {
+		return outcome
 	}
-	return transaction.ErrNativeOutcome
+	// A packet sequence error can close the connection and still surface an
+	// ERR packet. IsValid checks for closure and unread buffered data without
+	// sending another command or changing the target's transaction state.
+	if err := pin.Raw(func(raw any) error {
+		if conn, ok := raw.(driver.Validator); !ok || !conn.IsValid() {
+			return transaction.ErrNativeOutcome
+		}
+		return nil
+	}); err != nil || ctx.Err() != nil {
+		return transaction.ErrNativeOutcome
+	}
+	return outcome
+}
+
+func nativeMySQLError(ctx context.Context, err error) error {
+	// go-sql-driver/mysql and the pinned database/sql calls return ERR
+	// packets directly. A wrapper could describe a failed drain or cleanup.
+	target, ok := err.(*mysqlconfig.MySQLError)
+	if ctx.Err() != nil || !ok || target == nil || !isMySQLStatementError(target) {
+		return transaction.ErrNativeOutcome
+	}
+	return transaction.NativeTargetError(target.Message)
+}
+
+func isMySQLStatementError(err *mysqlconfig.MySQLError) bool {
+	state := string(err.SQLState[:])
+	if strings.HasPrefix(state, "08") || state == "70100" || state == "HYT00" || state == "HYT01" {
+		return false // Connection exception, interruption or timeout.
+	}
+	if err.Number == 0 || (err.Number >= 2000 && err.Number < 3000) {
+		return false // No server error code, or the reserved client-error range.
+	}
+	switch err.Number {
+	case 1043, 1047, 1053, 1080, 1184, 1835, 1927, 3169, 4031:
+		return false // Handshake, unknown command, shutdown, disconnect, malformed packet or killed session.
+	case 1152, 1153, 1154, 1155, 1156, 1157, 1158, 1159, 1160, 1161:
+		return false // Aborted connection or packet transport errors.
+	case 1317, 1969, 3024, 3782, 8253, 8254:
+		return false // Query interrupted or killed; includes MariaDB and TiDB variants.
+	default:
+		return true
+	}
 }

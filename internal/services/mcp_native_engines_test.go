@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,7 +32,9 @@ func TestMCPNativeMySQL(t *testing.T) {
 	checkNativeMySQLAdmission(t, f, c, 1064)
 	f.awaitMySQL(t, "", 0)
 	checkNativeMySQLRows(t, f, c)
+	checkNativeMySQLStatementErrors(t, f, c, true)
 	checkNativeMySQLCancellation(t, f)
+	checkNativeMySQLInterrupted(t, f, true)
 }
 
 func TestMCPNativeMariaDB(t *testing.T) {
@@ -43,7 +46,9 @@ func TestMCPNativeMariaDB(t *testing.T) {
 		"CREATE SEQUENCE native_ids",
 		"SELECT NEXT VALUE FOR native_ids",
 	)
-	f.awaitMySQL(t, "", 0)
+	checkNativeMySQLStatementErrors(t, f, c, true)
+	checkNativeMySQLCancellation(t, f)
+	checkNativeMySQLInterrupted(t, f, true)
 }
 
 func TestMCPNativeTiDB(t *testing.T) {
@@ -51,7 +56,8 @@ func TestMCPNativeTiDB(t *testing.T) {
 	f := nativeTarget(t, "tidb", "mysql", dsn)
 	c, _ := checkNativeTarget(t, f, "EXPLAIN ANALYZE SELECT id FROM edits", "execution info", "SELECT CONNECTION_ID()")
 	checkNativeMySQLAdmission(t, f, c, 8115, "ADMIN SHOW DDL", "TRACE SELECT id FROM edits")
-	f.awaitMySQL(t, "", 0)
+	checkNativeMySQLStatementErrors(t, f, c, false)
+	checkNativeMySQLCancellation(t, f)
 }
 
 func TestMCPNativeCockroachDB(t *testing.T) {
@@ -266,7 +272,78 @@ func checkNativeMySQLRows(t *testing.T, f *targetFixture, c *sdk.ClientSession) 
 	f.awaitMySQL(t, "", 0)
 }
 
+func checkNativeMySQLStatementErrors(t *testing.T, f *targetFixture, c *sdk.ClientSession, routines bool) {
+	t.Helper()
+	for _, sql := range []string{
+		"CREATE TABLE native_parent (id INT PRIMARY KEY)",
+		"CREATE TABLE native_child (id INT PRIMARY KEY, parent_id INT, label VARCHAR(4), " +
+			"CONSTRAINT native_fk FOREIGN KEY (parent_id) REFERENCES native_parent(id), " +
+			"CONSTRAINT native_positive CHECK (id > 0))",
+	} {
+		_, err := f.admin.ExecContext(t.Context(), sql)
+		mustFor(t)(err)
+	}
+	assertMySQLNativeError(t, c, nativeOneShot(f, "CREATE TABLE native_child (id INT)"), "already exists")
+	if routines {
+		_, err := f.admin.ExecContext(t.Context(), "CREATE PROCEDURE native_report_error() BEGIN SELECT 1 UNION ALL SELECT 2; "+
+			"SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'native fixture reported an error'; END")
+		mustFor(t)(err)
+	}
+	checkNativeMySQLPendingWrites(t, f, c, routines)
+	f.awaitMySQL(t, "", 0)
+}
+
+func checkNativeMySQLPendingWrites(t *testing.T, f *targetFixture, c *sdk.ClientSession, routines bool) {
+	t.Helper()
+	var opened query.AgentStatus
+	open := map[string]any{"connection_id": f.refs["x"].ConnectionID, "mode": "native"}
+	mustFor(t)(json.Unmarshal([]byte(callRead(t, c, "open_session", open, false)), &opened))
+	args := func(sql string) map[string]any {
+		return map[string]any{"session_id": opened.ID, "sql": sql, "confirm_execute": true}
+	}
+	run := func(sql string) query.AgentResult {
+		return readNativeResult(t, c, args(sql), sql)
+	}
+	const identity = "SELECT CONNECTION_ID()"
+	before := run(identity).Result.Rows[0][0]
+	run("BEGIN")
+	run("INSERT INTO edits VALUES (41)")
+	assertMySQLNativeError(t, c, args("INSERT INTO native_child VALUES (1, 999, 'ok')"), "foreign key constraint")
+	assertMySQLNativeError(t, c, args("INSERT INTO native_child VALUES (1, NULL, 'too long')"), "data too long")
+	if routines {
+		assertMySQLNativeError(t, c, args("INSERT INTO native_child VALUES (-1, NULL, 'ok')"), "native_positive")
+		assertMySQLNativeError(t, c, args("CALL native_report_error()"), "native fixture reported an error")
+	}
+	if after := run(identity).Result.Rows[0][0]; !reflect.DeepEqual(before, after) {
+		t.Fatalf("statement errors changed the target connection: %v -> %v", before, after)
+	}
+	const pending = "SELECT COUNT(*) FROM edits WHERE id=41"
+	if run(pending).Result.Rows[0][0].Integer != 1 || f.count(t, pending) != 0 {
+		t.Fatal("the prior write did not stay pending after the statement errors")
+	}
+	run("COMMIT")
+	if f.count(t, pending) != 1 {
+		t.Fatal("the prior write was not visible after explicit commit")
+	}
+	callRead(t, c, "close_session", map[string]any{"session_id": opened.ID}, false)
+}
+
+func assertMySQLNativeError(t *testing.T, c *sdk.ClientSession, args map[string]any, want string) {
+	t.Helper()
+	body := callRead(t, c, "execute_native", args, true)
+	var problem struct{ Code, Message string }
+	mustFor(t)(json.Unmarshal([]byte(body), &problem))
+	if problem.Code != "statement_error" || !strings.Contains(strings.ToLower(problem.Message), want) {
+		t.Fatalf("want actionable target diagnostic containing %q, got %s", want, body)
+	}
+}
+
 func checkNativeMySQLCancellation(t *testing.T, f *targetFixture) {
+	t.Helper()
+	checkNativeMySQLInterrupted(t, f, false)
+}
+
+func checkNativeMySQLInterrupted(t *testing.T, f *targetFixture, byServer bool) {
 	t.Helper()
 	p := f.delegate(t, access.CredentialOAuthToken, access.PermConnExecute)
 	open := query.AgentRequest{Operation: "open_session", ConnectionID: f.refs["x"].ConnectionID, SessionMode: "native"}
@@ -274,9 +351,16 @@ func checkNativeMySQLCancellation(t *testing.T, f *targetFixture) {
 	mustFor(t)(err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	done := startNativeCall(ctx, f, p, session.ID, "SELECT SLEEP(8) AS native_mysql_cancel")
-	f.awaitMySQL(t, "AND INFO LIKE '%native_mysql_cancel%'", 1)
-	cancel()
+	const running = "AND INFO LIKE '%native_mysql_cancel%'"
+	done := startNativeCall(ctx, f, p, session.ID, "SELECT id FROM edits WHERE id = 1 AND SLEEP(8) = 0 /* native_mysql_cancel */")
+	f.awaitMySQL(t, running, 1)
+	if byServer {
+		pid := f.count(t, "SELECT ID FROM information_schema.processlist WHERE DB=DATABASE() AND ID<>CONNECTION_ID() "+running)
+		_, err := f.admin.ExecContext(t.Context(), fmt.Sprintf("KILL QUERY %d", pid))
+		mustFor(t)(err)
+	} else {
+		cancel()
+	}
 	awaitNativeUnknown(t, done)
 	f.awaitMySQL(t, "", 0)
 	assertNativeGone(t, f, p, session.ID)
