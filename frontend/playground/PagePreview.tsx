@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button } from '#/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '#/components/ui/sheet'
 import {
@@ -10,9 +10,8 @@ import {
 import { Appearance } from './Appearance'
 import { ApproveAccessPage, requests, type AgentRequest } from './ApproveAccessPage'
 import { signInSetups, type SignInSetup } from './directoryData'
-import { AuthPreview } from './AuthPreview'
 import { backdrops, type BackdropName } from './Backdrop'
-import { DeveloperSignIn } from './DeveloperSignIn'
+import { DeveloperFrame } from './DeveloperFrame'
 import { pageStates, type PageState } from './ConnectionsPage'
 import {
   home,
@@ -24,10 +23,13 @@ import {
 } from './navigation'
 import { OrganizationPreview } from './OrganizationPreview'
 import { PlanPage } from './PlanPage'
-import { QuietSignIn } from './QuietSignIn'
-import { formSides, QuietSplitSignIn, type FormSide, type SplitProps } from './QuietSplitSignIn'
-import { RibbonRightSignIn, RibbonLeftSignIn } from './RibbonSignIn'
-import { QuietCardSignIn, QuietFadeSignIn } from './QuietBlendSignIn'
+import { QuietFrame } from './QuietFrame'
+import { QuietSplitFrame } from './QuietSplitFrame'
+import { formSides, type AuthFrame, type FormSide } from './authFrame'
+import { SetupPage } from './SetupPage'
+import { SignInPage } from './SignInPage'
+import { RibbonRightFrame, RibbonLeftFrame } from './RibbonFrames'
+import { QuietCardFrame, QuietFadeFrame } from './QuietBlendFrames'
 import { organizations } from './sampleData'
 import {
   instanceSizes,
@@ -61,7 +63,7 @@ const layouts = ['Regular', 'Inset', 'Island'] as const
 const amounts = ['Small', 'Large'] as const
 const sizes = ['Small', '40', '100'] as const
 const modes = ['Expanded', 'Icons', 'Hidden'] as const
-const signInDesignNames = [
+const authDesignNames = [
   'Quiet',
   'Quiet split',
   'Quiet fade',
@@ -70,15 +72,15 @@ const signInDesignNames = [
   'Ribbon flipped',
   'Developer',
 ] as const
-type SignInDesign = (typeof signInDesignNames)[number]
-const signInDesigns: Record<SignInDesign, ComponentType<SplitProps>> = {
-  Quiet: QuietSignIn,
-  'Quiet split': QuietSplitSignIn,
-  'Quiet fade': QuietFadeSignIn,
-  'Quiet card': QuietCardSignIn,
-  Ribbon: RibbonRightSignIn,
-  'Ribbon flipped': RibbonLeftSignIn,
-  Developer: DeveloperSignIn,
+type AuthDesign = (typeof authDesignNames)[number]
+const authDesigns: Record<AuthDesign, AuthFrame> = {
+  Quiet: QuietFrame,
+  'Quiet split': QuietSplitFrame,
+  'Quiet fade': QuietFadeFrame,
+  'Quiet card': QuietCardFrame,
+  Ribbon: RibbonRightFrame,
+  'Ribbon flipped': RibbonLeftFrame,
+  Developer: DeveloperFrame,
 }
 const withDirectory = ['#members', '#teams', '#access', '#roles']
 const starts: Partial<Record<string, Place>> = {
@@ -137,7 +139,7 @@ export function PagePreview({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<AgentRequest>('First time')
   const [policy, setPolicy] = useState<AgentPolicy>('On')
   const [amount, setAmount] = useState<AgentAmount>('Large')
-  const [signInDesign, setSignInDesign] = useState<SignInDesign>('Ribbon flipped')
+  const [authDesign, setAuthDesign] = useState<AuthDesign>('Ribbon flipped')
   const [backdrop, setBackdrop] = useState<BackdropName>('Silk')
   const [side, setSide] = useState<FormSide>('Left')
   const [instance, setInstance] = useState<InstanceSize>('Several')
@@ -152,7 +154,7 @@ export function PagePreview({ children }: { children: ReactNode }) {
     : large
       ? 'Directory sync'
       : 'Invites only'
-  const SignIn = signInDesigns[signInDesign]
+  const frame = authDesigns[authDesign]
   if (!pages.some(([url]) => hash === url)) return <>{children}</>
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -181,8 +183,9 @@ export function PagePreview({ children }: { children: ReactNode }) {
               amount={amount}
             />
           ) : hash.startsWith('#login') ? (
-            <SignIn
-              key={hash + signInDesign + instance + methods + last}
+            <SignInPage
+              frame={frame}
+              key={hash + authDesign + instance + methods + last}
               side={side}
               backdrop={backdrop}
               size={instance}
@@ -191,7 +194,7 @@ export function PagePreview({ children }: { children: ReactNode }) {
               organization={hash === '#login-org' ? organizations[0].name : undefined}
             />
           ) : (
-            <AuthPreview />
+            <SetupPage frame={frame} side={side} backdrop={backdrop} />
           )}
         </div>
       )}
@@ -219,15 +222,15 @@ export function PagePreview({ children }: { children: ReactNode }) {
                 </a>
               ))}
             </nav>
-            {hash.startsWith('#login') && (
+            {(hash.startsWith('#login') || hash === '#signup') && (
               <div className="flex flex-wrap items-center gap-2.5">
                 <Choice
                   label="Design"
-                  options={signInDesignNames}
-                  value={signInDesign}
-                  onChange={setSignInDesign}
+                  options={authDesignNames}
+                  value={authDesign}
+                  onChange={setAuthDesign}
                 />
-                {signInDesign.startsWith('Quiet ') && (
+                {authDesign.startsWith('Quiet ') && (
                   <>
                     <Choice
                       label="Background"
@@ -238,25 +241,29 @@ export function PagePreview({ children }: { children: ReactNode }) {
                     <Choice label="Form" options={formSides} value={side} onChange={setSide} />
                   </>
                 )}
-                <Choice
-                  label="Organizations"
-                  options={instanceSizes}
-                  value={instance}
-                  onChange={setInstance}
-                />
-                <Choice
-                  label="It allows"
-                  options={signInMethods}
-                  value={methods}
-                  onChange={setMethods}
-                />
-                {hash === '#login' && instance === 'Several' && (
-                  <Choice
-                    label="Browser remembers"
-                    options={remembered}
-                    value={last}
-                    onChange={setLast}
-                  />
+                {hash !== '#signup' && (
+                  <>
+                    <Choice
+                      label="Organizations"
+                      options={instanceSizes}
+                      value={instance}
+                      onChange={setInstance}
+                    />
+                    <Choice
+                      label="It allows"
+                      options={signInMethods}
+                      value={methods}
+                      onChange={setMethods}
+                    />
+                    {hash === '#login' && instance === 'Several' && (
+                      <Choice
+                        label="Browser remembers"
+                        options={remembered}
+                        value={last}
+                        onChange={setLast}
+                      />
+                    )}
+                  </>
                 )}
               </div>
             )}

@@ -2,11 +2,9 @@ import type { ReactNode } from 'react'
 import { ThemeSelector } from '#/components/auth/ThemeSelector'
 import { useBrand } from '#/lib/brand/brand'
 import { cn } from '#/lib/utils'
+import type { AuthFrameProps } from './authFrame'
 import { Backdrop } from './Backdrop'
-import { quietLook } from './QuietSignIn'
-import type { SplitProps } from './QuietSplitSignIn'
-import { useSignIn, type SignInFlow } from './signInFlow'
-import { SignInSteps, signInTitle } from './SignInParts'
+import { quietLook } from './QuietFrame'
 
 /** The logo above, then the form and the headline centered on the same line. */
 function Page({ right, form }: { right: boolean; form: ReactNode }) {
@@ -30,20 +28,19 @@ function Page({ right, form }: { right: boolean; form: ReactNode }) {
   )
 }
 
-function Form({ flow }: { flow: SignInFlow }) {
+function Form({ title, form }: Pick<AuthFrameProps, 'title' | 'form'>) {
   return (
     <>
       <h1 className="font-heading text-[1.75rem] leading-tight font-semibold tracking-tight">
-        {signInTitle(flow)}
+        {title}
       </h1>
-      <SignInSteps flow={flow} look={quietLook} />
+      {form(quietLook)}
     </>
   )
 }
 
 /** One surface: the picture is strongest at the far side and gone before it reaches the form. */
-export function QuietFadeSignIn({ side = 'Left', backdrop = 'Silk', ...props }: SplitProps) {
-  const flow = useSignIn(props)
+export function QuietFadeFrame({ title, form, side = 'Left', backdrop = 'Silk' }: AuthFrameProps) {
   const right = side === 'Right'
   return (
     <main className="fade-ground relative grid min-h-full overflow-hidden">
@@ -59,7 +56,7 @@ export function QuietFadeSignIn({ side = 'Left', backdrop = 'Silk', ...props }: 
         right={right}
         form={
           <div className="w-full max-w-[22rem]">
-            <Form flow={flow} />
+            <Form title={title} form={form} />
           </div>
         }
       />
@@ -68,8 +65,7 @@ export function QuietFadeSignIn({ side = 'Left', backdrop = 'Silk', ...props }: 
 }
 
 /** The picture behind everything, with the form on a card. */
-export function QuietCardSignIn({ side = 'Left', backdrop = 'Silk', ...props }: SplitProps) {
-  const flow = useSignIn(props)
+export function QuietCardFrame({ title, form, side = 'Left', backdrop = 'Silk' }: AuthFrameProps) {
   return (
     <main className="relative grid min-h-full overflow-hidden">
       <Backdrop key={backdrop} name={backdrop} />
@@ -77,7 +73,7 @@ export function QuietCardSignIn({ side = 'Left', backdrop = 'Silk', ...props }: 
         right={side === 'Right'}
         form={
           <div className="w-full max-w-[27rem] rounded-3xl bg-card p-6 shadow-2xl shadow-black/15 ring-1 ring-foreground/5 sm:p-10">
-            <Form flow={flow} />
+            <Form title={title} form={form} />
           </div>
         }
       />

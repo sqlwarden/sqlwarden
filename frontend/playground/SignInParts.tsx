@@ -34,7 +34,7 @@ function intro({ step, organization }: SignInFlow) {
   return null
 }
 
-function Field({
+export function Field({
   label,
   error,
   children,
@@ -65,7 +65,7 @@ function Field({
   )
 }
 
-function Form({
+export function Form({
   look,
   submit,
   onSubmit,
@@ -183,7 +183,7 @@ function FindForm({ flow, look, onType }: FormProps & { flow: SignInFlow }) {
   )
 }
 
-function TextLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function TextLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
