@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 }
 
 type fakeStore struct {
+	identity.Store
 	now          func() time.Time
 	adminExists  bool
 	accounts     map[int64]database.Account

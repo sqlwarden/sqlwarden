@@ -13,6 +13,8 @@ const (
 	DenyReasonMissingPermission  = "missing_permission"
 	DenyReasonNotDelegated       = "operation_not_delegated"
 	DenyReasonCredentialExpired  = "credential_expired"
+	DenyReasonMCPDisabled        = "mcp_disabled"
+	DenyReasonGrantLifetime      = "grant_lifetime_exceeded"
 	DenyReasonGrantInvalid       = "grant_invalid"
 	DenyReasonGrantRevoked       = "grant_revoked"
 	DenyReasonGrantExpired       = "grant_expired"

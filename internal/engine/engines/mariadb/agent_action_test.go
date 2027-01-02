@@ -24,7 +24,7 @@ func TestAgentAction(t *testing.T) {
 	defer func() { _, _ = db.ExecContext(t.Context(), "DROP FUNCTION action_write") }()
 	defer func() { _, _ = db.ExecContext(t.Context(), "DROP FUNCTION action_disable") }()
 	executiontest.RunAgentAction(t, db, executiontest.AgentAction{
-		Driver: "mariadb", DSN: testDSN,
+		Plan: "EXPLAIN SELECT 1", Driver: "mariadb", DSN: testDSN,
 		Read:    `SELECT 123, -4.25, TRUE, 'text', NULL, X'00FF', DATE '2025-01-02', TIMESTAMP '2025-01-02 12:34:56'`,
 		Disable: `SELECT action_disable()`,
 		Script:  "SELECT 1; COMMIT; INSERT INTO action_edits VALUES(2)",

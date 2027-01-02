@@ -238,7 +238,7 @@ func (c fakeClassifier) Classify(_ context.Context, req classifier.Request) (cla
 	case "CREATE":
 		kind = classifier.KindDDL
 	}
-	return classifier.Result{Kind: kind, Source: "fake"}, nil
+	return classifier.Result{Kind: kind, Source: "fake", StatementCount: 1}, nil
 }
 
 type fakeChecker struct{ a *fakeAnalyzers }

@@ -28,6 +28,9 @@ func (app *application) routes() http.Handler {
 	mux.With(app.noStoreCache).Get("/api/setup/status", app.setupStatus)
 
 	mux.Route("/api/v1", app.apiRoutes)
+	if app.mcpHandler != nil {
+		mux.With(app.noStoreCache).Handle("/mcp", app.mcpHandler)
+	}
 
 	staticFS, err := fs.Sub(assets.EmbeddedFiles, "static")
 	if err != nil {
@@ -86,6 +89,9 @@ func (app *application) accountRoutes(r chi.Router) {
 	r.Patch("/account", app.updateAccount)
 	r.Patch("/account/password", app.updateAccountPassword)
 	r.Get("/account/orgs", app.getAccountOrgs)
+	r.Get("/account/tokens", app.listPersonalAccessTokens)
+	r.Post("/account/tokens", app.createPersonalAccessToken)
+	r.Delete("/account/tokens/{token_id}", app.revokePersonalAccessToken)
 	r.Get("/account/sessions", app.listAccountSessions)
 	r.Delete("/account/sessions", app.revokeAccountSessions)
 	r.Delete("/account/sessions/{session_id}", app.revokeAccountSession)
@@ -103,6 +109,10 @@ func (app *application) orgRoutes(r chi.Router) {
 	r.Get("/", app.getOrg)
 	r.Patch("/", app.updateOrg)
 	r.Delete("/", app.deleteOrg)
+	r.Get("/mcp-settings", app.getMCPSettings)
+	r.Patch("/mcp-settings", app.updateMCPSettings)
+	r.Get("/tokens", app.listOrganizationTokens)
+	r.Delete("/tokens/{token_id}", app.revokeOrganizationToken)
 	r.Get("/runtime-settings", app.getOrganizationRuntimeSettings)
 	r.Patch("/runtime-settings", app.updateOrganizationRuntimeSettings)
 	r.Delete("/query-history", app.purgeOrganizationQueryHistory)

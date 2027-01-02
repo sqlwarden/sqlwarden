@@ -156,15 +156,25 @@ func requestPath(r *http.Request) string {
 	if path == "" {
 		return "/"
 	}
-	const invitationPrefix = "/api/v1/invitations/"
-	if strings.HasPrefix(path, invitationPrefix) {
-		remainder := strings.TrimPrefix(path, invitationPrefix)
-		if suffixAt := strings.IndexByte(remainder, '/'); suffixAt >= 0 {
-			return invitationPrefix + "[redacted]" + remainder[suffixAt:]
+	if rest, ok := strings.CutPrefix(path, "/api/v1/invitations/"); ok {
+		return redactPathSegment(path, rest)
+	}
+	// A caller can paste the secret in place of the token ID.
+	if rest, ok := strings.CutPrefix(path, "/api/v1/account/tokens/"); ok && rest != "" {
+		return redactPathSegment(path, rest)
+	}
+	if orgPath, ok := strings.CutPrefix(path, "/api/v1/orgs/"); ok {
+		_, resource, _ := strings.Cut(orgPath, "/")
+		if rest, ok := strings.CutPrefix(resource, "tokens/"); ok && rest != "" {
+			return redactPathSegment(path, rest)
 		}
-		return invitationPrefix + "[redacted]"
 	}
 	return path
+}
+
+func redactPathSegment(path, rest string) string {
+	segment, _, _ := strings.Cut(rest, "/")
+	return strings.TrimSuffix(path, rest) + "[redacted]" + rest[len(segment):]
 }
 
 func routePattern(r *http.Request) string {

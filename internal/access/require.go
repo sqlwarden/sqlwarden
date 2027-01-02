@@ -144,30 +144,42 @@ func (r *Requirer) member(ctx context.Context, p Principal, orgID int64) error {
 	return nil
 }
 
-// decide reports whether the principal holds permission and, when it does
-// not, the reason code for the denial.
-func (r *Requirer) decide(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) (bool, string) {
+// decide checks anyOf and reports the first permission's reason on denial.
+func (r *Requirer) decide(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, anyOf ...string) (bool, string) {
 	if p.OrgBinding != nil && *p.OrgBinding != orgID {
 		return false, DenyReasonOrgBinding
 	}
 	if reason := p.grantRefusal(resourceType, resourceID); reason != "" {
 		return false, reason
 	}
-	if !p.Ceiling.Allows(permission) {
-		return false, DenyReasonCeiling
+	// A failed execute check also applies to the other statement classes.
+	executeDenied := false
+	has := func(permission string) bool {
+		if r.policy == nil || (executeDenied && permission == PermConnExecute) {
+			return false
+		}
+		ok := r.policy.Can(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID, permission)
+		if permission == PermConnExecute {
+			executeDenied = !ok
+		}
+		return ok
 	}
-	if r.policy == nil || !r.policy.Can(ctx, p.Subject.ID, orgID, ownerType, resourceType, resourceID, permission) {
-		return false, DenyReasonMissingPermission
+	reason := DenyReasonMissingPermission
+	for i, permission := range anyOf {
+		if !p.Ceiling.Allows(permission) {
+			if i == 0 {
+				reason = DenyReasonCeiling
+			}
+			continue
+		}
+		if covers(permission, has) {
+			return true, ""
+		}
 	}
-	return true, ""
+	return false, reason
 }
 
-func (r *Requirer) can(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
-	ok, _ := r.decide(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
-	return ok
-}
-
-// authorize is can that reports a denial and returns ErrForbidden for it.
+// authorize reports a denial and returns ErrForbidden for it.
 func (r *Requirer) authorize(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) error {
 	ok, reason := r.decide(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
 	if ok {
@@ -304,7 +316,8 @@ func (r *Requirer) ResolveConnection(ctx context.Context, p Principal, ref ConnR
 // membership, so callers must already have obtained the resource through
 // another Requirer method.
 func (r *Requirer) Can(ctx context.Context, p Principal, orgID int64, ownerType, resourceType string, resourceID int64, permission string) bool {
-	return r.can(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+	ok, _ := r.decide(ctx, p, orgID, ownerType, resourceType, resourceID, permission)
+	return ok
 }
 
 // Authorize returns ErrForbidden, and records the denial, unless the
@@ -395,9 +408,7 @@ func FilterDiscovered[T any](ctx context.Context, r *Requirer, p Principal, orgI
 	kept := make([]T, 0, len(items))
 	for _, item := range items {
 		id := resourceID(item)
-		if slices.ContainsFunc(anyOf, func(permission string) bool {
-			return r.can(ctx, p, orgID, ownerType, resourceType, id, permission)
-		}) {
+		if ok, _ := r.decide(ctx, p, orgID, ownerType, resourceType, id, anyOf...); ok {
 			kept = append(kept, item)
 		}
 	}
@@ -435,16 +446,9 @@ func (r *Requirer) Connection(ctx context.Context, p Principal, ref ConnRef, any
 			Reason:       DenyReasonMissingPermission,
 		})
 	}
-	var reason string
-	checks := withinOperation(ctx)
-	for i, permission := range anyOf {
-		ok, why := r.decide(checks, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
-		if ok {
-			return conn, ws, nil
-		}
-		if i == 0 {
-			reason = why
-		}
+	ok, reason := r.decide(withinOperation(ctx), p, ref.OrgID, ws.OwnerType, "connection", conn.ID, anyOf...)
+	if ok {
+		return conn, ws, nil
 	}
 	return Connection{}, Workspace{}, r.deny(ctx, ErrForbidden, Denial{
 		Principal:    p,

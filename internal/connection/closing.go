@@ -15,6 +15,10 @@ import (
 // closes of one operation never hold up another.
 const maxParallelCloses = 32
 
+// nativeStopGrace gives the driver time to send cancellation or close the
+// database connection before forcing the entire private SSH transport closed.
+const nativeStopGrace = time.Second
+
 // MaxClosingSessions is the threshold that blocks a new session of the same kind
 // for an account on a connection. Editor and export sessions have separate
 // counts. Agent session limits include closing sessions. A driver that cannot interrupt
@@ -29,6 +33,12 @@ var ErrTooManyClosing = errors.New("connection: too many database sessions are s
 // session had ended. The sessions can no longer be used, and they go on closing.
 var ErrStillClosing = errors.New("connection: database sessions are still closing")
 
+// ErrAgentUncertain means the target did not confirm transaction or lock cleanup.
+var ErrAgentUncertain = errors.New("agent cleanup unconfirmed")
+
+// ErrAgentRolledBack means savepoint recovery required a full rollback.
+var ErrAgentRolledBack = errors.New("agent transaction rolled back")
+
 // closing tracks a session that cannot be used while its target is released.
 // Once done is closed, err is final.
 type closing struct {
@@ -38,7 +48,8 @@ type closing struct {
 	// late marks a session of an attempt that was settled before it connected.
 	// Nobody ever had it, so it counts only towards session limits: removals
 	// do not wait for it, and it does not keep its connection in use.
-	late bool
+	late   bool
+	reason string
 }
 
 // unlinkLocked removes sess from every index, so that nobody can find, list or
@@ -67,6 +78,11 @@ func (m *Manager) closeAll(unlinked []*closing) {
 func (m *Manager) finishClosing(c *closing) {
 	defer close(c.done)
 	c.err = c.sess.close()
+	unknown := c.err != nil
+	// The statement or agentEnded reports this one.
+	if c.err == ErrAgentUncertain {
+		c.err = nil
+	}
 	m.reportCloseFailure(c.sess, c.err)
 	connectionID := c.sess.ConnectionID
 	m.mu.Lock()
@@ -75,6 +91,9 @@ func (m *Manager) finishClosing(c *closing) {
 	hook := m.onConnectionEmpty
 	empty := !c.late && !m.connectionInUseLocked(connectionID)
 	m.mu.Unlock()
+	if c.sess.agentEnded != nil {
+		c.sess.agentEnded(c.sess.autoRollback, unknown, c.reason)
+	}
 	if empty && hook != nil {
 		hook(connectionID)
 	}
@@ -130,6 +149,14 @@ func (m *Manager) Remove(sessionID string) {
 	if c := m.startRemoval(sessionID); c != nil {
 		<-c.done
 	}
+}
+
+// RemoveWithin unlinks and interrupts the session, then waits at most until ctx ends.
+func (m *Manager) RemoveWithin(ctx context.Context, sessionID string) error {
+	if c := m.startRemoval(sessionID); c != nil {
+		return await(ctx, []*closing{c})
+	}
+	return nil
 }
 
 // RemoveInBackground removes a session by ID and returns once its statements are
@@ -197,38 +224,53 @@ func (m *Manager) Removals() uint64 {
 // RemoveForConnection ends all database sessions for the given connection ID.
 // See removeWhere for the result.
 func (m *Manager) RemoveForConnection(ctx context.Context, connID string) (int, error) {
-	return m.removeWhere(ctx, func(o Owner) bool { return o.ConnectionID == connID })
+	return m.removeWhere(ctx, "connection_revoked", func(o Owner) bool { return o.ConnectionID == connID })
 }
 
 // RemoveForAccount ends all database sessions owned by accountID. See
 // removeWhere for the result.
 func (m *Manager) RemoveForAccount(ctx context.Context, accountID string) (int, error) {
-	return m.removeWhere(ctx, func(o Owner) bool { return o.AccountID == accountID })
+	return m.removeWhere(ctx, "account_revoked", func(o Owner) bool { return o.AccountID == accountID })
 }
 
 // RemoveForWorkspaceAccount ends all database sessions for an account inside
 // one workspace. See removeWhere for the result.
 func (m *Manager) RemoveForWorkspaceAccount(ctx context.Context, workspaceID, accountID string) (int, error) {
-	return m.removeWhere(ctx, func(o Owner) bool { return o.WorkspaceID == workspaceID && o.AccountID == accountID })
+	return m.removeWhere(ctx, "workspace_access_revoked", func(o Owner) bool { return o.WorkspaceID == workspaceID && o.AccountID == accountID })
 }
 
 // RemoveForOrgAccount ends all database sessions for an account in an
 // organization. See removeWhere for the result.
 func (m *Manager) RemoveForOrgAccount(ctx context.Context, orgID, accountID string) (int, error) {
-	return m.removeWhere(ctx, func(o Owner) bool { return o.OrgID == orgID && o.AccountID == accountID })
+	return m.removeWhere(ctx, "organization_access_revoked", func(o Owner) bool { return o.OrgID == orgID && o.AccountID == accountID })
 }
 
 // RemoveForGrant ends all database sessions of a grant. An empty grantID matches
 // none. See removeWhere for the result.
 func (m *Manager) RemoveForGrant(ctx context.Context, grantID string) (int, error) {
-	return m.removeWhere(ctx, func(o Owner) bool { return grantID != "" && o.GrantID == grantID })
+	return m.removeWhere(ctx, "grant_revoked", func(o Owner) bool { return grantID != "" && o.GrantID == grantID })
+}
+
+// RemoveAgents stops grant-owned sessions and openings in orgID. With changesOnly,
+// protected reads and schema lookups continue, but actual plans stop.
+func (m *Manager) RemoveAgents(ctx context.Context, orgID string, changesOnly bool) (int, error) {
+	return m.removeWhere(ctx, "policy_changed", func(o Owner) bool {
+		return o.OrgID == orgID && o.GrantID != "" && (!changesOnly || !o.ReadOnly || o.Analyze)
+	})
+}
+
+// RemoveNativeAgents stops only native actions, sessions and openings in orgID.
+func (m *Manager) RemoveNativeAgents(ctx context.Context, orgID string) (int, error) {
+	return m.removeWhere(ctx, "native_disabled", func(o Owner) bool {
+		return o.OrgID == orgID && o.AgentNative
+	})
 }
 
 // removeWhere unlinks every matching session, stops every matching opening, and
 // waits until the matching sessions that were linked have ended, including
 // those that something else had already started to close. It returns how many
 // sessions it unlinked. When ctx is done first, the error matches ErrStillClosing.
-func (m *Manager) removeWhere(ctx context.Context, match func(Owner) bool) (int, error) {
+func (m *Manager) removeWhere(ctx context.Context, reason string, match func(Owner) bool) (int, error) {
 	var unlinked, pending []*closing
 	m.mu.Lock()
 	m.removals++
@@ -240,7 +282,9 @@ func (m *Manager) removeWhere(ctx context.Context, match func(Owner) bool) (int,
 	}
 	for _, sess := range m.byID {
 		if match(sess.owner()) {
-			unlinked = append(unlinked, m.unlinkLocked(sess))
+			c := m.unlinkLocked(sess)
+			c.reason = reason
+			unlinked = append(unlinked, c)
 		}
 	}
 	m.mu.Unlock()
@@ -275,13 +319,16 @@ func (m *Manager) Close() {
 	m.closed = true
 	m.stopOpeningsLocked(everyone, ErrManagerClosed)
 	m.mu.Unlock()
-	_, _ = m.removeWhere(context.Background(), everyone) // failures reach onCloseFailure
+	_, _ = m.removeWhere(context.Background(), "shutdown", everyone) // failures reach onCloseFailure
 	m.opens.Wait()
 }
 
+// ReapInterval bounds the delay between idle session checks.
+const ReapInterval = 30 * time.Second
+
 func (m *Manager) reap() {
 	defer close(m.stopped)
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(ReapInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -302,7 +349,7 @@ func (m *Manager) reapIdle() {
 	now := time.Now()
 	m.mu.Lock()
 	for _, sess := range m.byID {
-		if sess.inFlight.Load() == 0 && now.Sub(sess.lastUsedAt()) > m.idleTimeout {
+		if sess.agentEnded == nil && sess.inFlight.Load() == 0 && now.Sub(sess.lastUsedAt()) > m.idleTimeout {
 			idle = append(idle, m.unlinkLocked(sess))
 		}
 	}
@@ -331,7 +378,14 @@ func (s *Session) close() error {
 	// Interrupt the running statement first; otherwise closing waits for it
 	// to finish on its own.
 	s.interrupt()
-	return errors.Join(
+	closeTunnel := sync.OnceValue(s.closeTunnel)
+	if s.agentNative && s.teardown != nil && s.tunnelHealth.Load() != nil {
+		// SSH channels have no socket deadlines. Closing the transport must
+		// not wait indefinitely for a statement or driver close to return.
+		timer := time.AfterFunc(nativeStopGrace, func() { _ = closeTunnel() })
+		defer timer.Stop()
+	}
+	err := errors.Join(
 		recovered("finishing the abandoned work of a database session", func() {
 			s.calls.Wait()
 			if v := s.abandonedPanic.Load(); v != nil {
@@ -339,13 +393,32 @@ func (s *Session) close() error {
 			}
 		}),
 		recovered("ending the work of a database session", s.endWork),
-		recovered("closing a database session", func() { _ = s.Conn.Close() }),
-		recovered("closing the tunnel of a database session", func() {
-			if s.teardown != nil {
-				s.teardown()
-			}
-		}),
+		s.closeTarget(),
+		closeTunnel(),
 	)
+	if s.agentNative && err != nil {
+		return errors.New("native database connection close failed")
+	}
+	if err == nil && s.uncertain {
+		return ErrAgentUncertain
+	}
+	return err
+}
+
+func (s *Session) closeTunnel() error {
+	if s.teardown == nil {
+		return nil
+	}
+	return recovered("closing the tunnel of a database session", s.teardown)
+}
+
+func (s *Session) closeTarget() error {
+	var err error
+	panicErr := recovered("closing a database session", func() { err = s.Conn.Close() })
+	if s.agentNative && err != nil {
+		return err
+	}
+	return panicErr
 }
 
 func recovered(doing string, fn func()) (err error) {
@@ -369,7 +442,10 @@ func (s *Session) endWork() {
 		_ = handle.Close()
 		s.forgetCursor(handle)
 	}
-	if controller, ok := s.Conn.(transaction.Controller); ok && controller.InTransaction() {
-		_ = controller.Rollback(context.Background())
+	if controller, ok := s.Conn.(transaction.Controller); !s.agentNative && ok && controller.InTransaction() {
+		err := controller.Rollback(context.Background())
+		if s.agentEnded != nil {
+			s.autoRollback, s.uncertain = true, err != nil
+		}
 	}
 }

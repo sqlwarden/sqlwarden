@@ -25,6 +25,7 @@ func (n *Navigator) Refresh(ctx context.Context, conn Connection, tree metadata.
 	if live == nil {
 		return nil, ErrSessionRequired
 	}
+	mem := n.generation(conn.ID)
 	previous, err := n.cachedWithin(ctx, conn, root, nil)
 	if err != nil {
 		return nil, err
@@ -63,19 +64,22 @@ func (n *Navigator) Refresh(ctx context.Context, conn Connection, tree metadata.
 		refreshed = append(refreshed, listings...)
 	}
 
-	// Published even when a later step fails, since the cache may already
-	// have been partly rewritten.
-	defer n.publishInvalidation(conn.ID)
-	for _, path := range removed {
-		if err := n.forgetWithin(ctx, conn, path); err != nil {
+	if n.lockGeneration(conn.ID, mem) {
+		// Published even when a later step fails, since the cache may already
+		// have been partly rewritten.
+		defer n.publishInvalidation(conn.ID)
+		defer mem.publish.Unlock()
+		for _, path := range removed {
+			if err := n.forgetWithin(ctx, conn, path); err != nil {
+				return nil, err
+			}
+		}
+		if err := n.save(ctx, conn, mem, refreshed); err != nil {
 			return nil, err
 		}
-	}
-	if err := n.save(ctx, conn, refreshed); err != nil {
-		return nil, err
-	}
-	if err := n.invalidateDetail(ctx, conn, root); err != nil {
-		return nil, err
+		if err := n.invalidateDetail(ctx, conn, root); err != nil {
+			return nil, err
+		}
 	}
 	n.logger.Debug("schema navigator refreshed", "connection_id", conn.ID, "groups", len(groups), "listings", len(refreshed), "removed_subtrees", len(removed))
 

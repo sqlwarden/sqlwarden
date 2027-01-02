@@ -10,6 +10,35 @@ import (
 
 var _ transaction.SavepointController = (*Driver)(nil)
 
+var _ transaction.Interactive = (*registeredDriver)(nil)
+
+// WritableSession implements [transaction.Interactive].
+func (*registeredDriver) WritableSession() {}
+
+// PinAgent implements [transaction.ReadOnlySession].
+func (d *registeredDriver) PinAgent(ctx context.Context) error {
+	return PinSession(ctx, &d.Driver)
+}
+
+// PinSession reserves one physical connection of d until Close and resets its
+// commit settings. Later statements of d run on it. A compatible engine that
+// supports reusable sessions calls it from its own PinAgent.
+func PinSession(ctx context.Context, d *Driver) error {
+	c, err := d.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	d.pinned = c
+	_, err = c.ExecContext(ctx, "SET SESSION autocommit=1, SESSION completion_type=0")
+	return err
+}
+
+// ReleaseLocks implements [transaction.ReadOnlySession].
+func (d *registeredDriver) ReleaseLocks(ctx context.Context) error {
+	_, err := d.pinned.ExecContext(ctx, "SELECT RELEASE_ALL_LOCKS()")
+	return err
+}
+
 var errAlreadyInTransaction = errors.New("transaction already open")
 
 // BeginTx implements [transaction.Controller]. Beginning a second transaction
@@ -18,7 +47,11 @@ func (d *Driver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("mysql: begin tx: %w", errAlreadyInTransaction)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	begin := d.db.BeginTx
+	if d.pinned != nil {
+		begin = d.pinned.BeginTx
+	}
+	tx, err := begin(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("mysql: begin tx: %w", err)
 	}

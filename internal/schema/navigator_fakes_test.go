@@ -264,6 +264,15 @@ func (s *fakeStore) DeleteSchemaRelationships(_ context.Context, _ int64, root s
 	return nil
 }
 
+func (s *fakeStore) DeleteSchemaCache(context.Context, int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.listings)
+	clear(s.objects)
+	clear(s.relationships)
+	return nil
+}
+
 func fixedNow() time.Time { return time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC) }
 
 func newTestNavigator(store Store) *Navigator {

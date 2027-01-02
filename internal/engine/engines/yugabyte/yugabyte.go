@@ -7,14 +7,15 @@ import (
 	"github.com/sqlwarden/internal/engine/engines/postgres"
 )
 
-// driver is the YugabyteDB engine.Driver implementation: postgres.Driver with
-// only its registered identity distinct. YugabyteDB's YSQL API is a
+// driver implements YugabyteDB with PostgreSQL's editor behavior and explicit
+// YSQL capabilities for agent sessions. YugabyteDB's YSQL API is a
 // PostgreSQL-compatible query layer built on the PostgreSQL upstream source,
 // so it accepts the same SQL grammar, EXPLAIN output, and
 // pg_catalog/information_schema shape the embedded implementation already
 // queries.
 type driver struct {
 	postgres.Driver
+	manual *manualConnection
 }
 
 var (

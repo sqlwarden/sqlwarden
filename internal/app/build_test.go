@@ -12,9 +12,18 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sqlwarden/internal/access"
+	"github.com/sqlwarden/internal/assert"
+	"github.com/sqlwarden/internal/catalog"
 	"github.com/sqlwarden/internal/config"
+	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
+	"github.com/sqlwarden/internal/identity"
+	"github.com/sqlwarden/internal/settings"
+	"github.com/sqlwarden/internal/token"
 )
 
 func testConfig(t *testing.T) config.Config {
@@ -137,6 +146,201 @@ func TestBuildClosesDatabaseWhenWebConstructionFails(t *testing.T) {
 	if want := []string{"execution", "database"}; !slices.Equal(closed, want) {
 		t.Fatalf("closed resources = %v, want %v", closed, want)
 	}
+}
+
+func TestMCPDisabled(t *testing.T) {
+	var logs bytes.Buffer
+	cfg := testConfig(t)
+	built, err := Build(t.Context(), Options{Config: cfg, Logger: slog.New(slog.NewTextHandler(&logs, nil)), Edition: testEdition()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = built.Close(context.Background()) })
+	db, err := database.New(cfg.DB.Driver, cfg.DB.DSN, discardLogger())
+	assert.Nil(t, err)
+	defer assert.Close(t, db)
+	raw, owner, orgID := storedMCPToken(t, built, db)
+	for _, method := range []string{"GET", "POST", "DELETE", "OPTIONS", "HEAD", "PUT", "PATCH", "QUERY", "TRACE", "CONNECT"} {
+		req := httptest.NewRequest(method, "/mcp", strings.NewReader(`{"params":"sensitive-row"}`))
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		built.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") != "Bearer" || !strings.Contains(rec.Body.String(), `"code":"invalid_authentication_token"`) {
+			t.Errorf("%s /mcp: status %d, want bearer rejection", method, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), `"reason":"mcp_disabled"`) {
+			t.Fatal("expected organization policy refusal")
+		}
+		out := logs.String() + rec.Body.String()
+		if strings.Contains(out, raw) || strings.Contains(out, token.Hash(raw)) || strings.Contains(out, "sensitive-row") {
+			t.Fatal("request leaked")
+		}
+	}
+	testMCPActivation(t, built, raw, owner, orgID)
+}
+
+func testMCPActivation(t *testing.T, built *Application, raw string, owner access.Principal, orgID int64) {
+	ctx := t.Context()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+raw)
+		built.Handler().ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	set := func(enabled bool) {
+		_, err := built.services.Settings.UpdateMCPPolicy(ctx, owner, orgID, settings.MCPChanges{Enabled: &enabled})
+		assert.Nil(t, err)
+	}
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, &sdk.ClientOptions{Logger: discardLogger()})
+		connect := func() (*sdk.ClientSession, error) {
+			return client.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: server.URL + "/mcp", DisableStandaloneSSE: true}, &sdk.ClientSessionOptions{ProtocolVersion: version})
+		}
+		if _, err := connect(); err == nil {
+			t.Fatal("initialized while off")
+		}
+		set(true)
+		session, err := connect()
+		assert.Nil(t, err)
+		if session.InitializeResult().ProtocolVersion != version {
+			t.Fatal("wrong version")
+		}
+		tools, err := session.ListTools(ctx, nil)
+		assert.Nil(t, err)
+		if len(tools.Tools) != 3 || tools.Tools[0].Name != "describe_tables" || tools.Tools[1].Name != "find_tables" || tools.Tools[2].Name != "list_connections" {
+			t.Fatal("missing tool")
+		}
+		call := &sdk.CallToolParams{Name: "list_connections", Arguments: struct{}{}}
+		got, err := session.CallTool(ctx, call)
+		assert.Nil(t, err)
+		if got.IsError || len(got.Content) != 1 || !strings.Contains(got.Content[0].(*sdk.TextContent).Text, "Reports") {
+			t.Fatal("missing connection")
+		}
+		if version == "2025-11-25" {
+			testManagementCredentials(t, built, raw)
+		}
+		set(false)
+		if _, err := session.ListTools(ctx, nil); err == nil {
+			t.Fatal("listed while off")
+		}
+		if _, err := session.CallTool(ctx, call); err == nil {
+			t.Fatal("called while off")
+		}
+		_ = session.Close()
+	}
+}
+
+func testManagementCredentials(t *testing.T, built *Application, raw string) {
+	issued, err := built.services.Identity.Login(t.Context(), identity.LoginInput{Email: "alice@example.org", Password: "test-password"}, access.RequestAttributes{})
+	assert.Nil(t, err)
+	request := func(method, path, bearer string, cookie bool, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(`{"enabled":true}`))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if cookie {
+			req.AddCookie(&http.Cookie{Name: "refresh_token", Value: issued.RefreshToken})
+		}
+		rec := httptest.NewRecorder()
+		built.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec.Body.Bytes()
+	}
+	const account = "/api/v1/account/tokens"
+	const org = "/api/v1/orgs/example"
+	history := request("GET", account, issued.AccessToken, false, 200)
+	request("POST", "/mcp", issued.AccessToken, false, 401)
+	request("POST", "/mcp", "", true, 401)
+	for _, route := range []struct{ method, path string }{
+		{"GET", account}, {"POST", account}, {"DELETE", account + "/script"},
+		{"GET", org + "/tokens"}, {"DELETE", org + "/tokens/script"},
+		{"GET", org + "/mcp-settings"}, {"PATCH", org + "/mcp-settings"},
+	} {
+		request(route.method, route.path, raw, false, 401)
+		request(route.method, route.path, "", true, 401)
+	}
+	testIssuedToken(t, built.Handler(), issued.AccessToken, history)
+}
+
+func testIssuedToken(t *testing.T, h http.Handler, browser string, history []byte) {
+	var list struct{ Items []map[string]any }
+	assert.Nil(t, json.Unmarshal(history, &list))
+	if len(list.Items) != 1 {
+		t.Fatal("missing seeded token")
+	}
+	item := list.Items[0]
+	body, err := json.Marshal(map[string]any{"org_id": item["org_id"], "connection_ids": item["connection_ids"], "permissions": item["permissions"], "label": "nightly"})
+	assert.Nil(t, err)
+	send := func(method, path, bearer, body string, want int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec.Body.Bytes()
+	}
+	const tokens = "/api/v1/account/tokens"
+	var created struct{ ID, Token string }
+	assert.Nil(t, json.Unmarshal(send("POST", tokens, browser, string(body), 201), &created))
+	call := func(want int) {
+		t.Helper()
+		data := send("POST", "/mcp", created.Token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}}`, want)
+		if want == 200 && !bytes.Contains(data, []byte("Reports")) {
+			t.Fatal("missing connection")
+		}
+	}
+	call(200)
+	for _, policy := range []string{`{"enabled":false}`, `{"max_lifetime_days":1}`} {
+		const path = "/api/v1/orgs/example/mcp-settings"
+		send("PATCH", path, browser, policy, 200)
+		call(401)
+		send("PATCH", path, browser, `{"enabled":true,"max_lifetime_days":366}`, 200)
+		call(200)
+	}
+	send("DELETE", tokens+"/"+created.ID, browser, "", 204)
+	call(401)
+}
+
+func storedMCPToken(t *testing.T, built *Application, db *database.DB) (string, access.Principal, int64) {
+	t.Helper()
+	ctx := t.Context()
+	setup, err := built.services.Identity.Setup(ctx, identity.SetupInput{Name: "Alice", Email: "alice@example.org", Password: "test-password", OrganizationName: "Example"}, access.RequestAttributes{})
+	assert.Nil(t, err)
+	p := access.Principal{Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: setup.Account.ID}}
+	ws, err := built.services.Catalog.CreateWorkspace(ctx, p, catalog.CreateWorkspaceInput{OrgID: setup.Org.ID, Name: "Billing"})
+	assert.Nil(t, err)
+	conn, err := db.InsertConnection(ctx, ws.ID, nil, "Reports", "postgres", "open")
+	assert.Nil(t, err)
+	resource, err := db.MCPResource(ctx)
+	assert.Nil(t, err)
+	now := time.Now().UTC()
+	raw := identity.GeneratePersonalAccessToken()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal("could not seed PAT fixture")
+		}
+	}
+	exec(`INSERT INTO access_grants (id,account_id,org_id,resource,created_at,expires_at)
+ VALUES ('grant',?,?,?,?,?)`, setup.Account.ID, setup.Org.ID, resource, now, now.Add(time.Hour))
+	exec("INSERT INTO grant_selections VALUES ('grant','connection',?)", conn.ID)
+	exec("INSERT INTO grant_permissions VALUES ('grant',?)", access.PermConnRead)
+	exec(`INSERT INTO personal_access_tokens (id,grant_id,label,token_hash,suffix,created_at)
+ VALUES ('script','grant','reports',?,?,?)`, token.Hash(raw), raw[len(raw)-4:], now)
+	store := identity.PersonalAccessTokens{DB: db, Now: time.Now}
+	verified, ok, err := store.Verify(ctx, "Bearer "+raw)
+	if err != nil || !ok || verified.Kind != access.CredentialAPIKey || verified.AccountID != setup.Account.ID {
+		t.Fatal("fixture PAT did not authenticate")
+	}
+	return raw, p, setup.Org.ID
 }
 
 func TestHealthRoutesOnAllProcess(t *testing.T) {

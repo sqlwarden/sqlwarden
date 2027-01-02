@@ -54,15 +54,14 @@ Not listed as candidates:
 
 ### Authentication
 
-Today a request authenticates only with `Authorization: Bearer <access token>`. The token is a JWT issued by sign-in, refresh, setup, or acceptance of an invitation that creates an account.
+An authenticated `/api/v1` request uses `Authorization: Bearer <access token>`. This token is a JWT issued by sign-in, refresh, setup, or acceptance of an invitation that creates an account.
 
 **Deferred, not approved:** the proposal for public routes is to support that and nothing else. It has no effect while no route is public.
 
-- `access.CredentialAPIKey`, `CredentialOAuthToken`, and `CredentialSCIMToken` are declared kinds. No authenticator in this repository accepts them.
+- `/mcp` accepts personal access tokens (`access.CredentialAPIKey`) only for organizations that enable MCP. These tokens do not authenticate `/api/v1` requests. No production route accepts `CredentialOAuthToken` or `CredentialSCIMToken`.
 - The `refresh_token` cookie is scoped to `/api/v1/auth` and belongs to the browser sign-in protocol. It is not an API credential.
-- The proposal also keeps future OAuth and MCP tokens from giving general REST access: an MCP token would be rejected on `/api/v1` unless a later decision says otherwise.
 
-Consequence: a script must sign in with a password and renew its token. There is no credential meant for automation yet.
+A script that calls `/api/v1` must sign in and renew its access token.
 
 ## Classes
 
@@ -73,7 +72,7 @@ Each route has exactly one class.
 | candidate | Listed for a later decision on public routes. No support promise |
 | internal | Used by the web app for account, administration, and resource management. No support promise |
 | ide | Used by the SQL editor: database sessions, schema, files, jobs, history. No support promise |
-| protocol | Setup, sign-in, and invitation flows. Not REST resources |
+| protocol | Setup, sign-in, invitation flows and MCP. Not REST resources |
 | alias | A second path to a handler that another route already serves |
 | probe | Health probe that the deployment calls. Not REST |
 | static | The embedded web app |
@@ -139,11 +138,21 @@ Base path: none (full paths).
 |---|---|---|---|---|---|---|---|
 | GET | `/livez` | probe | `internal/app/processkinds.go` | Helm liveness probe | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestHealthRoutesOnAllProcess` |
 | GET | `/readyz` | probe | `internal/app/processkinds.go` | Helm startup and readiness probes | None | 200 empty, or 503 text | `internal/app/build_test.go` `TestReadyzReportsStartState` |
+| POST | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | MCP response when enabled; 401 while disabled | `TestMCPDisabled` |
+| GET | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| DELETE | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| HEAD | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| OPTIONS | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| PATCH | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| PUT | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| QUERY | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| TRACE | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
+| CONNECT | `/mcp` | protocol | `internal/web/routes.go` | MCP client | Separate bearer chain | 401 while disabled | `TestMCPDisabled` |
 | GET | `/*` | static | `internal/web/routes.go` | Browsers | None | Static file, or `index.html` for an unknown path | None in `internal/web` |
 
 - Health probes are an operational contract with the deployment, not REST, and use plain text.
 - `/api/v1/ee/{module}/...` exists only when an enterprise module contributes a route, and requires a bearer token. No module does today: the only module, `audit`, contributes migrations and an audit decorator. The mount is therefore absent in both builds. Each module must document its own contract.
-- `/mcp` is a proposed protocol endpoint, separate from REST. It is not registered. Until it exists, `GET /mcp` returns the web app's `index.html` with status 200, so a client cannot use that status to detect MCP support. The same applies to any unknown `GET` path outside `/api/v1`.
+- `/mcp` authenticates before method selection. Only POST carries MCP messages. [MCP is off by default](configuration.md#mcp) for every organization. Browser sign-ins and cookies do not authenticate here.
 
 ## Route Inventory
 
@@ -179,6 +188,9 @@ Base path: `/api/v1`. Owner: `identity.Service`. Authentication: Bearer.
 | PATCH | `/account` | `updateAccountProfile` | internal | 200 Account | 200, 401, 422 | `handlers_auth_test.go` `TestUpdateAccount`; `handlers_auth_characterization_test.go` |
 | PATCH | `/account/password` | `updateAccountPassword` | internal | 204 | 204, 401, 422 | `handlers_auth_test.go` `TestUpdateAccountPassword`; `handlers_auth_characterization_test.go` |
 | GET | `/account/orgs` | `accountOrganizationsQueryOptions` | candidate | 200 Page of AccountOrganization | 200, 401 | `handlers_auth_test.go` `TestGetAccountOrgs`; `handlers_auth_characterization_test.go` |
+| POST | `/account/tokens` | none | internal | 201 `{id, token}` once, `no-store` | 201, 400, 401, 403, 409, 422 | `TestTokenHTTP`; `TestTokenHTTPActiveLimit`; `TestMCPDisabled` |
+| GET | `/account/tokens` | none | internal | 200 `{items}` own token history | 200, 401 | `TestTokenHTTP`; `TestMCPDisabled` |
+| DELETE | `/account/tokens/{token_id}` | none | internal | 204 or 202 R | 202, 204, 401, 404 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
 | GET | `/account/sessions` | none | internal | 200 Page of sign-in sessions | 200, 401 | `handlers_auth_test.go` `TestAccountSessionsListAndRevoke`; `handlers_auth_characterization_test.go` |
 | DELETE | `/account/sessions` | none | internal | 204 | 204, 401 | `handlers_auth_characterization_test.go` `TestAuthRefreshAndLogoutCharacterization` |
 | DELETE | `/account/sessions/{session_id}` | none | internal | 204 | 204, 401, 404 | `handlers_auth_characterization_test.go` `TestAuthAccountRoutesCharacterization` |
@@ -218,7 +230,7 @@ Base path: `/api/v1/instance`. Owner: `identity.Service`; settings: `settings.Se
 
 ### Organizations and members
 
-Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Service`; runtime settings and purges: `settings.Service`. Authentication: Bearer + org membership, except `POST /orgs` (instance administrator).
+Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions and tokens: `identity.Service`; runtime settings, MCP settings and purges: `settings.Service`. Authentication: Bearer + org membership, except `POST /orgs` (instance administrator).
 
 | Method | Path | SPA client function | Class | Success | Recorded | Test |
 |---|---|---|---|---|---|---|
@@ -226,6 +238,10 @@ Base path: `/api/v1/orgs`. Owner: `orgs.Service`; member sessions: `identity.Ser
 | GET | `/{org_slug}` | `orgQueryOptions` | candidate | 200 Organization | 200, 401, 403, 404 | `handlers_auth_test.go` `TestOrgAccessSessionRevocationBlocksOnlyThatOrg`; `handlers_gap_characterization_test.go` |
 | PATCH | `/{org_slug}` | `updateOrganization` | internal | 200 Organization | 200, 400, 401, 403, 404, 422 | `handlers_orgs_test.go` `TestUpdateOrganization`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}` | `deleteOrganization` | internal | 204 or 202 R | 202, 204, 401, 403, 404 | `handlers_orgs_test.go` `TestDeleteOrganization`; `handlers_orgs_characterization_test.go` |
+| GET | `/{org_slug}/mcp-settings` | none | internal | 200 `{enabled, read_only, native_execution, max_lifetime_days}` | 200, 401, 403, 404 | `TestTokenHTTP`; `TestMCPDisabled` |
+| PATCH | `/{org_slug}/mcp-settings` | none | internal | Accepts partial `{enabled, read_only, native_execution, max_lifetime_days}`; 200 saved settings or 202 saved settings plus R | 200, 202, 400, 401, 403, 422 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
+| GET | `/{org_slug}/tokens` | none | internal | 200 `{items}` organization token history | 200, 401, 403 | `TestTokenHTTP`; `TestMCPDisabled` |
+| DELETE | `/{org_slug}/tokens/{token_id}` | none | internal | 204 or 202 R | 202, 204, 401, 403, 404 | `TestTokenHTTP`; `TestTokenCleanupPending`; `TestMCPDisabled` |
 | GET | `/{org_slug}/runtime-settings` | `orgRuntimeSettingsQueryOptions` | internal | 200 `{overrides, effective, constraints}` | 200 | `handlers_runtime_settings_test.go` `TestOrganizationRuntimeSettingsInheritanceAndClear`; `handlers_orgs_characterization_test.go` |
 | PATCH | `/{org_slug}/runtime-settings` | `updateOrgRuntimeSettings` | internal | 200 same, plus optional `query_history_rows_remain`, `query_favorites_rows_remain` | 200, 400, 403, 422 | `handlers_runtime_settings_test.go` `TestOrganizationRuntimeSettingsInheritanceAndClear`; `handlers_orgs_characterization_test.go` |
 | DELETE | `/{org_slug}/query-history` | `clearOrgQueryHistory` | internal | 204 | 204, 403 | `handlers_runtime_settings_test.go` `TestPurgeOrganizationQueryHistory`; `handlers_orgs_characterization_test.go` |
@@ -330,6 +346,8 @@ Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: users and teams:
 | DELETE | `/policies/{binding_id}` | `deleteWorkspacePolicy` | internal | 204 or 202 R | 202, 204, 403, 404 | `handlers_access_test.go` `TestRevokeWorkspaceRoleBindingRemovesAccess`; `handlers_orgs_characterization_test.go` |
 
 ### Workspace sessions, jobs, history and favorites
+
+The browser session list and revoke routes include reusable agent sessions. Workspace members can list and end their own sessions. Listing other accounts' sessions requires `policy:read`; ending them requires `policy:modify`. A personal access token cannot use these routes. See `TestWorkspaceAgentSessions`.
 
 Base path: `/api/v1/orgs/{org_slug}/workspaces/{ws_id}`. Owner: sessions, history, favorites: `query.Service`; jobs: `jobs.Service`. Authentication: Bearer + org membership.
 
@@ -469,10 +487,13 @@ These are examples for tracing and tooling. Neither is publicly supported.
 
 ## Unknowns And Gaps
 
-- **No consumer in the repository:** 26 routes, not counting `alias` routes, have no caller and no client function. `…` is the workspace path `/orgs/{org_slug}/workspaces/{ws_id}`:
+- **No consumer in the repository:** 33 routes, not counting `alias` routes, have no caller and no client function. `…` is the workspace path `/orgs/{org_slug}/workspaces/{ws_id}`:
   - `POST /auth/register`
   - `POST /auth/refresh`
   - `GET /account`
+  - `GET /account/tokens`
+  - `POST /account/tokens`
+  - `DELETE /account/tokens/{token_id}`
   - `GET /account/sessions`
   - `DELETE /account/sessions`
   - `DELETE /account/sessions/{session_id}`
@@ -481,6 +502,10 @@ These are examples for tracing and tooling. Neither is publicly supported.
   - `DELETE /instance/accounts/{account_id}/sessions`
   - `DELETE /instance/accounts/{account_id}/sessions/{session_id}`
   - `POST /instance/encryption/rotate`
+  - `GET /orgs/{org_slug}/mcp-settings`
+  - `PATCH /orgs/{org_slug}/mcp-settings`
+  - `GET /orgs/{org_slug}/tokens`
+  - `DELETE /orgs/{org_slug}/tokens/{token_id}`
   - `DELETE /orgs/{org_slug}/members/{account_id}`
   - `GET /orgs/{org_slug}/members/{account_id}/sessions`
   - `DELETE /orgs/{org_slug}/members/{account_id}/sessions/{session_id}`

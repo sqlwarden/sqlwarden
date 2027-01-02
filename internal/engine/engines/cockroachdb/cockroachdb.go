@@ -13,6 +13,7 @@ import (
 // from PostgreSQL (schema kinds, EXPLAIN syntax).
 type driver struct {
 	postgres.Driver
+	manual *manualConnection
 }
 
 var (

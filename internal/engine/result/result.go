@@ -10,6 +10,7 @@ type ResultSet struct {
 	Columns          []Column `json:"columns"`
 	Rows             []Row    `json:"rows"`
 	RowsAffected     *int64   `json:"rows_affected,omitempty"`
+	CommandTag       string   `json:"command_tag,omitempty"`
 	DurationMs       int64    `json:"duration_ms"`
 	Truncated        bool     `json:"truncated"`
 	RowsReturned     int      `json:"rows_returned"`

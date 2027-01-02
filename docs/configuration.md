@@ -187,7 +187,7 @@ At startup, the server checks this database for rows that reference a missing re
 
 At startup, the server also names custom roles that include "Delete organization" or "Transfer ownership", which only the built-in Owner role can have. See [Custom Roles With Owner Permissions](upgrading.md#custom-roles-with-owner-permissions).
 
-Use PostgreSQL for larger deployments, environments with multiple server replicas, or environments where operational policy requires a managed database.
+Use PostgreSQL for larger deployments, separate API and jobs processes, or environments where operational policy requires a managed database. Run only one serving API process per instance, including during upgrades. A second API process cannot stop actions running in the first.
 
 ## Secrets And Sessions
 
@@ -221,20 +221,93 @@ The same limits apply to HTTP query cursors. Direct `/query` responses are cappe
 
 For DQL/select-style queries, the editor can request cursor-backed results through `/query`. When the selected target engine supports cursor-backed results, the first response includes the first page plus cursor metadata. Engines that do not support cursor-backed results fall back to the bounded direct query path. Cursor state is process-local and tied to the authenticated database session; it is not durable query history.
 
+## MCP
+
+The Model Context Protocol (MCP) endpoint is `/mcp` on API processes. MCP is off by default in each organization. Only a valid personal access token for an organization with MCP enabled works. Browser sign-ins and cookies do not work on `/mcp`. The [read tools](agent-access.md#read-tools) list connections, search and describe tables, and run one read or estimate one plan at a time. The same page lists [the tools for each database](agent-access.md#read-tools).
+
+The transport uses stateless Streamable HTTP (2025-11-25 and 2026-07-28). Each POST needs its own bearer token and may contain at most 1 MiB. A client may omit `Origin`. If present, it must match the scheme, host and port of the instance base URL. For example, with `https://example.org/warden`, forward `/warden/mcp` to `/mcp` and keep the origin `https://example.org`. Forward the authorization header and client disconnects. For a loopback backend, set the upstream Host to the loopback address.
+
+To stop a call in either version, abort the original HTTP request. A separate 2025-11-25 `notifications/cancelled` message does not stop it. Cancellation does not undo completed work.
+
+### Enable MCP and try a personal access token
+
+Use one serving API process. Jobs can run separately. Only the API process that owns a database session can confirm it stopped. A retry in a jobs process cannot confirm this, and cancellation does not reach other API replicas.
+
+The [internal management routes](api-support.md#current-account) require a sign-in access token, not a personal access token or a refresh cookie. The organization routes below require `org:write`, including for reads. The example uses one account with that permission and `conn:read` on the selected connection. Change the URL, organization slug, organization ID and connection ID to match your installation. Use Bash, curl and jq on a trusted machine. Do not enable tracing, verbose HTTP output or request logging.
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  base=https://sql.example.com
+  org=acme
+  org_id=12
+  connection_id=34
+  read -rp 'Email: ' email
+  read -rsp 'Password: ' password; echo
+  access=$(printf '%s' "$password" | jq -Rs --arg email "$email" '{email:$email,password:.}' |
+    curl -qfsS --json @- "$base/api/v1/auth/login" | jq -er .access_token)
+  unset password
+  api() {
+    printf 'Authorization: Bearer %s\n' "$access" |
+      curl -qfsS -H @- "$base/api/v1/$1" "${@:2}"
+  }
+  api "orgs/$org/mcp-settings"
+  api "orgs/$org/mcp-settings" -X PATCH --json '{"enabled":true}'
+  input=$(jq -n --argjson org "$org_id" --argjson conn "$connection_id" \
+    '{label:"Reports",org_id:$org,connection_ids:[$conn],permissions:["conn:read"],lifetime_days:1}')
+  created=$(api account/tokens --json "$input")
+  id=$(printf '%s' "$created" | jq -er .id)
+  pat=$(printf '%s' "$created" | jq -er .token)
+  unset created
+  trap 'api "account/tokens/$id" -X DELETE' EXIT
+  api account/tokens | jq '.items[] | {id,state}'
+  api "orgs/$org/tokens" | jq '.items[] | {id,account_id,state}'
+  printf 'Authorization: Bearer %s\n' "$pat" |
+    curl -qfsS -H @- -H 'Accept: application/json, text/event-stream' \
+      -H 'MCP-Protocol-Version: 2025-11-25' "$base/mcp" \
+      --json '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}}'
+)
+```
+
+The subshell revokes the token on exit. MCP stays enabled. If cleanup fails, list tokens again and revoke by ID. An administrator can use `DELETE /api/v1/orgs/{org_slug}/tokens/{token_id}` for any token in that organization. Revocation is permanent. Creation returns the secret once. Lists include expired and revoked tokens, never the secret, digest or suffix. An account can have 50 active tokens across organizations. At that limit, creation returns 409.
+
+`PATCH` accepts any subset of `enabled`, `read_only`, `native_execution` and `max_lifetime_days`. The three switches default to false. `native_execution` opts in to [native execution](agent-access.md#native-execution). It has no effect while MCP is off or read-only. Turning it off stops only native actions and database sessions. The maximum is 1–366 days, initially 366. A token defaults to 30 days. The maximum applies to the original lifetime, not the time left. Turning MCP off blocks creation and use and stops agent sessions. The read-only cap permits metadata and reads and stops change-capable agent sessions. Removing a restriction restores access only for otherwise valid tokens. It does not restart stopped work.
+
+A 202 with `session_revocation.status` set to `pending` means the change is saved but cleanup is not confirmed. Repeat the restriction or revocation to check again. A completed update returns 200 with the saved controls. A completed revocation returns 204.
+
 ## Agent Actions
 
 The instance administrator sets these positive limits with `PATCH /api/v1/instance/settings`:
 
-- `agent_max_action_seconds`: 15 seconds, including authorization and connecting.
+- `agent_max_action_seconds`: 60 seconds, including authorization and connecting.
 - `agent_max_result_rows`: 500 rows.
 - `agent_max_result_bytes`: 10485760 bytes (10 MiB) for the whole JSON result, including column names.
-- `agent_max_actions_per_minute`: 30 actions per grant across all its connections.
+- `agent_max_actions_per_minute`: 500 actions per grant across all its connections.
+
+An upgrade keeps stored limits, including 15 seconds and 30 actions per minute, and all organization overrides. To use the defaults for a new installation, set the instance limits to 60 and 500. Clear an organization override only if that organization should inherit the instance limit.
 
 An organization can lower a limit with `PATCH /api/v1/orgs/{slug}/runtime-settings` or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next action. The grant can lower the time, row and byte limits. The workspace's editor row and byte limits also apply if lower.
 
 The driver loads a row into memory before it can measure it. The result includes only whole rows. If the columns or the first row cannot fit, select fewer columns.
 
-Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Every agent action that requests a read counts once, even if it fails or is refused. At the limit, SQLWarden refuses the request before authorization without writing an audit event. Schema lookups do not count, but the time limit applies to them.
+Each API process counts actions separately. The first action starts a one-minute window. Refreshing a token does not reset the count. Each read or change counts once regardless of its statement count, even if it fails or is refused. At the limit, SQLWarden refuses the request before authorization without writing an audit event. Schema lookups do not count, but the time limit applies to them.
+
+## Agent Schema Lookups
+
+These are positive integers in the bootstrap configuration. Restart the API process to change them. They are separate from the agent action limit and have no organization overrides.
+
+| Key | Environment | CLI flag | Default | What counts |
+| --- | --- | --- | --- | --- |
+| `mcp.schema_requests_per_minute` | `MCP_SCHEMA_REQUESTS_PER_MINUTE` | `--mcp-schema-requests-per-minute` | 120 | Each schema request, including cache hits and permission denials. |
+| `mcp.schema_live_loads_per_minute` | `MCP_SCHEMA_LIVE_LOADS_PER_MINUTE` | `--mcp-schema-live-loads-per-minute` | 30 | Each authorized load that needs an agent session: one folder, one batch of up to 20 objects, one definition or one relationship lookup. A failed connection still counts. |
+| `mcp.search_live_loads` | `MCP_SEARCH_LIVE_LOADS` | `--mcp-search-live-loads` | 8 | Database loads for one `find_tables` call. Cached folders are free. |
+
+The CLI flag takes precedence over the environment variable, then the configuration file, then the default. Each search returns at most 20 matches, visits at most 3,000 entries and queues at most 3,000 folders. It reports partial coverage if a limit leaves work undone.
+
+Use a single serving API process. Each process keeps its own counts in memory. Each per-minute limit has a separate window per grant, starting with the first use. All connections share the grant's counts. Refreshing a token does not reset them.
+
+At the load limit, authorized requests can still read cached answers. At the request limit, even cache hits must wait. Neither refusal opens the target. The service reports how long to wait before retrying.
 
 ## Agent Sessions
 
@@ -245,6 +318,13 @@ Each API process counts agent sessions separately on each connection. The instan
 - `agent_max_sessions_per_connection`: 20 across all accounts by default.
 
 An organization can lower a limit or set it to `null` to inherit the instance value. A stored override above the instance limit has no effect. Changes apply to the next open and do not end existing sessions. Opening and closing sessions count. Editor and export sessions do not. At a limit an agent action is refused at once and can be retried.
+
+Reusable sessions count even while idle. Use `list_sessions` and `close_session` to release a slot. The same settings endpoints accept two positive idle limits. Organizations can only lower them or inherit them:
+
+- `agent_transaction_idle_seconds`: 120 by default. Roll back the transaction but keep the session.
+- `agent_session_idle_seconds`: 600 by default. Close the session and roll back pending work.
+
+Idle time starts when an action finishes. Listing sessions does not refresh it. Changes to idle limits apply at the next session check.
 
 ## Schema Snapshots
 

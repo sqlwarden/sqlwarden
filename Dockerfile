@@ -45,6 +45,7 @@ RUN apk --no-cache add ca-certificates tzdata && \
 WORKDIR /app
 
 COPY --from=builder /build/sqlwarden .
+COPY internal/mcp/LICENSE.dependencies /app/LICENSE.dependencies
 
 RUN chown -R sqlwarden:sqlwarden /app /var/lib/sqlwarden
 

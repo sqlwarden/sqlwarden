@@ -412,6 +412,9 @@ WHERE c.workspace_id = ?
 
 // ConnectionLabel names a connection and where it is, without its configuration.
 type ConnectionLabel struct {
+	Driver          string
+	Operations      []string `bun:"-"`
+	NativeExecution bool     `bun:"-"`
 	ID              int64
 	Name            string
 	WorkspaceName   string
@@ -428,7 +431,7 @@ func (db *DB) ListConnectionLabels(ctx context.Context, orgID int64, ids []int64
 	var labels []ConnectionLabel
 	err := db.NewSelect().
 		TableExpr("connections AS c").
-		ColumnExpr("c.id, c.name, w.name AS workspace_name, e.name AS environment_name").
+		ColumnExpr("c.id, c.name, c.driver, w.name AS workspace_name, e.name AS environment_name").
 		Join("JOIN workspaces AS w ON w.id = c.workspace_id").
 		Join("JOIN environments AS e ON e.id = c.environment_id").
 		Where("w.owner_type = 'org' AND w.org_id = ?", orgID).

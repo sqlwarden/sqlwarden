@@ -30,9 +30,26 @@ type Classifier interface {
 	Classify(ctx context.Context, req Request) (Result, error)
 }
 
+// AgentStatements describes the single-statement forms a classifier recognizes
+// for agent calls. Individual statements still require classification.
+type AgentStatements struct {
+	Read, PlainExplain, DML, DDL bool
+}
+
+// AgentClassifier reports agent forms without parsing sample SQL or connecting.
+type AgentClassifier interface {
+	Classifier
+	// AgentStatements returns supported forms, not a decision for any given SQL.
+	AgentStatements() AgentStatements
+}
+
 // Request is the SQL to classify.
 type Request struct {
 	SQL string
+	// PlainExplainOnly classifies plans with execution or formatting options as unknown.
+	PlainExplainOnly bool
+	// AgentChange excludes plans and scripts from delegated changes.
+	AgentChange bool
 }
 
 // Result is the classification outcome. A multi-statement script reports a

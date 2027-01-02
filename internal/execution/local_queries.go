@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"time"
@@ -91,6 +92,17 @@ func (r *LocalRuntime) failed(ctx context.Context, sess *connection.Session, op 
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, connection.ErrAgentUncertain) {
+		return ErrOutcomeUnknown
+	}
+	if errors.Is(err, connection.ErrAgentRolledBack) {
+		for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+			if errors.Is(err, cause) {
+				return fmt.Errorf("%w: %w", ErrAgentRolledBack, cause)
+			}
+		}
+		return ErrAgentRolledBack
+	}
 	closed := false
 	if isContextError(err) || ctx.Err() != nil {
 		if !isContextError(err) {
@@ -124,6 +136,28 @@ func (r *LocalRuntime) Query(ctx context.Context, scope Scope, req QueryRequest)
 		return QueryResult{}, mapError(err, opQuery)
 	}
 	start := time.Now()
+
+	if req.Analyze {
+		plan, err := connection.Detached(ctx, sess, func(ctx context.Context) (engine.ActualPlan, error) {
+			return sess.Analyze(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits))
+		})
+		if err != nil {
+			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
+		}
+		plan.DurationMS = time.Since(start).Milliseconds()
+		return QueryResult{ActualPlan: plan, Exhausted: true}, nil
+	}
+	if req.PlainPlan {
+		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {
+			return sess.QueryPlainPlan(ctx, req.SQL, scanOptions(req.Limits.MaxRows, req.Limits))
+		})
+		if err != nil {
+			return QueryResult{}, r.failed(ctx, sess, opQuery, err)
+		}
+		rs.DurationMs = time.Since(start).Milliseconds()
+		rs.Exhausted = new(!rs.Truncated)
+		return QueryResult{Result: rs, Exhausted: *rs.Exhausted, Transaction: status}, nil
+	}
 
 	if req.Explain != nil {
 		rs, status, err := r.run(ctx, sess, func(ctx context.Context) (*result.ResultSet, error) {

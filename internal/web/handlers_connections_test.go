@@ -1965,6 +1965,39 @@ func TestListDatabaseSessions_MultipleConnections(t *testing.T) {
 	assert.Equal(t, len(payload.Sessions), 2)
 }
 
+func TestWorkspaceAgentSessions(t *testing.T) {
+	app, org, ws, admin := setupWorkspaceOwner(t)
+	member, owner := addWorkspaceMemberForFiles(t, app, org, ws, uniqueEmail(t, "agent-owner"))
+	_, other := addWorkspaceMemberForFiles(t, app, org, ws, uniqueEmail(t, "agent-other"))
+	env := defaultEnvironmentID(t, app, ws.ID)
+	conn := seedConnection(t, app, ws.ID, &env, org.ID, "sqlite", "agent work", "open")
+	path := fmt.Sprintf("/api/v1/orgs/%s/workspaces/%d/sessions", org.Slug, ws.ID)
+	manager := testConnManager(t, app)
+	for _, revoker := range []string{owner, admin} {
+		opening := manager.Begin(connection.Owner{Private: true, AccountID: fmt.Sprint(member.ID), ConnectionID: fmt.Sprint(conn.ID), OrgID: fmt.Sprint(org.ID), WorkspaceID: fmt.Sprint(ws.ID), GrantID: "private-grant", AgentLimits: connection.AgentSessionLimits{PerAccount: 1, PerConnection: 1, PerGrant: 1}, AgentEnded: func(bool, bool, string) {}})
+		session, _, err := opening.Session(t.Context(), "mock", func(context.Context) (connection.Target, error) {
+			return connection.Target{Driver: newIdleQueryDriver()}, nil
+		})
+		opening.End()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tok := range []string{owner, admin, other} {
+			res := send(t, newOrgRequest(t, http.MethodGet, path, tok), app.routes())
+			assert.Equal(t, res.StatusCode, http.StatusOK)
+			assert.Equal(t, strings.Contains(string(res.BodyBytes), session.ID), tok != other)
+			assert.False(t, strings.Contains(string(res.BodyBytes), "private-grant"))
+		}
+		url := path + "/" + session.ID
+		refused := send(t, newOrgRequest(t, http.MethodDelete, url, other), app.routes())
+		assert.Equal(t, refused.StatusCode, http.StatusForbidden)
+		res := send(t, newOrgRequest(t, http.MethodDelete, url, revoker), app.routes())
+		assert.Equal(t, res.StatusCode, http.StatusNoContent)
+		_, ok := manager.Get(session.ID)
+		assert.False(t, ok)
+	}
+}
+
 func TestRevokeWorkspaceDatabaseSession_OwnerCanRevokeOwnSession(t *testing.T) {
 	t.Parallel()
 	app, org, ws, tok := setupWorkspaceOwner(t)

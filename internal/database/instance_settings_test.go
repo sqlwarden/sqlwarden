@@ -7,6 +7,68 @@ import (
 	"time"
 )
 
+func TestAgentActionDefaults(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			check := func(db *DB, seconds int64, rate int) {
+				t.Helper()
+				if err := db.MigrateUp(); err != nil {
+					t.Fatal(err)
+				}
+				got, ok, err := db.GetInstanceSettings(t.Context())
+				if err != nil || !ok || got.AgentSessionIdleSeconds != 600 || got.AgentTransactionIdleSeconds != 120 || got.AgentMaxActionSeconds != seconds || got.AgentMaxActionsPerMinute != rate {
+					t.Fatalf("limits = %d, %d: %v", got.AgentMaxActionSeconds, got.AgentMaxActionsPerMinute, err)
+				}
+			}
+			check(newTestDB(t, driver), 60, 500)
+			check(newTestDBAtVersion(t, driver, 49), 60, 500)
+			for _, pair := range [][2]int{{15, 30}, {42, 50}} {
+				db := newTestDBAtVersion(t, driver, 52)
+				if _, err := db.ExecContext(t.Context(), `INSERT INTO organizations (id,slug,name) VALUES (1,'org','Org'); INSERT INTO organization_runtime_settings (org_id,agent_max_action_seconds,agent_max_actions_per_minute) VALUES (1,15,30)`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.ExecContext(t.Context(), `UPDATE instance_settings SET agent_max_action_seconds = ?, agent_max_actions_per_minute = ?`, pair[0], pair[1]); err != nil {
+					t.Fatal(err)
+				}
+				check(db, int64(pair[0]), pair[1])
+				check(db, int64(pair[0]), pair[1])
+				org, ok, err := db.GetOrganizationRuntimeSettings(t.Context(), 1)
+				if err != nil || !ok || org.AgentMaxActionSeconds == nil || *org.AgentMaxActionSeconds != 15 || org.AgentMaxActionsPerMinute == nil || *org.AgentMaxActionsPerMinute != 30 {
+					t.Fatalf("lost organization limits: %v", err)
+				}
+				if _, err := db.ExecContext(t.Context(), `DELETE FROM instance_settings; INSERT INTO instance_settings (id,instance_name) VALUES (1,'test')`); err != nil {
+					t.Fatal(err)
+				}
+				check(db, 60, 500)
+			}
+		})
+	}
+}
+
+func TestMigration54AgentIdle(t *testing.T) {
+	for _, driver := range testDrivers() {
+		t.Run(driver, func(t *testing.T) {
+			ctx := t.Context()
+			for _, db := range []*DB{newTestDB(t, driver), newTestDBAtVersion(t, driver, 53)} {
+				if err := db.MigrateUp(); err != nil {
+					t.Fatal(err)
+				}
+				in, found, err := db.GetInstanceSettings(ctx)
+				if err != nil || !found || in.AgentSessionIdleSeconds != 600 || in.AgentTransactionIdleSeconds != 120 {
+					t.Fatalf("bad idle defaults: %v", err)
+				}
+				migrateTestDBToVersion(t, db, 53)
+				migrateTestDBToVersion(t, db, 54)
+				for _, key := range []string{"agent_session_idle_seconds", "agent_transaction_idle_seconds"} {
+					if _, err := db.ExecContext(ctx, "UPDATE instance_settings SET "+key+"=0"); err == nil {
+						t.Fatal("invalid idle setting accepted", key)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestMigration50AgentLimits(t *testing.T) {
 	for _, driver := range testDrivers() {
 		t.Run(driver, func(t *testing.T) {
@@ -22,13 +84,15 @@ func TestMigration50AgentLimits(t *testing.T) {
 					migrateTestDBToVersion(t, db, 48)
 				}
 				migrateTestDBToVersion(t, db, 50)
-				in, ok, err := db.GetInstanceSettings(ctx)
-				if err != nil || !ok || in.AgentMaxSessionsPerGrant != 2 || in.AgentMaxSessionsPerAccount != 4 || in.AgentMaxSessionsPerConnection != 20 ||
+				var in InstanceSettings
+				err := db.NewRaw("SELECT * FROM instance_settings WHERE id=1").Scan(ctx, &in)
+				if err != nil || in.AgentMaxSessionsPerGrant != 2 || in.AgentMaxSessionsPerAccount != 4 || in.AgentMaxSessionsPerConnection != 20 ||
 					in.AgentMaxActionSeconds != 15 || in.AgentMaxResultRows != 500 || in.AgentMaxResultBytes != 10485760 || in.AgentMaxActionsPerMinute != 30 {
 					t.Fatalf("instance defaults missing: %v", err)
 				}
-				org, ok, err := db.GetOrganizationRuntimeSettings(ctx, 1)
-				if err != nil || !ok || org.AgentMaxSessionsPerGrant != nil || org.AgentMaxSessionsPerAccount != nil || org.AgentMaxSessionsPerConnection != nil ||
+				var org OrganizationRuntimeSettings
+				err = db.NewRaw("SELECT * FROM organization_runtime_settings WHERE org_id=1").Scan(ctx, &org)
+				if err != nil || org.AgentMaxSessionsPerGrant != nil || org.AgentMaxSessionsPerAccount != nil || org.AgentMaxSessionsPerConnection != nil ||
 					org.AgentMaxActionSeconds != nil || org.AgentMaxResultRows != nil || org.AgentMaxResultBytes != nil || org.AgentMaxActionsPerMinute != nil || org.QueryMaxResultRows == nil || *org.QueryMaxResultRows != 10 {
 					t.Fatalf("organization overrides not preserved: %v", err)
 				}

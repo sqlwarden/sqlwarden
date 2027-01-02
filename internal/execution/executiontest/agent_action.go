@@ -19,6 +19,7 @@ import (
 type AgentAction struct {
 	Driver, DSN             string
 	Read, Disable, Script   string
+	Plan                    string
 	Writes, Refused         []string
 	Unchanged               func(*testing.T)
 	Slow, Running, Sessions string
@@ -59,6 +60,9 @@ func RunAgentAction(t *testing.T, admin *sql.DB, a AgentAction) {
 		if err != nil || !reflect.DeepEqual(normal.Result.Rows, got.Result.Rows) {
 			t.Fatalf("cursor=%t: agent action changed values, error %T", stream, err)
 		}
+		if a.Plan != "" && stream {
+			a.checkPlan(t, rt, scope, req)
+		}
 		req.SQL = a.Disable
 		if _, err = rt.Query(ctx, scope, req); err != nil {
 			t.Fatalf("session setting: %T", err)
@@ -93,6 +97,19 @@ func RunAgentAction(t *testing.T, admin *sql.DB, a AgentAction) {
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
+	}
+}
+
+func (a AgentAction) checkPlan(t *testing.T, rt execution.Runtime, scope execution.Scope, req execution.QueryRequest) {
+	t.Helper()
+	req.SQL = a.Plan
+	req.RequireCursor = true
+	plan, err := rt.Query(t.Context(), scope, req)
+	if err != nil || len(plan.Result.Rows) == 0 {
+		t.Fatalf("read-only plan: %T", err)
+	}
+	if err := rt.CloseCursor(t.Context(), scope, req.SessionID, plan.CursorID); err != nil {
+		t.Fatalf("close plan: %T", err)
 	}
 }
 

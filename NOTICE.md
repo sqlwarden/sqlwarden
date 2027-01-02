@@ -33,4 +33,5 @@ the project license. License and source notices distributed with those component
 are stored beside the relevant source or asset. In particular,
 completion-engine attribution is in
 `internal/engine/completion/core/LICENSE.bytebase`, and included font notices are
-under `frontend/public/fonts`.
+under `frontend/public/fonts`. The MCP SDK and its runtime dependencies are
+listed with their licenses in `internal/mcp/LICENSE.dependencies` for both editions.

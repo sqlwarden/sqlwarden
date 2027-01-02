@@ -60,7 +60,7 @@ type outcome[T any] struct {
 // Abandoned work runs on: only its own goroutine and the session may use what it
 // touches, and its result is dropped. The session ends after its last call.
 func Detached[T any](ctx context.Context, s *Session, work func(ctx context.Context) (T, error)) (T, error) {
-	if s.CancelsStatements() {
+	if s.CancelsStatements() && !s.agentNative {
 		return work(ctx)
 	}
 	var none T

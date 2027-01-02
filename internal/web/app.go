@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/identity"
 	"github.com/sqlwarden/internal/orgs"
@@ -32,6 +33,7 @@ type Dependencies struct {
 	AccessLogsEnabled     func() bool
 	Edition               EditionCapabilities
 	EditionHandler        http.Handler
+	MCPHandler            func(identity.Chain, func(*http.Request) access.RequestAttributes) http.Handler
 	Authenticators        []identity.Authenticator
 	DecorateAuthenticator func(identity.Authenticator) identity.Authenticator
 	RequestPolicies       []identity.RequestPolicy
@@ -52,6 +54,7 @@ type application struct {
 	authChain             identity.Chain
 	edition               EditionCapabilities
 	editionHandler        http.Handler
+	mcpHandler            http.Handler
 	authenticators        []identity.Authenticator
 	decorateAuthenticator func(identity.Authenticator) identity.Authenticator
 	requestPolicies       []identity.RequestPolicy
@@ -87,6 +90,9 @@ func NewApplication(deps Dependencies) (*App, error) {
 	}
 	app.clientIPs = clientip.New(deps.TrustedProxies)
 	app.authChain = app.newAuthChain()
+	if deps.MCPHandler != nil {
+		app.mcpHandler = deps.MCPHandler(app.authChain, app.requestAttributes)
+	}
 	return app, nil
 }
 

@@ -22,7 +22,8 @@ jobs:
   go-test:
     name: Go Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Both edition suites have a 30-minute per-package budget, plus setup and onboarding.
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +50,7 @@ jobs:
               - 'go.sum'
               - 'Makefile'
               - 'scripts/enterprise-test-packages.sh'
+              - '.github/workflows/ci.yml'
 
       - name: No Go test changes
         if: steps.changes.outputs.go != 'true'
@@ -63,7 +65,7 @@ jobs:
 
       - name: Run Go tests
         if: steps.changes.outputs.go == 'true'
-        run: go test -race -buildvcs ./...
+        run: make test/community
 
       - name: Run Enterprise Go tests
         if: steps.changes.outputs.go == 'true'

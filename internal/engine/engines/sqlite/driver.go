@@ -3,9 +3,11 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/metadata"
 	"github.com/sqlwarden/internal/engine/result"
@@ -18,6 +20,8 @@ type sqliteDriver struct {
 	currentTx    *sql.Tx
 	txConn       *sql.Conn
 	txHandle     uintptr
+	pinned       *sql.Conn // set by PinAgent and held until Close
+	manualAgent  bool
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -28,10 +32,13 @@ type execer interface {
 }
 
 // conn returns what a statement started with ctx must run on: the open
-// transaction, the connection StatementContext pinned, or the pool.
+// transaction, the connection of the session or of StatementContext, or the pool.
 func (d *sqliteDriver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if d.pinned != nil {
+		return d.pinned
 	}
 	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
 		return pinned
@@ -67,6 +74,16 @@ func (d *sqliteDriver) Ping(ctx context.Context) error {
 
 // Close implements [engine.Driver].
 func (d *sqliteDriver) Close() error {
+	var rollback error
+	if d.manualAgent && d.InTransaction() {
+		rollback = d.Rollback(context.Background())
+	}
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
+	if rollback != nil {
+		return errors.Join(rollback, d.db.Close())
+	}
 	return d.db.Close()
 }
 
@@ -77,6 +94,9 @@ func (d *sqliteDriver) Query(ctx context.Context, query string, args ...any) (*r
 
 // QueryWithOptions implements [cursor.ResultLimitDriver].
 func (d *sqliteDriver) QueryWithOptions(ctx context.Context, query string, opts cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
+	if err := d.checkManualStatement(ctx, query, classifier.KindDQL); err != nil {
+		return nil, err
+	}
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
 	rows, err := d.conn(ctx).QueryContext(ctx, query, args...)
@@ -95,6 +115,9 @@ func (d *sqliteDriver) Execute(ctx context.Context, query string, args ...any) (
 // limits and reports only the affected row count. Use QueryWithOptions for a
 // statement that returns rows.
 func (d *sqliteDriver) ExecuteWithOptions(ctx context.Context, query string, _ cursor.ScanOptions, args ...any) (*result.ResultSet, error) {
+	if err := d.checkManualStatement(ctx, query, classifier.KindDML); err != nil {
+		return nil, err
+	}
 	// SQL is intentionally user-authored editor input and is permission-gated by the web layer.
 	// codeql[go/sql-injection]
 	execResult, err := d.conn(ctx).ExecContext(ctx, query, args...)

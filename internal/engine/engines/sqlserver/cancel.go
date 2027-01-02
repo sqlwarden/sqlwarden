@@ -42,6 +42,10 @@ func (d *Driver) StatementContext(ctx context.Context) (context.Context, func() 
 	if ctx.Done() == nil {
 		return cancel.Passthrough(ctx)
 	}
+	if d.manual != nil {
+		// An interrupted managed action must not leave a committable session.
+		return ctx, d.manual.watch(ctx)
+	}
 	outcome := &stopOutcome{}
 	stmtCtx, cancelStmt := context.WithCancelCause(context.WithValue(context.WithoutCancel(ctx), stopOutcomeKey{}, outcome))
 	abortsTx := d.stopAbortsTx()
@@ -116,6 +120,7 @@ func (d *Driver) onlyReads(query string) bool {
 // answer a cancel. go-mssqldb itself waits for the answer without a limit.
 type connector struct {
 	*mssql.Connector
+	abort func() // optional socket-only abort, safe alongside driver I/O
 }
 
 // Connect implements [driver.Connector].
@@ -128,11 +133,12 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 	if !ok {
 		return opened, nil
 	}
-	return &conn{Conn: inner}, nil
+	return &conn{Conn: inner, abort: c.abort}, nil
 }
 
 type conn struct {
 	*mssql.Conn
+	abort func()
 	// lost is set when the state of the connection is unknown. go-mssqldb does
 	// not mark its connection as bad when closing rows fails.
 	lost atomic.Bool
@@ -185,7 +191,11 @@ func (c *conn) watch(ctx context.Context) func(closeErr error) {
 		case <-released:
 		case <-timeout.C:
 			c.lost.Store(true)
-			_ = c.Close()
+			if c.abort != nil {
+				c.abort()
+			} else {
+				_ = c.Close()
+			}
 		}
 	})
 	return func(closeErr error) {
@@ -222,23 +232,35 @@ func (s *stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driv
 		release(nil)
 		return nil, err
 	}
-	inner, ok := opened.(*mssql.Rows)
-	if !ok {
+	switch inner := opened.(type) {
+	case *mssql.Rows:
+		return &rows{sqlServerRows: inner, release: release}, nil
+	case *mssql.Rowsq:
+		return &rows{sqlServerRows: inner, release: release}, nil
+	default:
 		release(nil)
 		return opened, nil
 	}
-	return &rows{Rows: inner, release: release}, nil
+}
+
+type sqlServerRows interface {
+	driver.RowsNextResultSet
+	driver.RowsColumnTypeDatabaseTypeName
+	driver.RowsColumnTypeLength
+	driver.RowsColumnTypeNullable
+	driver.RowsColumnTypePrecisionScale
+	driver.RowsColumnTypeScanType
 }
 
 type rows struct {
-	*mssql.Rows
+	sqlServerRows
 	release func(closeErr error)
 }
 
 // Close implements [driver.Rows]. It returns after the server has finished or
 // stopped the request.
 func (r *rows) Close() error {
-	err := r.Rows.Close()
+	err := r.sqlServerRows.Close()
 	r.release(err)
 	return err
 }

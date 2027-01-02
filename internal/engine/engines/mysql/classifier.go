@@ -11,11 +11,49 @@ import (
 	"github.com/sqlwarden/internal/engine/parser"
 )
 
-var _ classifier.Classifier = (*Driver)(nil)
+var _ classifier.AgentClassifier = (*Driver)(nil)
+
+// AgentStatements implements [classifier.AgentClassifier].
+func (*Driver) AgentStatements() classifier.AgentStatements {
+	return classifier.AgentStatements{Read: true, PlainExplain: true, DML: true, DDL: true}
+}
 
 // executableComment matches the start of a comment whose text some servers run
 // as SQL: /*! in MySQL and MariaDB, /*M! in MariaDB, and /*T! in TiDB.
 var executableComment = regexp.MustCompile(`/\*[MT]?!`)
+
+// ClassifySession implements [transaction.ReadOnlySession].
+func (d *registeredDriver) ClassifySession(ctx context.Context, sql string, manual bool) (classifier.Result, error) {
+	return ClassifySession(ctx, &d.Driver, sql, manual)
+}
+
+// ClassifySession admits only reads and changes that MySQL supports in this
+// commit mode. Statements that the MySQL parser does not know are KindUnknown.
+func ClassifySession(ctx context.Context, d *Driver, sql string, manual bool) (classifier.Result, error) {
+	cl, err := d.Classify(ctx, classifier.Request{SQL: sql, AgentChange: true})
+	if err != nil || cl.StatementCount != 1 {
+		return classifier.Result{}, err
+	}
+	tree, _, err := parseMySQL(ctx, sql)
+	if err != nil {
+		return classifier.Result{}, err
+	}
+	switch tree.Items[0].(type) {
+	case *ast.SelectStmt:
+		if cl.Kind == classifier.KindDQL {
+			return cl, nil
+		}
+	case *ast.InsertStmt, *ast.UpdateStmt, *ast.DeleteStmt:
+		if cl.Kind == classifier.KindDML {
+			return cl, nil
+		}
+	case *ast.CreateTableStmt, *ast.AlterTableStmt, *ast.DropTableStmt:
+		if !manual && cl.Kind == classifier.KindDDL {
+			return cl, nil
+		}
+	}
+	return classifier.Result{Kind: classifier.KindUnknown}, nil
+}
 
 // Classify implements [classifier.Classifier]. SQL that does not parse is
 // KindUnknown, which needs the broad execute permission.
@@ -39,6 +77,9 @@ func (d *Driver) Classify(ctx context.Context, req classifier.Request) (classifi
 	kind := classifier.KindUnknown
 	for i, node := range tree.Items {
 		statementKind := classifyMySQLNode(node)
+		if plan, ok := node.(*ast.ExplainStmt); ok && (req.AgentChange || req.PlainExplainOnly && (plan.Analyze || plan.Format != "" || plan.Extended || plan.Partitions)) {
+			statementKind = classifier.KindUnknown
+		}
 		if i == 0 {
 			kind = statementKind
 		} else {

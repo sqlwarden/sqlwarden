@@ -105,7 +105,7 @@ func (d *blockingDriver) Classify(context.Context, classifier.Request) (classifi
 	if d.target.onClassify != nil {
 		d.target.onClassify()
 	}
-	return classifier.Result{Kind: classifier.KindDQL}, nil
+	return classifier.Result{Kind: classifier.KindDQL, StatementCount: 1}, nil
 }
 
 var triggerRef = metadata.ObjectRef{Scope: mainScope, Kind: "trigger", Name: "audit"}
@@ -245,8 +245,9 @@ func delegatedTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 		currentTarget = h.target
 		for _, id := range []string{"g", "h"} {
 			h.grants[id] = access.Grant{
+				CreatedAt: time.Now().Add(-time.Hour), Policy: access.MCPPolicy{Enabled: true, MaxLifetimeDays: 366},
 				ID: id, AccountID: dqlUser, Resource: "mcp", OrgID: testOrg, ConnectionIDs: []int64{testConn},
-				Operations: []string{access.OperationQueriesRead}, ExpiresAt: time.Now().Add(2 * time.Hour),
+				Operations: []string{access.PermConnDQL}, ExpiresAt: time.Now().Add(2 * time.Hour),
 			}
 		}
 		h.runtime = execution.NewLocal(execution.LocalConfig{Credentials: blockingCredentials{}, Policy: openPolicy{}, IdleTimeout: time.Hour, Logger: slog.New(slog.NewTextHandler(h.logs, nil))})
@@ -278,6 +279,34 @@ func delegatedPrincipal(grant, credential string) access.Principal {
 
 func delegatedRead(requestID string) RunDelegatedReadInput {
 	return RunDelegatedReadInput{RequestID: requestID, ConnectionID: testConn, SQL: "SELECT 1"}
+}
+
+type countedReadPolicy struct {
+	fakePolicy
+	reads int
+}
+
+func (p *countedReadPolicy) Can(ctx context.Context, accountID, orgID int64, owner, resource string, id int64, permission string) bool {
+	if permission == access.PermConnDQL {
+		p.reads++
+	}
+	return p.fakePolicy.Can(ctx, accountID, orgID, owner, resource, id, permission)
+}
+
+func TestAuthorizeDelegatedReadChecksAccountPermissionOnce(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		policy := &countedReadPolicy{}
+		h.svc.deps.Requirer = access.NewRequirer(blockingDirectory{}, policy, access.WithGrants(h.grants))
+		p := delegatedPrincipal("g", "token")
+		if _, err := h.svc.AuthorizeDelegatedRead(t.Context(), p, AuthorizeDelegatedReadInput{
+			Ref: access.ConnRef{ConnectionID: testConn}, SQL: "SELECT 1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if policy.reads != 1 {
+			t.Errorf("read permission checks = %d, want 1", policy.reads)
+		}
+	})
 }
 
 // start runs a read in the background and returns once it blocks or has ended.
@@ -312,6 +341,37 @@ func requireEnded(t *testing.T, what string, done <-chan error, want error) {
 	default:
 		t.Fatalf("%s: the read is still running", what)
 	}
+}
+
+func TestAgentActionCountsWithoutAReadID(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		p := delegatedPrincipal("g", "cred")
+		var events []audit.Event
+		h.svc.deps.Audit = audit.WriterFunc(func(_ context.Context, e audit.Event) error {
+			events = append(events, e)
+			return nil
+		})
+		var refs []access.ConnRef
+		action := agentAction{operation: "test:count", ref: access.ConnRef{ConnectionID: testConn}}
+		action.authorize = func(_ context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
+			refs = append(refs, ref)
+			return agentAuthorization{
+				Ref: connRef(), driver: h.target.engine, agentLimits: h.policy.policy.AgentLimits,
+				AccountID: p.Subject.ID, CredentialID: p.Credential.ID, GrantID: p.Credential.GrantID,
+				Deadline: h.grants[p.Credential.GrantID].ExpiresAt,
+			}, nil
+		}
+		err := h.svc.runAgentAction(t.Context(), p, action, time.Now(), func(ctx context.Context, _ agentSession) (int, bool, error) {
+			h.svc.CancelDelegatedRead(ctx, p, "")
+			return 7, false, ctx.Err()
+		})
+		if err != nil || len(events) != 1 || events[0].Metadata["rows"] != "7" || events[0].Metadata["truncated"] != "false" {
+			t.Fatalf("count-only action = %v, events = %+v", err, events)
+		}
+		if !reflect.DeepEqual(refs, []access.ConnRef{action.ref, connRef()}) {
+			t.Errorf("authorization refs = %+v, want connection id then resolved connection", refs)
+		}
+	})
 }
 
 func TestAgentActionBeforeExecution(t *testing.T) {
@@ -413,7 +473,7 @@ func checkAgentAction(ctx context.Context, t *testing.T, h *delegatedHarness, p 
 		outcome, rows = audit.OutcomeFailure, "0"
 	}
 	metadata := map[string]string{
-		"operation": access.OperationQueriesRead, "grant_id": "g", "workspace_id": "10", "driver": "blocking",
+		"operation": "queries:read", "grant_id": "g", "workspace_id": "10", "driver": "blocking",
 		"duration_ms": fmt.Sprint(time.Since(start).Milliseconds()),
 		"rows":        rows, "truncated": fmt.Sprint(h.target.moreRows), "client_ip": "192.0.2.1",
 	}
@@ -579,7 +639,9 @@ func TestDelegatedReadChecksTheGrantAgainAfterItsTokenExpired(t *testing.T) {
 	for name, change := range map[string]func(*access.Grant){
 		"revoked":             func(g *access.Grant) { now := time.Now(); g.RevokedAt = &now },
 		"expired":             func(g *access.Grant) { g.ExpiresAt = time.Now() },
-		"narrowed operations": func(g *access.Grant) { g.Operations = []string{access.OperationSchemaRead} },
+		"narrowed operations": func(g *access.Grant) { g.Operations = []string{access.PermConnRead} },
+		"MCP disabled":        func(g *access.Grant) { g.Policy.Enabled = false },
+		"lifetime reduced":    func(g *access.Grant) { g.CreatedAt = time.Now().Add(-24 * time.Hour); g.Policy.MaxLifetimeDays = 1 },
 		"other connections":   func(g *access.Grant) { g.ConnectionIDs = []int64{testConn + 1} },
 		"account lost access": nil,
 	} {

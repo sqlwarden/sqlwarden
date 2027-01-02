@@ -58,6 +58,8 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 			"agent_max_sessions_per_account":    overrides.AgentMaxSessionsPerAccount,
 			"agent_max_sessions_per_connection": overrides.AgentMaxSessionsPerConnection,
 			"agent_max_action_seconds":          overrides.AgentMaxActionSeconds,
+			"agent_session_idle_seconds":        overrides.AgentSessionIdleSeconds,
+			"agent_transaction_idle_seconds":    overrides.AgentTransactionIdleSeconds,
 			"agent_max_result_rows":             overrides.AgentMaxResultRows,
 			"agent_max_result_bytes":            overrides.AgentMaxResultBytes,
 			"agent_max_actions_per_minute":      overrides.AgentMaxActionsPerMinute,
@@ -77,6 +79,8 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 			"agent_max_sessions_per_account":    effective.AgentMaxSessionsPerAccount,
 			"agent_max_sessions_per_connection": effective.AgentMaxSessionsPerConnection,
 			"agent_max_action_seconds":          effective.AgentMaxActionSeconds,
+			"agent_session_idle_seconds":        effective.AgentSessionIdleSeconds,
+			"agent_transaction_idle_seconds":    effective.AgentTransactionIdleSeconds,
 			"agent_max_result_rows":             effective.AgentMaxResultRows,
 			"agent_max_result_bytes":            effective.AgentMaxResultBytes,
 			"agent_max_actions_per_minute":      effective.AgentMaxActionsPerMinute,
@@ -96,6 +100,8 @@ func organizationRuntimeSettingsResponse(view settings.OrgView) map[string]any {
 			"agent_max_sessions_per_account_max":    instance.AgentMaxSessionsPerAccount,
 			"agent_max_sessions_per_connection_max": instance.AgentMaxSessionsPerConnection,
 			"agent_max_action_seconds_max":          instance.AgentMaxActionSeconds,
+			"agent_session_idle_seconds_max":        instance.AgentSessionIdleSeconds,
+			"agent_transaction_idle_seconds_max":    instance.AgentTransactionIdleSeconds,
 			"agent_max_result_rows_max":             instance.AgentMaxResultRows,
 			"agent_max_result_bytes_max":            instance.AgentMaxResultBytes,
 			"agent_max_actions_per_minute_max":      instance.AgentMaxActionsPerMinute,
@@ -118,6 +124,8 @@ type updateOrgRuntimeSettingsRequest struct {
 	AgentMaxSessionsPerAccount    settings.Patch[int]   `json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection settings.Patch[int]   `json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         settings.Patch[int64] `json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       settings.Patch[int64] `json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   settings.Patch[int64] `json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            settings.Patch[int]   `json:"agent_max_result_rows"`
 	AgentMaxResultBytes           settings.Patch[int64] `json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      settings.Patch[int]   `json:"agent_max_actions_per_minute"`
@@ -149,6 +157,8 @@ func (app *application) updateOrganizationRuntimeSettings(w http.ResponseWriter,
 		AgentMaxSessionsPerAccount:    input.AgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: input.AgentMaxSessionsPerConnection,
 		AgentMaxActionSeconds:         input.AgentMaxActionSeconds,
+		AgentSessionIdleSeconds:       input.AgentSessionIdleSeconds,
+		AgentTransactionIdleSeconds:   input.AgentTransactionIdleSeconds,
 		AgentMaxResultRows:            input.AgentMaxResultRows,
 		AgentMaxResultBytes:           input.AgentMaxResultBytes,
 		AgentMaxActionsPerMinute:      input.AgentMaxActionsPerMinute,

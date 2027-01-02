@@ -57,7 +57,7 @@ func (f *targetFixture) requireDetails(t *testing.T, scope metadata.ScopePath, s
 	must(err)
 	_, err = f.runtime.SetMode(ctx, editor.Scope, editor.ID, execution.TxModeManual)
 	must(err)
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	var refs []metadata.ObjectRef
 	for _, obj := range []metadata.ObjectRef{
 		{Scope: scope, Kind: "table", Name: "edits"},
@@ -133,7 +133,7 @@ func (f *targetFixture) requireLookupEvent(t *testing.T, rows string) {
 	if len(events) == 0 {
 		t.Fatal("missing lookup event")
 	}
-	if e := events[len(events)-1]; e.Metadata["rows"] != rows || e.Outcome != audit.OutcomeSuccess || e.Metadata["operation"] != access.OperationSchemaRead {
+	if e := events[len(events)-1]; e.Metadata["rows"] != rows || e.Outcome != audit.OutcomeSuccess || e.Metadata["operation"] != "schema:read" {
 		t.Errorf("want a successful lookup with %s rows", rows)
 	}
 }
@@ -158,7 +158,7 @@ type lookupFolder struct {
 // shut down before the second round, so only the cache can answer it.
 func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, folders ...lookupFolder) {
 	t.Helper()
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	for round := range 2 {
 		for _, l := range folders {
 			if names, err := f.folder(t.Context(), p, l.parent, l.folder); err != nil || !slices.Contains(names, l.want) {
@@ -182,7 +182,7 @@ func (f *targetFixture) requireLookups(t *testing.T, scope metadata.ScopePath, f
 	}
 	lookups := 0
 	for _, e := range events {
-		if e.Action == "agent.action" && e.Metadata["operation"] == access.OperationSchemaRead && e.Outcome == audit.OutcomeSuccess {
+		if e.Action == "agent.action" && e.Metadata["operation"] == "schema:read" && e.Outcome == audit.OutcomeSuccess {
 			lookups++
 		}
 	}
@@ -224,7 +224,7 @@ func (f *targetFixture) detailLookup(name string, obj metadata.ObjectRef) func(c
 func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Context, access.Principal) error, running func(want int), idle func()) {
 	t.Helper()
 	kind := access.CredentialAPIKey
-	p := f.delegate(t, kind, access.OperationSchemaRead)
+	p := f.delegate(t, kind, access.PermConnRead)
 	start := func(ctx context.Context) <-chan readOutcome {
 		done := make(chan readOutcome, 1)
 		go func() { done <- readOutcome{err: lookup(ctx, p)} }()
@@ -270,7 +270,7 @@ func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Con
 	var reasons []string
 	for _, e := range events {
 		if e.Action == "agent.action" {
-			if e.Outcome != audit.OutcomeFailure || e.Metadata["rows"] != "0" || e.Metadata["operation"] != access.OperationSchemaRead {
+			if e.Outcome != audit.OutcomeFailure || e.Metadata["rows"] != "0" || e.Metadata["operation"] != "schema:read" {
 				t.Error("expected a failed schema lookup with no rows")
 			}
 			reasons = append(reasons, e.DecisionReason)
@@ -281,9 +281,58 @@ func (f *targetFixture) requireLookupStops(t *testing.T, lookup func(context.Con
 	}
 }
 
+func testSchemaRates(t *testing.T, target targetCredentials, driver string, scope metadata.ScopePath) {
+	for _, appDB := range []string{"sqlite", "postgres"} {
+		t.Run("rates/"+appDB, func(t *testing.T) {
+			var deps Deps
+			if appDB == "postgres" {
+				deps = postgresDeps(t)(t)
+			} else {
+				deps = newTestDeps(t)
+			}
+			deps.Config.MCP.SchemaRequestsPerMinute = 4
+			deps.Config.MCP.SchemaLiveLoadsPerMinute = 1
+			f := newActionFixture(t, deps, target, driver)
+			f.useDriver(t, target.driver)
+			p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
+			ctx := t.Context()
+			obj := metadata.ObjectRef{Scope: scope, Kind: "table", Name: "edits"}
+			cached := func() error {
+				objects, err := f.describe(ctx, p, obj)
+				if err == nil && len(objects) != 1 {
+					t.Fatalf("got %d objects", len(objects))
+				}
+				return err
+			}
+			must := mustFor(t)
+			_, err := f.list(t, p)
+			must(err)
+			must(cached())
+			p.Credential.ID = "refreshed"
+			var rate *query.AgentSchemaRateError
+			_, err = f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["v"], Object: obj})
+			if !errors.As(err, &rate) || !rate.Live || rate.RetryAfter <= 0 {
+				t.Fatalf("another connection: %v", err)
+			}
+			must(cached())
+			must(f.inspect(t, p, "x"))
+			if err := cached(); !errors.As(err, &rate) || rate.Live || rate.RetryAfter <= 0 {
+				t.Fatalf("cache at request limit: %v", err)
+			}
+			events, err := audit.NewSQLStore(f.deps.DB.DB).Events(ctx, 0)
+			must(err)
+			if len(events) != 1 || events[0].Action != "agent.action" {
+				t.Fatalf("want one action, got %+v", events)
+			}
+		})
+	}
+}
+
 func TestSchemaLookupPostgres(t *testing.T) {
 	dsn := startTarget(t)
 	database, public := path("database", "target"), path("database", "target", "schema", "public")
+	testSchemaRates(t, targetCredentials{"postgres", dsn}, "pgx", public)
+	t.Run("MCP", func(t *testing.T) { testMCPReads(t, newTargetFixture(t, newTestDeps(t), dsn), "postgres") })
 	t.Run("browse", func(t *testing.T) {
 		f := newTargetFixture(t, newTestDeps(t), dsn)
 		f.requireLookups(t, public, lookupFolder{database, "schemas", "public"}, lookupFolder{public, "tables", "edits"})
@@ -351,7 +400,7 @@ func testSchemaLookupInOtherDatabases(t *testing.T, f *targetFixture, dsn string
 		release[name] = lock(t, other, "BEGIN; LOCK TABLE pg_catalog.pg_inherits IN ACCESS EXCLUSIVE MODE")
 		refs = append(refs, metadata.ObjectRef{Scope: path("database", name, "schema", "public"), Kind: "table", Name: "edits"})
 	}
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	request, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan readOutcome, 1)
@@ -384,6 +433,12 @@ func TestSchemaLookupMySQL(t *testing.T) {
 	mustFor(t)(err)
 	target := targetCredentials{"mysql", dsn}
 	database := path("database", "target")
+	testSchemaRates(t, target, "mysql", database)
+	t.Run("MCP", func(t *testing.T) {
+		f := newActionFixture(t, postgresDeps(t)(t), target, "mysql")
+		f.useDriver(t, "mysql")
+		testMCPReads(t, f, "mysql")
+	})
 	t.Run("browse", func(t *testing.T) {
 		f := newActionFixture(t, newTestDeps(t), target, "mysql")
 		f.useDriver(t, "mysql")
@@ -456,7 +511,7 @@ func TestSchemaLookupSQLite(t *testing.T) {
 	const ddl = "CREATE TABLE changes (id INTEGER REFERENCES edits(id))"
 	_, err := f.admin.ExecContext(ctx, ddl)
 	must(err)
-	p := f.delegate(t, access.CredentialAPIKey, access.OperationSchemaRead)
+	p := f.delegate(t, access.CredentialAPIKey, access.PermConnRead)
 	obj := metadata.ObjectRef{Scope: path("database", "main"), Kind: "table", Name: "changes"}
 	def, err := f.svc.Query.ObjectDefinition(ctx, p, query.ObjectDefinitionInput{Ref: f.refs["x"], Object: obj})
 	must(err)

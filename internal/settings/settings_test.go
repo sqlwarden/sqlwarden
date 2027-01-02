@@ -25,6 +25,7 @@ const (
 )
 
 type fakeStore struct {
+	settings.Store
 	instance      database.InstanceSettings
 	instanceFound bool
 	instanceErr   error

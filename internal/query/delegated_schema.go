@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/engine/metadata"
-	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/execution"
 )
 
@@ -17,41 +15,21 @@ const maxLookupObjects = 20
 
 // authorizeSchemaLookup decides whether a delegated principal may load metadata
 // from the target now. The bounds are those of a read without its result limits.
-func (s *Service) authorizeSchemaLookup(ctx context.Context, p access.Principal, ref access.ConnRef) (DelegatedRead, error) {
+func (s *Service) authorizeSchemaLookup(ctx context.Context, p access.Principal, ref access.ConnRef) (agentAuthorization, error) {
 	authz := access.BeginOperation(ctx)
-	p, err := s.deps.Requirer.Delegate(authz, p, access.OperationSchemaRead)
+	p, err := s.deps.Requirer.DelegateMetadata(authz, p)
 	if err != nil {
-		return DelegatedRead{}, err
+		return agentAuthorization{}, err
 	}
 	grant, ok := p.Grant()
 	if !ok {
-		return DelegatedRead{}, ErrForbidden
+		return agentAuthorization{}, ErrForbidden
 	}
 	conn, ws, err := s.runtimeConnection(authz, p, ref)
 	if err != nil {
-		return DelegatedRead{}, err
+		return agentAuthorization{}, err
 	}
-	policy, err := s.deps.Settings.ForWorkspace(ctx, ws)
-	if err != nil {
-		return DelegatedRead{}, err
-	}
-	duration := policy.AgentMaxDuration
-	if duration <= 0 {
-		return DelegatedRead{}, ErrForbidden
-	}
-	if grant.MaxDuration > 0 {
-		duration = min(duration, grant.MaxDuration)
-	}
-	return DelegatedRead{
-		driver:       conn.Driver,
-		agentLimits:  policy.AgentLimits,
-		Ref:          ref,
-		AccountID:    p.Subject.ID,
-		CredentialID: p.Credential.ID,
-		GrantID:      grant.ID,
-		MaxDuration:  duration,
-		Deadline:     grant.ExpiresAt,
-	}, nil
+	return s.agentBounds(ctx, p, ref, conn, ws, grant, true)
 }
 
 // runSchemaLookup runs load on an agent session of its own, with the time limits,
@@ -61,63 +39,25 @@ func (s *Service) authorizeSchemaLookup(ctx context.Context, p access.Principal,
 // The session is read-only, so it refuses every statement except metadata loading.
 // Engines without read-only support can open it, because that loading does not use
 // the target's read-only mode.
-func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, load func(ctx context.Context, lookup *schemaRequest) (int, error)) (err error) {
+func (s *Service) runSchemaLookup(ctx context.Context, p access.Principal, req *schemaRequest, start time.Time, load func(ctx context.Context, lookup *schemaRequest) (int, error)) error {
 	tree, ok := s.navigatorTree(req.conn.Driver)
 	if !ok {
 		return ErrSchemaNavigatorUnsupported
 	}
-	ref := req.ref
-	lookup, err := s.authorizeSchemaLookup(ctx, p, ref)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithDeadline(ctx, lookup.end(start))
-	defer cancel()
-	sc := req.scope
-	sc.GrantID = lookup.GrantID
-	logAttrs := []any{
-		slog.Int64("connection_id", ref.ConnectionID), slog.String("grant_id", lookup.GrantID), slog.String("credential_id", lookup.CredentialID),
-	}
-	session, err := s.deps.Runtime.Open(ctx, execution.OpenRequest{Scope: sc, Ephemeral: true, ReadOnly: true, AgentLimits: lookup.agentLimits})
-	if err != nil {
-		if !errors.Is(err, execution.ErrAgentSessionLimit) {
-			s.deps.Logger.WarnContext(ctx, "schema lookup connect failed", append(logAttrs, "code", "connect_failed")...)
+	action := agentAction{operation: "schema:read", ref: req.ref, readOnly: true, metadataOnly: true, authorize: s.authorizeSchemaLookup}
+	return s.runAgentAction(ctx, p, action, start, func(ctx context.Context, session agentSession) (int, bool, error) {
+		agent := *req
+		agent.scope = session.scope
+		agent.session = &schemaSession{id: session.info.ID, caps: execution.SessionCapabilities{Schema: &tree}}
+		rows, err := load(ctx, &agent)
+		if err != nil {
+			attrs := append(session.logAttrs, "reason", agentActionReason(err))
+			s.deps.Logger.WarnContext(ctx, "schema lookup failed", append(attrs, s.failureAttrs(session.info.Driver, err, start)...)...)
+			return 0, false, s.schemaReadError(ctx, req, err)
 		}
-		return err
-	}
-	logAttrs = append(logAttrs, slog.String("session_id", string(session.ID)))
-	var rows int
-	var ran bool
-	defer func() {
-		cleanup := context.WithoutCancel(ctx)
-		if closeErr := s.deps.Runtime.Close(cleanup, sc, session.ID); closeErr != nil {
-			s.deps.Logger.WarnContext(cleanup, "schema lookup session close failed", logAttrs...)
-		}
-		if ran {
-			s.emitAgentAction(cleanup, p, lookup, access.OperationSchemaRead, &result.ResultSet{RowsReturned: rows}, err, time.Since(start))
-		}
-	}()
-	// See RunDelegatedRead: only this recheck ignores the expiry of the token.
-	admitted := p
-	admitted.Credential.ExpiresAt, _ = ctx.Deadline()
-	lookup, err = s.authorizeSchemaLookup(ctx, admitted, ref)
-	if err != nil {
-		return err
-	}
-	ctx, cancel = context.WithDeadline(ctx, lookup.end(start))
-	defer cancel()
-	ran = true
-	agent := *req
-	agent.scope = sc
-	agent.session = &schemaSession{id: session.ID, caps: execution.SessionCapabilities{Schema: &tree}}
-	rows, err = load(ctx, &agent)
-	if err != nil {
-		attrs := append(logAttrs, "reason", agentActionReason(err))
-		s.deps.Logger.WarnContext(ctx, "schema lookup failed", append(attrs, s.failureAttrs(lookup.driver, err, start)...)...)
-		return s.schemaReadError(ctx, req, err)
-	}
-	s.deps.Logger.InfoContext(ctx, "schema lookup finished", append(logAttrs, "duration_ms", time.Since(start).Milliseconds(), "rows", rows)...)
-	return nil
+		s.deps.Logger.InfoContext(ctx, "schema lookup finished", append(session.logAttrs, "duration_ms", time.Since(start).Milliseconds(), "rows", rows)...)
+		return rows, false, nil
+	})
 }
 
 func (s *Service) delegatedSchemaObjects(ctx context.Context, p access.Principal, req *schemaRequest, refs []metadata.ObjectRef, start time.Time) ([]metadata.Object, error) {

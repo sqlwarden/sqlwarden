@@ -23,6 +23,8 @@ const instanceAdminsLockID int64 = 7238105124099003
 // WriteLock serializes the transactions that change one guarded set, so a
 // check made after the change sees every change committed before it.
 type WriteLock interface {
+	// AccountTokens serializes personal access token creation for one account.
+	AccountTokens(ctx context.Context, tx bun.Tx, accountID int64) error
 	// OrgOwners blocks until tx holds the lock on orgID's owner set.
 	OrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error
 	// InstanceAdmins blocks until tx holds the lock on the instance administrator
@@ -72,6 +74,12 @@ type WriteLock interface {
 // has no row that is always present. Under READ COMMITTED each statement after
 // the lock sees what the previous holder committed.
 type postgresWriteLock struct{}
+
+// AccountTokens implements [WriteLock].
+func (postgresWriteLock) AccountTokens(ctx context.Context, tx bun.Tx, accountID int64) error {
+	_, err := tx.ExecContext(ctx, "SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE", accountID)
+	return err
+}
 
 // OrgOwners implements [WriteLock].
 func (postgresWriteLock) OrgOwners(ctx context.Context, tx bun.Tx, orgID int64) error {
@@ -212,11 +220,19 @@ func rowExists(ctx context.Context, tx bun.Tx, query string, args ...any) (bool,
 	return found, rows.Err()
 }
 
-// sqliteWriteLock takes no locks, and its existence checks are plain reads,
+// sqliteWriteLock normally takes no locks, and its existence checks are plain reads,
 // for the same reason as sqliteSetupLock: SQLite admits one writer per file,
 // and a transaction whose read snapshot is stale fails its first write
 // instead of interleaving with another writer.
 type sqliteWriteLock struct{}
+
+// AccountTokens implements [WriteLock].
+func (sqliteWriteLock) AccountTokens(ctx context.Context, tx bun.Tx, _ int64) error {
+	// Reserve the writer before counting so the losing creator sees the cap
+	// rather than trying to upgrade a stale read snapshot.
+	_, err := tx.ExecContext(ctx, "UPDATE accounts SET id = id WHERE 0")
+	return err
+}
 
 // OrgOwners implements [WriteLock].
 func (sqliteWriteLock) OrgOwners(context.Context, bun.Tx, int64) error { return nil }
@@ -233,8 +249,10 @@ func (sqliteWriteLock) ConnectionRow(context.Context, bun.Tx, int64) error {
 }
 
 // OrgSettings implements [WriteLock].
-func (sqliteWriteLock) OrgSettings(context.Context, bun.Tx, int64) error {
-	return nil
+func (sqliteWriteLock) OrgSettings(ctx context.Context, tx bun.Tx, _ int64) error {
+	// Reserve the writer before reading overrides, even when no settings row exists.
+	_, err := tx.ExecContext(ctx, "UPDATE organizations SET id = id WHERE 0")
+	return err
 }
 
 // OrgMember implements [WriteLock].

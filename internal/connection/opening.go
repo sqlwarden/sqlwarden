@@ -22,8 +22,8 @@ var (
 )
 
 // Owner says for whom a session is opened and on which connection. A private
-// session is never shared: it is not returned to or listed for anyone, and is
-// reachable only by its ID. GrantID is empty for a session that the
+// session is never pooled. Workspace listings include reusable agent sessions
+// but not private sessions for one action. GrantID is empty for a session that the
 // account opens for itself.
 type Owner struct {
 	AccountID    string
@@ -33,19 +33,29 @@ type Owner struct {
 	GrantID      string
 	Private      bool
 	// ReadOnly requires a private session with the engine's read-only protections.
-	ReadOnly    bool
+	ReadOnly bool
+	// Analyze requires data-change permission despite a protected transaction.
+	Analyze bool
+	// AgentAutoCommit forbids manual transactions and checks pinned reuse.
+	AgentAutoCommit bool
+	// ManualPreflight requires the named manual-commit session checks.
+	ManualPreflight bool
+	// AgentNative restricts the session and opening to native execution.
+	AgentNative bool
 	AgentLimits AgentSessionLimits
+	AgentEnded  func(rollback, unknown bool, reason string)
 }
 
 func (o Owner) key() string { return o.AccountID + ":" + o.ConnectionID }
 
 func (s *Session) owner() Owner {
-	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly}
+	return Owner{AccountID: s.AccountID, ConnectionID: s.ConnectionID, OrgID: s.OrgID, WorkspaceID: s.WorkspaceID, GrantID: s.GrantID, Private: s.private, ReadOnly: s.readOnly, Analyze: s.analyze, AgentAutoCommit: s.agentAutoCommit, ManualPreflight: s.manualPreflight, AgentNative: s.agentNative}
 }
 
-// Target is an open link to a target database. Teardown runs after the driver
-// is closed. TunnelHealth is a probe as for Session.SetTunnelHealth. Both can be
-// nil.
+// Target is an open link to a target database. Teardown normally releases its
+// transport after driver close. For native SSH it may run concurrently with
+// the driver to unblock it. TunnelHealth is a probe as for Session.SetTunnelHealth.
+// Both can be nil.
 type Target struct {
 	Driver       engine.Driver
 	Teardown     func()

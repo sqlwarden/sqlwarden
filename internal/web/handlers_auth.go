@@ -28,6 +28,8 @@ func (app *application) identityError(w http.ResponseWriter, r *http.Request, er
 		app.notFound(w, r)
 	case errors.Is(err, identity.ErrAlreadyConfigured):
 		app.errorMessage(w, r, http.StatusConflict, "Instance is already configured.", nil)
+	case errors.Is(err, identity.ErrTokenLimit):
+		app.errorMessage(w, r, http.StatusConflict, "Revoke a personal access token before creating another. The limit is 50 active tokens.", nil)
 	case errors.Is(err, identity.ErrLastInstanceAdmin):
 		v := validator.Validator{}
 		v.AddError("Cannot remove the last instance administrator.")

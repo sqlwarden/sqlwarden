@@ -1,0 +1,3 @@
+ALTER TABLE organization_runtime_settings DROP COLUMN mcp_max_lifetime_days;
+ALTER TABLE organization_runtime_settings DROP COLUMN mcp_read_only;
+ALTER TABLE organization_runtime_settings DROP COLUMN mcp_enabled;

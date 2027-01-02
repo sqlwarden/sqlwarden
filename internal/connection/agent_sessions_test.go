@@ -71,6 +71,48 @@ func TestAgentSessionCaps(t *testing.T) {
 	}
 }
 
+func TestAgentPolicyWhileOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := New(time.Hour)
+		defer m.Close()
+		owner := agentOwner
+		owner.AgentLimits.PerGrant = 3
+		owner.ReadOnly = false
+		writeGate, readGate := newGatedOpen(), newGatedOpen()
+		defer close(writeGate.release)
+		defer close(readGate.release)
+		change := openInBackground(t.Context(), m, owner, writeGate.open)
+		owner.ReadOnly = true
+		read := openInBackground(t.Context(), m, owner, readGate.open)
+		owner.Analyze = true
+		analysisGate := newGatedOpen()
+		defer close(analysisGate.release)
+		analysis := openInBackground(t.Context(), m, owner, analysisGate.open)
+		<-analysisGate.started
+		<-writeGate.started
+		<-readGate.started
+		if _, err := m.RemoveAgents(t.Context(), owner.OrgID, true); err != nil {
+			t.Fatal(err)
+		}
+		if r := <-analysis; !errors.Is(r.err, ErrOpeningRevoked) {
+			t.Fatal(r.err)
+		}
+		if r := <-change; !errors.Is(r.err, ErrOpeningRevoked) {
+			t.Fatal(r.err)
+		}
+		synctest.Wait()
+		if len(read) != 0 {
+			t.Fatal("cap stopped a read")
+		}
+		if _, err := m.RemoveAgents(t.Context(), owner.OrgID, false); err != nil {
+			t.Fatal(err)
+		}
+		if r := <-read; !errors.Is(r.err, ErrOpeningRevoked) {
+			t.Fatal(r.err)
+		}
+	})
+}
+
 func TestAgentSessionLateConnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := New(time.Hour)

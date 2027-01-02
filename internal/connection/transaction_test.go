@@ -3,12 +3,14 @@ package connection
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sqlwarden/internal/engine"
+	"github.com/sqlwarden/internal/engine/classifier"
 	"github.com/sqlwarden/internal/engine/cursor"
 	"github.com/sqlwarden/internal/engine/result"
 	"github.com/sqlwarden/internal/engine/transaction"
@@ -24,6 +26,7 @@ type mockTxDriver struct {
 	savepoints                []string
 	failNextExec              bool
 	failNextCommit            bool
+	endedByTarget             bool
 	failNextRollback          bool
 	failNextSavepointRollback bool
 }
@@ -65,6 +68,9 @@ func (d *mockTxDriver) Rollback(ctx context.Context) error {
 		return transaction.ErrNoOpenTransaction
 	}
 	d.inTx = false
+	if d.endedByTarget {
+		return fmt.Errorf("rollback: %w", transaction.ErrAlreadyEnded)
+	}
 	if d.failNextRollback {
 		d.failNextRollback = false
 		return errors.New("rollback: connection reset by peer")
@@ -106,6 +112,82 @@ func newTxSession(t *testing.T) (*Session, *mockTxDriver) {
 	t.Helper()
 	d := &mockTxDriver{}
 	return &Session{ID: "s1", AccountID: "a1", ConnectionID: "c1", Conn: d}, d
+}
+
+func TestAgentCloseRequiresRollbackConfirmation(t *testing.T) {
+	s, driver := newTxSession(t)
+	s.GrantID = "grant"
+	s.agentEnded = func(bool, bool, string) {}
+	if err := s.SetTransactionMode(t.Context(), TxModeManual); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Execute(t.Context(), "INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	driver.failNextRollback = true
+	if err := s.close(); err == nil {
+		t.Fatal("agent session close reported success after the target failed to confirm rollback")
+	}
+}
+
+type mockManualCommitDriver struct{ mockTxDriver }
+
+var _ transaction.ManualCommitSession = (*mockManualCommitDriver)(nil)
+
+func (*mockManualCommitDriver) PinManualCommit(context.Context) error { return nil }
+
+func (*mockManualCommitDriver) ClassifyManualCommit(context.Context, string) (classifier.Result, error) {
+	return classifier.Result{}, nil
+}
+
+func TestManualCommitProtectionFailureBySessionMode(t *testing.T) {
+	failure := errors.New("savepoint failed")
+	for _, tc := range []struct {
+		name  string
+		owner Owner
+		want  error
+	}{
+		{"editor", Owner{}, failure},
+		{"legacy", Owner{GrantID: "g", AgentEnded: func(bool, bool, string) {}}, engine.ErrStatementProtection},
+		{"named", Owner{GrantID: "g", AgentEnded: func(bool, bool, string) {}, ManualPreflight: true}, ErrAgentUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSession(tc.owner, "test", Target{Driver: &mockManualCommitDriver{}})
+			s.txMode = TxModeManual
+			if got := s.protectionError(failure); !errors.Is(got, tc.want) {
+				t.Fatalf("protection error = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentSavepointCleanup(t *testing.T) {
+	for _, tc := range []struct{ reusable, failed, ended bool }{{true, false, false}, {true, true, false}, {false, false, false}, {false, true, false}, {false, false, true}} {
+		failed := tc.failed
+		s, d := newTxSession(t)
+		s.GrantID = "grant"
+		if tc.reusable {
+			s.agentEnded = func(bool, bool, string) {}
+		}
+		if err := s.SetTransactionMode(t.Context(), TxModeManual); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Execute(t.Context(), "INSERT INTO t VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+		d.failNextExec, d.failNextSavepointRollback, d.failNextRollback, d.endedByTarget = true, true, failed, tc.ended
+		_, err := s.Execute(t.Context(), "INSERT INTO t VALUES (2)")
+		want := ErrAgentRolledBack
+		if failed {
+			want = ErrAgentUncertain
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("statement returned %v, want %v", err, want)
+		}
+		if err := s.close(); errors.Is(err, ErrAgentUncertain) != failed {
+			t.Fatalf("cleanup: %v", err)
+		}
+	}
 }
 
 func TestSetTransactionMode_ManualThenAuto(t *testing.T) {

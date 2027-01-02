@@ -32,7 +32,8 @@ type stopInterruptKey struct{}
 // UPDATE or DELETE rolls the whole transaction back.
 //
 // Outside a transaction the statement is pinned to one pooled connection,
-// carried by the returned context, so that its handle is known.
+// carried by the returned context, so that its handle is known. A reusable
+// session always uses its own connection.
 func (d *sqliteDriver) StatementContext(ctx context.Context) (context.Context, func() bool) {
 	if ctx.Done() == nil {
 		return cancel.Passthrough(ctx)
@@ -40,12 +41,15 @@ func (d *sqliteDriver) StatementContext(ctx context.Context) (context.Context, f
 	if d.currentTx != nil {
 		return ctx, interruptOnDone(ctx, d.txHandle)
 	}
-	conn, err := d.db.Conn(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return cancel.Passthrough(ctx) // the statement cannot start
+	conn := d.pinned
+	if conn == nil {
+		var err error
+		if conn, err = d.db.Conn(ctx); err != nil {
+			if ctx.Err() != nil {
+				return cancel.Passthrough(ctx) // the statement cannot start
+			}
+			return ctx, func() bool { return false }
 		}
-		return ctx, func() bool { return false }
 	}
 	// Read-only cleanup must stop interrupts before it can discard the handle.
 	release := sync.OnceValue(interruptOnDone(ctx, connHandle(conn)))
@@ -58,7 +62,9 @@ func (d *sqliteDriver) StatementContext(ctx context.Context) (context.Context, f
 			// temporary tables or in-memory database.
 			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "SELECT 1")
 		}
-		_ = conn.Close()
+		if conn != d.pinned {
+			_ = conn.Close()
+		}
 		return stopped
 	}
 }

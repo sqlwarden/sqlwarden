@@ -22,9 +22,11 @@ import (
 // field directly.
 type Driver struct {
 	db           *sql.DB
+	pinned       *sql.Conn
 	config       *pgx.ConnConfig
 	pools        *databasePools
 	currentTx    *sql.Tx
+	tunnelled    bool
 	scanOptions  cursor.ScanOptions
 	defaultScope metadata.ScopePath
 }
@@ -46,6 +48,9 @@ type execer interface {
 func (d *Driver) conn() execer {
 	if d.currentTx != nil {
 		return d.currentTx
+	}
+	if d.pinned != nil {
+		return d.pinned
 	}
 	return d.db
 }
@@ -116,6 +121,7 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 	}
 	d.db = db
 	d.config = config
+	d.tunnelled = cfg.SSHDialer != nil
 	d.pools = &databasePools{pools: map[string]*sql.DB{}}
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
@@ -130,6 +136,9 @@ func (d *Driver) Ping(ctx context.Context) error {
 // Close implements [engine.Driver]. It also closes the catalog pools of other
 // databases.
 func (d *Driver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	return errors.Join(d.pools.close(), d.db.Close())
 }
 

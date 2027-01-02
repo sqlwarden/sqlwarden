@@ -65,13 +65,19 @@ A comment about the target database's own session, such as a PostgreSQL session 
 
 ## Programs and credentials
 
-SQLWarden does not offer clients, grants, or personal access tokens yet. These definitions reserve the words.
+A personal access token lets a client call the [MCP endpoint](configuration.md#mcp) under a grant.
 
 | Term | Definition | Example |
 | --- | --- | --- |
-| **Client** (not available yet) | A program that asks to use SQLWarden for an account. | A reporting tool is a client. |
-| **Grant** (not available yet) | One account's approval for one client, with stated limits. | Ana lets the reporting tool read from Acme. Removing that grant does not remove the client. |
-| **Personal access token** (not available yet) | A credential an account creates so its own scripts can call SQLWarden. | Ana's nightly script sends her token to SQLWarden. |
+| **Model Context Protocol (MCP)** | A protocol a client uses to find and call tools. | An agent asks SQLWarden which tools it can use. |
+| **Tool** | An operation a client can request through MCP. | The `list_connections` tool lists the connections the account and grant allow. |
+| **Native execution** | An opt-in MCP mode that sends one SQL statement or, on SQL Server, one native batch using the database's transaction rules and the connection's database login. | An agent sends one `INSERT` to the database with `execute_native`. |
+| **Native batch** | One block of T-SQL sent unchanged to SQL Server. It can contain multiple statements. SQLWarden does not make it atomic. | An agent sends an `UPDATE` followed by a `SELECT` in one confirmed call. |
+| **One-shot native execution** | Native execution on a fresh database connection that SQLWarden discards after one call. | An agent passes `connection_id` to `execute_native`. |
+| **Persistent native execution** | Native execution that keeps one database session across calls on engines that support it. | An agent sends `BEGIN`, a change, and `COMMIT` in three calls on one native database session. |
+| **Client** | A program that asks to use SQLWarden for an account. | A reporting tool is a client. |
+| **Grant** | One account's approval for one client, limited to selected connections and permissions. A grant uses the same permission names as a role. | Ana lets the reporting tool read from Acme. Removing that grant does not remove the client. |
+| **Personal access token** | A credential an account creates so its own scripts can call SQLWarden. | Ana's nightly script sends her token to SQLWarden. |
 | **Connection secret** | A password, key, or passphrase stored with a connection, used to reach the database or its SSH tunnel. | The password saved in "Billing primary" is a connection secret. |
 
 **Client or grant?** The client is the program; the grant is what one account allowed it to do. As a verb, "grant" is still correct for roles and permissions: "This role grants 'Run read queries'."
@@ -111,10 +117,12 @@ Use these words in comments, test names, and developer documentation. Do not use
 | --- | --- | --- |
 | **Principal** | Who makes one request, with the limits of that request: the subject, the credential, and an optional ceiling. | Ana's request, made with her sign-in session. |
 | **Delegated principal** | A principal that acts under a grant, with a personal access token or an OAuth access token. | A request from Ana's reporting tool. |
-| **Agent action** (not available yet) | One task an agent asks SQLWarden to perform under a grant. | An agent asks for the ten most recent orders. |
-| **Schema lookup** (not available yet) | An agent action that loads metadata which is not cached: one folder, up to 20 objects, one object's definition, or the relationships in one scope. It runs no SQL of the agent. | The reporting tool asks which tables `sales` has, and nobody has opened that folder yet. |
-| **Agent session** (not available yet) | A database session opened under a grant for one agent action. | The reporting tool's query runs in its own agent session, separate from Ana's editor. |
-| **Delegated operation** | One kind of work a grant allows, such as `queries:read`. It is not a permission: the account must also hold one that allows the work. | Ana's grant allows `queries:read`, but after she loses "Run read queries" the reporting tool cannot read. |
+| **Agent action** | One task an agent asks SQLWarden to perform under a grant. | An agent asks for the ten most recent orders. |
+| **Schema lookup** | An agent action that loads metadata which is not cached: one folder, up to 20 objects, one object's definition, or the relationships in one scope. It runs no SQL of the agent. | The reporting tool asks which tables `sales` has, and nobody has opened that folder yet. |
+| **Actual plan** | A query plan with measurements from running the query. An estimated plan does not run the query. | A report returned 500 rows even though the database expected 10. |
+| **Session mode** | What an agent chooses when it opens a database session for several calls: protected reads (`read_only`), changes in auto-commit mode (`write_auto`), changes in manual commit mode (`write_manual`), or native execution (`native`). User documentation may use it too. | The reporting tool opens a session in `read_only` mode. |
+| **Agent session** | A database session opened under a grant, either for one agent action or for several calls by the same account, grant and client. | The reporting tool's query runs in its own agent session, separate from Ana's editor. |
+| **Delegated permission** | A permission that the account, grant and any narrower token all cover. Each can cover it directly or through `conn:execute`, which covers `conn:dql`, `conn:dml` and `conn:ddl`. | Ana has `conn:execute`. Her grant allows only `conn:dql`, so the reporting tool can read but cannot change data. |
 | **Subject** | Who gets access. For a role binding, it is an account, a team, or all members of an organization or workspace. | The Data team is the subject of a role binding. |
 | **Matching subjects** | The subjects through which one account can receive role bindings in an organization: the account itself, its teams, and its organization and workspace memberships. The Go type is `access.Principals`. | Ana's matching subjects are her account, the Data team, and all members of Acme. |
 | **Organization access rules** | All role permissions and role bindings of one organization, as the permission check loads them. Do not write "org policy" for this. The Go type is `access.OrgPolicy`. | After Ana gets a new role, SQLWarden drops the cached access rules of Acme. |

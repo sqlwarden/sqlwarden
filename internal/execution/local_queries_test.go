@@ -214,6 +214,25 @@ func TestReadOnlySessionStatements(t *testing.T) {
 	}
 }
 
+func TestPinnedSessionNeedsEngineSupport(t *testing.T) {
+	for _, tc := range []struct {
+		driver   string
+		readOnly bool
+		want     error
+	}{
+		{"sqlite", true, nil},
+		{"sqlite", false, ErrReadOnlyUnsupported},
+		{"action", true, ErrReadOnlyUnsupported},
+	} {
+		r, p := newTestRuntime(t, allowAll())
+		p.creds.Driver = tc.driver
+		_, err := r.Open(t.Context(), OpenRequest{Scope: baseScope, Ephemeral: true, ReadOnly: tc.readOnly, AgentEnded: func(bool, bool, string) {}})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s read-only=%t: open = %v, want %v", tc.driver, tc.readOnly, err, tc.want)
+		}
+	}
+}
+
 func TestQueriesBufferedQuery(t *testing.T) {
 	r, _ := newTestRuntime(t, allowAll())
 	info := seededSession(t, r)

@@ -128,7 +128,7 @@ func normalizePath(path string) string {
 var (
 	basePathLine = regexp.MustCompile("^Base path: (?:`([^`]+)`|(none))")
 	codeCell     = regexp.MustCompile("^`([^`]+)`$")
-	knownMethods = []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"}
+	knownMethods = []string{"CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY", "TRACE"}
 )
 
 // classificationProblems reports every difference between the registered routes

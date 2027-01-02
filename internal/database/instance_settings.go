@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sqlwarden/internal/access"
 	"github.com/uptrace/bun"
 )
 
@@ -16,10 +17,12 @@ const (
 	DefaultAgentMaxSessionsPerGrant            = 2
 	DefaultAgentMaxSessionsPerAccount          = 4
 	DefaultAgentMaxSessionsPerConnection       = 20
-	DefaultAgentMaxActionSeconds               = 15
+	DefaultAgentMaxActionSeconds               = 60
+	DefaultAgentSessionIdleSeconds             = 600
+	DefaultAgentTransactionIdleSeconds         = 120
 	DefaultAgentMaxResultRows                  = 500
 	DefaultAgentMaxResultBytes                 = 10485760
-	DefaultAgentMaxActionsPerMinute            = 30
+	DefaultAgentMaxActionsPerMinute            = 500
 	DefaultQueryMaxResultRows                  = 10000
 	DefaultQueryCursorPageSize                 = 200
 	DefaultQueryMaxResultBytes           int64 = 26214400
@@ -49,6 +52,8 @@ type InstanceSettings struct {
 	AgentMaxSessionsPerAccount    int       `bun:",notnull" json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection int       `bun:",notnull" json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         int64     `bun:",notnull" json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       int64     `bun:",notnull" json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   int64     `bun:",notnull" json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            int       `bun:",notnull" json:"agent_max_result_rows"`
 	AgentMaxResultBytes           int64     `bun:",notnull" json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      int       `bun:",notnull" json:"agent_max_actions_per_minute"`
@@ -94,6 +99,8 @@ type OrganizationRuntimeSettings struct {
 	AgentMaxSessionsPerAccount    *int   `json:"agent_max_sessions_per_account"`
 	AgentMaxSessionsPerConnection *int   `json:"agent_max_sessions_per_connection"`
 	AgentMaxActionSeconds         *int64 `json:"agent_max_action_seconds"`
+	AgentSessionIdleSeconds       *int64 `json:"agent_session_idle_seconds"`
+	AgentTransactionIdleSeconds   *int64 `json:"agent_transaction_idle_seconds"`
 	AgentMaxResultRows            *int   `json:"agent_max_result_rows"`
 	AgentMaxResultBytes           *int64 `json:"agent_max_result_bytes"`
 	AgentMaxActionsPerMinute      *int   `json:"agent_max_actions_per_minute"`
@@ -123,6 +130,8 @@ func DefaultInstanceSettings() InstanceSettings {
 		AgentMaxSessionsPerAccount:    DefaultAgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: DefaultAgentMaxSessionsPerConnection,
 		AgentMaxActionSeconds:         DefaultAgentMaxActionSeconds,
+		AgentSessionIdleSeconds:       DefaultAgentSessionIdleSeconds,
+		AgentTransactionIdleSeconds:   DefaultAgentTransactionIdleSeconds,
 		AgentMaxResultRows:            DefaultAgentMaxResultRows,
 		AgentMaxResultBytes:           DefaultAgentMaxResultBytes,
 		AgentMaxActionsPerMinute:      DefaultAgentMaxActionsPerMinute,
@@ -231,6 +240,8 @@ func upsertInstanceSettings(ctx context.Context, idb bun.IDB, settings InstanceS
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_session_idle_seconds = EXCLUDED.agent_session_idle_seconds").
+		Set("agent_transaction_idle_seconds = EXCLUDED.agent_transaction_idle_seconds").
 		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
 		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
 		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").
@@ -337,18 +348,8 @@ func (db *DB) UpsertOrganizationRuntimeSettings(ctx context.Context, settings Or
 // current carries only OrgID. An error from fn rolls back and is returned as
 // is.
 func (db *DB) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64, fn func(current OrganizationRuntimeSettings, found bool) (OrganizationRuntimeSettings, error)) (OrganizationRuntimeSettings, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
-	defer cancel()
-
-	lock, err := db.writeLock()
-	if err != nil {
-		return OrganizationRuntimeSettings{}, err
-	}
 	var stored OrganizationRuntimeSettings
-	err = db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := lock.OrgSettings(ctx, tx, orgID); err != nil {
-			return err
-		}
+	err := db.withOrgSettings(ctx, orgID, func(ctx context.Context, tx bun.Tx) error {
 		current, found, err := getOrganizationRuntimeSettings(ctx, tx, orgID)
 		if err != nil {
 			return err
@@ -367,6 +368,65 @@ func (db *DB) UpdateOrganizationRuntimeSettings(ctx context.Context, orgID int64
 	return stored, nil
 }
 
+func (db *DB) withOrgSettings(ctx context.Context, orgID int64, fn func(context.Context, bun.Tx) error) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	lock, err := db.writeLock()
+	if err != nil {
+		return err
+	}
+	return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := lock.OrgSettings(ctx, tx, orgID); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// MCPPolicy returns the organization's current policy, including defaults when no overrides exist.
+func (db *DB) MCPPolicy(ctx context.Context, orgID int64) (access.MCPPolicy, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	return mcpPolicy(ctx, db, orgID)
+}
+
+func mcpPolicy(ctx context.Context, db bun.IDB, orgID int64) (access.MCPPolicy, error) {
+	var p access.MCPPolicy
+	err := db.QueryRowContext(ctx, `
+        SELECT mcp_enabled, mcp_read_only, mcp_native_execution, mcp_max_lifetime_days
+        FROM organization_runtime_settings WHERE org_id = ?`, orgID).
+		Scan(&p.Enabled, &p.ReadOnly, &p.NativeExecution, &p.MaxLifetimeDays)
+	if errors.Is(err, sql.ErrNoRows) {
+		return access.MCPPolicy{MaxLifetimeDays: access.MaxGrantLifetimeDays}, nil
+	}
+	return p, err
+}
+
+// UpdateMCPPolicy applies change under the organization's settings lock without
+// changing other overrides. An unchanged policy performs no write.
+func (db *DB) UpdateMCPPolicy(ctx context.Context, orgID int64, change func(access.MCPPolicy) access.MCPPolicy) error {
+	return db.withOrgSettings(ctx, orgID, func(ctx context.Context, tx bun.Tx) error {
+		current, err := mcpPolicy(ctx, tx, orgID)
+		if err != nil {
+			return err
+		}
+		next := change(current)
+		if next == current {
+			return nil
+		}
+		_, err = tx.ExecContext(ctx, `
+            INSERT INTO organization_runtime_settings (org_id, mcp_enabled, mcp_read_only, mcp_native_execution, mcp_max_lifetime_days)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (org_id) DO UPDATE SET
+                mcp_enabled = EXCLUDED.mcp_enabled,
+                mcp_read_only = EXCLUDED.mcp_read_only,
+                mcp_native_execution = EXCLUDED.mcp_native_execution,
+                mcp_max_lifetime_days = EXCLUDED.mcp_max_lifetime_days,
+                updated_at = CURRENT_TIMESTAMP`, orgID, next.Enabled, next.ReadOnly, next.NativeExecution, next.MaxLifetimeDays)
+		return err
+	})
+}
+
 func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, settings OrganizationRuntimeSettings) (OrganizationRuntimeSettings, error) {
 	now := time.Now()
 	settings.CreatedAt = now
@@ -377,6 +437,8 @@ func upsertOrganizationRuntimeSettings(ctx context.Context, idb bun.IDB, setting
 		Set("agent_max_sessions_per_account = EXCLUDED.agent_max_sessions_per_account").
 		Set("agent_max_sessions_per_connection = EXCLUDED.agent_max_sessions_per_connection").
 		Set("agent_max_action_seconds = EXCLUDED.agent_max_action_seconds").
+		Set("agent_session_idle_seconds = EXCLUDED.agent_session_idle_seconds").
+		Set("agent_transaction_idle_seconds = EXCLUDED.agent_transaction_idle_seconds").
 		Set("agent_max_result_rows = EXCLUDED.agent_max_result_rows").
 		Set("agent_max_result_bytes = EXCLUDED.agent_max_result_bytes").
 		Set("agent_max_actions_per_minute = EXCLUDED.agent_max_actions_per_minute").

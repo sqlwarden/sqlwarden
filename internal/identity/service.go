@@ -13,6 +13,7 @@ import (
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/password"
 	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/revocation"
 	"github.com/sqlwarden/internal/token"
 	"github.com/sqlwarden/internal/validator"
 )
@@ -69,6 +70,7 @@ type Deps struct {
 	FirstRun FirstRunStore
 	Cache    PolicyCache
 	Requirer *access.Requirer
+	Revoker  revocation.Revoker
 	Tokens   TokenPolicy
 	// Secret signs access tokens.
 	Secret string
@@ -93,6 +95,7 @@ type Service struct {
 	firstRun FirstRunStore
 	cache    PolicyCache
 	requirer *access.Requirer
+	revoker  revocation.Revoker
 	tokens   TokenPolicy
 	secret   string
 	inval    invalidate.Invalidator
@@ -125,6 +128,7 @@ func New(deps Deps) *Service {
 		firstRun: deps.FirstRun,
 		cache:    deps.Cache,
 		requirer: deps.Requirer,
+		revoker:  deps.Revoker,
 		tokens:   deps.Tokens,
 		secret:   deps.Secret,
 		inval:    deps.Invalidator,

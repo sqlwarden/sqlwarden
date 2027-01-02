@@ -25,6 +25,9 @@ func (d *Driver) BeginTx(ctx context.Context) error {
 	if d.currentTx != nil {
 		return fmt.Errorf("sqlserver: begin tx: %w", errAlreadyInTransaction)
 	}
+	if d.manual != nil {
+		return d.beginManual(ctx)
+	}
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlserver: begin tx: %w", err)
@@ -39,6 +42,9 @@ func (d *Driver) Commit(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
 	}
+	if d.manual != nil {
+		return d.finishManual(ctx, true)
+	}
 	err := d.currentTx.Commit()
 	d.currentTx = nil
 	if err != nil {
@@ -52,16 +58,23 @@ func (d *Driver) Rollback(ctx context.Context) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
 	}
+	if d.manual != nil {
+		return d.finishManual(ctx, false)
+	}
 	err := d.currentTx.Rollback()
 	d.currentTx = nil
-	var serverErr mssql.Error
-	if errors.As(err, &serverErr) && serverErr.Number == errNoTransaction {
+	if alreadyRolledBack(err) {
 		return nil // the server has already rolled it back
 	}
 	if err != nil {
 		return fmt.Errorf("sqlserver: rollback: %w", err)
 	}
 	return nil
+}
+
+func alreadyRolledBack(err error) bool {
+	var serverErr mssql.Error
+	return errors.As(err, &serverErr) && serverErr.Number == errNoTransaction
 }
 
 // InTransaction implements [transaction.Controller].
@@ -75,6 +88,9 @@ func (d *Driver) InTransaction() bool {
 func (d *Driver) Savepoint(ctx context.Context, name string) error {
 	if d.currentTx == nil {
 		return transaction.ErrNoOpenTransaction
+	}
+	if err := d.verifyManualOpen(ctx); err != nil {
+		return err
 	}
 	// name always comes from transaction.NewSavepointName, never user input.
 	rows, err := d.currentTx.QueryContext(ctx, "SELECT @@OPTIONS & 16384; SAVE TRANSACTION ["+name+"]")
@@ -108,5 +124,5 @@ func (d *Driver) RollbackToSavepoint(ctx context.Context, name string) error {
 	if _, err := d.currentTx.ExecContext(ctx, "ROLLBACK TRANSACTION ["+name+"]"); err != nil {
 		return fmt.Errorf("sqlserver: rollback to savepoint: %w", err)
 	}
-	return nil
+	return d.verifyManualOpen(ctx)
 }

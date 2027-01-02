@@ -21,7 +21,10 @@ import (
 // the live connection through DB(), never through the field directly.
 type Driver struct {
 	db           *sql.DB
+	dsn          string
+	pinned       *sql.Conn
 	currentTx    *sql.Tx
+	native       bool
 	kill         statementKill
 	connIDs      connIDs
 	scanOptions  cursor.ScanOptions
@@ -117,6 +120,9 @@ func (d *Driver) conn(ctx context.Context) execer {
 	if d.currentTx != nil {
 		return d.currentTx
 	}
+	if d.pinned != nil {
+		return d.pinned
+	}
 	if pinned, ok := ctx.Value(pinnedConnKey{}).(*sql.Conn); ok {
 		return pinned
 	}
@@ -188,15 +194,18 @@ func (d *Driver) Connect(ctx context.Context, cfg engine.ConnectionConfig) error
 		d.releaseRegistrations()
 		return err
 	}
-	db, err := sql.Open("mysql", dsn)
+	db, err := openPool(dsn, cfg.Native, cfg.SSHDialer != nil)
 	if err != nil {
+		d.releaseRegistrations()
 		return fmt.Errorf("mysql: open: %w", err)
 	}
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
+		d.releaseRegistrations()
 		return fmt.Errorf("mysql: ping: %w", err)
 	}
-	d.db = db
+	d.db, d.dsn = db, dsn
+	d.native = cfg.Native
 	d.scanOptions = cursor.ScanOptions{MaxRows: cfg.MaxResultRows, MaxBytes: cfg.MaxResultBytes}
 	d.defaultScope = cfg.DefaultScope
 	return nil
@@ -210,6 +219,9 @@ func (d *Driver) Ping(ctx context.Context) error {
 // Close implements [engine.Driver]. It also releases the TLS and dialer
 // registrations of the connection.
 func (d *Driver) Close() error {
+	if d.pinned != nil {
+		_ = d.pinned.Close()
+	}
 	defer d.releaseRegistrations()
 	return d.db.Close()
 }

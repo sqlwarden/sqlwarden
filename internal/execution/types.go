@@ -2,6 +2,7 @@ package execution
 
 import (
 	"github.com/sqlwarden/internal/connection"
+	"github.com/sqlwarden/internal/engine"
 	"github.com/sqlwarden/internal/engine/ddl"
 	"github.com/sqlwarden/internal/engine/explain"
 	"github.com/sqlwarden/internal/engine/metadata"
@@ -41,6 +42,9 @@ type Limits struct {
 	MaxBytes int64
 }
 
+// ReapInterval is the runtime's interval for checking idle sessions.
+const ReapInterval = connection.ReapInterval
+
 // AgentSessionLimits bounds concurrent agent sessions on one connection.
 type AgentSessionLimits = connection.AgentSessionLimits
 
@@ -52,11 +56,24 @@ type OpenRequest struct {
 	// ReadOnly requires the engine's read-only protections for every statement. It always
 	// opens a private database session that the caller must close.
 	ReadOnly bool
+	// Analyze subjects a protected session to change-policy revocation.
+	Analyze bool
 	// Limits cap result size for statements run on the session; zero values
 	// leave the driver defaults.
 	Limits Limits
 	// AgentLimits must be positive when Scope names a grant.
 	AgentLimits AgentSessionLimits
+	// AgentAutoCommit requests a pinned writable session with no manual mode.
+	// It requires AgentEnded, cannot be read-only and never falls back.
+	AgentAutoCommit bool
+	// AgentManualCommit requests direct manual-commit support for a named agent session.
+	// It requires AgentEnded and is exclusive with ReadOnly, Analyze and other agent modes.
+	AgentManualCommit bool
+	// AgentNative requests an isolated native connection with no managed transactions.
+	// An AgentEnded callback makes this a persistent session; otherwise only one action can use it.
+	AgentNative bool
+	// AgentEnded requests a pinned session and receives its automatic rollback and cleanup uncertainty at close.
+	AgentEnded func(rollback, unknown bool, reason string)
 }
 
 // SessionInfo describes a database session. A nil TunnelHealthy means that the
@@ -134,6 +151,10 @@ type QueryRequest struct {
 	RequireCursor bool
 	PageSize      int
 	Explain       *explain.Plan
+	// PlainPlan requires a protected estimated plan on a read-only session.
+	PlainPlan bool
+	// Analyze requires a protected actual plan and cannot return a row set.
+	Analyze bool
 }
 
 // FetchRequest asks for the next page of a cursor.
@@ -149,6 +170,7 @@ type FetchRequest struct {
 // QueryResult is one page of a result. CursorID is empty when nothing is left
 // to fetch.
 type QueryResult struct {
+	ActualPlan  engine.ActualPlan
 	Result      *result.ResultSet
 	CursorID    CursorID
 	Exhausted   bool

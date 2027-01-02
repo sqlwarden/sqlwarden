@@ -9,7 +9,7 @@ import (
 )
 
 // VerifiedToken contains only verified, non-secret access token data. ID identifies
-// the credential, not its grant. Nil Operations adds no limit; empty permits none.
+// the credential, not its grant. Operations limits permissions; nil adds no limit, empty permits none.
 type VerifiedToken struct {
 	AccountID  int64
 	Kind       access.CredentialKind
@@ -19,6 +19,9 @@ type VerifiedToken struct {
 	Resource   string
 	ExpiresAt  time.Time
 	Operations []string
+
+	// Failed audience, binding and account checks must not count as use.
+	recordUse func(context.Context)
 }
 
 // TokenVerifier verifies a personal access token or OAuth access token, never
@@ -98,6 +101,9 @@ func (a mcpAuthenticator) Authenticate(ctx context.Context, p Presented) (Authen
 	}
 	if !account.IsActive {
 		return Authenticated{}, true, reject("account_inactive")
+	}
+	if v.recordUse != nil {
+		v.recordUse(ctx)
 	}
 	return Authenticated{Account: account, Principal: access.Principal{
 		Subject: access.SubjectRef{Kind: access.SubjectAccount, ID: account.ID},

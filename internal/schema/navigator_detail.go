@@ -43,7 +43,7 @@ func (n *Navigator) Objects(ctx context.Context, conn Connection, live Live, ref
 			found[obj.Ref] = obj
 			warmed = append(warmed, obj)
 		}
-		n.rememberObjects(conn.ID, warmed)
+		n.rememberObjects(mem, warmed)
 		misses = remainingRefs(misses, found)
 	}
 
@@ -55,8 +55,12 @@ func (n *Navigator) Objects(ctx context.Context, conn Connection, live Live, ref
 		if err != nil {
 			return nil, err
 		}
-		if err := n.saveObjects(ctx, conn, inspected); err != nil {
-			return nil, err
+		if n.lockGeneration(conn.ID, mem) {
+			err := n.saveObjects(ctx, conn, inspected)
+			mem.publish.Unlock()
+			if err != nil {
+				return nil, err
+			}
 		}
 		for _, obj := range inspected {
 			found[obj.Ref] = obj
@@ -77,7 +81,8 @@ func (n *Navigator) Objects(ctx context.Context, conn Connection, live Live, ref
 // needed but nil. The graph is shared with the cache and must not be modified.
 func (n *Navigator) Relationships(ctx context.Context, conn Connection, live Live, scope metadata.ScopePath) (*metadata.RelationshipGraph, error) {
 	n.mu.Lock()
-	entry, ok := n.memoryFor(conn.ID).relationships[scope]
+	mem := n.memoryFor(conn.ID)
+	entry, ok := mem.relationships[scope]
 	n.mu.Unlock()
 	if ok && n.fresh(entry.at) {
 		return entry.value, nil
@@ -92,7 +97,7 @@ func (n *Navigator) Relationships(ctx context.Context, conn Connection, live Liv
 			if err := gunzipJSON(row.Data, &cached); err != nil {
 				return nil, fmt.Errorf("decode cached relationships: %w", err)
 			}
-			n.rememberRelationships(conn.ID, scope, &cached)
+			n.rememberRelationships(mem, scope, &cached)
 			return &cached, nil
 		}
 	}
@@ -103,7 +108,11 @@ func (n *Navigator) Relationships(ctx context.Context, conn Connection, live Liv
 	if err != nil {
 		return nil, err
 	}
-	n.rememberRelationships(conn.ID, scope, graph)
+	if !n.lockGeneration(conn.ID, mem) {
+		return graph, nil
+	}
+	defer mem.publish.Unlock()
+	n.rememberRelationships(mem, scope, graph)
 	if conn.Persistent && n.store != nil {
 		data, err := gzipJSON(graph)
 		if err != nil {
@@ -126,24 +135,23 @@ func (n *Navigator) Invalidate(ctx context.Context, conn Connection, root metada
 	return err
 }
 
-func (n *Navigator) rememberObjects(connID int64, objects []metadata.Object) {
+func (n *Navigator) rememberObjects(mem *connectionMemory, objects []metadata.Object) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	mem := n.memoryFor(connID)
 	at := n.now()
 	for _, obj := range objects {
 		mem.objects[obj.Ref] = memoryEntry[metadata.Object]{value: obj, at: at}
 	}
 }
 
-func (n *Navigator) rememberRelationships(connID int64, scope metadata.ScopePath, graph *metadata.RelationshipGraph) {
+func (n *Navigator) rememberRelationships(mem *connectionMemory, scope metadata.ScopePath, graph *metadata.RelationshipGraph) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.memoryFor(connID).relationships[scope] = memoryEntry[*metadata.RelationshipGraph]{value: graph, at: n.now()}
+	mem.relationships[scope] = memoryEntry[*metadata.RelationshipGraph]{value: graph, at: n.now()}
 }
 
 func (n *Navigator) saveObjects(ctx context.Context, conn Connection, objects []metadata.Object) error {
-	n.rememberObjects(conn.ID, objects)
+	n.rememberObjects(n.generation(conn.ID), objects)
 	if !conn.Persistent || n.store == nil || len(objects) == 0 {
 		return nil
 	}

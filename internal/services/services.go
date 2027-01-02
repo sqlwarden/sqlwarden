@@ -219,22 +219,48 @@ type graph struct {
 	revoker   queuedRevoker
 }
 
+func stopNativeAgents(deps Deps) func(context.Context, string) revocation.Status {
+	return func(ctx context.Context, orgID string) revocation.Status {
+		runtime, ok := deps.Runtime.(execution.NativeRuntime)
+		if !ok {
+			return revocation.Status{}
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobs.SessionRevokeSyncTimeout)
+		defer cancel()
+		n, err := runtime.RevokeNativeAgents(ctx, orgID)
+		if err != nil {
+			deps.Logger.WarnContext(ctx, "native agent cleanup pending", "org_id", orgID)
+		}
+		return revocation.Status{Revoked: n, Pending: err != nil}
+	}
+}
+
 func newGraph(deps Deps) graph {
 	requirer := access.NewRequirer(directoryAdapter{store: deps.DB}, deps.Policy,
 		access.WithDenialRecorder(audit.NewDenialRecorder(deps.Audit, deps.Logger)),
-		access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
+		access.WithGrants(deps.DB), access.WithOrgSessions(orgSessionsAdapter{store: deps.DB}))
 	jobStore := jobs.NewStore(deps.DB)
 	return graph{
 		deps:     deps,
 		requirer: requirer,
 		settings: settings.New(settings.Deps{
-			Store:           deps.DB,
-			Requirer:        requirer,
-			Sealer:          deps.Keyring,
-			FileStorageMode: deps.Config.Files.StorageMode,
-			Invalidator:     deps.Invalidator,
-			Audit:           deps.Audit,
-			Logger:          deps.Logger,
+			StopAgents: func(ctx context.Context, orgID string, changesOnly bool) revocation.Status {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobs.SessionRevokeSyncTimeout)
+				defer cancel()
+				n, err := deps.Runtime.RevokeAgents(ctx, orgID, changesOnly)
+				if err != nil {
+					deps.Logger.WarnContext(ctx, "agent cleanup pending", "org_id", orgID, "changes_only", changesOnly)
+				}
+				return revocation.Status{Revoked: n, Pending: err != nil}
+			},
+			StopNativeAgents: stopNativeAgents(deps),
+			Store:            deps.DB,
+			Requirer:         requirer,
+			Sealer:           deps.Keyring,
+			FileStorageMode:  deps.Config.Files.StorageMode,
+			Invalidator:      deps.Invalidator,
+			Audit:            deps.Audit,
+			Logger:           deps.Logger,
 		}),
 		jobStore:  jobStore,
 		navigator: schema.NewNavigator(deps.DB, deps.Logger, schema.WithInvalidator(deps.Invalidator)),
@@ -251,6 +277,7 @@ func (g graph) newIdentity() *identity.Service {
 		FirstRun:    firstRunStore{db: g.deps.DB, enforcer: g.deps.Enforcer},
 		Requirer:    g.requirer,
 		Tokens:      accessTokenPolicy{settings: g.settings},
+		Revoker:     g.revoker,
 		Secret:      g.deps.Config.JWT.SecretKey,
 		Cache:       g.deps.Enforcer,
 		Invalidator: g.deps.Invalidator,
@@ -277,14 +304,17 @@ func (g graph) newFiles() *files.Service {
 
 func (g graph) newQuery() *query.Service {
 	return query.New(query.Deps{
-		Store:       g.deps.DB,
-		Settings:    queryPolicies{settings: g.settings},
-		Requirer:    g.requirer,
-		Runtime:     g.deps.Runtime,
-		SchemaStore: g.deps.DB,
-		Navigator:   g.navigator,
-		Audit:       g.deps.Audit,
-		Logger:      g.deps.Logger,
+		Store:                    g.deps.DB,
+		Settings:                 queryPolicies{settings: g.settings},
+		Requirer:                 g.requirer,
+		Runtime:                  g.deps.Runtime,
+		SchemaStore:              g.deps.DB,
+		Navigator:                g.navigator,
+		SearchLiveLoads:          g.deps.Config.MCP.SearchLiveLoads,
+		SchemaRequestsPerMinute:  g.deps.Config.MCP.SchemaRequestsPerMinute,
+		SchemaLiveLoadsPerMinute: g.deps.Config.MCP.SchemaLiveLoadsPerMinute,
+		Audit:                    g.deps.Audit,
+		Logger:                   g.deps.Logger,
 	})
 }
 
@@ -448,6 +478,8 @@ func (q queryPolicies) ForWorkspace(ctx context.Context, ws access.Workspace) (q
 		CursorPageSize:   e.QueryCursorPageSize,
 
 		AgentMaxDuration:         time.Duration(e.AgentMaxActionSeconds) * time.Second,
+		AgentSessionIdle:         time.Duration(e.AgentSessionIdleSeconds) * time.Second,
+		AgentTransactionIdle:     time.Duration(e.AgentTransactionIdleSeconds) * time.Second,
 		AgentMaxRows:             e.AgentMaxResultRows,
 		AgentMaxBytes:            e.AgentMaxResultBytes,
 		AgentMaxActionsPerMinute: e.AgentMaxActionsPerMinute,

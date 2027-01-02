@@ -9,6 +9,7 @@ import (
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
+	"github.com/sqlwarden/internal/config"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/execution"
 	"github.com/sqlwarden/internal/pagination"
@@ -57,6 +58,8 @@ type Store interface {
 // Policy is the effective runtime configuration for a workspace.
 type Policy struct {
 	AgentMaxDuration         time.Duration
+	AgentSessionIdle         time.Duration
+	AgentTransactionIdle     time.Duration
 	AgentMaxRows             int
 	AgentMaxBytes            int64
 	AgentMaxActionsPerMinute int
@@ -94,8 +97,11 @@ type Deps struct {
 	Analyzers Analyzers
 	// SchemaStore reads navigator settings and Navigator caches schema
 	// metadata. Navigator defaults to a memory-only navigator.
-	SchemaStore SchemaStore
-	Navigator   *schema.Navigator
+	SchemaStore              SchemaStore
+	Navigator                *schema.Navigator
+	SchemaRequestsPerMinute  int
+	SchemaLiveLoadsPerMinute int
+	SearchLiveLoads          int
 	// Engines defaults to EngineRegistry.
 	Engines SchemaEngines
 	// Completion defaults to a completion coordinator over the registered
@@ -110,12 +116,25 @@ type Deps struct {
 type Service struct {
 	deps Deps
 	// reads maps the readKey of each running delegated read to its cancel function.
-	reads   sync.Map
-	actions agentActionRate
+	reads           sync.Map
+	agents          sync.Map
+	idleNotices     idleNotices
+	actions         grantRate
+	schemaRequests  grantRate
+	schemaLiveLoads grantRate
 }
 
 // New returns a Service and fills in the optional dependencies that are nil.
 func New(deps Deps) *Service {
+	if deps.SearchLiveLoads == 0 {
+		deps.SearchLiveLoads = config.DefaultSearchLiveLoads
+	}
+	if deps.SchemaRequestsPerMinute == 0 {
+		deps.SchemaRequestsPerMinute = config.DefaultSchemaRequestsPerMinute
+	}
+	if deps.SchemaLiveLoadsPerMinute == 0 {
+		deps.SchemaLiveLoadsPerMinute = config.DefaultSchemaLiveLoadsPerMinute
+	}
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}

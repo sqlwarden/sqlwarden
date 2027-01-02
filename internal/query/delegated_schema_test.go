@@ -17,12 +17,12 @@ import (
 	"github.com/sqlwarden/internal/execution"
 )
 
-// schemaLookupTest runs test with grants that allow schema:read only.
+// schemaLookupTest runs test with grants that allow conn:read only.
 func schemaLookupTest(t *testing.T, test func(t *testing.T, h *delegatedHarness)) {
 	t.Helper()
 	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
 		for id, grant := range h.grants {
-			grant.Operations = []string{access.OperationSchemaRead}
+			grant.Operations = []string{access.PermConnRead}
 			h.grants[id] = grant
 		}
 		test(t, h)
@@ -63,7 +63,134 @@ func TestSchemaLookupConnectsOnceForTheSameRequest(t *testing.T) {
 			t.Errorf("the account does not get the cached folder: %v", err)
 		}
 		if _, err := h.svc.RunDelegatedRead(t.Context(), p, delegatedRead("1")); !errors.Is(err, ErrForbidden) || h.target.queries != 0 {
-			t.Errorf("read with schema:read only = %v after %d queries", err, h.target.queries)
+			t.Errorf("read with conn:read only = %v after %d queries", err, h.target.queries)
+		}
+	})
+}
+
+type countedSchemaRuntime struct {
+	Runtime
+	opens int
+}
+
+func (r *countedSchemaRuntime) Open(ctx context.Context, req execution.OpenRequest) (execution.SessionInfo, error) {
+	r.opens++
+	return r.Runtime.Open(ctx, req)
+}
+
+func requireSchemaRate(t *testing.T, err error, live bool, retry time.Duration) {
+	t.Helper()
+	var rate *AgentSchemaRateError
+	if !errors.As(err, &rate) || rate.Live != live || rate.RetryAfter != retry {
+		t.Fatalf("got %v, want schema limit (live=%t) for %v", err, live, retry)
+	}
+}
+
+func TestSchemaRequestRate(t *testing.T) {
+	schemaLookupTest(t, func(t *testing.T, h *delegatedHarness) {
+		ctx, p := t.Context(), delegatedPrincipal("g", "first")
+		r := &countedSchemaRuntime{Runtime: h.runtime}
+		h.svc.deps.Runtime = r
+		var events []audit.Event
+		writer := audit.WriterFunc(func(_ context.Context, e audit.Event) error { events = append(events, e); return nil })
+		h.svc.deps.Audit = writer
+		h.svc.deps.Requirer = access.NewRequirer(blockingDirectory{}, fakePolicy{}, access.WithGrants(h.grants), access.WithDenialRecorder(audit.NewDenialRecorder(writer, nil)))
+		if err := h.listDatabases(ctx, p, ""); err != nil {
+			t.Fatal(err)
+		}
+		grant := h.grants["g"]
+		denied := grant
+		denied.Operations = nil
+		h.grants["g"] = denied
+		for range 119 {
+			if err := h.listDatabases(ctx, p, ""); !errors.Is(err, ErrForbidden) {
+				t.Fatal(err)
+			}
+		}
+		p.Credential.ID = "second"
+		_, err := h.svc.SchemaTree(ctx, p, connRef())
+		requireSchemaRate(t, err, false, time.Minute)
+		h.grants["g"] = grant
+		requireSchemaRate(t, h.listDatabases(ctx, p, ""), false, time.Minute)
+		_, err = h.svc.SchemaObjects(ctx, p, SchemaObjectsInput{Ref: connRef()})
+		requireSchemaRate(t, err, false, time.Minute)
+		_, err = h.svc.ObjectDefinition(ctx, p, ObjectDefinitionInput{Ref: connRef()})
+		requireSchemaRate(t, err, false, time.Minute)
+		_, err = h.svc.SchemaRelationships(ctx, p, SchemaRelationshipsInput{Ref: connRef()})
+		requireSchemaRate(t, err, false, time.Minute)
+		if len(events) != 120 || events[0].Action != "agent.action" || events[119].Action != audit.ActionAccessDenied || r.opens != 1 {
+			t.Fatalf("events=%d opens=%d, want one load and 119 denials", len(events), r.opens)
+		}
+		for _, other := range []access.Principal{principal(dqlUser), delegatedPrincipal("h", "second")} {
+			if err := h.listDatabases(ctx, other, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		<-time.After(time.Minute)
+		if err := h.listDatabases(ctx, p, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSchemaLiveRate(t *testing.T) {
+	delegatedTest(t, func(t *testing.T, h *delegatedHarness) {
+		ctx, p := t.Context(), delegatedPrincipal("g", "first")
+		h.policy.policy.AgentMaxActionsPerMinute = 1
+		r := &countedSchemaRuntime{Runtime: h.runtime}
+		h.svc.deps.Runtime = r
+		if err := h.listDatabases(ctx, p, ""); err != nil {
+			t.Fatal(err)
+		}
+		fail := errors.New("connect failed")
+		h.target.onConnect = func(context.Context) error { return fail }
+		for range 29 {
+			if _, err := h.svc.ObjectDefinition(ctx, p, ObjectDefinitionInput{Ref: connRef()}); !errors.Is(err, fail) {
+				t.Fatalf("connect: %v", err)
+			}
+		}
+		h.target.onConnect = nil
+		p.Credential.ID = "second"
+		<-time.After(time.Minute - time.Millisecond)
+		_, err := h.svc.SchemaObjects(ctx, p, SchemaObjectsInput{Ref: connRef(), Refs: []metadata.ObjectRef{triggerRef}})
+		requireSchemaRate(t, err, true, time.Millisecond)
+		_, err = h.svc.SchemaRelationships(ctx, p, SchemaRelationshipsInput{Ref: connRef()})
+		requireSchemaRate(t, err, true, time.Millisecond)
+		if r.opens != 30 {
+			t.Fatalf("opens=%d, want 30", r.opens)
+		}
+		if _, err := h.svc.RunDelegatedRead(ctx, p, delegatedRead("read")); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.listDatabases(ctx, p, ""); err != nil {
+			t.Fatal(err)
+		}
+		<-time.After(time.Millisecond)
+		if _, err := h.svc.SchemaObjects(ctx, p, SchemaObjectsInput{Ref: connRef(), Refs: []metadata.ObjectRef{triggerRef}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSchemaLiveRateLastPlace(t *testing.T) {
+	schemaLookupTest(t, func(t *testing.T, h *delegatedHarness) {
+		h.svc.deps.SchemaLiveLoadsPerMinute = 1
+		p := delegatedPrincipal("g", "c")
+		h.target.onConnect = untilDone
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		h.svc.deps.Settings = agentActionRatePolicy{h.policy.policy}
+		done := make(chan error, 2)
+		for range 2 {
+			go func() { done <- h.listDatabases(ctx, p, "") }()
+		}
+		synctest.Wait()
+		requireSchemaRate(t, <-done, true, time.Minute)
+		cancel()
+		requireEnded(t, "admitted lookup", done, context.Canceled)
+		h.target.onConnect = nil
+		if err := h.listDatabases(t.Context(), delegatedPrincipal("h", "c"), ""); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
@@ -98,7 +225,7 @@ func TestRefusedSchemaLookupDoesNotOpenTheTarget(t *testing.T) {
 		refs   int
 		want   error
 	}{
-		"no schema:read":     {func(_ *delegatedHarness, g *access.Grant) { g.Operations = []string{access.OperationQueriesRead} }, 1, ErrForbidden},
+		"no permissions":     {func(_ *delegatedHarness, g *access.Grant) { g.Operations = nil }, 1, ErrForbidden},
 		"another connection": {func(_ *delegatedHarness, g *access.Grant) { g.ConnectionIDs = []int64{testConn + 1} }, 1, ErrForbidden},
 		"revoked grant":      {func(_ *delegatedHarness, g *access.Grant) { now := time.Now(); g.RevokedAt = &now }, 1, ErrForbidden},
 		"expired grant":      {func(_ *delegatedHarness, g *access.Grant) { g.ExpiresAt = time.Now() }, 1, ErrForbidden},
@@ -332,7 +459,7 @@ func TestSchemaLookupAudit(t *testing.T) {
 					outcome, rows = audit.OutcomeFailure, "0"
 				}
 				want := map[string]string{
-					"operation": access.OperationSchemaRead, "grant_id": "g", "workspace_id": "10", "driver": "blocking",
+					"operation": "schema:read", "grant_id": "g", "workspace_id": "10", "driver": "blocking",
 					"duration_ms": "0", "rows": rows, "truncated": "false",
 				}
 				if e := events[0]; e.Action != "agent.action" || e.ResourceID != "30" || e.Outcome != outcome || e.DecisionReason != tc.reason || !reflect.DeepEqual(e.Metadata, want) {

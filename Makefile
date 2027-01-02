@@ -22,6 +22,8 @@ GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # except the engine_onboarding development aids, which enterprise builds exclude.
 LINT_TAGS := enterprise,integration
 ONBOARDING_PACKAGES := ./internal/engine/classifier ./internal/query
+# The services package exercises several container-backed engines under the race detector.
+GO_TEST_TIMEOUT ?= 30m
 
 ## audit: run quality control checks
 .PHONY: audit
@@ -61,14 +63,17 @@ vuln/frontend:
 
 ## test: run all tests (use VERBOSE=1 for verbose output)
 .PHONY: test
-test:
-	go test $(if $(VERBOSE),-v) -race -buildvcs ./...
+test: test/community
 	go test $(if $(VERBOSE),-v) -race -tags engine_onboarding $(ONBOARDING_PACKAGES)
+
+.PHONY: test/community
+test/community:
+	go test $(if $(VERBOSE),-v) -race -buildvcs -timeout=$(GO_TEST_TIMEOUT) ./...
 
 ## test/enterprise: run the tests that differ in the enterprise build; `make test` covers the rest
 .PHONY: test/enterprise
 test/enterprise:
-	packages=$$(./scripts/enterprise-test-packages.sh) && go test $(if $(VERBOSE),-v) -tags enterprise -race -buildvcs $$packages
+	packages=$$(./scripts/enterprise-test-packages.sh) && go test $(if $(VERBOSE),-v) -tags enterprise -race -buildvcs -timeout=$(GO_TEST_TIMEOUT) $$packages
 
 ## test/cover: run all tests and display coverage (use VERBOSE=1 for verbose output)
 .PHONY: test/cover

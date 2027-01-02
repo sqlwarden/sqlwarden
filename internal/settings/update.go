@@ -72,6 +72,8 @@ type UpdateInstanceInput struct {
 	AgentMaxSessionsPerAccount    *int
 	AgentMaxSessionsPerConnection *int
 	AgentMaxActionSeconds         *int64
+	AgentSessionIdleSeconds       *int64
+	AgentTransactionIdleSeconds   *int64
 	AgentMaxResultRows            *int
 	AgentMaxResultBytes           *int64
 	AgentMaxActionsPerMinute      *int
@@ -111,6 +113,8 @@ func (in UpdateInstanceInput) hasPatch() bool {
 		in.AgentMaxSessionsPerAccount != nil ||
 		in.AgentMaxSessionsPerConnection != nil ||
 		in.AgentMaxActionSeconds != nil ||
+		in.AgentSessionIdleSeconds != nil ||
+		in.AgentTransactionIdleSeconds != nil ||
 		in.AgentMaxResultRows != nil ||
 		in.AgentMaxResultBytes != nil ||
 		in.AgentMaxActionsPerMinute != nil ||
@@ -137,6 +141,8 @@ type UpdateOrgInput struct {
 	AgentMaxSessionsPerAccount    Patch[int]
 	AgentMaxSessionsPerConnection Patch[int]
 	AgentMaxActionSeconds         Patch[int64]
+	AgentSessionIdleSeconds       Patch[int64]
+	AgentTransactionIdleSeconds   Patch[int64]
 	AgentMaxResultRows            Patch[int]
 	AgentMaxResultBytes           Patch[int64]
 	AgentMaxActionsPerMinute      Patch[int]
@@ -157,6 +163,8 @@ func (in UpdateOrgInput) hasPatch() bool {
 		in.AgentMaxSessionsPerAccount.Set ||
 		in.AgentMaxSessionsPerConnection.Set ||
 		in.AgentMaxActionSeconds.Set ||
+		in.AgentSessionIdleSeconds.Set ||
+		in.AgentTransactionIdleSeconds.Set ||
 		in.AgentMaxResultRows.Set ||
 		in.AgentMaxResultBytes.Set ||
 		in.AgentMaxActionsPerMinute.Set ||
@@ -287,6 +295,8 @@ func (in UpdateInstanceInput) changedKeys() []string {
 		{"agent_max_sessions_per_account", in.AgentMaxSessionsPerAccount != nil},
 		{"agent_max_sessions_per_connection", in.AgentMaxSessionsPerConnection != nil},
 		{"agent_max_action_seconds", in.AgentMaxActionSeconds != nil},
+		{"agent_session_idle_seconds", in.AgentSessionIdleSeconds != nil},
+		{"agent_transaction_idle_seconds", in.AgentTransactionIdleSeconds != nil},
 		{"agent_max_result_rows", in.AgentMaxResultRows != nil},
 		{"agent_max_result_bytes", in.AgentMaxResultBytes != nil},
 		{"agent_max_actions_per_minute", in.AgentMaxActionsPerMinute != nil},
@@ -336,6 +346,8 @@ func (in UpdateOrgInput) changedKeys() []string {
 		{"agent_max_sessions_per_account", in.AgentMaxSessionsPerAccount.Set},
 		{"agent_max_sessions_per_connection", in.AgentMaxSessionsPerConnection.Set},
 		{"agent_max_action_seconds", in.AgentMaxActionSeconds.Set},
+		{"agent_session_idle_seconds", in.AgentSessionIdleSeconds.Set},
+		{"agent_transaction_idle_seconds", in.AgentTransactionIdleSeconds.Set},
 		{"agent_max_result_rows", in.AgentMaxResultRows.Set},
 		{"agent_max_result_bytes", in.AgentMaxResultBytes.Set},
 		{"agent_max_actions_per_minute", in.AgentMaxActionsPerMinute.Set},
@@ -411,6 +423,12 @@ func checkQueryAndExportInput(v *validator.Validator, in UpdateInstanceInput) {
 	}
 	if in.AgentMaxActionSeconds != nil {
 		v.CheckField(*in.AgentMaxActionSeconds > 0 && *in.AgentMaxActionSeconds <= MaxDurationSeconds, "agent_max_action_seconds", "Time limit for an agent action is outside the supported range.")
+	}
+	if in.AgentSessionIdleSeconds != nil {
+		v.CheckField(*in.AgentSessionIdleSeconds > 0 && *in.AgentSessionIdleSeconds <= MaxDurationSeconds, "agent_session_idle_seconds", "Time limit for an idle agent session is outside the supported range.")
+	}
+	if in.AgentTransactionIdleSeconds != nil {
+		v.CheckField(*in.AgentTransactionIdleSeconds > 0 && *in.AgentTransactionIdleSeconds <= MaxDurationSeconds, "agent_transaction_idle_seconds", "Time limit for an idle agent transaction is outside the supported range.")
 	}
 	if in.AgentMaxResultRows != nil {
 		v.CheckField(*in.AgentMaxResultRows > 0, "agent_max_result_rows", "Row limit for an agent action must be greater than 0.")
@@ -489,6 +507,18 @@ func setIf[T any](dst *T, value *T) {
 	}
 }
 
+func applyAgentSettings(next *Instance, in UpdateInstanceInput) {
+	setIf(&next.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
+	setIf(&next.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
+	setIf(&next.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
+	setIf(&next.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
+	setIf(&next.AgentSessionIdleSeconds, in.AgentSessionIdleSeconds)
+	setIf(&next.AgentTransactionIdleSeconds, in.AgentTransactionIdleSeconds)
+	setIf(&next.AgentMaxResultRows, in.AgentMaxResultRows)
+	setIf(&next.AgentMaxResultBytes, in.AgentMaxResultBytes)
+	setIf(&next.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
+}
+
 // applyInstanceInput returns current with in applied. A new SMTP password is
 // sealed before it leaves this function and is never returned in plaintext.
 func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (Instance, error) {
@@ -499,13 +529,7 @@ func (s *Service) applyInstanceInput(current Instance, in UpdateInstanceInput) (
 	setIf(&next.BaseURL, in.BaseURL)
 	setIf(&next.JWTAccessTokenTTLSeconds, in.JWTAccessTokenTTLSeconds)
 	setIf(&next.SessionsRevocationEnabled, in.SessionsRevocationEnabled)
-	setIf(&next.AgentMaxSessionsPerGrant, in.AgentMaxSessionsPerGrant)
-	setIf(&next.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
-	setIf(&next.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
-	setIf(&next.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
-	setIf(&next.AgentMaxResultRows, in.AgentMaxResultRows)
-	setIf(&next.AgentMaxResultBytes, in.AgentMaxResultBytes)
-	setIf(&next.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)
+	applyAgentSettings(&next, in)
 	setIf(&next.QueryMaxResultRows, in.QueryMaxResultRows)
 	setIf(&next.QueryCursorPageSize, in.QueryCursorPageSize)
 	setIf(&next.QueryMaxResultBytes, in.QueryMaxResultBytes)
@@ -626,6 +650,8 @@ func (in UpdateOrgInput) applyTo(overrides OrgOverrides) OrgOverrides {
 	applyPatch(&overrides.AgentMaxSessionsPerAccount, in.AgentMaxSessionsPerAccount)
 	applyPatch(&overrides.AgentMaxSessionsPerConnection, in.AgentMaxSessionsPerConnection)
 	applyPatch(&overrides.AgentMaxActionSeconds, in.AgentMaxActionSeconds)
+	applyPatch(&overrides.AgentSessionIdleSeconds, in.AgentSessionIdleSeconds)
+	applyPatch(&overrides.AgentTransactionIdleSeconds, in.AgentTransactionIdleSeconds)
 	applyPatch(&overrides.AgentMaxResultRows, in.AgentMaxResultRows)
 	applyPatch(&overrides.AgentMaxResultBytes, in.AgentMaxResultBytes)
 	applyPatch(&overrides.AgentMaxActionsPerMinute, in.AgentMaxActionsPerMinute)

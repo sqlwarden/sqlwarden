@@ -66,7 +66,6 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		return ExecuteOutput{}, err
 	}
 
-	hasBroadExecute := s.can(authz, p, ref, ws, conn, access.PermConnExecute)
 	classification, err := s.deps.Analyzers.Classifier(conn.Driver).Classify(ctx, classifier.Request{SQL: in.SQL})
 	if err != nil {
 		return ExecuteOutput{}, err
@@ -87,7 +86,7 @@ func (s *Service) Execute(ctx context.Context, p access.Principal, in ExecuteInp
 		return ExecuteOutput{}, err
 	}
 
-	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind, hasBroadExecute); err != nil {
+	if required, err := s.kindPermission(authz, p, ref, ws, conn, classification.Kind); err != nil {
 		if errors.Is(err, ErrForbidden) {
 			s.deps.Logger.WarnContext(ctx, "query permission denied", append(logAttrs, "required_permission", required)...)
 		}
@@ -243,7 +242,12 @@ func validateExecute(in ExecuteInput) error {
 // the permission a statement class requires; it returns that permission.
 // conn:execute covers every class, and a class the classifier cannot
 // determine requires it.
-func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, kind classifier.Kind, hasBroadExecute bool) (string, error) {
+func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, kind classifier.Kind) (string, error) {
+	required := permissionForKind(kind)
+	return required, s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, required)
+}
+
+func permissionForKind(kind classifier.Kind) string {
 	required := access.PermConnExecute
 	switch kind {
 	case classifier.KindDQL:
@@ -253,14 +257,7 @@ func (s *Service) kindPermission(ctx context.Context, p access.Principal, ref ac
 	case classifier.KindDDL:
 		required = access.PermConnDDL
 	}
-	if hasBroadExecute {
-		return required, nil
-	}
-	return required, s.deps.Requirer.Authorize(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, required)
-}
-
-func (s *Service) can(ctx context.Context, p access.Principal, ref access.ConnRef, ws access.Workspace, conn access.Connection, permission string) bool {
-	return s.deps.Requirer.Can(ctx, p, ref.OrgID, ws.OwnerType, "connection", conn.ID, permission)
+	return required
 }
 
 // emitExecuted records a statement that may have changed the target. The

@@ -10,6 +10,7 @@ import (
 // procedure, trigger).
 type driver struct {
 	mysql.Driver
+	manual *manualConnection
 }
 
 var (

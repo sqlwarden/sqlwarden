@@ -83,6 +83,13 @@ func (d *Driver) StatementContext(ctx context.Context) (context.Context, func() 
 		return d.killOnDone(ctx, connID)
 	}
 
+	if d.pinned != nil {
+		id, err := d.pooledConnID(ctx, d.pinned)
+		if err != nil {
+			return ctx, unconfirmed
+		}
+		return d.killOnDone(context.WithValue(ctx, pinnedConnKey{}, d.pinned), id)
+	}
 	conn, err := d.db.Conn(ctx)
 	if err != nil {
 		if ctx.Err() != nil {

@@ -40,7 +40,7 @@ func mcpFixture() (MCPAuthentication, *fakeTokenVerifier, *fakeTokenVerifier) {
 	}}
 	oauth := &fakeTokenVerifier{header: "Bearer fake-oauth", token: VerifiedToken{
 		AccountID: 42, Kind: access.CredentialOAuthToken, ID: "access-1", GrantID: "g2",
-		Resource: "reporting", ClientID: "client", ExpiresAt: now.Add(time.Hour), Operations: []string{"inspect"}}}
+		Resource: "reporting", ClientID: "client", ExpiresAt: now.Add(time.Hour), Operations: []string{access.PermConnDQL}}}
 	return MCPAuthentication{
 		Resource: "reporting", Accounts: newFakeSessionStore(now), Now: func() time.Time { return now },
 		Verifiers: []TokenVerifier{pat, oauth},

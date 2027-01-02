@@ -76,16 +76,24 @@ type Session struct {
 	OrgID             string
 	WorkspaceID       string
 	GrantID           string
-	Driver            string                       // registered name of the engine the session was opened with
-	readOnly          bool                         // fixed at open, independent of GrantID
+	Driver            string // registered name of the engine the session was opened with
+	readOnly          bool   // fixed at open, independent of GrantID
+	agentAutoCommit   bool
+	manualPreflight   bool
+	agentNative       bool
+	analyze           bool
 	private           bool                         // not reachable through the (account, connection) pool key
 	Conn              engine.Driver                // open connection
-	teardown          func()                       // released after Conn.Close(); nil when nothing to tear down
+	teardown          func()                       // owned by session close; nil when nothing to tear down
 	tunnelHealth      atomic.Pointer[func() *bool] // SSH tunnel health probe; unset when the session has no tunnel; lock-free so listing never waits on a running statement
 	mu                sync.Mutex                   // serializes Query/Execute on this session
 	lastUsed          atomic.Int64                 // unix nanoseconds; touched by session methods and, under the manager lock, by Get
 	txMode            TxMode
 	pendingStatements []string
+	agentEnded        func(rollback, unknown bool, reason string)
+	autoRollback      bool
+	uncertain         bool
+	agentPending      int
 	// uncommitted reports that the open transaction can hold changes. It is
 	// maintained only for drivers that need a warning before cancellation.
 	uncommitted  bool
@@ -211,6 +219,7 @@ func (s *Session) kindOf(sql string) classifier.Kind {
 // held.
 func (s *Session) transactionEnded() {
 	s.pendingStatements = nil
+	s.agentPending = 0
 	s.uncommitted = false
 }
 
@@ -329,6 +338,26 @@ func (s *Session) runInTransaction(ctx context.Context, description string, mana
 	return s.runStatement(ctx, description, managed, nil, statement)
 }
 
+func (s *Session) runBuffered(ctx context.Context, statement func(context.Context) error) error {
+	stmtCtx, finish := s.beginStatement(ctx)
+	err := finish(statement(stmtCtx))
+	if s.agentAutoCommit || s.agentEnded != nil && s.readOnly {
+		cleanup, cancel := recoveryContext(ctx)
+		defer cancel()
+		if s.checkReusable(cleanup) != nil {
+			return ErrAgentUncertain
+		}
+	}
+	return err
+}
+
+func (s *Session) checkReusable(ctx context.Context) error {
+	if s.agentAutoCommit {
+		return s.Conn.(transaction.AutoCommitSession).CheckAutoCommit(ctx)
+	}
+	return s.Conn.(transaction.ReadOnlySession).ReleaseLocks(ctx)
+}
+
 // runStatement refuses a read-only session unless the statement uses the
 // driver's protected runner, which owns its transaction. Otherwise it
 // lazily begins a transaction on the first statement after
@@ -366,8 +395,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 		if managed {
 			return statement(ctx)
 		}
-		stmtCtx, finish := s.beginStatement(ctx)
-		return finish(statement(stmtCtx))
+		return s.runBuffered(ctx, statement)
 	}
 	controller, ok := s.Conn.(transaction.Controller)
 	// A driver without transaction support behaves in manual commit mode like in
@@ -393,7 +421,7 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 		// it back once that context is done; detach it from the triggering
 		// request's cancellation the same way query cursors are.
 		if err := controller.BeginTx(context.WithoutCancel(ctx)); err != nil {
-			return err
+			return s.protectionError(err)
 		}
 	}
 	savepoints, hasSavepoints := s.Conn.(transaction.SavepointController)
@@ -401,11 +429,15 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	if hasSavepoints {
 		var err error
 		if savepoint, err = s.setSavepoint(ctx, savepoints); err != nil {
-			return err
+			return s.protectionError(err)
 		}
 	}
 	err := run()
-	s.pendingStatements = append(s.pendingStatements, description)
+	if s.agentEnded == nil {
+		s.pendingStatements = append(s.pendingStatements, description)
+	} else if err == nil {
+		s.agentPending++
+	}
 	if err == nil {
 		if _, canMiss := s.Conn.(cancel.WaitingStatementCancelRisk); !s.CancelsStatements() || canMiss {
 			s.noteChanges(s.kindOf(description))
@@ -414,6 +446,12 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	}
 	if hasSavepoints {
 		s.recoverToSavepoint(ctx, savepoint)
+		if s.GrantID != "" && s.autoRollback {
+			if s.uncertain {
+				return ErrAgentUncertain
+			}
+			return fmt.Errorf("%w: %w", ErrAgentRolledBack, err)
+		}
 	} else {
 		rctx, cancelRecovery := recoveryContext(ctx)
 		_ = controller.Rollback(rctx)
@@ -422,6 +460,16 @@ func (s *Session) runStatement(ctx context.Context, description string, managed 
 	}
 	if wasOpen {
 		err = interruptedInTransaction(ctx, controller, err)
+	}
+	return err
+}
+
+func (s *Session) protectionError(err error) error {
+	if s.manualPreflight && s.txMode == TxModeManual {
+		return ErrAgentUncertain
+	}
+	if s.GrantID != "" {
+		return errors.Join(engine.ErrStatementProtection, err)
 	}
 	return err
 }
@@ -457,19 +505,24 @@ func (s *Session) recoverToSavepoint(ctx context.Context, name string) {
 		// preserving. Fully discard the transaction client-side the same
 		// way Commit/Rollback already do on driver error, or the session
 		// would keep reporting Open=true with no working recovery path.
-		_ = savepoints.Rollback(rctx)
+		rollbackErr := savepoints.Rollback(rctx)
+		if s.GrantID != "" {
+			// Sessions under a grant admit no transaction commands, so a
+			// transaction that has already ended was rolled back.
+			s.autoRollback, s.uncertain = true, rollbackErr != nil && !errors.Is(rollbackErr, transaction.ErrAlreadyEnded)
+		}
 		s.transactionEnded()
 	}
 }
 
 // SetTransactionMode switches between auto-commit and manual commit mode.
-// Read-only sessions refuse manual commit mode. Switching to auto while a
-// transaction is open returns ErrTransactionOpen; the caller must commit
-// or roll back first.
+// Read-only and agent auto-commit sessions refuse manual commit mode.
+// Switching to auto while a transaction is open returns ErrTransactionOpen;
+// the caller must commit or roll back first.
 func (s *Session) SetTransactionMode(ctx context.Context, mode TxMode) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.readOnly && mode == TxModeManual {
+	if (s.readOnly || s.agentAutoCommit) && mode == TxModeManual {
 		return engine.ErrReadOnlyUnsupported
 	}
 	if mode == TxModeAuto {
@@ -560,7 +613,7 @@ func (s *Session) TransactionStatus() TransactionStatus {
 	return TransactionStatus{
 		Mode:              mode,
 		Open:              open,
-		PendingStatements: len(statements),
+		PendingStatements: len(statements) + s.agentPending,
 		Statements:        statements,
 
 		CancelDiscardsChanges: open && s.uncommitted,
@@ -612,6 +665,35 @@ func (s *Session) QueryWithOptions(ctx context.Context, sql string, opts cursor.
 		return innerErr
 	})
 	return rs, err
+}
+
+// QueryPlainPlan runs a protected estimate on a read-only session. It never
+// submits a query through the editor plan or ordinary read paths.
+func (s *Session) QueryPlainPlan(ctx context.Context, query string, opts cursor.ScanOptions) (*result.ResultSet, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.touch()
+	planner, ok := s.Conn.(engine.ReadOnlyPlanner)
+	if !s.readOnly || !ok {
+		return nil, engine.ErrReadOnlyUnsupported
+	}
+	protected, err := planner.ReadOnly()
+	if err != nil {
+		return nil, err
+	}
+	var rs *result.ResultSet
+	err = s.runStatement(ctx, "estimated plan", false, protected, func(ctx context.Context) error {
+		var inner error
+		rs, inner = planner.QueryPlainPlan(ctx, query, opts)
+		return inner
+	})
+	if errors.Is(err, engine.ErrPlanStopUnconfirmed) {
+		return nil, errors.Join(ErrStopUnconfirmed, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return rs, nil
 }
 
 // Stream runs fn as one statement on the session: it holds the session mutex
@@ -942,18 +1024,23 @@ func (m *Manager) GetOrCreateWithMetadata(accountID, connID string, metadata Ses
 
 func newSession(owner Owner, driver string, target Target) *Session {
 	s := &Session{
-		ID:           newULID(),
-		AccountID:    owner.AccountID,
-		ConnectionID: owner.ConnectionID,
-		OrgID:        owner.OrgID,
-		WorkspaceID:  owner.WorkspaceID,
-		GrantID:      owner.GrantID,
-		Driver:       driver,
-		private:      owner.Private,
-		readOnly:     owner.ReadOnly,
-		Conn:         target.Driver,
-		teardown:     target.Teardown,
-		txMode:       TxModeAuto,
+		ID:              newULID(),
+		AccountID:       owner.AccountID,
+		ConnectionID:    owner.ConnectionID,
+		OrgID:           owner.OrgID,
+		WorkspaceID:     owner.WorkspaceID,
+		GrantID:         owner.GrantID,
+		agentEnded:      owner.AgentEnded,
+		agentAutoCommit: owner.AgentAutoCommit,
+		manualPreflight: owner.ManualPreflight,
+		agentNative:     owner.AgentNative,
+		Driver:          driver,
+		private:         owner.Private,
+		readOnly:        owner.ReadOnly,
+		analyze:         owner.Analyze,
+		Conn:            target.Driver,
+		teardown:        target.Teardown,
+		txMode:          TxModeAuto,
 	}
 	if target.TunnelHealth != nil {
 		s.SetTunnelHealth(target.TunnelHealth)
@@ -968,6 +1055,7 @@ func (s *Session) lastUsedAt() time.Time { return time.Unix(0, s.lastUsed.Load()
 
 // SessionRef is a lightweight summary of an active session.
 type SessionRef struct {
+	GrantID      string
 	SessionID    string
 	AccountID    string
 	ConnectionID string
@@ -1017,6 +1105,7 @@ func (s *Session) ref() SessionRef {
 	tunnelHealthy := s.TunnelHealthy()
 	return SessionRef{
 		SessionID:     s.ID,
+		GrantID:       s.GrantID,
 		AccountID:     s.AccountID,
 		ConnectionID:  s.ConnectionID,
 		OrgID:         s.OrgID,
@@ -1033,7 +1122,7 @@ func (m *Manager) AllForWorkspace(workspaceID string) []SessionRef {
 	defer m.mu.RUnlock()
 	var refs []SessionRef
 	for _, sess := range m.byID {
-		if sess.WorkspaceID == workspaceID && !sess.private {
+		if sess.WorkspaceID == workspaceID && (!sess.private || sess.agentEnded != nil) {
 			refs = append(refs, sess.ref())
 		}
 	}

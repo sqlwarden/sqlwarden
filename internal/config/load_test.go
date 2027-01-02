@@ -93,6 +93,38 @@ func TestLoadParsesPreviousEncryptionKeys(t *testing.T) {
 	}
 }
 
+func TestLoadMCPSchemaLimits(t *testing.T) {
+	check := func(requests, live, search int, args ...string) {
+		t.Helper()
+		loaded, err := Load(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := loaded.Config.MCP
+		if m.SchemaRequestsPerMinute != requests || m.SchemaLiveLoadsPerMinute != live || m.SearchLiveLoads != search {
+			t.Fatalf("MCP = %+v, want %d requests and %d live loads", m, requests, live)
+		}
+	}
+	check(120, 30, 8)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("mcp:\n  schema_requests_per_minute: 9\n  schema_live_loads_per_minute: 3\n  search_live_loads: 6\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(9, 3, 6, "--config", path)
+	t.Setenv("MCP_SCHEMA_REQUESTS_PER_MINUTE", "8")
+	t.Setenv("MCP_SCHEMA_LIVE_LOADS_PER_MINUTE", "2")
+	t.Setenv("MCP_SEARCH_LIVE_LOADS", "5")
+	check(8, 2, 5, "--config", path)
+	check(7, 1, 4, "--mcp-search-live-loads=4", "--config", path, "--mcp-schema-requests-per-minute=7", "--mcp-schema-live-loads-per-minute=1")
+	for _, flag := range []string{"--mcp-schema-requests-per-minute", "--mcp-schema-live-loads-per-minute", "--mcp-search-live-loads"} {
+		for _, value := range []string{"0", "-1"} {
+			if _, err := Load([]string{flag, value}); err == nil {
+				t.Errorf("accepted %s %s", flag, value)
+			}
+		}
+	}
+}
+
 func TestLoadFromExplicitFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

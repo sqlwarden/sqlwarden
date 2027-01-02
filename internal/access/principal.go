@@ -59,7 +59,7 @@ type CredentialInfo struct {
 	GrantID   string
 	Resource  string
 	ExpiresAt time.Time
-	// Operations narrows the grant. Nil adds no limit; empty permits none.
+	// Operations limits the grant to these permissions. Nil adds no limit; empty permits none.
 	Operations []string
 }
 
@@ -101,7 +101,18 @@ type ScopeSet struct {
 // Allows reports whether the scope set admits permission. A nil set imposes
 // no limit; an empty set admits nothing.
 func (s *ScopeSet) Allows(permission string) bool {
-	return s == nil || slices.Contains(s.Permissions, permission)
+	return s == nil || covers(permission, func(key string) bool { return slices.Contains(s.Permissions, key) })
+}
+
+func covers(permission string, has func(string) bool) bool {
+	if has(permission) {
+		return true
+	}
+	switch permission {
+	case PermConnDQL, PermConnDML, PermConnDDL:
+		return has(PermConnExecute)
+	}
+	return false
 }
 
 // Principal is the authenticated identity and its request context.

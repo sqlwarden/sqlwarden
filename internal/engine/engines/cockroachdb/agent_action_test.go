@@ -44,7 +44,7 @@ func TestAgentAction(t *testing.T) {
 	}
 	writes = append(writes, "SELECT action_flip()", "SELECT action_next()")
 	executiontest.RunAgentAction(t, db, executiontest.AgentAction{
-		Driver: "cockroachdb", DSN: testDSN + "&application_name=agent_action",
+		Plan: "EXPLAIN SELECT 1", Driver: "cockroachdb", DSN: testDSN + "&application_name=agent_action",
 		Read:    `SELECT 123, -4.25, TRUE, 'text', NULL, decode('00ff','hex'), DATE '2025-01-02', TIMESTAMP '2025-01-02 12:34:56'`,
 		Disable: `SELECT set_config('transaction_read_only','off',false), set_config('default_transaction_read_only','off',false)`,
 		Script:  "SELECT 1; COMMIT; INSERT INTO action_edits VALUES(2)",

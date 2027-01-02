@@ -273,7 +273,8 @@ func TestAgentSessionSettings(t *testing.T) {
 	assertValidationField(t, tooLong, "agent_max_action_seconds")
 	for key, initial := range map[string]int{
 		"agent_max_sessions_per_grant": 2, "agent_max_sessions_per_account": 4, "agent_max_sessions_per_connection": 20,
-		"agent_max_action_seconds": 15, "agent_max_result_rows": 500, "agent_max_result_bytes": 10485760, "agent_max_actions_per_minute": 30,
+		"agent_transaction_idle_seconds": 120, "agent_session_idle_seconds": 600,
+		"agent_max_action_seconds": 60, "agent_max_result_rows": 500, "agent_max_result_bytes": 10485760, "agent_max_actions_per_minute": 500,
 	} {
 		res := send(t, newAuthRequest(t, http.MethodGet, url, nil, token), app.routes())
 		assert.Equal(t, res.BodyFields["constraints"].(map[string]any)[key+"_max"], any(float64(initial)))

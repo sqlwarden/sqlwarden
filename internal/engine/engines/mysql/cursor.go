@@ -43,11 +43,14 @@ func (d *Driver) prepareReadOnly(ctx context.Context, query string) (*sql.Stmt, 
 // one connection so ROLLBACK itself has a deadline, even without a cancel.
 func (d *Driver) PrepareAgentAction(ctx context.Context, query string, readOnly bool) (*sql.Stmt, func() error, error) {
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
+	if d.pinned != nil {
+		conn, pinned = d.pinned, true
+	}
 	if !pinned {
 		var err error
 		conn, err = d.db.Conn(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 		}
 	}
 	start := "START TRANSACTION"
@@ -56,7 +59,7 @@ func (d *Driver) PrepareAgentAction(ctx context.Context, query string, readOnly 
 	}
 	if _, err := conn.ExecContext(ctx, start); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		return nil, nil, err
+		return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 	}
 	stmt, err := conn.PrepareContext(ctx, query)
 	finish := func() error {

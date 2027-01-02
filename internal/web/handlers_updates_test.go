@@ -89,6 +89,9 @@ var recordUpdates = map[string]func(*testing.T, updatesFixture) recordUpdate{
 		return recordUpdate{path: "/api/v1/instance/settings", body: map[string]any{"query_max_result_rows": 123}, field: "query_max_result_rows"}
 	},
 	"/orgs/{org_slug}": func(_ *testing.T, f updatesFixture) recordUpdate { return rename(f.orgPath) },
+	"/orgs/{org_slug}/mcp-settings": func(_ *testing.T, f updatesFixture) recordUpdate {
+		return recordUpdate{path: f.orgPath + "/mcp-settings", body: map[string]any{"enabled": true}, field: "enabled"}
+	},
 	"/orgs/{org_slug}/runtime-settings": func(_ *testing.T, f updatesFixture) recordUpdate {
 		return recordUpdate{path: f.orgPath + "/runtime-settings", body: map[string]any{"query_max_result_rows": 100}}
 	},

@@ -3,6 +3,7 @@ package oracle
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/sqlwarden/internal/engine"
 )
@@ -24,9 +25,12 @@ func (d *oracleDriver) ReadOnly() (engine.ReadOnlyQueries, error) {
 // refuses the transaction option for it.
 func (d *oracleDriver) prepareReadOnly(ctx context.Context, query string) (stmt *sql.Stmt, finish func() error, err error) {
 	conn, pinned := ctx.Value(pinnedConnKey{}).(*sql.Conn)
+	if d.pinned != nil {
+		conn, pinned = d.pinned, true
+	}
 	if !pinned {
 		if conn, err = d.db.Conn(ctx); err != nil {
-			return nil, nil, err
+			return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 		}
 	}
 	var tx *sql.Tx
@@ -38,7 +42,7 @@ func (d *oracleDriver) prepareReadOnly(ctx context.Context, query string) (stmt 
 		if !pinned {
 			_ = conn.Close()
 		}
-		return nil, nil, err
+		return nil, nil, errors.Join(engine.ErrStatementProtection, err)
 	}
 	finish = func() error {
 		stopBreaks(ctx)
@@ -56,7 +60,9 @@ func (d *oracleDriver) prepareReadOnly(ctx context.Context, query string) (stmt 
 		}
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "SET TRANSACTION READ ONLY"); err == nil {
+	if _, err = tx.ExecContext(ctx, "SET TRANSACTION READ ONLY"); err != nil {
+		err = errors.Join(engine.ErrStatementProtection, err)
+	} else {
 		// The rollback closes the statement.
 		stmt, err = tx.PrepareContext(ctx, trimTrailingSemicolon(query))
 	}

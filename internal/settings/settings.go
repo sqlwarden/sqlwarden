@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/sqlwarden/internal/access"
 	"github.com/sqlwarden/internal/audit"
 	"github.com/sqlwarden/internal/database"
 	"github.com/sqlwarden/internal/platform/invalidate"
+	"github.com/sqlwarden/internal/revocation"
 )
 
 // ErrUnavailable is wrapped when the stored instance settings cannot be read
@@ -35,6 +37,8 @@ type Effective struct {
 	AgentMaxSessionsPerAccount    int
 	AgentMaxSessionsPerConnection int
 	AgentMaxActionSeconds         int64
+	AgentSessionIdleSeconds       int64
+	AgentTransactionIdleSeconds   int64
 	AgentMaxResultRows            int
 	AgentMaxResultBytes           int64
 	AgentMaxActionsPerMinute      int
@@ -54,6 +58,10 @@ type Effective struct {
 
 // Store is the metadata the settings service reads and writes.
 type Store interface {
+	// MCPPolicy reads current organization limits without caching.
+	MCPPolicy(ctx context.Context, orgID int64) (access.MCPPolicy, error)
+	// UpdateMCPPolicy serializes changes with other updates and token creation.
+	UpdateMCPPolicy(ctx context.Context, orgID int64, change func(access.MCPPolicy) access.MCPPolicy) error
 	// GetInstanceSettings returns the stored settings, or false when none have
 	// been saved.
 	GetInstanceSettings(ctx context.Context) (database.InstanceSettings, bool, error)
@@ -94,9 +102,13 @@ const InstanceKey = "instance"
 
 // Deps are the ports of a Service.
 type Deps struct {
-	Store    Store
-	Requirer *access.Requirer
-	Sealer   Sealer
+	// StopAgents ends the organization's agent sessions after a restriction commits.
+	StopAgents func(ctx context.Context, orgID string, changesOnly bool) revocation.Status
+	// StopNativeAgents ends only native actions and sessions after opt-out commits.
+	StopNativeAgents func(ctx context.Context, orgID string) revocation.Status
+	Store            Store
+	Requirer         *access.Requirer
+	Sealer           Sealer
 	// FileStorageMode is the configured workspace file storage mode. File
 	// revisions cannot be enabled in file mode.
 	FileStorageMode string
@@ -111,13 +123,16 @@ type Deps struct {
 
 // Service reads and updates instance and organization runtime settings.
 type Service struct {
-	store           Store
-	requirer        *access.Requirer
-	sealer          Sealer
-	fileStorageMode string
-	inval           invalidate.Invalidator
-	audit           audit.Writer
-	logger          *slog.Logger
+	mcpUpdates       sync.Map // organization ID to completion channel
+	stopAgents       func(context.Context, string, bool) revocation.Status
+	stopNativeAgents func(context.Context, string) revocation.Status
+	store            Store
+	requirer         *access.Requirer
+	sealer           Sealer
+	fileStorageMode  string
+	inval            invalidate.Invalidator
+	audit            audit.Writer
+	logger           *slog.Logger
 }
 
 // New returns a Service. A nil Logger discards logs.
@@ -127,13 +142,15 @@ func New(deps Deps) *Service {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
-		store:           deps.Store,
-		requirer:        deps.Requirer,
-		sealer:          deps.Sealer,
-		fileStorageMode: deps.FileStorageMode,
-		inval:           deps.Invalidator,
-		audit:           deps.Audit,
-		logger:          logger,
+		stopAgents:       deps.StopAgents,
+		stopNativeAgents: deps.StopNativeAgents,
+		store:            deps.Store,
+		requirer:         deps.Requirer,
+		sealer:           deps.Sealer,
+		fileStorageMode:  deps.FileStorageMode,
+		inval:            deps.Invalidator,
+		audit:            deps.Audit,
+		logger:           logger,
 	}
 }
 
@@ -220,6 +237,8 @@ func EffectiveFromInstance(in Instance) Effective {
 		AgentMaxSessionsPerAccount:    in.AgentMaxSessionsPerAccount,
 		AgentMaxSessionsPerConnection: in.AgentMaxSessionsPerConnection,
 		AgentMaxActionSeconds:         in.AgentMaxActionSeconds,
+		AgentSessionIdleSeconds:       in.AgentSessionIdleSeconds,
+		AgentTransactionIdleSeconds:   in.AgentTransactionIdleSeconds,
 		AgentMaxResultRows:            in.AgentMaxResultRows,
 		AgentMaxResultBytes:           in.AgentMaxResultBytes,
 		AgentMaxActionsPerMinute:      in.AgentMaxActionsPerMinute,
@@ -254,6 +273,12 @@ func applyOrgOverrides(effective Effective, overrides OrgOverrides) Effective {
 	}
 	if v := overrides.AgentMaxActionSeconds; v != nil && *v > 0 && *v < effective.AgentMaxActionSeconds {
 		effective.AgentMaxActionSeconds = *v
+	}
+	if v := overrides.AgentSessionIdleSeconds; v != nil && *v > 0 && *v < effective.AgentSessionIdleSeconds {
+		effective.AgentSessionIdleSeconds = *v
+	}
+	if v := overrides.AgentTransactionIdleSeconds; v != nil && *v > 0 && *v < effective.AgentTransactionIdleSeconds {
+		effective.AgentTransactionIdleSeconds = *v
 	}
 	if v := overrides.AgentMaxResultRows; v != nil && *v > 0 && *v < effective.AgentMaxResultRows {
 		effective.AgentMaxResultRows = *v

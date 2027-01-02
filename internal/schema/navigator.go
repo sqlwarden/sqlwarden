@@ -53,6 +53,8 @@ type Listing struct {
 
 // Store persists the navigator cache of each connection.
 type Store interface {
+	// DeleteSchemaCache removes all stored listings, objects and relationships for connID.
+	DeleteSchemaCache(ctx context.Context, connID int64) error
 	// SchemaListing returns the stored children of a node, or false when they
 	// are not stored.
 	SchemaListing(ctx context.Context, connID int64, parentPath, folder string) (database.SchemaListing, bool, error)
@@ -95,7 +97,15 @@ type memoryEntry[T any] struct {
 	at    time.Time
 }
 
+// A connectionMemory is one generation. A load retains its generation across
+// target and store reads, so a purge can detach it without waiting for either.
 type connectionMemory struct {
+	publish sync.Mutex
+	group   singleflight.Group
+	// The navigator mutex protects inflight and calls to DoChan and Forget,
+	// so a key is present exactly when a caller would join that load.
+	inflight map[string]struct{}
+
 	listings      map[listingKey]memoryEntry[Listing]
 	objects       map[metadata.ObjectRef]memoryEntry[metadata.Object]
 	relationships map[metadata.ScopePath]memoryEntry[*metadata.RelationshipGraph]
@@ -113,7 +123,6 @@ type Navigator struct {
 	store  Store
 	logger *slog.Logger
 	now    func() time.Time
-	group  singleflight.Group
 
 	bus invalidate.Invalidator
 	// origin identifies this instance in published invalidation keys so its
@@ -122,11 +131,6 @@ type Navigator struct {
 
 	mu     sync.Mutex
 	memory map[int64]*connectionMemory
-	// inflight holds the flight keys of live loads whose singleflight call
-	// has not been forgotten yet. It is only read or written, and group.DoChan
-	// and group.Forget are only called, while holding mu, so presence here
-	// exactly means a new caller for the key would join an existing load.
-	inflight map[string]struct{}
 	// sessionScopes memoizes database session scopes by connection, then by
 	// session key.
 	sessionScopes map[int64]map[string]sessionScopeMemo
@@ -142,7 +146,7 @@ const navigatorLoadTimeout = 2 * time.Minute
 type NavigatorOption func(*Navigator)
 
 // WithInvalidator connects the navigator to an invalidation bus. Refresh,
-// Invalidate, Refresh and PurgeConnection publish on invalidate.TopicSchema and
+// Invalidate, Refresh, PurgeConnection and PurgeSnapshots publish on invalidate.TopicSchema and
 // invalidate.TopicCompletion, and the navigator drops its memory for
 // connections invalidated by other instances.
 func WithInvalidator(inv invalidate.Invalidator) NavigatorOption {
@@ -170,7 +174,6 @@ func NewNavigator(store Store, logger *slog.Logger, opts ...NavigatorOption) *Na
 		now:           time.Now,
 		origin:        newOriginID(),
 		memory:        map[int64]*connectionMemory{},
-		inflight:      map[string]struct{}{},
 		sessionScopes: map[int64]map[string]sessionScopeMemo{},
 		decoded:       newDecodeMemo(),
 	}
@@ -191,6 +194,7 @@ func (n *Navigator) memoryFor(connID int64) *connectionMemory {
 	mem, ok := n.memory[connID]
 	if !ok {
 		mem = &connectionMemory{
+			inflight:      map[string]struct{}{},
 			listings:      map[listingKey]memoryEntry[Listing]{},
 			objects:       map[metadata.ObjectRef]memoryEntry[metadata.Object]{},
 			relationships: map[metadata.ScopePath]memoryEntry[*metadata.RelationshipGraph]{},
@@ -216,15 +220,62 @@ func (n *Navigator) cachedListing(connID int64, key listingKey) (Listing, bool) 
 	return entry.value, true
 }
 
+func (n *Navigator) generation(connID int64) *connectionMemory {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.memoryFor(connID)
+}
+
+// lockGeneration serializes publication with snapshot deletion for one
+// connection. Never hold either lock during a target lookup. On success
+// the caller owns mem.publish until the store write finishes.
+func (n *Navigator) lockGeneration(connID int64, mem *connectionMemory) bool {
+	mem.publish.Lock()
+	n.mu.Lock()
+	current := n.memory[connID] == mem
+	n.mu.Unlock()
+	if !current {
+		mem.publish.Unlock()
+	}
+	return current
+}
+
 // ForgetConnection drops this instance's in-memory state for a connection.
 // It is local: it describes this process (for example its last database session
 // closing), not a change to the schema other instances share.
 func (n *Navigator) ForgetConnection(connID int64) {
+	_ = n.forget(connID, nil)
+}
+
+func (n *Navigator) forget(connID int64, remove func() error) error {
+	mem := n.generation(connID)
+	for !n.lockGeneration(connID, mem) {
+		mem = n.generation(connID)
+	}
+	defer mem.publish.Unlock()
+	var err error
+	if remove != nil {
+		err = remove()
+	}
 	n.mu.Lock()
 	delete(n.memory, connID)
 	delete(n.sessionScopes, connID)
 	n.decoded.forget(connID)
 	n.mu.Unlock()
+	return err
+}
+
+// PurgeSnapshots removes a connection's stored snapshots, drops its local
+// generation and notifies subscribers even if the store returns an error.
+func (n *Navigator) PurgeSnapshots(ctx context.Context, connID int64) error {
+	err := n.forget(connID, func() error {
+		if n.store == nil {
+			return nil
+		}
+		return n.store.DeleteSchemaCache(ctx, connID)
+	})
+	n.publishInvalidation(connID)
+	return err
 }
 
 // PurgeConnection forgets a connection locally and tells other instances to do
@@ -258,11 +309,12 @@ func (n *Navigator) LoadChildren(ctx context.Context, conn Connection, tree meta
 	if !ok {
 		return Listing{}, ErrUnknownFolder
 	}
+	mem := n.generation(conn.ID)
 	listings, err := n.load(ctx, live, tree.DatabaseOf(parent), folder, []metadata.ScopePath{parent})
 	if err != nil {
 		return Listing{}, err
 	}
-	if err := n.save(ctx, conn, listings); err != nil {
+	if err := n.saveLoad(ctx, conn, mem, listings); err != nil {
 		return Listing{}, err
 	}
 	listing := listings[0]
@@ -290,6 +342,7 @@ func flightKeyFor(connID int64, parent metadata.ScopePath, folder string) string
 func (n *Navigator) cachedOrLoad(ctx context.Context, conn Connection, tree metadata.Tree, live Live, parent metadata.ScopePath, folder metadata.Folder, timeout time.Duration) (Listing, loadOrigin, error) {
 	key := listingKey{parent: parent, folder: folder.Kind}
 	n.mu.Lock()
+	mem := n.memoryFor(conn.ID)
 	cached, ok := n.cachedListing(conn.ID, key)
 	n.mu.Unlock()
 	if ok {
@@ -306,7 +359,7 @@ func (n *Navigator) cachedOrLoad(ctx context.Context, conn Connection, tree meta
 			if err != nil {
 				return Listing{}, originNone, err
 			}
-			n.remember(conn.ID, listing)
+			n.remember(mem, listing)
 			listing.Source = SourceStore
 			return listing, originCache, nil
 		}
@@ -328,18 +381,18 @@ func (n *Navigator) cachedOrLoad(ctx context.Context, conn Connection, tree meta
 		return Listing{}, originNone, err
 	}
 	origin := originStarted
-	if _, running := n.inflight[flightKey]; running {
+	if _, running := mem.inflight[flightKey]; running {
 		origin = originJoined
 	} else {
-		n.inflight[flightKey] = struct{}{}
+		mem.inflight[flightKey] = struct{}{}
 	}
 	// The shared load outlives any single waiter's cancellation so coalesced
 	// callers are not failed by whichever request happened to start it.
-	result := n.group.DoChan(flightKey, func() (any, error) {
+	result := mem.group.DoChan(flightKey, func() (any, error) {
 		defer func() {
 			n.mu.Lock()
-			n.group.Forget(flightKey)
-			delete(n.inflight, flightKey)
+			mem.group.Forget(flightKey)
+			delete(mem.inflight, flightKey)
 			n.mu.Unlock()
 		}()
 		flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
@@ -348,7 +401,7 @@ func (n *Navigator) cachedOrLoad(ctx context.Context, conn Connection, tree meta
 		if err != nil {
 			return nil, err
 		}
-		if err := n.save(flightCtx, conn, listings); err != nil {
+		if err := n.saveLoad(flightCtx, conn, mem, listings); err != nil {
 			return nil, err
 		}
 		return listings[0], nil
@@ -386,10 +439,9 @@ func (n *Navigator) load(ctx context.Context, live Live, database string, folder
 	return out, nil
 }
 
-func (n *Navigator) remember(connID int64, listings ...Listing) {
+func (n *Navigator) remember(mem *connectionMemory, listings ...Listing) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	mem := n.memoryFor(connID)
 	at := n.now()
 	for _, listing := range listings {
 		listing.Source = ""
@@ -397,8 +449,16 @@ func (n *Navigator) remember(connID int64, listings ...Listing) {
 	}
 }
 
-func (n *Navigator) save(ctx context.Context, conn Connection, listings []Listing) error {
-	n.remember(conn.ID, listings...)
+func (n *Navigator) saveLoad(ctx context.Context, conn Connection, mem *connectionMemory, listings []Listing) error {
+	if !n.lockGeneration(conn.ID, mem) {
+		return nil
+	}
+	defer mem.publish.Unlock()
+	return n.save(ctx, conn, mem, listings)
+}
+
+func (n *Navigator) save(ctx context.Context, conn Connection, mem *connectionMemory, listings []Listing) error {
+	n.remember(mem, listings...)
 	if !conn.Persistent || n.store == nil || len(listings) == 0 {
 		return nil
 	}

@@ -55,6 +55,8 @@ type ConnectionConfig struct {
 	MaxResultRows  int
 	MaxResultBytes int64
 	DefaultScope   metadata.ScopePath
+	// Native allows an opted-in engine to configure its private native transport.
+	Native bool
 	// TLS carries structured TLS material for network engines. Nil means no
 	// explicit TLS configuration.
 	TLS *TLSConfig
